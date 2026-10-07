@@ -119,7 +119,8 @@ the same start operation returns the same session and cannot create another run.
   Celsius, color EBC and duration seconds; gravity/extract presentation prefers Brix.
 - Select numeric precision per field and calculation range in the concrete schema. Do not copy
   the old numeric scales or convert missing values to zero by default.
-- Preserve measurement raw value/unit, device/method, temperature, time, corrected value/unit
+- Preserve measurement raw value/unit, device/method, temperature, known observation date/time,
+  corrected value/unit
   and correction method. Raw refractometer Brix during fermentation remains distinguishable.
 - User settings include metric/imperial display preferences, Brix/SG density units and a default
   density instrument/method. Explicit message units/method override defaults; missing or
@@ -210,6 +211,11 @@ Missing final gravity or packaged volume does not block Completed; mark missing 
 dependent results unavailable until inputs are supplied. Late ingredient usage need not have an
 exact physical-use timestamp: link the brew/package/quantity and retain a separate audit recording
 time without presenting it as the physical-use time. Measurement/step time semantics remain distinct.
+
+Density tables and charts require the observation date, not a time of day. Accept late density
+readings with a known date without asking for an hour or fabricating midnight as the observation
+time. Retain the audit recording timestamp separately and preserve multiple readings on one date
+as distinct observations. Exact workflow-step and reminder timing remains necessary where applicable.
 
 The four volume checkpoints are pre-boil, post-boil, into-fermenter and packaged volume. Equipment
 and recipe defaults must not overwrite actual measured values.
