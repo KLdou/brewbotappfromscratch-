@@ -6,10 +6,25 @@
 
 ## Текущий этап
 
-Подготовлены требования, решения, черновик архитектуры и подробный проект схемы PostgreSQL:
-модульные ER/словари, связи, ограничения, индексы и воспроизводимые SVG для браузера.
-Проект схемы ожидает обзора. Код приложения, реальные таблицы, миграции и тестовые проекты
-ещё не созданы; каталог PostgreSQL не проверен.
+Подготовлены требования, решения, черновик архитектуры и подробный проект схемы PostgreSQL.
+Создана основа шести .NET-проектов, Unit of Work и изолированный PostgreSQL test harness.
+Доменные таблицы и миграции пока не созданы; каталог PostgreSQL не проверен.
+
+## Проверка persistence foundation
+
+Установлен и закреплён .NET SDK 10.0.401. Реальные PostgreSQL integration gates требуют
+`BREWBOT_TEST_ADMIN_CONNECTION` в Process/User environment либо локальный `.env`, переданный
+скрипту явно. `.env` не добавляется в Git. Harness подключается к maintenance-базе `postgres`,
+создаёт уникальные временные БД и роли и отказывает при отсутствующей или placeholder-настройке.
+
+```powershell
+./scripts/verify-persistence.ps1 -EnvFile D:/Projects/brewbotappfromscratch/.env
+./scripts/cleanup-owned-test-databases.ps1 -EnvFile D:/Projects/brewbotappfromscratch/.env
+```
+
+Runner собирает solution один раз, запускает независимые test projects параллельно и сохраняет
+TRX/логи в `.artifacts/persistence-verification/`. Cleanup проверяет ownership-маркеры и не
+удаляет незарегистрированные ресурсы.
 
 ## Начать здесь
 

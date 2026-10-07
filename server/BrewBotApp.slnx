@@ -1,0 +1,8 @@
+<Solution>
+  <Project Path="src/BrewBotApp.Application/BrewBotApp.Application.csproj" />
+  <Project Path="src/BrewBotApp.Infrastructure/BrewBotApp.Infrastructure.csproj" />
+  <Project Path="tests/BrewBotApp.Infrastructure.Tests/BrewBotApp.Infrastructure.Tests.csproj" />
+  <Project Path="tests/BrewBotApp.Postgres.IntegrationTests/BrewBotApp.Postgres.IntegrationTests.csproj" />
+  <Project Path="tests/BrewBotApp.RoundTrip.IntegrationTests/BrewBotApp.RoundTrip.IntegrationTests.csproj" />
+  <Project Path="tests/BrewBotApp.TestSupport/BrewBotApp.TestSupport.csproj" />
+</Solution>

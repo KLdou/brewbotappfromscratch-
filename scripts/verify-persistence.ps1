@@ -1,0 +1,115 @@
+param(
+    [string]$EnvFile,
+    [string]$Configuration = 'Release'
+)
+
+$ErrorActionPreference = 'Stop'
+$repoRoot = Split-Path -Parent $PSScriptRoot
+Set-Location -LiteralPath $repoRoot
+
+$runId = [Guid]::NewGuid().ToString('N')
+$stopwatch = [Diagnostics.Stopwatch]::StartNew()
+$logicalProcessorCount = (Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors
+$artifactDirectory = Join-Path $repoRoot ".artifacts/persistence-verification/$runId"
+New-Item -ItemType Directory -Path $artifactDirectory -Force | Out-Null
+$env:BREWBOT_TEST_RUN_ID = $runId
+$env:BREWBOT_TEST_OWNERSHIP_DIR = Join-Path $repoRoot '.artifacts/owned-test-databases'
+$env:BREWBOT_TEST_RUNNER_PID = [string]$PID
+$env:BREWBOT_TEST_RUNNER_START_UTC_TICKS = [string][Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniversalTime().Ticks
+if (-not [string]::IsNullOrWhiteSpace($EnvFile)) {
+    $env:BREWBOT_TEST_ENV_FILE = (Resolve-Path -LiteralPath $EnvFile).Path
+}
+
+$buildLog = Join-Path $artifactDirectory 'build.log'
+$buildExit = 0
+$projectResults = @()
+$expectedTestProjectCount = 0
+$cleanupExit = 0
+$workerProcessorCount = 'not recorded'
+$supportDll = Join-Path $repoRoot "server/tests/BrewBotApp.TestSupport/bin/$Configuration/net10.0/BrewBotApp.TestSupport.dll"
+
+try {
+    & dotnet build server/BrewBotApp.slnx -c $Configuration -m *> $buildLog
+    $buildExit = $LASTEXITCODE
+    if ($buildExit -eq 0) {
+        $projects = @(
+            @{ Name = 'unit'; Path = 'server/tests/BrewBotApp.Infrastructure.Tests/BrewBotApp.Infrastructure.Tests.csproj' },
+            @{ Name = 'postgres'; Path = 'server/tests/BrewBotApp.Postgres.IntegrationTests/BrewBotApp.Postgres.IntegrationTests.csproj' }
+        )
+        $expectedTestProjectCount = $projects.Count
+
+        $jobs = foreach ($project in $projects) {
+            $projectName = $project.Name
+            $projectPath = $project.Path
+            $logPath = Join-Path $artifactDirectory "$projectName.log"
+            $resultsPath = Join-Path $artifactDirectory "$projectName-results"
+            New-Item -ItemType Directory -Path $resultsPath -Force | Out-Null
+            Start-Job -ArgumentList $repoRoot, $projectName, $projectPath, $logPath, $resultsPath, $Configuration -ScriptBlock {
+                param($Root, $Name, $Path, $Log, $Results, $Config)
+                Set-Location -LiteralPath $Root
+                & dotnet test $Path -c $Config --framework net10.0 --no-build --no-restore `
+                    --logger "trx;LogFileName=$Name.trx" --results-directory $Results `
+                    -- 'RunConfiguration.MaxCpuCount=0' 'xUnit.MaxParallelThreads=0' *> $Log
+                [pscustomobject]@{ Name = $Name; ExitCode = $LASTEXITCODE; Log = $Log }
+            }
+        }
+
+        $jobs | Wait-Job -Timeout 900 | Out-Null
+        $running = @($jobs | Where-Object State -eq 'Running')
+        foreach ($job in $running) { Stop-Job -Job $job }
+        foreach ($job in $jobs) {
+            $received = @(Receive-Job -Job $job -ErrorAction Continue)
+            foreach ($result in $received) { if ($result -is [pscustomobject] -and $result.PSObject.Properties.Name -contains 'ExitCode') { $projectResults += $result } }
+            Remove-Job -Job $job
+        }
+        $trx = Get-ChildItem -LiteralPath $artifactDirectory -Filter '*.trx' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($null -ne $trx) {
+            $match = [regex]::Match((Get-Content -LiteralPath $trx.FullName -Raw), 'DOTNET_WORKER_PROCESSOR_COUNT=(\d+)')
+            if ($match.Success) { $workerProcessorCount = $match.Groups[1].Value }
+        }
+    }
+}
+finally {
+    if (Test-Path -LiteralPath $supportDll) {
+        $cleanupLog = Join-Path $artifactDirectory 'cleanup.log'
+        $cleanupReport = Join-Path $artifactDirectory 'cleanup-report.json'
+        & dotnet $supportDll cleanup --report $cleanupReport *> $cleanupLog
+        $cleanupExit = $LASTEXITCODE
+    }
+    else {
+        $cleanupExit = 1
+        Set-Content -LiteralPath (Join-Path $artifactDirectory 'cleanup.log') -Value 'Test-support cleanup command was unavailable.'
+    }
+}
+
+function Write-RedactedLog([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    Get-Content -LiteralPath $Path | ForEach-Object {
+        $line = $_ -replace '(?i)(password\s*=\s*)[^;\s]+', '$1[REDACTED]'
+        $line = $line -replace '(?i)(BREWBOT_TEST_ADMIN_CONNECTION\s*=\s*)[^\r\n]+', '$1[REDACTED]'
+        Write-Output $line
+    }
+}
+
+Write-Output "Build exit: $buildExit"
+Write-Output "Logical processors: $logicalProcessorCount"
+Write-Output "Test worker Environment.ProcessorCount: $workerProcessorCount"
+Write-Output 'Concurrency: bare build -m; independent test projects in parallel; RunConfiguration.MaxCpuCount=0; xUnit.MaxParallelThreads=0'
+Write-RedactedLog $buildLog
+foreach ($result in $projectResults) {
+    Write-Output "$($result.Name) test exit: $($result.ExitCode)"
+    Write-RedactedLog $result.Log
+}
+Write-Output "Owned-resource cleanup exit: $cleanupExit"
+Write-RedactedLog (Join-Path $artifactDirectory 'cleanup.log')
+$stopwatch.Stop()
+Write-Output "Elapsed seconds: $([Math]::Round($stopwatch.Elapsed.TotalSeconds, 3))"
+Write-Output "Evidence directory: $artifactDirectory"
+
+$failedTests = @($projectResults | Where-Object { $_.ExitCode -ne 0 }).Count -gt 0
+$incompleteTestRun = $projectResults.Count -ne $expectedTestProjectCount
+if ($buildExit -ne 0 -or $failedTests -or $incompleteTestRun -or $cleanupExit -ne 0) {
+    exit 1
+}
+
+exit 0
