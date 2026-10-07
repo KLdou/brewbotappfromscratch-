@@ -1,0 +1,36 @@
+# Local tooling and generated output
+.vs/
+.idea/
+.worktrees/
+.superpowers/
+.agent-exchange/
+.artifacts/
+**/bin/
+**/obj/
+**/node_modules/
+**/.next/
+**/out/
+**/TestResults/
+**/playwright-report/
+**/test-results/
+**/coverage/
+*.trx
+*.log
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+**/appsettings.Local.json
+**/appsettings.Development.local.json
+*.pfx
+*.p12
+*.pem
+*.key
+
+# Local data and uploads
+.local/
+uploads/
+backups/
+*.dump
+*.backup

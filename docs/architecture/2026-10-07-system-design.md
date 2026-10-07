@@ -1,0 +1,203 @@
+# Initial system design — 2026-10-07
+
+Status: draft for review. This document proposes module and data boundaries; it is not a completed
+PostgreSQL DDL design or an implementation assignment.
+
+Sources: [product specification](../requirements/ai_first_homebrewing_architecture_spec.md)
+and [fresh-start decisions](../decisions/2026-10-07-fresh-start.md).
+
+## Runtime and project boundaries
+
+Use a modular .NET application with Domain, Application, Infrastructure and API boundaries in one
+deployable server initially. Telegram transport, scheduled work and a later Web client reuse
+Application services. PostgreSQL holds structured state. Global document retrieval uses PostgreSQL
+full-text search and pgvector when the RAG phase is implemented.
+
+The first executable project layout is proposed as:
+
+```text
+server/
+  src/
+    BrewBotApp.Domain/
+    BrewBotApp.Application/
+    BrewBotApp.Infrastructure/
+    BrewBotApp.Api/
+  tests/
+    BrewBotApp.Domain.Tests/
+    BrewBotApp.Application.Tests/
+    BrewBotApp.IntegrationTests/
+fixtures/
+  calculations/
+docs/
+  requirements/
+  decisions/
+  architecture/
+  planning/
+```
+
+The server solution, project files, dependency versions and test runner will be defined in the
+first bounded implementation plan. There are no application projects in this repository yet.
+
+## Module responsibilities
+
+| Module | Responsibility | Required boundary |
+| --- | --- | --- |
+| Identity | Users, external identities, preferences, authorization | Internal UserId independent of Telegram IDs |
+| Canonical | Ingredients, hierarchy, aliases, tags, beer styles | Global administrative writes; normal users read |
+| Inventory | Physical packages, adjustments, reservations, actual consumption | Auditable quantity changes with canonical units |
+| Recipes | Recipe identity, revisions, ingredients, hierarchical workflow | Revision data independent of brew adaptation |
+| Equipment | Individual vessels/devices, optional limits, wattages | Dynamic selection; missing parameters remain unknown |
+| Water | Source profiles, separate mash/sparge plans, treatment calculations | Typed ions/form/concentration and source snapshots |
+| Planning | Adapted ingredients, equipment, water, workflow and reservations | Freeze BrewPlan when brewing starts |
+| Brewing | Actual steps, additions, measurements, fermentation and result | Actual data never rewrites the plan |
+| Stores and shopping | Offers, mapping, price history, package purchases and delivery | Confirmed mapping survives parser runs |
+| Communication and AI | Telegram, deduplication, conversation, tool execution, notifications | Domain commands enforce mutations and ownership |
+| Knowledge and sharing | Global RAG, retrieval trace, public tokens, generated assets | Exact domain facts stay in structured services |
+
+These are logical modules in the same application. No microservice split is proposed.
+
+## Core relationship sketch
+
+```mermaid
+erDiagram
+    User ||--o{ UserIdentity : has
+    User ||--|| UserSettings : configures
+    User ||--o{ InventoryItem : owns
+    User ||--o{ Recipe : owns
+    User ||--o{ Equipment : owns
+    User ||--o{ WaterProfile : owns
+    User ||--o{ BrewPlan : owns
+    User ||--o{ BrewSession : owns
+    CanonicalIngredient o|--o{ CanonicalIngredient : parent
+    CanonicalIngredient ||--o{ CanonicalIngredientTag : classified
+    IngredientTag ||--o{ CanonicalIngredientTag : tags
+    CanonicalIngredient ||--o{ InventoryItem : identifies
+    CanonicalIngredient o|--o{ StoreOffer : maps
+    Recipe ||--o{ RecipeVersion : revisions
+    RecipeVersion ||--o{ RecipeIngredient : requires
+    RecipeVersion ||--o{ RecipeStep : defines
+    RecipeVersion ||--o{ BrewPlan : adapts
+    BrewPlan ||--o{ BrewPlanIngredient : plans
+    BrewPlan ||--o{ BrewPlanStep : schedules
+    BrewPlan ||--o{ BrewPlanEquipment : selects
+    Equipment ||--o{ BrewPlanEquipment : selected
+    BrewPlan ||--o{ InventoryReservation : reserves
+    BrewPlan ||--o| BrewSession : runs
+    BrewSession ||--o{ BrewSessionIngredientUsage : records
+    BrewSession ||--o{ BrewSessionStep : executes
+    BrewSession ||--o{ BrewMeasurement : measures
+    InventoryItem ||--o{ InventoryTransaction : history
+    InventoryItem o|--o{ BrewSessionIngredientUsage : supplies
+    MeasurementDevice o|--o{ BrewMeasurement : instrument
+    Store ||--o{ StoreOffer : sells
+    StoreOffer ||--o{ StoreOfferHistory : changes
+    ShoppingList ||--o{ ShoppingListItem : contains
+```
+
+A BrewPlan represents one intended brew and produces at most one BrewSession. Enforce uniqueness
+of BrewSession.BrewPlanId. Rebrewing creates a new plan from the chosen RecipeVersion. Retrying
+the same start operation returns the same session and cannot create another run.
+
+## Shared data conventions
+
+- Use UUID identifiers. Public sharing uses separate random, expiring tokens.
+- Persist UTC `timestamptz` values. Record user timezone as an IANA timezone string.
+- Distinguish optimistic `ConcurrencyVersion` from recipe `RevisionNumber`.
+- User-owned roots and children have explicit `UserId`. Composite `(UserId, ParentId)` foreign
+  keys reference parent `(UserId, Id)` unique constraints so children cannot cross owner boundaries.
+- Persist quantities as decimal with a unit/dimension. Canonical mass is g, volume ml, temperature
+  Celsius, color EBC and duration seconds; gravity/extract presentation prefers Brix.
+- Select numeric precision per field and calculation range in the concrete schema. Do not copy
+  the old numeric scales or convert missing values to zero by default.
+- Preserve measurement raw value/unit, device/method, temperature, time, corrected value/unit
+  and correction method. Raw refractometer Brix during fermentation remains distinguishable.
+- Use typed columns for calculation inputs. JSONB is reserved for optional extension metadata,
+  tool traces and immutable provenance, not primary ingredient amounts or equipment capacities.
+- Archive normal domain records with history. Historical plan/session snapshots remain resolvable.
+
+## Canonical dictionary foundation proposal
+
+The initial dictionary has these proposed persisted records:
+
+| Table | Fields and PostgreSQL types | Constraints |
+| --- | --- | --- |
+| CanonicalIngredient | Id uuid; CanonicalKey varchar(100); Type varchar(40); ParentId uuid null; Name text; Aliases text[]; Description text null; IsActive boolean; CreatedAtUtc/UpdatedAtUtc timestamptz; ConcurrencyVersion bigint | UUID PK; unique stable key; parent FK; positive version; nonblank key/name; parent cannot equal self |
+| IngredientTag | Id uuid; Key varchar(100); Name text; Category text null; Description text null | UUID PK; unique nonblank key/name validation |
+| CanonicalIngredientTag | CanonicalIngredientId uuid; TagId uuid | Composite PK; FK to ingredient and tag |
+
+Ingredient Type is explicit and independent of ParentId. Application validation prevents parent
+cycles and cross-type parent links. Serialize administrative hierarchy changes using a shared
+transaction-scoped PostgreSQL advisory lock; ancestor validation and the update occur inside
+that transaction. The bounded dictionary plan defines the shared lock identity and retry contract.
+
+Aliases are global `text[]`, following the source recommendation. The same alias may be ambiguous
+between ingredients: search must return candidates rather than silently select one. Never replace
+a manually confirmed store mapping just because an alias search returns another candidate.
+
+Dictionary migration preserves existing IDs, stable keys and aliases where valid. Review the
+old IngredientKind-to-Type mapping explicitly. Legacy substitutions are inventoried as source
+data and do not automatically become parent links or new substitution ratios.
+
+BeerStyle is a separate structured reference dataset with explicit standard/version/code and
+typed target ranges. Its authoritative dataset and loading task are separate from importing
+the Unified ingredient dictionary.
+
+## Brewing lifecycle
+
+Recipe stores identity, ownership, visibility, source and revision selection. RecipeVersion stores
+an immutable revision, optional targets, ingredient rows and hierarchical workflow. Editing creates
+a new revision; equipment adaptation creates or edits a Draft BrewPlan.
+
+BrewPlan stores adapted typed ingredients, water groups, equipment choices and planned steps.
+Its reservations represent canonical ingredient requirements and do not require a physical
+inventory package. Draft plans may change; once started the operational plan is immutable.
+
+Starting brewing freezes the operational session snapshot in one transaction. Outstanding
+requirements remain reserved until consumed, explicitly released or cancelled; starting alone
+does not decrement stock. Actual ingredient addition is one application command that records
+usage, selects/splits concrete packages, changes balances, updates the remaining reservation,
+writes inventory transactions and records the brew event atomically and idempotently.
+
+The four volume checkpoints are pre-boil, post-boil, into-fermenter and packaged volume. Equipment
+and recipe defaults must not overwrite actual measured values.
+
+## Stores and inventory
+
+CanonicalIngredient identifies the ingredient. StoreOffer describes a concrete offer from one
+store. InventoryItem describes a user's concrete physical package. Manufacturer name, origin,
+form and lot properties live on the concrete records where relevant.
+
+No global commercial SKU or Manufacturer table is proposed. Preserve original commercial names.
+Unmapped/NeedsReview offers cannot participate in user-facing purchase recommendations. A mapped
+offer may be used without requiring a separate manual confirmation flag; that flag locks a manual
+mapping against parser remapping. Confirm this reading against the final store design.
+
+Purchasing records actual purchased packages and only those quantities enter inventory. Required
+and purchased quantities stay separate. Price history records material price/stock changes;
+normalized price/kg is derived, and store prices retain their original currency.
+
+## AI, notifications and later clients
+
+Telegram text starts after the foundational domain slice can operate without an LLM. Add identity
+and incoming-message deduplication before enabling mutations through Telegram.
+
+Tools expose typed brewing commands and queries with domain-based deferred discovery. Record
+tool execution and relevant conversation context. Voice, summaries and retention jobs follow as
+separate tasks; do not send the complete chat history on every request.
+
+Generic notification state is distinct from transport delivery/outbox state. Scheduled reminders,
+acknowledgments, retries and corrected actual start times require persisted domain data.
+
+RAG handles global knowledge, with full-text/vector retrieval and chunk-use tracing. The later
+Web client uses the same Application contracts and server-owned facts. A read cache may be added;
+offline domain writes are not part of the proposed first version.
+
+## Acceptance before executable implementation
+
+The next design deliverable must cover the source specification's Section 91: concrete tables,
+types, PK/FKs, unique/check constraints, indexes, archival rules, EF mappings, service/tool boundaries
+and initial-schema plan. Validate those choices against examples A-E and all 15 invariants.
+
+This initial document exposes choices for that review and does not assert those detailed
+deliverables or any runtime feature are implemented. A bounded plan then names exact files,
+test commands and acceptance evidence for the first executable slice.
