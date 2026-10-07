@@ -18,6 +18,12 @@ owner/context FKs, CHECKs, indexes and browser SVGs. They remain proposed, not a
 
 ## Runtime and project boundaries
 
+The user confirmed one deployable application containing all layers. HTTP API, agent tools
+and background adapters share Application commands/queries. The proposed EF Core foundation
+and initial migration subset are described in the
+[monolith and persistence design](../superpowers/specs/2026-10-07-monolith-persistence-design.md)
+for review before implementation planning.
+
 Use a modular .NET application with Domain, Application, Infrastructure and API boundaries in one
 deployable server initially. Telegram transport, scheduled work and a later Web client reuse
 Application services. PostgreSQL holds structured state. The first tester release includes a small,
