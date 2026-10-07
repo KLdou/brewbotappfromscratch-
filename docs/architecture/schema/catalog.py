@@ -286,6 +286,7 @@ table(m, "brew_plan", "Адаптированный план и ссылка н�
       *targets(), uid("beer_style_id", True), uid("calculation_policy_id", True), uid("current_calculation_id", True), text("notes", True)], archived=True,
       rules=["Изменение Recipe не обновляет план. После frozen_at содержимое и дочерние строки заморожены; lifecycle-status меняется отдельной командой.",
       "Ready отсутствует: обеспеченность ингредиентами вычисляется отдельно по потребностям, резервам и актуальным остаткам и не меняет lifecycle-status плана.",
+      "Draft показывает потребность и доступность без активных резервов. Переход в Planned создаёт потребности/резервы и выделяет только доступный подходящий запас; нехватка допустима и показывается отдельно.",
       "Default target_volume_basis IntoFermenter задаёт сервис и записывает явно; DB не придумывает цель при NULL."])
 check("brew_plan", "schedule", "(schedule_precision = 'Unscheduled' AND scheduled_on IS NULL AND scheduled_at IS NULL AND schedule_time_zone IS NULL) OR (schedule_precision = 'Date' AND scheduled_on IS NOT NULL AND scheduled_at IS NULL AND schedule_time_zone IS NOT NULL) OR (schedule_precision = 'Instant' AND scheduled_on IS NOT NULL AND scheduled_at IS NOT NULL AND schedule_time_zone IS NOT NULL)")
 table(m, "brew_plan_ingredient", "Адаптированный состав и сохранённые свойства/допущения", [uid("brew_plan_id"), uid("source_recipe_version_id"), uid("source_ingredient_id", True),
@@ -334,6 +335,7 @@ table(m, "inventory_reservation", "Потребность плана и теку
       num("fulfilled_amount", False, 0), num("reserved_amount", False, 0),
       enum("status", "Active|Fulfilled|Released|Cancelled"), instant("expires_at", True)],
       rules=["Потребность без Canonical обязательно привязана к конкретной упаковке; с Canonical может быть без упаковки.",
+      "Первое выделение происходит при переходе плана Draft -> Planned одной Application-командой. Draft использует строки состава для предварительного расчёта, а не активные reservations.",
       "required_amount не стирается при потере обеспечения. deficit = max(required - fulfilled - reserved, 0).",
       "Плановая дата варки не expires_at; в первом выпуске expires_at NULL, освобождение по явной операции."])
 unique("inventory_reservation", "ingredient", "user_id", "brew_plan_id", "plan_ingredient_id")

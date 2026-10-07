@@ -41,7 +41,7 @@
 | `recipe_version` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#recipe_version) | Первый выпуск | `5c5153f40ef13c903c3fd8748aa88eed891f8fc5139046c732a6ce2e26056b1a` |
 | `recipe_ingredient` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#recipe_ingredient) | Первый выпуск | `22aaaec6c2f02a22ec3beb82a1c272f2d94cdb9c390ff413ae15d59ae982f5a8` |
 | `recipe_step` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#recipe_step) | Первый выпуск | `60fbb75300bc3fc25b3689379e0984ea651948c8e896071450f23691e9217ccd` |
-| `brew_plan` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#brew_plan) | Первый выпуск | `2b5672a6f2f38559caf6496d69745c9797349debc72bd017fceb31861442ff79` |
+| `brew_plan` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#brew_plan) | Первый выпуск | `2abb202cdf0cb39d331b00d10abcec45514cfe1421b163b7b531dfcbaea07cd5` |
 | `brew_plan_ingredient` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#brew_plan_ingredient) | Первый выпуск | `a086210b23b39ff3a43f4c5b5d7a6040494ac799f57ea481ce1a8f721f35629e` |
 | `brew_plan_step` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#brew_plan_step) | Первый выпуск | `1d71594cf99c170b1ba9559a7d90d3e02ae370c1ebb4c41c3b567b56f4446661` |
 | `brew_plan_equipment` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#brew_plan_equipment) | Первый выпуск | `6ed216b47bc25015c05616ee72f718786d9ffd95794f976299e103fb1cd05451` |
@@ -50,7 +50,7 @@
 | `inventory_item` | [Упаковки, складской журнал и резервы](modules/05-inventory.md#inventory_item) | Первый выпуск | `73d68d2f91e6ae1e345e815765ff54c3cfa31c401af26a937bb43108b816f0d5` |
 | `inventory_valuation` | [Упаковки, складской журнал и резервы](modules/05-inventory.md#inventory_valuation) | Первый выпуск | `b81d2da0855a29e74afbf75ca2b3bb7bd0730e628bdd63db645718142d8ce81e` |
 | `inventory_transaction` | [Упаковки, складской журнал и резервы](modules/05-inventory.md#inventory_transaction) | Первый выпуск | `f342e51ca1cf1d3e5d80dc080f9d8c837e072d4d0dbbd934fb9cd44af4fd4d01` |
-| `inventory_reservation` | [Упаковки, складской журнал и резервы](modules/05-inventory.md#inventory_reservation) | Первый выпуск | `c5fa50b88d3420f485329206efc00ad0ea62efe19a7ad3fade65f496f17884fb` |
+| `inventory_reservation` | [Упаковки, складской журнал и резервы](modules/05-inventory.md#inventory_reservation) | Первый выпуск | `b6a911fb804d1101c3f2c9c2e6df96ea208228a7aadd2d0dccea9946b18353d7` |
 | `reservation_event` | [Упаковки, складской журнал и резервы](modules/05-inventory.md#reservation_event) | Первый выпуск | `51e312d79e1acaf918da356a56732fb393bfc0eaf54cf6c0ffda3c36fb605af5` |
 | `inventory_mapping_event` | [Упаковки, складской журнал и резервы](modules/05-inventory.md#inventory_mapping_event) | Первый выпуск | `59842ab15490e213ced12f3edf375a8d37a1ced46c2d8df7ae20b68722e68f79` |
 | `ingredient_stock_policy` | [Упаковки, складской журнал и резервы](modules/05-inventory.md#ingredient_stock_policy) | Первый выпуск | `4f805c599c32bcb29d6609fb1c6cf7408c32bd8774ebd87fef17a34d991bd7d6` |

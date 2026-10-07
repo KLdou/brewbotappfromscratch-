@@ -55,6 +55,9 @@ BrewPlan lifecycle statuses are Draft, Planned, Started, Cancelled and Completed
 Ready status. Ingredient coverage and per-line deficits are separate Application projections of
 requirements, reservations and current stock; changing coverage does not change lifecycle status.
 Reading that projection neither reserves stock nor starts brewing.
+Draft shows prospective requirements and availability without active reservations. The explicit
+transition to Planned allocates available suitable stock through Application; shortages remain
+visible and do not prevent the Planned state. Physical stock is unchanged by reservation.
 
 ## Read API and adapter rules
 

@@ -186,6 +186,9 @@ BrewPlan stores adapted typed ingredients, water groups, equipment choices and p
 The detailed proposal places that content in immutable BrewPlanRevision rows and children;
 Draft edits create another revision, while start fixes the session to the frozen revision.
 This also preserves typed inputs of earlier planning calculations.
+Draft projects requirements and availability without active reservations. Transition to Planned
+allocates available suitable stock atomically through Application; shortages remain explicit and
+do not prevent Planned. Reservation does not reduce physical stock.
 Its reservations represent canonical ingredient requirements and do not require a physical
 inventory package. An ingredient without Canonical instead reserves a specifically selected
 InventoryItem; matching names do not group unmapped stock. Draft plans may change; once started
