@@ -255,8 +255,12 @@ confirmation. External file/link import follows later. Recipe creation does not 
 an operational brew plan.
 
 Global knowledge starts with the first-release Markdown guide and verified source references;
-full-text/vector retrieval and chunk-use tracing follow later. The fallback when no applicable
-guide content exists remains open. Exact user facts and calculations come from Application services.
+full-text/vector retrieval and chunk-use tracing follow later. General model knowledge is allowed,
+including when the guide has no applicable content. Attribute advice to the guide/file section,
+the actual retrieved book/document with available reference, or general model knowledge.
+For mixed answers, distinguish the basis of the relevant advice. Retrieval is not itself a source;
+never invent a book, link or section or imply that general model knowledge was verified in the guide.
+Exact user facts and calculations come from Application services.
 The Web client reuses suitable BrewBotApp layout, components, translations and charts. Its accepted
 first scope is authenticated viewing through a Telegram Mini App: Recipes, Plans with actual
 sessions, Ingredient inventory and Equipment. Plan/session values share a page while preserving
