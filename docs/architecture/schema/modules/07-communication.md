@@ -1,0 +1,448 @@
+# Telegram, диалоги и уведомления
+
+Статус: **Предложено**. Миграция: отсутствует. Сверка с PostgreSQL: не выполнялась.
+
+Сгенерировано из [catalog.py](../catalog.py); редактируйте исходное описание, затем запускайте render.py.
+
+[Обзор карты](../../database-map.md) · [SVG для браузера](../svg/07-communication.svg) · [Правила схемы](../../2026-10-07-database-design.md)
+
+В ER ниже показаны ключевые связи; полный состав колонок, составные FK и их действия перечислены в словаре.
+
+```mermaid
+erDiagram
+    user_identity ||--o{ conversation : identity_id
+    brew_plan o|--o{ conversation : active_plan_id
+    brew_session o|--o{ conversation : active_session_id
+    conversation ||--o{ conversation_message : conversation_id
+    telegram_inbox o|--o{ conversation_message : inbox_id
+    brew_plan o|--o{ conversation_message : brew_plan_id
+    brew_session o|--o{ conversation_message : brew_session_id
+    conversation o|--o{ tool_execution : conversation_id
+    conversation_message o|--o{ tool_execution : message_id
+    domain_operation o|--o{ tool_execution : operation_id
+    brew_plan o|--o{ notification : brew_plan_id
+    brew_session o|--o{ notification : brew_session_id
+    brew_session_step o|--o{ notification : step_id
+    user_identity ||--o{ notification_delivery : identity_id
+    notification_delivery ||--o{ notification_delivery_item : delivery_id
+    notification ||--o{ notification_delivery_item : notification_id
+    telegram_inbox {
+        uuid id PK
+        uuid verified_user_id FK
+    }
+    conversation {
+        uuid id PK
+        uuid user_id FK
+        uuid identity_id FK
+        uuid active_plan_id FK
+        uuid active_session_id FK
+    }
+    conversation_message {
+        uuid id PK
+        uuid user_id FK
+        uuid conversation_id FK
+        uuid inbox_id FK
+        uuid brew_plan_id FK
+        uuid brew_session_id FK
+    }
+    tool_execution {
+        uuid id PK
+        uuid user_id FK
+        uuid conversation_id FK
+        uuid message_id FK
+        uuid operation_id FK
+    }
+    notification {
+        uuid id PK
+        uuid user_id FK
+        uuid brew_plan_id FK
+        uuid brew_session_id FK
+        uuid step_id FK
+    }
+    notification_delivery {
+        uuid id PK
+        uuid user_id FK
+        uuid identity_id FK
+    }
+    notification_delivery_item {
+        uuid id PK
+        uuid user_id FK
+        uuid delivery_id FK
+        uuid notification_id FK
+    }
+```
+
+## telegram_inbox
+
+Дедупликация входящих updates до доверенного actor-контекста.
+
+Этап: Первый выпуск. Владелец: глобальные/инфраструктурные данные.
+
+| Колонка | PostgreSQL | NULL | DB default / generated | Единица | Назначение |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | нет | — | — | UUID создаёт приложение; DB default отсутствует |
+| `bot_key` | `text` | нет | — | — |  |
+| `update_id` | `bigint` | нет | — | — |  |
+| `telegram_user_id` | `bigint` | да | — | — |  |
+| `verified_user_id` | `uuid` | да | — | — |  |
+| `chat_id` | `bigint` | да | — | — |  |
+| `status` | `varchar(40)` | нет | — | — |  |
+| `raw_update` | `jsonb` | да | — | — | Транспортный payload с ограниченным сроком хранения; без credentials |
+| `lease_until` | `timestamptz` | да | — | — | UTC; timestamptz |
+| `lease_owner` | `uuid` | да | — | — |  |
+| `attempts` | `integer` | нет | `0` | — |  |
+| `error_code` | `text` | да | — | — |  |
+| `created_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | Время записи, не время физического события |
+| `updated_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | UTC; timestamptz |
+| `concurrency_version` | `bigint` | нет | `1` | — | Версия оптимистической конкуренции; не номер рецепта |
+
+PK `pk_telegram_inbox`: `id`.
+
+Уникальные ограничения:
+
+- `uq_telegram_inbox_delivery`: `(bot_key, update_id)`.
+
+Внешние ключи (все `ON UPDATE NO ACTION`, `MATCH SIMPLE`):
+
+- `fk_telegram_inbox_verified_user_id`: `(verified_user_id)` → [app_user](01-identity.md#app_user) `(id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+
+CHECK (NULL допустим только у nullable-колонок; NOT NULL задан отдельно):
+
+- `ck_telegram_inbox_value_bot_key`: `btrim(bot_key) <> ''`.
+- `ck_telegram_inbox_value_status`: `status IN ('Received', 'Claimed', 'Processed', 'Rejected', 'Failed')`.
+- `ck_telegram_inbox_value_attempts`: `attempts >= 0`.
+- `ck_telegram_inbox_value_error_code`: `btrim(error_code) <> ''`.
+- `ck_telegram_inbox_value_concurrency_version`: `concurrency_version >= 1`.
+
+Индексы сверх автоматически создаваемых PK/UNIQUE:
+
+- `ix_telegram_inbox_work`: btree `(status, lease_until, created_at, id)`. Повтор обработки после падения worker.
+- `ix_telegram_inbox_ref_verified_user_id`: btree `(verified_user_id)`. FK lookup/join: app_user.
+
+Правила сервиса/истории:
+
+- Техническая карантинная таблица не является пользовательским доменом. После проверки allowlist фиксируется verified_user_id; чтение только инфраструктурой.
+
+## conversation
+
+Ограниченный логический контекст внутри Telegram-чата.
+
+Этап: Первый выпуск. Владелец: user_id.
+
+| Колонка | PostgreSQL | NULL | DB default / generated | Единица | Назначение |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | нет | — | — | UUID создаёт приложение; DB default отсутствует |
+| `user_id` | `uuid` | нет | — | — | Владелец; берётся из аутентифицированного контекста |
+| `identity_id` | `uuid` | нет | — | — |  |
+| `title` | `text` | да | — | — |  |
+| `active_plan_id` | `uuid` | да | — | — |  |
+| `active_session_id` | `uuid` | да | — | — |  |
+| `summary` | `text` | да | — | — |  |
+| `summary_as_of` | `timestamptz` | да | — | — | UTC; timestamptz |
+| `created_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | Время записи, не время физического события |
+| `updated_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | UTC; timestamptz |
+| `concurrency_version` | `bigint` | нет | `1` | — | Версия оптимистической конкуренции; не номер рецепта |
+| `archived_at` | `timestamptz` | да | — | — | UTC; timestamptz |
+
+PK `pk_conversation`: `id`.
+
+Уникальные ограничения:
+
+- `uq_conversation_owner`: `(user_id, id)`.
+
+Внешние ключи (все `ON UPDATE NO ACTION`, `MATCH SIMPLE`):
+
+- `fk_conversation_user_id`: `(user_id)` → [app_user](01-identity.md#app_user) `(id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+- `fk_conversation_user_id_identity_id`: `(user_id, identity_id)` → [user_identity](01-identity.md#user_identity) `(user_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+- `fk_conversation_user_id_active_plan_id`: `(user_id, active_plan_id)` → [brew_plan](04-recipes-plans.md#brew_plan) `(user_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+- `fk_conversation_user_id_active_session_id`: `(user_id, active_session_id)` → [brew_session](06-brewing.md#brew_session) `(user_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+
+CHECK (NULL допустим только у nullable-колонок; NOT NULL задан отдельно):
+
+- `ck_conversation_value_title`: `btrim(title) <> ''`.
+- `ck_conversation_value_summary`: `btrim(summary) <> ''`.
+- `ck_conversation_value_concurrency_version`: `concurrency_version >= 1`.
+
+Индексы сверх автоматически создаваемых PK/UNIQUE:
+
+- `ix_conversation_ref_user_id_identity_id`: btree `(user_id, identity_id)`. FK lookup/join: user_identity.
+- `ix_conversation_ref_user_id_active_plan_id`: btree `(user_id, active_plan_id)`. FK lookup/join: brew_plan.
+- `ix_conversation_ref_user_id_active_session_id`: btree `(user_id, active_session_id)`. FK lookup/join: brew_session.
+
+Правила сервиса/истории:
+
+- Summary не является источником остатков и результатов. При нескольких активных варках контекст уточняется.
+
+## conversation_message
+
+Текст сообщения или успешная транскрипция.
+
+Этап: Первый выпуск. Владелец: user_id.
+
+| Колонка | PostgreSQL | NULL | DB default / generated | Единица | Назначение |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | нет | — | — | UUID создаёт приложение; DB default отсутствует |
+| `user_id` | `uuid` | нет | — | — | Владелец; берётся из аутентифицированного контекста |
+| `conversation_id` | `uuid` | нет | — | — |  |
+| `inbox_id` | `uuid` | да | — | — |  |
+| `role` | `varchar(40)` | нет | — | — |  |
+| `kind` | `varchar(40)` | нет | — | — |  |
+| `text` | `text` | нет | — | — |  |
+| `raw_transcript` | `text` | да | — | — |  |
+| `raw_transcript_expires_at` | `timestamptz` | да | — | — | UTC; timestamptz |
+| `bot_key` | `text` | да | — | — |  |
+| `chat_id` | `bigint` | да | — | — |  |
+| `telegram_message_id` | `bigint` | да | — | — |  |
+| `brew_plan_id` | `uuid` | да | — | — |  |
+| `brew_session_id` | `uuid` | да | — | — |  |
+| `created_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | Время записи, не время физического события |
+
+PK `pk_conversation_message`: `id`.
+
+Уникальные ограничения:
+
+- `uq_conversation_message_owner`: `(user_id, id)`.
+
+Внешние ключи (все `ON UPDATE NO ACTION`, `MATCH SIMPLE`):
+
+- `fk_conversation_message_user_id`: `(user_id)` → [app_user](01-identity.md#app_user) `(id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+- `fk_conversation_message_user_id_conversation_id`: `(user_id, conversation_id)` → [conversation](07-communication.md#conversation) `(user_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+- `fk_conversation_message_inbox_id`: `(inbox_id)` → [telegram_inbox](07-communication.md#telegram_inbox) `(id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+- `fk_conversation_message_user_id_brew_plan_id`: `(user_id, brew_plan_id)` → [brew_plan](04-recipes-plans.md#brew_plan) `(user_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+- `fk_conversation_message_user_id_brew_session_id`: `(user_id, brew_session_id)` → [brew_session](06-brewing.md#brew_session) `(user_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+
+CHECK (NULL допустим только у nullable-колонок; NOT NULL задан отдельно):
+
+- `ck_conversation_message_value_role`: `role IN ('User', 'Assistant', 'System', 'Tool')`.
+- `ck_conversation_message_value_kind`: `kind IN ('Text', 'VoiceTranscript', 'ToolResult')`.
+- `ck_conversation_message_value_text`: `btrim(text) <> ''`.
+- `ck_conversation_message_value_raw_transcript`: `btrim(raw_transcript) <> ''`.
+- `ck_conversation_message_value_bot_key`: `btrim(bot_key) <> ''`.
+- `ck_conversation_message_telegram_tuple`: `num_nonnulls(bot_key, chat_id, telegram_message_id) IN (0, 3)`.
+
+Индексы сверх автоматически создаваемых PK/UNIQUE:
+
+- `ix_conversation_message_incoming_message`: UNIQUE btree `(bot_key, chat_id, telegram_message_id)` WHERE `role = 'User' AND telegram_message_id IS NOT NULL`. Не обрабатывать исходное входящее сообщение дважды.
+- `ix_conversation_message_inbox`: UNIQUE btree `(inbox_id)` WHERE `inbox_id IS NOT NULL`. Один обработанный update — одно пользовательское сообщение.
+- `ix_conversation_message_context`: btree `(user_id, conversation_id, created_at DESC, id)`. Ограниченная выборка контекста.
+- `ix_conversation_message_ref_inbox_id`: btree `(inbox_id)`. FK lookup/join: telegram_inbox.
+- `ix_conversation_message_ref_user_id_brew_plan_id`: btree `(user_id, brew_plan_id)`. FK lookup/join: brew_plan.
+- `ix_conversation_message_ref_user_id_brew_session_id`: btree `(user_id, brew_session_id)`. FK lookup/join: brew_session.
+
+Правила сервиса/истории:
+
+- Оригинал audio временный, удаляется после успешной транскрипции. RawTranscript очищается примерно через 30 дней.
+- Редактирование старого Telegram-сообщения не повторяет исходную предметную команду; коррекция проходит отдельный путь.
+
+## tool_execution
+
+Ограниченно хранимый трассировочный журнал тулов.
+
+Этап: Первый выпуск. Владелец: user_id.
+
+| Колонка | PostgreSQL | NULL | DB default / generated | Единица | Назначение |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | нет | — | — | UUID создаёт приложение; DB default отсутствует |
+| `user_id` | `uuid` | нет | — | — | Владелец; берётся из аутентифицированного контекста |
+| `conversation_id` | `uuid` | да | — | — |  |
+| `message_id` | `uuid` | да | — | — |  |
+| `operation_id` | `uuid` | да | — | — |  |
+| `tool_name` | `text` | нет | — | — |  |
+| `arguments` | `jsonb` | да | — | — |  |
+| `result` | `jsonb` | да | — | — |  |
+| `status` | `varchar(40)` | нет | — | — |  |
+| `started_at` | `timestamptz` | нет | — | — | UTC; timestamptz |
+| `finished_at` | `timestamptz` | да | — | — | UTC; timestamptz |
+| `error_code` | `text` | да | — | — |  |
+| `expires_at` | `timestamptz` | нет | — | — | UTC; timestamptz |
+| `created_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | Время записи, не время физического события |
+| `updated_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | UTC; timestamptz |
+| `concurrency_version` | `bigint` | нет | `1` | — | Версия оптимистической конкуренции; не номер рецепта |
+
+PK `pk_tool_execution`: `id`.
+
+Уникальные ограничения:
+
+- `uq_tool_execution_owner`: `(user_id, id)`.
+
+Внешние ключи (все `ON UPDATE NO ACTION`, `MATCH SIMPLE`):
+
+- `fk_tool_execution_user_id`: `(user_id)` → [app_user](01-identity.md#app_user) `(id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+- `fk_tool_execution_user_id_conversation_id`: `(user_id, conversation_id)` → [conversation](07-communication.md#conversation) `(user_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+- `fk_tool_execution_user_id_message_id`: `(user_id, message_id)` → [conversation_message](07-communication.md#conversation_message) `(user_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+- `fk_tool_execution_user_id_operation_id`: `(user_id, operation_id)` → [domain_operation](01-identity.md#domain_operation) `(user_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+
+CHECK (NULL допустим только у nullable-колонок; NOT NULL задан отдельно):
+
+- `ck_tool_execution_value_tool_name`: `btrim(tool_name) <> ''`.
+- `ck_tool_execution_value_status`: `status IN ('Started', 'Succeeded', 'Failed')`.
+- `ck_tool_execution_value_error_code`: `btrim(error_code) <> ''`.
+- `ck_tool_execution_value_concurrency_version`: `concurrency_version >= 1`.
+
+Индексы сверх автоматически создаваемых PK/UNIQUE:
+
+- `ix_tool_execution_retention`: btree `(expires_at, id)`. Независимое удаление истёкших трасс.
+- `ix_tool_execution_ref_user_id_conversation_id`: btree `(user_id, conversation_id)`. FK lookup/join: conversation.
+- `ix_tool_execution_ref_user_id_message_id`: btree `(user_id, message_id)`. FK lookup/join: conversation_message.
+- `ix_tool_execution_ref_user_id_operation_id`: btree `(user_id, operation_id)`. FK lookup/join: domain_operation.
+
+Правила сервиса/истории:
+
+- Около 30 дней; редактирование/удаление trace не меняет DomainOperation, склад, actual или аудит. JSON — трасса транспорта, не первичные факты.
+
+## notification
+
+Предметное напоминание, отдельно от отправки сообщения.
+
+Этап: Первый выпуск. Владелец: user_id.
+
+| Колонка | PostgreSQL | NULL | DB default / generated | Единица | Назначение |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | нет | — | — | UUID создаёт приложение; DB default отсутствует |
+| `user_id` | `uuid` | нет | — | — | Владелец; берётся из аутентифицированного контекста |
+| `kind` | `varchar(40)` | нет | — | — |  |
+| `brew_plan_id` | `uuid` | да | — | — |  |
+| `brew_session_id` | `uuid` | да | — | — |  |
+| `step_id` | `uuid` | да | — | — |  |
+| `deduplication_key` | `text` | нет | — | — |  |
+| `planned_at` | `timestamptz` | нет | — | — | UTC; timestamptz |
+| `basis_actual_start_at` | `timestamptz` | да | — | — | UTC; timestamptz |
+| `delay_seconds` | `integer` | да | — | s |  |
+| `schedule_generation` | `integer` | нет | `1` | — |  |
+| `repeat_seconds` | `integer` | да | — | s |  |
+| `status` | `varchar(40)` | нет | — | — |  |
+| `acknowledged_at` | `timestamptz` | да | — | — | UTC; timestamptz |
+| `created_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | Время записи, не время физического события |
+| `updated_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | UTC; timestamptz |
+| `concurrency_version` | `bigint` | нет | `1` | — | Версия оптимистической конкуренции; не номер рецепта |
+
+PK `pk_notification`: `id`.
+
+Уникальные ограничения:
+
+- `uq_notification_owner`: `(user_id, id)`.
+- `uq_notification_logical`: `(user_id, deduplication_key, schedule_generation)`.
+
+Внешние ключи (все `ON UPDATE NO ACTION`, `MATCH SIMPLE`):
+
+- `fk_notification_user_id`: `(user_id)` → [app_user](01-identity.md#app_user) `(id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+- `fk_notification_user_id_brew_plan_id`: `(user_id, brew_plan_id)` → [brew_plan](04-recipes-plans.md#brew_plan) `(user_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+- `fk_notification_user_id_brew_session_id`: `(user_id, brew_session_id)` → [brew_session](06-brewing.md#brew_session) `(user_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+- `fk_notification_user_id_brew_session_id_step_id`: `(user_id, brew_session_id, step_id)` → [brew_session_step](06-brewing.md#brew_session_step) `(user_id, brew_session_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+- `fk_notification_user_id_brew_plan_id_brew_session_id`: `(user_id, brew_plan_id, brew_session_id)` → [brew_session](06-brewing.md#brew_session) `(user_id, brew_plan_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+
+CHECK (NULL допустим только у nullable-колонок; NOT NULL задан отдельно):
+
+- `ck_notification_value_kind`: `kind IN ('StepDue', 'MashPh', 'PlanOverdue', 'Custom')`.
+- `ck_notification_value_deduplication_key`: `btrim(deduplication_key) <> ''`.
+- `ck_notification_value_delay_seconds`: `delay_seconds >= 0`.
+- `ck_notification_value_schedule_generation`: `schedule_generation >= 1`.
+- `ck_notification_value_repeat_seconds`: `repeat_seconds >= 1`.
+- `ck_notification_value_status`: `status IN ('Pending', 'Sent', 'Acknowledged', 'Failed', 'Superseded', 'Cancelled')`.
+- `ck_notification_value_concurrency_version`: `concurrency_version >= 1`.
+- `ck_notification_mash_ph_delay`: `kind <> 'MashPh' OR (basis_actual_start_at IS NOT NULL AND step_id IS NOT NULL AND delay_seconds IS NOT NULL AND delay_seconds BETWEEN 600 AND 1200)`.
+- `ck_notification_step_session`: `step_id IS NULL OR brew_session_id IS NOT NULL`.
+- `ck_notification_session_plan`: `brew_session_id IS NULL OR brew_plan_id IS NOT NULL`.
+
+Индексы сверх автоматически создаваемых PK/UNIQUE:
+
+- `ix_notification_owner_due`: btree `(user_id, status, planned_at, id)`. Предметные просроченные напоминания пользователя.
+- `ix_notification_due`: btree `(planned_at, id)` WHERE `status = 'Pending'`. Глобальный планировщик: due-очередь.
+- `ix_notification_ref_user_id_brew_plan_id`: btree `(user_id, brew_plan_id)`. FK lookup/join: brew_plan.
+- `ix_notification_ref_user_id_brew_session_id`: btree `(user_id, brew_session_id)`. FK lookup/join: brew_session.
+- `ix_notification_ref_user_id_brew_session_id_step_id`: btree `(user_id, brew_session_id, step_id)`. FK lookup/join: brew_session_step.
+- `ix_notification_ref_user_id_brew_plan_id_brew_session_id`: btree `(user_id, brew_plan_id, brew_session_id)`. FK lookup/join: brew_session.
+
+Правила сервиса/истории:
+
+- MashPh привязан к фактическому mash-in; время в пределах 10–20 минут — версионированная политика планировщика, не догадка LLM.
+- После простоя один логический catch-up batch; состояние шагов не завершается автоматически.
+
+## notification_delivery
+
+Транспортный outbox: одна отправка, в том числе общая сводка.
+
+Этап: Первый выпуск. Владелец: user_id.
+
+| Колонка | PostgreSQL | NULL | DB default / generated | Единица | Назначение |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | нет | — | — | UUID создаёт приложение; DB default отсутствует |
+| `user_id` | `uuid` | нет | — | — | Владелец; берётся из аутентифицированного контекста |
+| `identity_id` | `uuid` | нет | — | — |  |
+| `delivery_key` | `text` | нет | — | — |  |
+| `kind` | `varchar(40)` | нет | — | — |  |
+| `body` | `text` | нет | — | — |  |
+| `status` | `varchar(40)` | нет | — | — |  |
+| `not_before` | `timestamptz` | нет | — | — | UTC; timestamptz |
+| `sent_at` | `timestamptz` | да | — | — | UTC; timestamptz |
+| `telegram_message_id` | `bigint` | да | — | — |  |
+| `lease_until` | `timestamptz` | да | — | — | UTC; timestamptz |
+| `lease_owner` | `uuid` | да | — | — |  |
+| `attempts` | `integer` | нет | `0` | — |  |
+| `error_code` | `text` | да | — | — |  |
+| `created_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | Время записи, не время физического события |
+| `updated_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | UTC; timestamptz |
+| `concurrency_version` | `bigint` | нет | `1` | — | Версия оптимистической конкуренции; не номер рецепта |
+
+PK `pk_notification_delivery`: `id`.
+
+Уникальные ограничения:
+
+- `uq_notification_delivery_owner`: `(user_id, id)`.
+- `uq_notification_delivery_logical`: `(user_id, delivery_key)`.
+
+Внешние ключи (все `ON UPDATE NO ACTION`, `MATCH SIMPLE`):
+
+- `fk_notification_delivery_user_id`: `(user_id)` → [app_user](01-identity.md#app_user) `(id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+- `fk_notification_delivery_user_id_identity_id`: `(user_id, identity_id)` → [user_identity](01-identity.md#user_identity) `(user_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+
+CHECK (NULL допустим только у nullable-колонок; NOT NULL задан отдельно):
+
+- `ck_notification_delivery_value_delivery_key`: `btrim(delivery_key) <> ''`.
+- `ck_notification_delivery_value_kind`: `kind IN ('Single', 'CatchUp')`.
+- `ck_notification_delivery_value_body`: `btrim(body) <> ''`.
+- `ck_notification_delivery_value_status`: `status IN ('Pending', 'InFlight', 'Retry', 'Sent', 'Failed', 'Cancelled')`.
+- `ck_notification_delivery_value_attempts`: `attempts >= 0`.
+- `ck_notification_delivery_value_error_code`: `btrim(error_code) <> ''`.
+- `ck_notification_delivery_value_concurrency_version`: `concurrency_version >= 1`.
+
+Индексы сверх автоматически создаваемых PK/UNIQUE:
+
+- `ix_notification_delivery_work`: btree `(not_before, id)` WHERE `status IN ('Pending', 'Retry', 'InFlight')`. Outbox lease/retry worker.
+- `ix_notification_delivery_ref_user_id_identity_id`: btree `(user_id, identity_id)`. FK lookup/join: user_identity.
+
+## notification_delivery_item
+
+Напоминания, включённые в конкретную отправку/сводку.
+
+Этап: Первый выпуск. Владелец: user_id.
+
+| Колонка | PostgreSQL | NULL | DB default / generated | Единица | Назначение |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | нет | — | — | UUID создаёт приложение; DB default отсутствует |
+| `user_id` | `uuid` | нет | — | — | Владелец; берётся из аутентифицированного контекста |
+| `delivery_id` | `uuid` | нет | — | — |  |
+| `notification_id` | `uuid` | нет | — | — |  |
+| `position` | `integer` | нет | — | — |  |
+| `created_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | Время записи, не время физического события |
+
+PK `pk_notification_delivery_item`: `id`.
+
+Уникальные ограничения:
+
+- `uq_notification_delivery_item_owner`: `(user_id, id)`.
+- `uq_notification_delivery_item_pair`: `(user_id, delivery_id, notification_id)`.
+
+Внешние ключи (все `ON UPDATE NO ACTION`, `MATCH SIMPLE`):
+
+- `fk_notification_delivery_item_user_id`: `(user_id)` → [app_user](01-identity.md#app_user) `(id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+- `fk_notification_delivery_item_user_id_delivery_id`: `(user_id, delivery_id)` → [notification_delivery](07-communication.md#notification_delivery) `(user_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+- `fk_notification_delivery_item_user_id_notification_id`: `(user_id, notification_id)` → [notification](07-communication.md#notification) `(user_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+
+CHECK (NULL допустим только у nullable-колонок; NOT NULL задан отдельно):
+
+- `ck_notification_delivery_item_value_position`: `position >= 0`.
+
+Индексы сверх автоматически создаваемых PK/UNIQUE:
+
+- `ix_notification_delivery_item_ref_user_id_notification_id`: btree `(user_id, notification_id)`. FK lookup/join: notification.

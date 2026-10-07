@@ -12,6 +12,9 @@ The later Web client reuses the existing UI under
 [screen data requirements](2026-10-07-ui-read-models.md).
 The user-facing [database map](database-map.md) tracks relationships, column details and
 proposed versus implemented status. It must evolve with every schema change.
+The expanded [physical-schema proposal](2026-10-07-database-design.md) and its
+[generated table register](schema/table-register.md) now provide module dictionaries,
+owner/context FKs, CHECKs, indexes and browser SVGs. They remain proposed, not applied migrations.
 
 ## Runtime and project boundaries
 
@@ -85,9 +88,10 @@ erDiagram
     RecipeVersion ||--o{ RecipeIngredient : requires
     RecipeVersion ||--o{ RecipeStep : defines
     RecipeVersion ||--o{ BrewPlan : adapts
-    BrewPlan ||--o{ BrewPlanIngredient : plans
-    BrewPlan ||--o{ BrewPlanStep : schedules
-    BrewPlan ||--o{ BrewPlanEquipment : selects
+    BrewPlan ||--o{ BrewPlanRevision : versions
+    BrewPlanRevision ||--o{ BrewPlanIngredient : plans
+    BrewPlanRevision ||--o{ BrewPlanStep : schedules
+    BrewPlanRevision ||--o{ BrewPlanEquipment : selects
     Equipment ||--o{ BrewPlanEquipment : selected
     BrewPlan ||--o{ InventoryReservation : reserves
     CanonicalIngredient o|--o{ InventoryReservation : identifies_requirement
@@ -174,6 +178,9 @@ packaging or transfer to another vessel. A planned date alone does not release i
 Occupancy intervals for other equipment remain to be designed.
 
 BrewPlan stores adapted typed ingredients, water groups, equipment choices and planned steps.
+The detailed proposal places that content in immutable BrewPlanRevision rows and children;
+Draft edits create another revision, while start fixes the session to the frozen revision.
+This also preserves typed inputs of earlier planning calculations.
 Its reservations represent canonical ingredient requirements and do not require a physical
 inventory package. An ingredient without Canonical instead reserves a specifically selected
 InventoryItem; matching names do not group unmapped stock. Draft plans may change; once started

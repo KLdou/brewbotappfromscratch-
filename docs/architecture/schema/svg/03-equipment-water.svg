@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1210" height="1036" viewBox="0 0 1210 1036" role="img">
+<title>Оборудование, приборы и исходная вода</title>
+<desc>Предложенная схема. Таблицы и миграции не реализованы. Полный словарь — в соседнем Markdown.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#60a5fa"/></marker></defs>
+<rect width="100%" height="100%" fill="#0f172a"/>
+<g font-family="Consolas, monospace">
+<text x="24" y="35" font-size="20" fill="#e2e8f0">Оборудование, приборы и исходная вода</text>
+<text x="24" y="63" font-size="12" fill="#e2e8f0">PROPOSED / Предложено · FK ON DELETE RESTRICT · all owned tables -&gt; app_user</text>
+<path d="M1080,383 H1110 V865 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,383 H1115 V125 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,383 H1120 V245 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,245 H1125 V125 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,557 H1130 V125 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,695 H1135 V953 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<rect x="24" y="100" width="1056" height="96" rx="6" fill="#1e293b" stroke="#38bdf8"/>
+<text x="40" y="125" font-size="16" fill="#e2e8f0">equipment</text>
+<text x="40" y="149" font-size="12" fill="#cbd5e1">PK: id</text>
+<text x="40" y="167" font-size="12" fill="#cbd5e1">16 columns; 11 CHECK; 1 indexes; owner: user_id</text>
+<rect x="24" y="220" width="1056" height="114" rx="6" fill="#1e293b" stroke="#38bdf8"/>
+<text x="40" y="245" font-size="16" fill="#e2e8f0">equipment_power</text>
+<text x="40" y="269" font-size="12" fill="#cbd5e1">PK: id</text>
+<text x="40" y="287" font-size="12" fill="#cbd5e1">8 columns; 2 CHECK; 0 indexes; owner: user_id</text>
+<text x="40" y="305" font-size="12" fill="#cbd5e1">user_id, equipment_id -&gt; equipment(user_id, id)</text>
+<rect x="24" y="358" width="1056" height="150" rx="6" fill="#1e293b" stroke="#38bdf8"/>
+<text x="40" y="383" font-size="16" fill="#e2e8f0">equipment_performance</text>
+<text x="40" y="407" font-size="12" fill="#cbd5e1">PK: id</text>
+<text x="40" y="425" font-size="12" fill="#cbd5e1">14 columns; 5 CHECK; 3 indexes; owner: user_id</text>
+<text x="40" y="443" font-size="12" fill="#cbd5e1">user_id, equipment_id -&gt; equipment(user_id, id)</text>
+<text x="40" y="461" font-size="12" fill="#cbd5e1">user_id, decision_operation_id -&gt; domain_operation(user_id, id)</text>
+<text x="40" y="479" font-size="12" fill="#cbd5e1">user_id, equipment_id, power_id -&gt; equipment_power(user_id, equipment_id, id)</text>
+<rect x="24" y="532" width="1056" height="114" rx="6" fill="#1e293b" stroke="#38bdf8"/>
+<text x="40" y="557" font-size="16" fill="#e2e8f0">measurement_device</text>
+<text x="40" y="581" font-size="12" fill="#cbd5e1">PK: id</text>
+<text x="40" y="599" font-size="12" fill="#cbd5e1">13 columns; 7 CHECK; 0 indexes; owner: user_id</text>
+<text x="40" y="617" font-size="12" fill="#cbd5e1">user_id, equipment_id -&gt; equipment(user_id, id)</text>
+<rect x="24" y="670" width="1056" height="114" rx="6" fill="#1e293b" stroke="#38bdf8"/>
+<text x="40" y="695" font-size="16" fill="#e2e8f0">water_profile</text>
+<text x="40" y="719" font-size="12" fill="#cbd5e1">PK: id</text>
+<text x="40" y="737" font-size="12" fill="#cbd5e1">16 columns; 10 CHECK; 1 indexes; owner: user_id</text>
+<text x="40" y="755" font-size="12" fill="#cbd5e1">source_document_version_id -&gt; knowledge_document_version(id)</text>
+<rect x="24" y="840" width="1056" height="68" rx="6" fill="#172033" stroke="#64748b"/>
+<text x="40" y="865" font-size="16" fill="#e2e8f0">domain_operation [external]</text>
+<text x="40" y="889" font-size="12" fill="#cbd5e1">external: Identity, доступ и операции</text>
+<rect x="24" y="928" width="1056" height="68" rx="6" fill="#172033" stroke="#64748b"/>
+<text x="40" y="953" font-size="16" fill="#e2e8f0">knowledge_document_version [external]</text>
+<text x="40" y="977" font-size="12" fill="#cbd5e1">external: Источники знаний, последующий RAG и публикация</text>
+</g>
+</svg>

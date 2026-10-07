@@ -1,157 +1,100 @@
 # Карта базы данных
 
-Обновлено: 2026-10-07. Этап: проектирование; таблиц и миграций в новом проекте ещё нет.
-Все структуры ниже имеют статус **«Предложено»**, а не «Реализовано».
+Обновлено: 2026-10-07. **Проект для обзора; все таблицы «Предложено».**
+В новом проекте нет применённых миграций или созданных таблиц. Сверка с реальным PostgreSQL
+ещё не выполнена. Согласованы продуктовые правила; физическая схема ниже требует обзора.
 
-Основание: [архитектура](2026-10-07-system-design.md),
-[исходные требования](../requirements/ai_first_homebrewing_architecture_spec.md),
-[данные для будущего UI](2026-10-07-ui-read-models.md).
-
-## Как читать карту
-
-Диаграммы Mermaid показывают связи, а таблицы под ними — смысл колонок и ограничения.
-Документ открывается в Markdown-просмотрщике с поддержкой Mermaid. В первой задаче создания
-БД также подготовим SVG-экспорт для обычного браузера. Исходники и экспорт хранятся в Git.
-Общий обзор дополняется подробными схемами модулей: таблицы не будут собраны в одну
-нечитаемую картинку.
-
-| Статус | Значение |
-| --- | --- |
-| Предложено | Вариант для обсуждения |
-| Согласовано | Дизайн принят, миграция ещё не проверена |
-| Реализовано | Подтверждено применённой миграцией и сверкой реальной схемы |
-
-Сейчас версия миграции и коммит реализации отсутствуют. В дальнейшем у каждого модуля
-будут статус, версия миграции и ссылка на коммит/результат сверки. Различия между согласованным
-проектом и реализованной схемой показываются явно.
+Начать с [общего SVG для браузера](schema/svg/overview.svg), затем открыть нужный модуль.
+Полный [реестр таблиц и fingerprints](schema/table-register.md),
+[машиночитаемый каталог](schema/catalog.json),
+[обоснование схемы и транзакций](2026-10-07-database-design.md),
+[экспорт и процедура сверки](schema/README.md).
 
 ## Общий обзор
 
-Это основные предметные зависимости, а не полный перечень физических таблиц и FK.
-Более подробный [эскиз отношений](2026-10-07-system-design.md#core-relationship-sketch)
-находится в архитектуре до подготовки всех модульных схем.
-
 ```mermaid
 flowchart LR
-    Canonical["Canonical: ингредиенты и теги"] --> Inventory["Inventory: физические запасы"]
-    Canonical --> Recipes["Recipes: рецепты и ревизии"]
-    Canonical --> Stores["Stores: предложения магазинов"]
-    Recipes --> Plans["Planning: адаптированные планы"]
-    Equipment["Equipment и Water: оборудование и вода"] --> Plans
-    Plans --> Reservations["Reservations: потребности и резервы"]
-    Inventory -. "Без Canonical: конкретная упаковка" .-> Reservations
-    Plans --> Sessions["Brewing: фактические варки"]
-    Inventory --> Usage["Usage и Transactions: расход и движения"]
-    Sessions --> Usage
-    Sessions --> Measurements["Measurements: исходные и исправленные показания"]
+    Identity["User / Identity / Allowlist"] --> Operations["Typed operations / Confirmation / Audit"]
+    Canonical["Canonical / Tags / Style / Reference"] --> Inventory["Physical packages / Valuation"]
+    Canonical --> Recipes["Recipe / immutable RecipeVersion"]
+    Canonical --> Stores["Store / Offer / Price history"]
+    Recipes --> Plans["BrewPlan / immutable PlanRevision"]
+    Equipment["Equipment / Power / WaterProfile"] --> Plans
+    Plans --> Reservations["Requirements / Reservations / History"]
+    Inventory -. "Unmapped: selected package" .-> Reservations
+    Plans --> Sessions["BrewSession -> frozen PlanRevision"]
+    Sessions --> Actuals["Usage revisions / Steps / Equipment use"]
+    Inventory --> Ledger["Immutable InventoryTransaction"]
+    Ledger --> Allocation["Usage allocation: no second deduction"]
+    Actuals --> Allocation
+    Sessions --> Measurements["Raw measurement revisions / Corrections"]
+    Actuals --> Results["Versioned calculations + input revisions"]
+    Measurements --> Results
+    Sessions --> Notifications["Domain notification / Outbox / Catch-up batch"]
+    Telegram["Inbox / Conversation / Tool trace"] --> Operations
+    Knowledge["Verified source editions / Answer attribution"] --> Telegram
 ```
 
-Пользовательские записи также связаны с владельцем через `UserId`; глобальный Canonical
-владельца-пользователя не имеет. Для сопоставленного ингредиента резерв может хранить
-каноническую потребность без выбора упаковки до расхода. Старт варки запас не списывает.
-План и факт остаются разными сущностями.
+Обзор показывает основные зависимости, а не каждый FK. В модульных словарях перечислены
+**все** колонки, PK/UQ, составные FK с actions, CHECK и индексы. SVG модулей показывает
+локальные таблицы и внешние контекстные узлы. Стрелки и ссылки не являются доказательством
+работающей схемы: для этого нужна миграция и каталожная сверка.
 
-По [согласованным уточнениям](../decisions/2026-10-07-product-clarifications.md) складская запись
-и фактический расход могут временно иметь `CanonicalIngredientId = NULL`, сохраняя реальное
-название и известные свойства. Стрелка Canonical в обзоре не означает обязательную привязку.
-Резерв несопоставленного ингредиента привязывается к конкретной выбранной упаковке;
-точные поля и ограничения ещё проектируются. Физический недостаток
-блокирует запись расхода до исправления запаса; расход чужого резерва требует подтверждения
-затронутого плана и его нехватки. Это принятые правила для будущих модулей, а не созданные FK
-или реализованные таблицы.
+## Модули и словари колонок
 
-Для расхода, затрагивающего несколько будущих резервов, сначала предлагаем самую позднюю
-варку и запрашиваем подтверждение. Просроченная дата не начатого плана вызывает уведомление
-с предложением перенести или отменить; до ответа резервы сохраняются.
+| Модуль | Содержание | Схема для браузера |
+| --- | --- | --- |
+| [Identity и операции](schema/modules/01-identity.md) | User/Telegram identities, allowlist, Viewer sessions, settings, idempotency, typed stock previews, confirmation, audit | [SVG](schema/svg/01-identity.svg) |
+| [Глобальный словарь](schema/modules/02-dictionary.md) | Canonical hierarchy/aliases/tags, BeerStyle ranges, reference properties and policy versions | [SVG](schema/svg/02-dictionary.svg) |
+| [Оборудование и исходная вода](schema/modules/03-equipment-water.md) | Individual equipment, watts, devices/calibration inputs, source ions; later learning suggestions | [SVG](schema/svg/03-equipment-water.svg) |
+| [Рецепты и планы](schema/modules/04-recipes-plans.md) | Immutable recipe/plan revisions, typed ingredients/workflow, equipment/water snapshots | [SVG](schema/svg/04-recipes-plans.svg) |
+| [Склад](schema/modules/05-inventory.md) | Physical packages, immutable ledger/valuation, canonical or package-bound reservations, mapping/reservation history | [SVG](schema/svg/05-inventory.svg) |
+| [Фактическая варка](schema/modules/06-brewing.md) | Session/actual steps, revisioned usage/raw readings, correction, ledger association, calculation provenance, actual equipment occupancy | [SVG](schema/svg/06-brewing.svg) |
+| [Коммуникация](schema/modules/07-communication.md) | Telegram deduplication, context/tool trace, domain notifications, delivery outbox and summary membership | [SVG](schema/svg/07-communication.svg) |
+| [Магазины и покупки](schema/modules/08-stores.md) | Generic Store/Offer/history; later shopping and simple delivery bands, no Product/Manufacturer master | [SVG](schema/svg/08-stores.svg) |
+| [Знания и последующие публикации](schema/modules/09-knowledge-sharing.md) | Source editions/attribution first; chunks, random shares and file metadata later | [SVG](schema/svg/09-knowledge-sharing.svg) |
 
-## Canonical: предложенные таблицы и колонки
+Точные количества и SHA-256 описаний автоматически обновляются в реестре. Показана целевая
+схема, включая явно отложенные таблицы; это не план единой большой задачи или первого релиза
+со всеми функциями. Столбцы-ссылки на отложенные таблицы вводятся вместе с соответствующим
+модулем. Vector dimension/index не выдуманы: они требуют отдельного будущего embedding-дизайна.
 
-Это развёртка существующего проекта справочника. Имена логические: физическую схему,
-регистр имён и EF-маппинг определит подробный дизайн перед миграцией.
+## Как читать ограничения
 
-```mermaid
-erDiagram
-    CanonicalIngredient o|--o{ CanonicalIngredient : parent
-    CanonicalIngredient ||--o{ CanonicalIngredientTag : has
-    IngredientTag ||--o{ CanonicalIngredientTag : classifies
+- PostgreSQL schema — `brew`; имена в словаре физические `snake_case`.
+- `NULL = да` означает неизвестное/неуказанное; default `—` означает отсутствие DB default.
+- UUID создаёт приложение. `concurrency_version` не является номером ревизии рецепта/плана.
+- Owned-записи имеют обязательный `user_id` и составные owner/context FK. Global Canonical
+  не является пользовательским. Все FK пока предложены с `ON DELETE RESTRICT`.
+- Разные единицы и разные смысловые значения не сливаются: raw/corrected, planned/actual,
+  predicted/measured, current/snapshot. Числа расчётов не спрятаны в JSON.
+- CHECK проверяет одну строку. Суммы ledger/allocations/reservations и переходы состояний
+  выполняются/проверяются кодом сервисов в транзакции. Агент вызывает эти сервисы через тулы.
+- PK/UQ уже создают индексы; отдельно перечислены только дополнительные индексы.
+  Их назначение указано рядом, performance ещё не проверен на реальных queries.
 
-    CanonicalIngredient {
-        uuid Id PK
-        varchar_100 CanonicalKey UK
-        varchar_40 Type
-        uuid ParentId FK "NULL: корневой ингредиент"
-        text Name
-        text_array Aliases
-        text Description "NULL допустим"
-        boolean IsActive
-        timestamptz CreatedAtUtc
-        timestamptz UpdatedAtUtc
-        bigint ConcurrencyVersion
-    }
-    IngredientTag {
-        uuid Id PK
-        varchar_100 Key UK
-        text Name
-        text Category "NULL допустим"
-        text Description "NULL допустим"
-    }
-    CanonicalIngredientTag {
-        uuid CanonicalIngredientId PK, FK
-        uuid TagId PK, FK
-    }
+## Статус и доказательства
+
+| Статус | Значение | Сейчас |
+| --- | --- | --- |
+| Предложено | Техническое решение для обзора | Все строки каталога |
+| Согласовано | Дизайн принят пользователем, но ещё не реализован | Нет физических модулей с таким статусом |
+| Реализовано | Применена миграция, пройдены gates и сравнение PostgreSQL catalogs | Нет |
+
+Для каждого принятого/реализованного модуля сюда добавляются migration ID, commit,
+PostgreSQL version и ссылка на gate evidence. В [каталоге](schema/catalog.json) сейчас
+`migration = null`, `catalog_verified = false`. Отсутствие evidence не заменяется картинкой
+или совпадением EF-модели с самой собой.
+
+## Обновление карты
+
+Изменить [catalog.py](schema/catalog.py), согласовать поведение в проекте схемы, затем:
+
+```powershell
+python -B docs/architecture/schema/render.py
+python -B docs/architecture/schema/render.py --check
 ```
 
-`PK` — первичный ключ, `FK` — ссылка на таблицу, `UK` — уникальное значение.
-В таблице связей два поля вместе образуют первичный ключ. `||` означает ровно одну запись,
-`o|` — ноль или одну, `o{` — ноль или много. У ингредиента может быть один родитель и много
-детей; теги связаны с ингредиентами «многие ко многим» через `CanonicalIngredientTag`.
-
-`varchar_100`/`varchar_40` обозначают PostgreSQL `varchar(100)`/`varchar(40)`, `text_array` —
-`text[]`. Поля без пометки `NULL` предполагаются обязательными.
-
-| Поля | Назначение / ограничения проекта |
-| --- | --- |
-| Id | UUID; старые словарные идентификаторы сохраняются там, где они корректны |
-| CanonicalKey | Стабильный уникальный непустой ключ, независимый от имени |
-| Type | Явный тип ингредиента; не выводится из родителя |
-| ParentId | Не равен собственному Id; родитель того же типа; циклы запрещены |
-| Name | Непустое имя; само по себе не является уникальным ключом |
-| Aliases | Глобальные альтернативные имена; неоднозначность между ингредиентами разрешена |
-| IsActive | Исключение из нового выбора с сохранением исторических ссылок |
-| CreatedAtUtc / UpdatedAtUtc | Время создания/изменения, PostgreSQL timestamptz |
-| ConcurrencyVersion | Положительная версия для защиты от конкурирующих изменений |
-| IngredientTag.Key / Name | Key уникален и непуст; Name непуст, но не обязан быть уникальным |
-| CanonicalIngredientId + TagId | Одна пара встречается один раз; оба FK обязательны |
-| Description / Category | Необязательные пояснения и классификация |
-
-Предлагаемые индексы: уникальные по `CanonicalKey` и `IngredientTag.Key`, по `ParentId`,
-составной PK таблицы связей и отдельный по `TagId` для обратного поиска. Поиск по имени/алиасам
-и его индексы будут определены по нужным запросам. Эти индексы пока не созданы.
-
-Семантика удаления FK, defaults, нормализация ключей и точные SQL CHECK будут отражены до
-миграции. Защита дерева от циклов требует транзакционной проверки из архитектуры;
-одна линия FK эту проверку не обеспечивает.
-
-## Обновление и приёмка
-
-1. Перед реализацией модуля добавить его ER-диаграмму и словарь всех колонок: точные
-   PostgreSQL-типы, единицы, nullable/defaults, PK/FK, unique/check, индексы, правила удаления.
-2. Указать назначение таблиц, владельца, исторические снимки и производные значения.
-   Вычисляемые поля UI не выдавать за сохранённые колонки.
-3. Применить миграцию в отдельной принадлежащей тесту PostgreSQL-базе. Сверить таблицы,
-   колонки, типы, nullability/defaults, ключи, ограничения, индексы и действия FK с каталогами
-   реальной БД, а также с миграциями/EF-моделью и подробной документацией.
-4. Обновлять карту в том же изменении, что и схему. После проверки указать реализованную
-   миграцию и ссылку на доказательства; коммит реализации записать после принятия задачи.
-5. Обновить обзор и SVG-экспорт. Экспорт не требует доступа к рабочей БД и не содержит
-   строки данных, учётные данные или строки подключения.
-
-Генератора и автоматической сверки пока нет. В первой задаче создания БД обязательны
-SVG-экспорт и воспроизводимая процедура сверки/экспорта; конкретные инструменты определит её план.
-
-## Обсуждение улучшений
-
-Для новой колонки или связи отмечаем назначение, единицы, источник значения, владельца,
-поведение при отсутствии данных и влияние на историю. По карте обсуждаем избыточность,
-недостающие связи, запросы будущего UI и индексы. Решения записываем рядом с модулем и
-в архитектурных решениях, чтобы причины изменения сохранялись вместе со схемой.
+Для schema migration дополнительно обязательна [реальная каталожная сверка](schema/README.md).
+Старую БД и данные этот экспорт не читает. Unified transfer остаётся отдельной read-only
+инвентаризацией с counts/hashes и mapping; пользователи/варки/запасы старого проекта не переносятся.

@@ -1,0 +1,168 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1370" height="3180" viewBox="0 0 1370 3180" role="img">
+<title>Рецепты, снимки и планы</title>
+<desc>Предложенная схема. Таблицы и миграции не реализованы. Полный словарь — в соседнем Markdown.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#60a5fa"/></marker></defs>
+<rect width="100%" height="100%" fill="#0f172a"/>
+<g font-family="Consolas, monospace">
+<text x="24" y="35" font-size="20" fill="#e2e8f0">Рецепты, снимки и планы</text>
+<text x="24" y="63" font-size="12" fill="#e2e8f0">PROPOSED / Предложено · FK ON DELETE RESTRICT · all owned tables -&gt; app_user</text>
+<path d="M1080,821 H1110 V2393 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,821 H1115 V2081 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,821 H1120 V281 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,1505 H1125 V821 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,1505 H1130 V2081 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,1505 H1135 V2745 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,1505 H1140 V2833 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,1031 H1145 V2081 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,1031 H1150 V2569 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,1031 H1155 V2921 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,1031 H1160 V3009 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,1031 H1165 V491 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,2081 H1170 V2305 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,2081 H1175 V821 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,2081 H1180 V2481 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,2081 H1185 V2657 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,1259 H1190 V1031 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,1259 H1195 V2081 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,1259 H1200 V1281 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,1259 H1205 V647 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,1697 H1210 V821 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,1697 H1215 V2081 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,1697 H1220 V3097 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,1871 H1225 V1031 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,1871 H1230 V2081 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,1871 H1235 V1697 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,125 H1240 V147 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,125 H1245 V281 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,491 H1250 V2569 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,491 H1255 V281 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,647 H1260 V491 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,647 H1265 V669 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,647 H1270 V281 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,281 H1275 V2305 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,281 H1280 V2481 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,281 H1285 V2657 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,281 H1290 V125 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M1080,281 H1295 V303 H1080" fill="none" stroke="#60a5fa" stroke-opacity="0.5" stroke-width="1.3" marker-end="url(#arrow)"/>
+<rect x="24" y="100" width="1056" height="132" rx="6" fill="#1e293b" stroke="#38bdf8"/>
+<text x="40" y="125" font-size="16" fill="#e2e8f0">recipe</text>
+<text x="40" y="149" font-size="12" fill="#cbd5e1">PK: id</text>
+<text x="40" y="167" font-size="12" fill="#cbd5e1">13 columns; 7 CHECK; 2 indexes; owner: user_id</text>
+<text x="40" y="185" font-size="12" fill="#cbd5e1">copied_from_recipe_id -&gt; recipe(id)</text>
+<text x="40" y="203" font-size="12" fill="#cbd5e1">user_id, id, current_version_id -&gt; recipe_version(user_id, recipe_id, id)</text>
+<rect x="24" y="256" width="1056" height="186" rx="6" fill="#1e293b" stroke="#38bdf8"/>
+<text x="40" y="281" font-size="16" fill="#e2e8f0">recipe_version</text>
+<text x="40" y="305" font-size="12" fill="#cbd5e1">PK: id</text>
+<text x="40" y="323" font-size="12" fill="#cbd5e1">26 columns; 18 CHECK; 4 indexes; owner: user_id</text>
+<text x="40" y="341" font-size="12" fill="#cbd5e1">user_id, recipe_id -&gt; recipe(user_id, id)</text>
+<text x="40" y="359" font-size="12" fill="#cbd5e1">beer_style_id -&gt; beer_style(id)</text>
+<text x="40" y="377" font-size="12" fill="#cbd5e1">calculation_policy_id -&gt; calculation_policy(id)</text>
+<text x="40" y="395" font-size="12" fill="#cbd5e1">user_id, proposal_operation_id -&gt; domain_operation(user_id, id)</text>
+<text x="40" y="413" font-size="12" fill="#cbd5e1">user_id, recipe_id, parent_version_id -&gt; recipe_version(user_id, recipe_id, id)</text>
+<rect x="24" y="466" width="1056" height="132" rx="6" fill="#1e293b" stroke="#38bdf8"/>
+<text x="40" y="491" font-size="16" fill="#e2e8f0">recipe_ingredient</text>
+<text x="40" y="515" font-size="12" fill="#cbd5e1">PK: id</text>
+<text x="40" y="533" font-size="12" fill="#cbd5e1">25 columns; 25 CHECK; 1 indexes; owner: user_id</text>
+<text x="40" y="551" font-size="12" fill="#cbd5e1">user_id, recipe_version_id -&gt; recipe_version(user_id, id)</text>
+<text x="40" y="569" font-size="12" fill="#cbd5e1">canonical_ingredient_id -&gt; canonical_ingredient(id)</text>
+<rect x="24" y="622" width="1056" height="150" rx="6" fill="#1e293b" stroke="#38bdf8"/>
+<text x="40" y="647" font-size="16" fill="#e2e8f0">recipe_step</text>
+<text x="40" y="671" font-size="12" fill="#cbd5e1">PK: id</text>
+<text x="40" y="689" font-size="12" fill="#cbd5e1">17 columns; 14 CHECK; 2 indexes; owner: user_id</text>
+<text x="40" y="707" font-size="12" fill="#cbd5e1">user_id, recipe_version_id -&gt; recipe_version(user_id, id)</text>
+<text x="40" y="725" font-size="12" fill="#cbd5e1">user_id, recipe_version_id, parent_step_id -&gt; recipe_step(user_id, recipe_version_id, id)</text>
+<text x="40" y="743" font-size="12" fill="#cbd5e1">user_id, recipe_version_id, ingredient_id -&gt; recipe_ingredient(user_id, recipe_version_id, id)</text>
+<rect x="24" y="796" width="1056" height="186" rx="6" fill="#1e293b" stroke="#38bdf8"/>
+<text x="40" y="821" font-size="16" fill="#e2e8f0">brew_plan</text>
+<text x="40" y="845" font-size="12" fill="#cbd5e1">PK: id</text>
+<text x="40" y="863" font-size="12" fill="#cbd5e1">19 columns; 9 CHECK; 3 indexes; owner: user_id</text>
+<text x="40" y="881" font-size="12" fill="#cbd5e1">user_id, source_recipe_version_id -&gt; recipe_version(user_id, id)</text>
+<text x="40" y="899" font-size="12" fill="#cbd5e1">user_id, id, current_revision_id -&gt; brew_plan_revision(user_id, brew_plan_id, id)</text>
+<text x="40" y="917" font-size="12" fill="#cbd5e1">user_id, id, frozen_revision_id -&gt; brew_plan_revision(user_id, brew_plan_id, id)</text>
+<text x="40" y="935" font-size="12" fill="#cbd5e1">user_id, id, current_revision_id, current_calculation_id -&gt; brew_calculation(user_id, brew_plan_id,</text>
+<text x="40" y="953" font-size="12" fill="#cbd5e1">    plan_revision_id, id)</text>
+<rect x="24" y="1006" width="1056" height="204" rx="6" fill="#1e293b" stroke="#38bdf8"/>
+<text x="40" y="1031" font-size="16" fill="#e2e8f0">brew_plan_ingredient</text>
+<text x="40" y="1055" font-size="12" fill="#cbd5e1">PK: id</text>
+<text x="40" y="1073" font-size="12" fill="#cbd5e1">31 columns; 27 CHECK; 5 indexes; owner: user_id</text>
+<text x="40" y="1091" font-size="12" fill="#cbd5e1">canonical_ingredient_id -&gt; canonical_ingredient(id)</text>
+<text x="40" y="1109" font-size="12" fill="#cbd5e1">user_id, unmapped_package_id -&gt; inventory_item(user_id, id)</text>
+<text x="40" y="1127" font-size="12" fill="#cbd5e1">ingredient_reference_id -&gt; ingredient_reference(id)</text>
+<text x="40" y="1145" font-size="12" fill="#cbd5e1">user_id, brew_plan_id, plan_revision_id, source_recipe_version_id -&gt; brew_plan_revision(user_id, brew_plan_id, id,</text>
+<text x="40" y="1163" font-size="12" fill="#cbd5e1">    source_recipe_version_id)</text>
+<text x="40" y="1181" font-size="12" fill="#cbd5e1">user_id, source_recipe_version_id, source_ingredient_id -&gt; recipe_ingredient(user_id, recipe_version_id, id)</text>
+<rect x="24" y="1234" width="1056" height="222" rx="6" fill="#1e293b" stroke="#38bdf8"/>
+<text x="40" y="1259" font-size="16" fill="#e2e8f0">brew_plan_step</text>
+<text x="40" y="1283" font-size="12" fill="#cbd5e1">PK: id</text>
+<text x="40" y="1301" font-size="12" fill="#cbd5e1">20 columns; 14 CHECK; 4 indexes; owner: user_id</text>
+<text x="40" y="1319" font-size="12" fill="#cbd5e1">user_id, brew_plan_id, plan_revision_id, source_recipe_version_id -&gt; brew_plan_revision(user_id, brew_plan_id, id,</text>
+<text x="40" y="1337" font-size="12" fill="#cbd5e1">    source_recipe_version_id)</text>
+<text x="40" y="1355" font-size="12" fill="#cbd5e1">user_id, source_recipe_version_id, source_step_id -&gt; recipe_step(user_id, recipe_version_id, id)</text>
+<text x="40" y="1373" font-size="12" fill="#cbd5e1">user_id, brew_plan_id, plan_revision_id, parent_step_id -&gt; brew_plan_step(user_id, brew_plan_id, plan_revision_id,</text>
+<text x="40" y="1391" font-size="12" fill="#cbd5e1">    id)</text>
+<text x="40" y="1409" font-size="12" fill="#cbd5e1">user_id, brew_plan_id, plan_revision_id, ingredient_id -&gt; brew_plan_ingredient(user_id, brew_plan_id,</text>
+<text x="40" y="1427" font-size="12" fill="#cbd5e1">    plan_revision_id, id)</text>
+<rect x="24" y="1480" width="1056" height="168" rx="6" fill="#1e293b" stroke="#38bdf8"/>
+<text x="40" y="1505" font-size="16" fill="#e2e8f0">brew_plan_equipment</text>
+<text x="40" y="1529" font-size="12" fill="#cbd5e1">PK: id</text>
+<text x="40" y="1547" font-size="12" fill="#cbd5e1">16 columns; 10 CHECK; 2 indexes; owner: user_id</text>
+<text x="40" y="1565" font-size="12" fill="#cbd5e1">user_id, brew_plan_id -&gt; brew_plan(user_id, id)</text>
+<text x="40" y="1583" font-size="12" fill="#cbd5e1">user_id, equipment_id -&gt; equipment(user_id, id)</text>
+<text x="40" y="1601" font-size="12" fill="#cbd5e1">user_id, brew_plan_id, plan_revision_id -&gt; brew_plan_revision(user_id, brew_plan_id, id)</text>
+<text x="40" y="1619" font-size="12" fill="#cbd5e1">user_id, equipment_id, power_id -&gt; equipment_power(user_id, equipment_id, id)</text>
+<rect x="24" y="1672" width="1056" height="150" rx="6" fill="#1e293b" stroke="#38bdf8"/>
+<text x="40" y="1697" font-size="16" fill="#e2e8f0">brew_plan_water</text>
+<text x="40" y="1721" font-size="12" fill="#cbd5e1">PK: id</text>
+<text x="40" y="1739" font-size="12" fill="#cbd5e1">37 columns; 37 CHECK; 1 indexes; owner: user_id</text>
+<text x="40" y="1757" font-size="12" fill="#cbd5e1">user_id, brew_plan_id -&gt; brew_plan(user_id, id)</text>
+<text x="40" y="1775" font-size="12" fill="#cbd5e1">user_id, water_profile_id -&gt; water_profile(user_id, id)</text>
+<text x="40" y="1793" font-size="12" fill="#cbd5e1">user_id, brew_plan_id, plan_revision_id -&gt; brew_plan_revision(user_id, brew_plan_id, id)</text>
+<rect x="24" y="1846" width="1056" height="186" rx="6" fill="#1e293b" stroke="#38bdf8"/>
+<text x="40" y="1871" font-size="16" fill="#e2e8f0">brew_plan_water_addition</text>
+<text x="40" y="1895" font-size="12" fill="#cbd5e1">PK: id</text>
+<text x="40" y="1913" font-size="12" fill="#cbd5e1">7 columns; 0 CHECK; 1 indexes; owner: user_id</text>
+<text x="40" y="1931" font-size="12" fill="#cbd5e1">user_id, brew_plan_id, plan_revision_id -&gt; brew_plan_revision(user_id, brew_plan_id, id)</text>
+<text x="40" y="1949" font-size="12" fill="#cbd5e1">user_id, brew_plan_id, plan_revision_id, water_group_id -&gt; brew_plan_water(user_id, brew_plan_id, plan_revision_id,</text>
+<text x="40" y="1967" font-size="12" fill="#cbd5e1">    id)</text>
+<text x="40" y="1985" font-size="12" fill="#cbd5e1">user_id, brew_plan_id, plan_revision_id, ingredient_id -&gt; brew_plan_ingredient(user_id, brew_plan_id,</text>
+<text x="40" y="2003" font-size="12" fill="#cbd5e1">    plan_revision_id, id)</text>
+<rect x="24" y="2056" width="1056" height="168" rx="6" fill="#1e293b" stroke="#38bdf8"/>
+<text x="40" y="2081" font-size="16" fill="#e2e8f0">brew_plan_revision</text>
+<text x="40" y="2105" font-size="12" fill="#cbd5e1">PK: id</text>
+<text x="40" y="2123" font-size="12" fill="#cbd5e1">19 columns; 13 CHECK; 4 indexes; owner: user_id</text>
+<text x="40" y="2141" font-size="12" fill="#cbd5e1">beer_style_id -&gt; beer_style(id)</text>
+<text x="40" y="2159" font-size="12" fill="#cbd5e1">calculation_policy_id -&gt; calculation_policy(id)</text>
+<text x="40" y="2177" font-size="12" fill="#cbd5e1">user_id, operation_id -&gt; domain_operation(user_id, id)</text>
+<text x="40" y="2195" font-size="12" fill="#cbd5e1">user_id, brew_plan_id, source_recipe_version_id -&gt; brew_plan(user_id, id, source_recipe_version_id)</text>
+<rect x="24" y="2280" width="1056" height="68" rx="6" fill="#172033" stroke="#64748b"/>
+<text x="40" y="2305" font-size="16" fill="#e2e8f0">beer_style [external]</text>
+<text x="40" y="2329" font-size="12" fill="#cbd5e1">external: Глобальные справочники и расчётные допущения</text>
+<rect x="24" y="2368" width="1056" height="68" rx="6" fill="#172033" stroke="#64748b"/>
+<text x="40" y="2393" font-size="16" fill="#e2e8f0">brew_calculation [external]</text>
+<text x="40" y="2417" font-size="12" fill="#cbd5e1">external: Фактическая варка, измерения и расчёты</text>
+<rect x="24" y="2456" width="1056" height="68" rx="6" fill="#172033" stroke="#64748b"/>
+<text x="40" y="2481" font-size="16" fill="#e2e8f0">calculation_policy [external]</text>
+<text x="40" y="2505" font-size="12" fill="#cbd5e1">external: Глобальные справочники и расчётные допущения</text>
+<rect x="24" y="2544" width="1056" height="68" rx="6" fill="#172033" stroke="#64748b"/>
+<text x="40" y="2569" font-size="16" fill="#e2e8f0">canonical_ingredient [external]</text>
+<text x="40" y="2593" font-size="12" fill="#cbd5e1">external: Глобальные справочники и расчётные допущения</text>
+<rect x="24" y="2632" width="1056" height="68" rx="6" fill="#172033" stroke="#64748b"/>
+<text x="40" y="2657" font-size="16" fill="#e2e8f0">domain_operation [external]</text>
+<text x="40" y="2681" font-size="12" fill="#cbd5e1">external: Identity, доступ и операции</text>
+<rect x="24" y="2720" width="1056" height="68" rx="6" fill="#172033" stroke="#64748b"/>
+<text x="40" y="2745" font-size="16" fill="#e2e8f0">equipment [external]</text>
+<text x="40" y="2769" font-size="12" fill="#cbd5e1">external: Оборудование, приборы и исходная вода</text>
+<rect x="24" y="2808" width="1056" height="68" rx="6" fill="#172033" stroke="#64748b"/>
+<text x="40" y="2833" font-size="16" fill="#e2e8f0">equipment_power [external]</text>
+<text x="40" y="2857" font-size="12" fill="#cbd5e1">external: Оборудование, приборы и исходная вода</text>
+<rect x="24" y="2896" width="1056" height="68" rx="6" fill="#172033" stroke="#64748b"/>
+<text x="40" y="2921" font-size="16" fill="#e2e8f0">ingredient_reference [external]</text>
+<text x="40" y="2945" font-size="12" fill="#cbd5e1">external: Глобальные справочники и расчётные допущения</text>
+<rect x="24" y="2984" width="1056" height="68" rx="6" fill="#172033" stroke="#64748b"/>
+<text x="40" y="3009" font-size="16" fill="#e2e8f0">inventory_item [external]</text>
+<text x="40" y="3033" font-size="12" fill="#cbd5e1">external: Упаковки, складской журнал и резервы</text>
+<rect x="24" y="3072" width="1056" height="68" rx="6" fill="#172033" stroke="#64748b"/>
+<text x="40" y="3097" font-size="16" fill="#e2e8f0">water_profile [external]</text>
+<text x="40" y="3121" font-size="12" fill="#cbd5e1">external: Оборудование, приборы и исходная вода</text>
+</g>
+</svg>

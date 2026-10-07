@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1380" height="735" viewBox="0 0 1380 735" role="img">
+<title>Карта базы данных: модули</title>
+<desc>Предложенная схема. Таблицы и миграции не реализованы. Полный словарь — в соседнем Markdown.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#60a5fa"/></marker></defs>
+<rect width="100%" height="100%" fill="#0f172a"/>
+<g font-family="Consolas, monospace">
+<text x="35" y="40" font-size="22" fill="#e2e8f0">BrewBot: proposed database / Предложенная карта БД</text>
+<text x="35" y="70" font-size="13" fill="#e2e8f0">Module overview; exact table FK graph and column dictionaries are in module files</text>
+<path d="M680,235 L235,300" fill="none" stroke="#60a5fa" stroke-opacity="0.45" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M680,235 L680,300" fill="none" stroke="#60a5fa" stroke-opacity="0.45" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M680,235 L680,490" fill="none" stroke="#60a5fa" stroke-opacity="0.45" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M1125,235 L235,300" fill="none" stroke="#60a5fa" stroke-opacity="0.45" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M235,425 L1125,300" fill="none" stroke="#60a5fa" stroke-opacity="0.45" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M680,425 L1125,300" fill="none" stroke="#60a5fa" stroke-opacity="0.45" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M1125,425 L235,490" fill="none" stroke="#60a5fa" stroke-opacity="0.45" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M1125,615 L235,490" fill="none" stroke="#60a5fa" stroke-opacity="0.45" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="35" y="110" width="410" height="125" rx="8" fill="#1e293b" stroke="#38bdf8"/>
+<text x="51" y="138" font-size="16" fill="#e2e8f0">Identity, доступ и операции</text>
+<text x="51" y="209" font-size="12" fill="#cbd5e1">11 tables · 01-identity</text>
+<rect x="480" y="110" width="410" height="125" rx="8" fill="#1e293b" stroke="#38bdf8"/>
+<text x="496" y="138" font-size="16" fill="#e2e8f0">Глобальные справочники и</text>
+<text x="496" y="160" font-size="16" fill="#e2e8f0">расчётные допущения</text>
+<text x="496" y="209" font-size="12" fill="#cbd5e1">6 tables · 02-dictionary</text>
+<rect x="925" y="110" width="410" height="125" rx="8" fill="#1e293b" stroke="#38bdf8"/>
+<text x="941" y="138" font-size="16" fill="#e2e8f0">Оборудование, приборы и исходная</text>
+<text x="941" y="160" font-size="16" fill="#e2e8f0">вода</text>
+<text x="941" y="209" font-size="12" fill="#cbd5e1">5 tables · 03-equipment-water</text>
+<rect x="35" y="300" width="410" height="125" rx="8" fill="#1e293b" stroke="#38bdf8"/>
+<text x="51" y="328" font-size="16" fill="#e2e8f0">Рецепты, снимки и планы</text>
+<text x="51" y="399" font-size="12" fill="#cbd5e1">11 tables · 04-recipes-plans</text>
+<rect x="480" y="300" width="410" height="125" rx="8" fill="#1e293b" stroke="#38bdf8"/>
+<text x="496" y="328" font-size="16" fill="#e2e8f0">Упаковки, складской журнал и</text>
+<text x="496" y="350" font-size="16" fill="#e2e8f0">резервы</text>
+<text x="496" y="399" font-size="12" fill="#cbd5e1">7 tables · 05-inventory</text>
+<rect x="925" y="300" width="410" height="125" rx="8" fill="#1e293b" stroke="#38bdf8"/>
+<text x="941" y="328" font-size="16" fill="#e2e8f0">Фактическая варка, измерения и</text>
+<text x="941" y="350" font-size="16" fill="#e2e8f0">расчёты</text>
+<text x="941" y="399" font-size="12" fill="#cbd5e1">15 tables · 06-brewing</text>
+<rect x="35" y="490" width="410" height="125" rx="8" fill="#1e293b" stroke="#38bdf8"/>
+<text x="51" y="518" font-size="16" fill="#e2e8f0">Telegram, диалоги и уведомления</text>
+<text x="51" y="589" font-size="12" fill="#cbd5e1">7 tables · 07-communication</text>
+<rect x="480" y="490" width="410" height="125" rx="8" fill="#1e293b" stroke="#38bdf8"/>
+<text x="496" y="518" font-size="16" fill="#e2e8f0">Магазины и покупки: последующий</text>
+<text x="496" y="540" font-size="16" fill="#e2e8f0">этап</text>
+<text x="496" y="589" font-size="12" fill="#cbd5e1">6 tables · 08-stores</text>
+<rect x="925" y="490" width="410" height="125" rx="8" fill="#1e293b" stroke="#38bdf8"/>
+<text x="941" y="518" font-size="16" fill="#e2e8f0">Источники знаний, последующий</text>
+<text x="941" y="540" font-size="16" fill="#e2e8f0">RAG и публикация</text>
+<text x="941" y="589" font-size="12" fill="#cbd5e1">7 tables · 09-knowledge-sharing</text>
+<text x="35" y="710" font-size="13" fill="#e2e8f0">Owner/context FK + immutable snapshots + typed actuals; no tables or migrations applied</text>
+</g>
+</svg>
