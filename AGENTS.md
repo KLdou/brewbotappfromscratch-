@@ -43,6 +43,13 @@
   in API models. Read-only browsing does not start sessions, consume stock or edit domain records.
 - Viewer business-mutation restrictions require server authorization, not only hidden buttons.
   Authentication/session infrastructure is distinct from domain mutation permissions.
+- Maintain `docs/architecture/database-map.md` as the visual schema entry point. Include an
+  overview, module ER diagrams and a column dictionary; distinguish proposed/accepted/implemented.
+- Every schema change updates diagrams and exact types, nullability/defaults, units, keys,
+  constraints, indexes and FK delete rules in the same change. Acceptance includes comparison
+  against actual PostgreSQL catalogs in an owned test database, not only the EF model.
+- The first database task must provide browser-viewable SVG exports and a reproducible schema
+  comparison/export procedure. Record migration version and verification evidence per module.
 
 ## Data transfer
 

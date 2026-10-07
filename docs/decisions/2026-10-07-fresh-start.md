@@ -15,6 +15,9 @@ Status: user-approved direction; detailed system design remains a draft.
 8. Reuse the existing BrewBotApp UI later, potentially simplified to viewing only. Account for
    its data needs while designing the new database. Details are recorded in
    [the UI decision](2026-10-07-reuse-existing-ui.md).
+9. Maintain a visual database document showing tables, columns and relationships as the project
+   evolves. Use [the database map](../architecture/database-map.md) to review progress and changes;
+   keep designed and implemented structures distinguishable.
 
 ## Consequences
 

@@ -18,6 +18,7 @@
 5. [Правила для агентов](AGENTS.md).
 6. [Переиспользование существующего UI](docs/decisions/2026-10-07-reuse-existing-ui.md)
    и [требования экранов к данным](docs/architecture/2026-10-07-ui-read-models.md).
+7. [Визуальная карта БД: связи, колонки и статус](docs/architecture/database-map.md).
 
 ## Основные решения
 

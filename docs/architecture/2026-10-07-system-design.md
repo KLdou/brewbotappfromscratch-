@@ -8,6 +8,8 @@ and [fresh-start decisions](../decisions/2026-10-07-fresh-start.md).
 The later Web client reuses the existing UI under
 [the UI decision](../decisions/2026-10-07-reuse-existing-ui.md) and
 [screen data requirements](2026-10-07-ui-read-models.md).
+The user-facing [database map](database-map.md) tracks relationships, column details and
+proposed versus implemented status. It must evolve with every schema change.
 
 ## Runtime and project boundaries
 
@@ -214,6 +216,9 @@ read cache may be added; offline domain writes are outside the first viewer scop
 The next design deliverable must cover the source specification's Section 91: concrete tables,
 types, PK/FKs, unique/check constraints, indexes, archival rules, EF mappings, service/tool boundaries
 and initial-schema plan. Validate those choices against examples A-E and all 15 invariants.
+Include module ER diagrams and complete column dictionaries in the database map. The first
+database task supplies SVG exports and a reproducible procedure to compare documentation,
+EF/migrations and actual PostgreSQL catalogs. Record the implemented migration and evidence.
 
 This initial document exposes choices for that review and does not assert those detailed
 deliverables or any runtime feature are implemented. A bounded plan then names exact files,
