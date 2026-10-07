@@ -168,7 +168,9 @@ it does not offer or trigger synchronization. Independent Draft plan edits remai
 
 If equipment selected for a new brew is still in use by another brew, show an informational
 warning identifying the equipment and related brew. Do not block continuation or require an
-extra confirmation. Equipment occupancy start/end rules remain to be clarified.
+extra confirmation. A fermenter is occupied from actual wort transfer into it until recorded
+packaging or transfer to another vessel. A planned date alone does not release it.
+Occupancy intervals for other equipment remain to be designed.
 
 BrewPlan stores adapted typed ingredients, water groups, equipment choices and planned steps.
 Its reservations represent canonical ingredient requirements and do not require a physical
