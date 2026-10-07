@@ -283,6 +283,20 @@ tester release, with separately reviewed implementation tasks. Unambiguous voice
 require extra confirmation solely because it was spoken; domain confirmations still apply.
 Summaries and retention jobs have separate tasks; do not send the complete chat history on every request.
 
+The agent is a conversational interface to ordinary application code. Its domain role is intent
+recognition, clarification, typed tool invocation and presentation of returned results. Domain and
+Application code own calculations, unit conversions, defaults, package ranking, stock/reservation
+checks, state transitions, atomic corrections, audit history and notification scheduling/delivery.
+No accepted business rule may exist only in a prompt or rely on the model remembering it.
+
+Tool results provide authoritative values, missing inputs, eligible choices, warnings and required
+confirmations. The server validates authorization, current state and user confirmation for the
+specific operation; a model-supplied confirmation flag alone is insufficient. Compound operations
+belong to application workflows with appropriate transaction/idempotency guarantees rather than
+model-invented sequences of independent writes. API and AI adapters call the same services.
+Acceptance exercises the complete domain workflow directly without an LLM and proves invalid
+tool arguments or missing confirmations cannot bypass those services.
+
 Generic notification state is distinct from transport delivery/outbox state. Scheduled reminders,
 acknowledgments, retries and corrected actual start times require persisted domain data.
 After downtime, send one catch-up summary of missed reminders and clarify actual completion;
@@ -301,6 +315,8 @@ the actual retrieved book/document with available reference, or general model kn
 For mixed answers, distinguish the basis of the relevant advice. Retrieval is not itself a source;
 never invent a book, link or section or imply that general model knowledge was verified in the guide.
 Exact user facts and calculations come from Application services.
+Previously accepted general-knowledge answers explain brewing topics and confer no authority
+over application actions, calculations or domain logic.
 The Web client reuses suitable BrewBotApp layout, components, translations and charts. Its accepted
 first scope is authenticated viewing through a Telegram Mini App: Recipes, Plans with actual
 sessions, Ingredient inventory and Equipment. Plan/session values share a page while preserving
