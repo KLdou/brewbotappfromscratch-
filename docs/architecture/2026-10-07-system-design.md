@@ -5,6 +5,9 @@ PostgreSQL DDL design or an implementation assignment.
 
 Sources: [product specification](../requirements/ai_first_homebrewing_architecture_spec.md)
 and [fresh-start decisions](../decisions/2026-10-07-fresh-start.md).
+The later Web client reuses the existing UI under
+[the UI decision](../decisions/2026-10-07-reuse-existing-ui.md) and
+[screen data requirements](2026-10-07-ui-read-models.md).
 
 ## Runtime and project boundaries
 
@@ -189,8 +192,22 @@ Generic notification state is distinct from transport delivery/outbox state. Sch
 acknowledgments, retries and corrected actual start times require persisted domain data.
 
 RAG handles global knowledge, with full-text/vector retrieval and chunk-use tracing. The later
-Web client uses the same Application contracts and server-owned facts. A read cache may be added;
-offline domain writes are not part of the proposed first version.
+Web client reuses suitable BrewBotApp layout, components, translations and charts. Its proposed
+first scope is authenticated viewing: domain mutations remain in Telegram/application commands.
+Use dedicated Application query projections and API adapters in place of old Dexie repositories
+and client-side domain calculations. Local filters and display preferences may remain local.
+
+Database design must support owner-scoped lists/details, immutable recipe/plan/session context,
+planned-versus-actual comparisons, ordered readings/events and historical cost provenance.
+Inventory quantities expose total/reserved/free separately. Measurements expose raw/corrected
+values with method and unit. Equipment limits can remain unknown; the UI must not substitute
+the old default system silently. The detailed schema review includes the screen-to-data matrix.
+
+Read projections are derived from the domain model; they do not require legacy-shaped tables,
+a separate read database or a stored object for every React component. Add owner/filter/time
+indexes for the selected queries. Viewer credentials are restricted from domain mutation endpoints
+on the server. Public share projections are separately whitelisted. A disposable owner-scoped
+read cache may be added; offline domain writes are outside the first viewer scope.
 
 ## Acceptance before executable implementation
 

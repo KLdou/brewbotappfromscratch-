@@ -34,6 +34,15 @@
   instrument/method and correction provenance.
 - Keep old commercial product/manufacturer models out of the new core. StoreOffer and physical
   inventory records hold concrete commercial descriptions and properties.
+- Plan to reuse the old BrewBotApp UI as a simplified viewer. Read
+  `docs/decisions/2026-10-07-reuse-existing-ui.md` and
+  `docs/architecture/2026-10-07-ui-read-models.md` before finalizing data and read contracts.
+- Design the database around domain facts and historical provenance; expose screen-specific
+  read projections and adapters. Do not reproduce legacy Dexie objects or duplicate unit columns.
+- Keep planned/actual, raw/corrected, current/snapshot and known/unknown values distinguishable
+  in API models. Read-only browsing does not start sessions, consume stock or edit domain records.
+- Viewer business-mutation restrictions require server authorization, not only hidden buttons.
+  Authentication/session infrastructure is distinct from domain mutation permissions.
 
 ## Data transfer
 
