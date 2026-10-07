@@ -24,6 +24,11 @@ and initial migration subset are described in the
 [monolith and persistence design](../superpowers/specs/2026-10-07-monolith-persistence-design.md)
 for review before implementation planning.
 
+EF persistence models are plain DTO/POCO classes in Infrastructure with explicit FK navigations;
+Domain types remain separate. Application owns the operation through IUnitOfWork, implemented
+over one scoped DbContext/transaction. All trusted user identifiers (including Telegram IDs and
+email) come from verified transport/session context, never from agent arguments.
+
 Use a modular .NET application with Domain, Application, Infrastructure and API boundaries in one
 deployable server initially. Telegram transport, scheduled work and a later Web client reuse
 Application services. PostgreSQL holds structured state. The first tester release includes a small,
