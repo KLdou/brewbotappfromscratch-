@@ -175,6 +175,8 @@ writes inventory transactions and records the brew event atomically and idempote
 Physical stock shortages must be corrected before recording usage. Consuming stock reserved
 for another plan requires confirmation of the affected plan and resulting deficit. Starting
 with shortages is allowed after warning and confirmation, without waiving usage-time checks.
+When several future plans reserve the stock, propose affecting the latest scheduled brew first,
+allow a different selection and confirm before consumption. Missing/tied dates require clarification.
 Different package properties require an explicit package choice; recommendations consider open
 packages, opening dates and approaching expiry. Missing alpha acid permits usage with incomplete IBU.
 For otherwise identical properties, automatically choose the open package over a closed one
@@ -188,6 +190,10 @@ forecasts from actual ingredients without rewriting RecipeVersion, the frozen pl
 Cancellation reconciles the user's confirmed used ingredients, preserves their consumption,
 releases unused reservations and records corrections for erroneous prior deductions. Cancelled
 is final. Completed sessions permit audited additions/corrections, including forgotten stock usage.
+Missing final gravity or packaged volume does not block Completed; mark missing data and leave
+dependent results unavailable until inputs are supplied. Late ingredient usage need not have an
+exact physical-use timestamp: link the brew/package/quantity and retain a separate audit recording
+time without presenting it as the physical-use time. Measurement/step time semantics remain distinct.
 
 The four volume checkpoints are pre-boil, post-boil, into-fermenter and packaged volume. Equipment
 and recipe defaults must not overwrite actual measured values.
@@ -230,6 +236,8 @@ Generic notification state is distinct from transport delivery/outbox state. Sch
 acknowledgments, retries and corrected actual start times require persisted domain data.
 After downtime, send one catch-up summary of missed reminders and clarify actual completion;
 elapsed time alone does not complete workflow steps. Delivery/grouping details remain to be designed.
+An unstarted plan past its scheduled brew date prompts a notification asking to reschedule or
+cancel. Retain its reservations pending the answer; the scheduled date is not automatic expiry.
 
 First-release recipes are proposed and refined through text/voice dialogue, then saved after
 confirmation. External file/link import follows later. Recipe creation does not implicitly create
