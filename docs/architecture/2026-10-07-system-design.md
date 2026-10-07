@@ -226,6 +226,13 @@ CanonicalIngredient identifies the ingredient. StoreOffer describes a concrete o
 store. InventoryItem describes a user's concrete physical package. Manufacturer name, origin,
 form and lot properties live on the concrete records where relevant.
 
+Standalone inventory receipts, deductions and balance adjustments do not require a recipe,
+plan, brew session or store-purchase association. Retain actor ownership, the concrete package
+and an auditable quantity delta; setting a corrected balance records the difference rather than
+rewriting history. These Application commands are available through Telegram in the first release;
+the viewer remains read-only. A standalone inventory adjustment does not change brew actuals.
+Whether Cancelled sessions allow actual-usage corrections remains to be clarified.
+
 InventoryItem and actual ingredient usage may retain the original name and known properties
 with a nullable CanonicalIngredientId. Mapping to an existing canonical ingredient requires
 an explicit user request and confirmation; no background matching worker is planned.
