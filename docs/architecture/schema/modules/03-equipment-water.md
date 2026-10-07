@@ -56,6 +56,8 @@ erDiagram
 | `user_id` | `uuid` | нет | — | — | Владелец; берётся из аутентифицированного контекста |
 | `kind` | `varchar(40)` | нет | — | — |  |
 | `name` | `text` | нет | — | — |  |
+| `operational_status` | `varchar(40)` | нет | `'Unknown'` | — | Техническое состояние; не занятость. Unknown не означает исправность |
+| `status_note` | `text` | да | — | — | Пояснение состояния, например: не работает нагреватель |
 | `capacity_ml` | `numeric(18,6)` | да | — | ml |  |
 | `working_min_ml` | `numeric(18,6)` | да | — | ml |  |
 | `working_recommended_ml` | `numeric(18,6)` | да | — | ml |  |
@@ -83,6 +85,8 @@ CHECK (NULL допустим только у nullable-колонок; NOT NULL �
 
 - `ck_equipment_value_kind`: `kind IN ('Kettle', 'Fermenter', 'Mill', 'Chiller', 'TemperatureController', 'MeasuringDevice', 'Other')`.
 - `ck_equipment_value_name`: `btrim(name) <> ''`.
+- `ck_equipment_value_operational_status`: `operational_status IN ('Unknown', 'Serviceable', 'Faulty', 'Maintenance')`.
+- `ck_equipment_value_status_note`: `btrim(status_note) <> ''`.
 - `ck_equipment_value_capacity_ml`: `capacity_ml <> 'NaN'::numeric AND capacity_ml >= 0`.
 - `ck_equipment_value_working_min_ml`: `working_min_ml <> 'NaN'::numeric AND working_min_ml >= 0`.
 - `ck_equipment_value_working_recommended_ml`: `working_recommended_ml <> 'NaN'::numeric AND working_recommended_ml >= 0`.
@@ -96,6 +100,11 @@ CHECK (NULL допустим только у nullable-колонок; NOT NULL �
 Индексы сверх автоматически создаваемых PK/UNIQUE:
 
 - `ix_equipment_viewer`: btree `(user_id, updated_at DESC, id)` WHERE `archived_at IS NULL`. Изолированные списки viewer.
+
+Правила сервиса/истории:
+
+- Изменение operational_status/status_note выполняет Application с optimistic version и domain_audit; отдельная таблица текущего состояния не нужна.
+- Занятость определяется открытыми фактическими интервалами BrewEquipmentUse. Изменение технического состояния или архивирование автоматически их не закрывает.
 
 ## equipment_power
 

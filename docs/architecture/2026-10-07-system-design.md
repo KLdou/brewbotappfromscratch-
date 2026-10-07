@@ -177,6 +177,11 @@ extra confirmation. A fermenter is occupied from actual wort transfer into it un
 packaging or transfer to another vessel. A planned date alone does not release it.
 Occupancy intervals for other equipment remain to be designed.
 
+Equipment technical condition is independent of occupancy: `operational_status` is
+Unknown, Serviceable, Faulty or Maintenance, with an optional `status_note`. Unknown is
+the default. Application changes the condition with optimistic concurrency and domain audit.
+Changing condition or archiving equipment does not close an actual occupancy interval.
+
 BrewPlan stores adapted typed ingredients, water groups, equipment choices and planned steps.
 The detailed proposal places that content in immutable BrewPlanRevision rows and children;
 Draft edits create another revision, while start fixes the session to the frozen revision.

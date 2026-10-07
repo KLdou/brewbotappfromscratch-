@@ -6,7 +6,7 @@
 | --- | ---: | ---: | ---: | ---: | --- |
 | [Identity, доступ и операции](modules/01-identity.md) | 10 | 115 | 25 | 15 | [SVG](svg/01-identity.svg) |
 | [Глобальные справочники и расчётные допущения](modules/02-dictionary.md) | 6 | 86 | 7 | 7 | [SVG](svg/02-dictionary.svg) |
-| [Оборудование, приборы и исходная вода](modules/03-equipment-water.md) | 5 | 67 | 11 | 5 | [SVG](svg/03-equipment-water.svg) |
+| [Оборудование, приборы и исходная вода](modules/03-equipment-water.md) | 5 | 69 | 11 | 5 | [SVG](svg/03-equipment-water.svg) |
 | [Рецепты, снимки и планы](modules/04-recipes-plans.md) | 11 | 230 | 50 | 29 | [SVG](svg/04-recipes-plans.svg) |
 | [Упаковки, складской журнал и резервы](modules/05-inventory.md) | 7 | 93 | 26 | 19 | [SVG](svg/05-inventory.svg) |
 | [Фактическая варка, измерения и расчёты](modules/06-brewing.md) | 15 | 234 | 66 | 44 | [SVG](svg/06-brewing.svg) |
@@ -32,7 +32,7 @@
 | `beer_style` | [Глобальные справочники и расчётные допущения](modules/02-dictionary.md#beer_style) | Первый выпуск | `df566ff8f52e1a3c41270f495f2fd1e02d8fa7ddd3c1e207f104792c7ff2691b` |
 | `ingredient_reference` | [Глобальные справочники и расчётные допущения](modules/02-dictionary.md#ingredient_reference) | Первый выпуск | `9cb18e329605aea6ad1eaf503fdb2f1706a336034a06707ed5cd181245b62c97` |
 | `calculation_policy` | [Глобальные справочники и расчётные допущения](modules/02-dictionary.md#calculation_policy) | Первый выпуск | `9265c3659840384597b42b0767cab9e4e2bd3458d3bb8903f7d5fee6c1641fb9` |
-| `equipment` | [Оборудование, приборы и исходная вода](modules/03-equipment-water.md#equipment) | Первый выпуск | `7bb358ce0c02c00e6c53a7eea11d3dbc14bb9350fb31e1432228d1ed7b936c21` |
+| `equipment` | [Оборудование, приборы и исходная вода](modules/03-equipment-water.md#equipment) | Первый выпуск | `34fa2ab029f0e24635227a34162f764b7c2407ff78dfd48e03d5d58d52e2e83a` |
 | `equipment_power` | [Оборудование, приборы и исходная вода](modules/03-equipment-water.md#equipment_power) | Первый выпуск | `4e197e4c64b62d012eca59e32d0cd60094e43ea80f9187606e1969ef7a90fc99` |
 | `equipment_performance` | [Оборудование, приборы и исходная вода](modules/03-equipment-water.md#equipment_performance) | После базового цикла | `c1ff883a2aed934fce2875254e05bd2e9fed3211da26f9f8d7daf16974a20b06` |
 | `measurement_device` | [Оборудование, приборы и исходная вода](modules/03-equipment-water.md#measurement_device) | Первый выпуск | `803ddf73051cdef45950247ea662b8a8015f6803f92dd09ac5af345587325210` |

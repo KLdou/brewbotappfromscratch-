@@ -295,6 +295,13 @@ basis, density и источник свойств позволяют отказ�
 целевой диапазон и объяснения требуют проверенных источников, числа пока не засеяны.
 
 Equipment — отдельные устройства с optional limits; мощности — числовые watts в Power.
+Техническое состояние equipment.operational_status — обязательный varchar(40) с default
+Unknown и CHECK Unknown/Serviceable/Faulty/Maintenance; status_note — nullable text.
+Изменение состояния/пояснения проходит через Application, concurrency_version и domain_audit.
+Техническое состояние, занятость и archived_at независимы: Faulty не закрывает действующий
+интервал использования, архивирование само по себе также не означает освобождение.
+Правило «занятость вызывает предупреждение» не определяет поведение для неисправности;
+автоматическая блокировка использования по техническому статусу пока не согласована.
 MeasurementDevice — подтип одной записи Equipment с уникальным equipment_id, а не второе
 независимое устройство с дублирующим именем. Тип прибора проверяет Application.
 PlanEquipment и EquipmentUse содержат historical snapshots. EquipmentPerformance — последующее

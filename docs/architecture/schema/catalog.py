@@ -243,9 +243,14 @@ unique("calculation_policy", "revision", "key", "revision_number")
 # Equipment and reusable source-water records.
 m = "03-equipment-water"
 table(m, "equipment", "Отдельное оборудование; неизвестные ограничения остаются NULL", [enum("kind", "Kettle|Fermenter|Mill|Chiller|TemperatureController|MeasuringDevice|Other"), text("name"),
+      enum("operational_status", "Unknown|Serviceable|Faulty|Maintenance", default="'Unknown'",
+           note="Техническое состояние; не занятость. Unknown не означает исправность"),
+      text("status_note", True, note="Пояснение состояния, например: не работает нагреватель"),
       num("capacity_ml", minimum=0), num("working_min_ml", minimum=0), num("working_recommended_ml", minimum=0),
       num("working_max_ml", minimum=0), num("fermentation_max_ml", minimum=0), num("boil_off_ml_per_hour", minimum=0),
-      text("notes", True), col("metadata", "jsonb", True, note="Не расчётные параметры")], archived=True)
+      text("notes", True), col("metadata", "jsonb", True, note="Не расчётные параметры")], archived=True,
+      rules=["Изменение operational_status/status_note выполняет Application с optimistic version и domain_audit; отдельная таблица текущего состояния не нужна.",
+      "Занятость определяется открытыми фактическими интервалами BrewEquipmentUse. Изменение технического состояния или архивирование автоматически их не закрывает."])
 table(m, "equipment_power", "Известный уровень мощности, в ваттах", [uid("equipment_id"), integer("watts", minimum=1)], archived=True)
 unique("equipment_power", "watts", "user_id", "equipment_id", "watts")
 table(m, "equipment_performance", "Предложение параметров по истории, без автоперезаписи оборудования", [uid("equipment_id"), uid("power_id", True),

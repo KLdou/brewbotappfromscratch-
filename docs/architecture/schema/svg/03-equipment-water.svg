@@ -15,7 +15,7 @@
 <rect x="24" y="100" width="1056" height="96" rx="6" fill="#1e293b" stroke="#38bdf8"/>
 <text x="40" y="125" font-size="16" fill="#e2e8f0">equipment</text>
 <text x="40" y="149" font-size="12" fill="#cbd5e1">PK: id</text>
-<text x="40" y="167" font-size="12" fill="#cbd5e1">16 columns; 11 CHECK; 1 indexes; owner: user_id</text>
+<text x="40" y="167" font-size="12" fill="#cbd5e1">18 columns; 13 CHECK; 1 indexes; owner: user_id</text>
 <rect x="24" y="220" width="1056" height="114" rx="6" fill="#1e293b" stroke="#38bdf8"/>
 <text x="40" y="245" font-size="16" fill="#e2e8f0">equipment_power</text>
 <text x="40" y="269" font-size="12" fill="#cbd5e1">PK: id</text>
