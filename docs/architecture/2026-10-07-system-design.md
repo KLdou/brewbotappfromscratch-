@@ -120,6 +120,9 @@ the same start operation returns the same session and cannot create another run.
   the old numeric scales or convert missing values to zero by default.
 - Preserve measurement raw value/unit, device/method, temperature, time, corrected value/unit
   and correction method. Raw refractometer Brix during fermentation remains distinguishable.
+- User settings include metric/imperial display preferences, Brix/SG density units and a default
+  density instrument/method. Explicit message units/method override defaults; missing or
+  contradictory context requires clarification. Persist the applied raw measurement context.
 - Use typed columns for calculation inputs. JSONB is reserved for optional extension metadata,
   tool traces and immutable provenance, not primary ingredient amounts or equipment capacities.
 - Archive normal domain records with history. Historical plan/session snapshots remain resolvable.
@@ -174,6 +177,8 @@ for another plan requires confirmation of the affected plan and resulting defici
 with shortages is allowed after warning and confirmation, without waiving usage-time checks.
 Different package properties require an explicit package choice; recommendations consider open
 packages, opening dates and approaching expiry. Missing alpha acid permits usage with incomplete IBU.
+For otherwise identical properties, automatically choose the open package over a closed one
+and report the package and balance. Splitting usage across packages requires clarification.
 
 Use declared average malt extract and initial process efficiency assumptions when their actual
 inputs are unknown; specific values and sources remain to be designed. Reduced actual grain
@@ -223,6 +228,12 @@ Summaries and retention jobs have separate tasks; do not send the complete chat 
 
 Generic notification state is distinct from transport delivery/outbox state. Scheduled reminders,
 acknowledgments, retries and corrected actual start times require persisted domain data.
+After downtime, send one catch-up summary of missed reminders and clarify actual completion;
+elapsed time alone does not complete workflow steps. Delivery/grouping details remain to be designed.
+
+First-release recipes are proposed and refined through text/voice dialogue, then saved after
+confirmation. External file/link import follows later. Recipe creation does not implicitly create
+an operational brew plan.
 
 RAG handles global knowledge, with full-text/vector retrieval and chunk-use tracing. The later
 Web client reuses suitable BrewBotApp layout, components, translations and charts. Its accepted
