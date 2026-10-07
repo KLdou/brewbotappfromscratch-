@@ -182,3 +182,12 @@ Docker Engine недоступен и не требуется для выбра�
 Технические основания: [EF transactions](https://learn.microsoft.com/en-us/ef/core/saving/transactions),
 [навигации](https://learn.microsoft.com/en-us/ef/core/modeling/relationships/navigations),
 [Npgsql full-text mapping](https://www.npgsql.org/efcore/mapping/full-text-search.html).
+
+## EF provider representation ruling
+
+The exact physical schema is unchanged. The six nullable-principal FK mappings and non-principal
+UNIQUE declarations use the explicit runtime/physical separation in
+[the EF mapping decision](../../decisions/2026-10-07-ef-physical-schema-mapping.md).
+This narrow exception supersedes the literal one-EF-relationship-per-full-physical-FK rule above:
+every physical FK remains enforced in PostgreSQL and has a documented navigation, with one explicit
+alias for the duplicate plan relationship. No unknown mismatch is allowed by the verifier.

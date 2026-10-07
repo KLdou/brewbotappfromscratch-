@@ -17,9 +17,11 @@
 - Worktree `.worktrees/full-persistence`, branch feat/full-persistence. Luna не коммитит; Codex принимает остановленный результат.
 - AGENTS.md, исходные требования/fresh-start и catalog.json обязательны; исходные требования не менять.
 - Точный schema contract: 74 таблицы/1096 колонок/234 FK/132 extra UQ/163 extra indexes.
-- FK навигации в обе стороны, explicit loading, без lazy proxies/AutoInclude. Owned composite FK сохраняются.
+- FK навигации в обе стороны, explicit loading, без lazy proxies/AutoInclude. Physical owner/context FK сохраняются.
 - No auth/API/Telegram/business workflows, no old data/database access, no EnsureCreated/in-memory proof.
-- External admin connection via BREWBOT_TEST_ADMIN_CONNECTION (Process then User); never print connection/password. Missing/malformed configuration fails integration gates.
+- External admin connection via BREWBOT_TEST_ADMIN_CONNECTION (Process then User) or explicit runner -EnvFile;
+  user-authorized local .env at D:/Projects/brewbotappfromscratch/.env. Never print connection/password.
+  Missing/malformed/placeholder configuration fails integration gates. Env file is not committed.
 - Owned per-lease DB/role only, exact OID/nonce/server identity, cleanup/recovery after kill; never global pool clearing.
 - SDK/packages/tools pinned, restore lock files; nullable, UTC, decimal, 4-space/file-scoped C#.
 - После final source edit одна build с bare -m; independent test projects параллельно --no-build для Release/net10.0 с `-- RunConfiguration.MaxCpuCount=0 xUnit.MaxParallelThreads=0`; record CPU/concurrency/elapsed.
@@ -68,21 +70,21 @@ TestSupport/Postgres/{TestDatabaseSettings,OwnedDatabaseLease,OwnedDatabaseRegis
 Postgres.IntegrationTests/Harness/OwnedDatabaseTests.cs; scripts/{verify-persistence,cleanup-owned-test-databases}.ps1;
 generated package lock files. DbContext is initially empty and no domain migration is applied in Task 1.
 
-- [ ] Write failing phase tests: callback/flush/commit ordering, nested/reuse rejection, late cancellation,
+- [x] Write failing phase tests: callback/flush/commit ordering, nested/reuse rejection, late cancellation,
   commit lost response, rollback/dispose failures not masking original exception. Run RED, implement GREEN.
-- [ ] Scaffold pinned projects. TestSupport no production dependencies back from src. Avoid generic CRUD repositories.
-- [ ] Implement UoW/session and explicit state transitions; no automatic retry/transaction suppression.
-- [ ] Implement settings fail-closed loader; config from Process or User env, not a hardcoded application DB.
-- [ ] Harness creates own DB/login role through admin connection, runtime role lacks superuser/createdb/createrole,
+- [x] Scaffold pinned projects. TestSupport no production dependencies back from src. Avoid generic CRUD repositories.
+- [x] Implement UoW/session and explicit state transitions; no automatic retry/transaction suppression.
+- [x] Implement settings fail-closed loader; config from Process or User env, not a hardcoded application DB.
+- [x] Harness creates own DB/login role through admin connection, runtime role lacks superuser/createdb/createrole,
   no privileged memberships or schema CREATE. Revoke inherited public CREATE explicitly; grants are scoped.
-- [ ] Ownership verification precedes cleanup; per-lease exclusive lock, independently attempt DB/role cleanup,
+- [x] Ownership verification precedes cleanup; per-lease exclusive lock, independently attempt DB/role cleanup,
   active sibling leases untouched. Recovery checks actual worker PID/start time, not only parent runner.
   Add config-redaction, mismatch refusal, parallel leases and child-kill recovery tests; no foreign DB deletion.
-- [ ] Runner loads env itself, builds once, runs independent projects concurrently, aggregates exits/TRX/evidence
+- [x] Runner loads env itself, builds once, runs independent projects concurrently, aggregates exits/TRX/evidence
   and cleanup. Without DB configuration report failure, never skip/pass integration proof. Cleanup-only uses same registry logic.
-- [ ] Verify unit tests/build; actual harness gates run when external connection becomes available. Missing DB
+- [x] Verify unit tests/build; actual harness gates run when external connection becomes available. Missing DB
   cannot be called acceptance of PostgreSQL. Report exact checks/pending gates and all commands stopped.
-- [ ] Codex review/commit after Luna stops: `build: add persistence unit of work and owned database harness`.
+- [x] Codex review/commit after Luna stops: `build: add persistence unit of work and owned database harness`.
 
 ## Task 2 — Typed model generation, 74-table migration and schema export
 
@@ -94,7 +96,7 @@ Infrastructure.Tests/Mapping/ModelContractTests.cs; TestSupport/Schema/{EfSchema
 ReferenceSchemaBuilder,SchemaCatalogVerifier}.cs; Postgres.IntegrationTests/Schema/FullSchemaTests.cs.
 **Modify:** BrewBotDbContext, scripts/verify-persistence.ps1, schema/export-catalog.sql (read-only metadata only).
 
-- [ ] Model-contract RED: exactly catalog entity/property/FK/PK/UQ/index sets, no shadow columns, nav per FK
+- [ ] Model-contract RED: exactly catalog entity/property/physical FK/PK/UQ/index sets with the explicit EF representation manifest, no shadow columns, nav per FK
   and inverse cardinality; unsupported types/constructs fail. Then implement generator and generated C#.
 - [ ] Stable property/nav names in manifest; Guid/int/long/DateOnly/UTC DateTimeOffset/decimal/string/string[]/
   byte[]/JsonDocument/NpgsqlTsVector, nullable matching catalog. Separate ordinary typed files, not dynamic entities.
@@ -162,7 +164,15 @@ runner/cleanup and test support only if named acceptance failures require it.
 
 - User explicitly selected Luna implementation and approved the expanded written design. Execute continuously
   through bounded tasks, preserving prior reviewer fixes. No repeated confirmation between tasks.
-- External PostgreSQL configuration is pending; request issued asynchronously. Continue source work and unit
-  gates, but never declare PostgreSQL acceptance while connection is missing. Do not substitute Docker/old DB.
+- User filled the authorized local .env; PostgreSQL18 foundation gates now actually run. Never print secrets,
+  substitute Docker/old DB, or accept missing configuration as PostgreSQL proof.
 - Code reviewer sees only stopped snapshots. Codex may edit plan/docs/ledger while Luna edits task source;
   never inspect partial source implementation.
+
+- Ruling: preserve physical constraints and use the explicit EF nullable-key/unique-constraint mapping decision;
+  EF cannot track nullable principal keys. Exact allowlist and live catalog gates prevent silent weakening.
+
+- Task1 review ruling: staged durable ownership intent must precede resource creation. Transactional marked
+  NOLOGIN role allocation records OID before COMMIT; pending database creation uses that exact marked role
+  as initial owner until DB nonce/OID is recorded. Transfer ownership before runtime exposure. Recovery
+  requires exact server/role OID/nonce/datdba, otherwise refuses and reports; no prefix cleanup.
