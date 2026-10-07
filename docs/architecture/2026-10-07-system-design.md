@@ -20,9 +20,11 @@ owner/context FKs, CHECKs, indexes and browser SVGs. They remain proposed, not a
 
 The user confirmed one deployable application containing all layers. HTTP API, agent tools
 and background adapters share Application commands/queries. The proposed EF Core foundation
-and initial migration subset are described in the
-[monolith and persistence design](../superpowers/specs/2026-10-07-monolith-persistence-design.md)
-for review before implementation planning.
+is described in the [monolith design](../superpowers/specs/2026-10-07-monolith-persistence-design.md).
+The user subsequently expanded the first stage to all 74 storage models/tables and Unit of Work,
+without registration, HTTP API or domain workflows. The
+[full persistence design](../superpowers/specs/2026-10-07-full-persistence-design.md)
+supersedes the earlier two-table implementation scope.
 
 EF persistence models are plain DTO/POCO classes in Infrastructure with explicit FK navigations;
 Domain types remain separate. Application owns the operation through IUnitOfWork, implemented

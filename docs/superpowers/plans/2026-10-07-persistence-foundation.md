@@ -1,5 +1,10 @@
 # Persistence Foundation Implementation Plan
 
+> **Superseded scope:** пользователь расширил этап до всех 74 таблиц и persistence-only
+> проверки без registration/API. Этот узкий план больше не исполняется; см.
+> [новый дизайн](../specs/2026-10-07-full-persistence-design.md). Его технические решения
+> runner/UoW и reviews остаются reference, а не приёмкой нового объёма.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Один сервер с разделёнными слоями, DTO/POCO EF-моделями, Unit of Work и проверенной первой миграцией пользователей/Telegram-привязок.
