@@ -161,6 +161,8 @@ table(m, "app_user", "Внутренний пользователь, незав�
 table(m, "user_identity", "Подтверждённая внешняя идентичность", [enum("provider", "Telegram"), text("external_user_id"),
       col("telegram_chat_id", "bigint", True)], archived=True)
 unique("user_identity", "provider_external", "provider", "external_user_id")
+unique("user_identity", "one_per_user", "user_id")
+TABLES["user_identity"]["rules"].append("Первый выпуск: один Telegram-аккаунт — один BrewBot-пользователь. User и Identity создаются атомарно; объединение аккаунтов не предусмотрено.")
 table(m, "telegram_access", "Разрешённые внешние пользователи; bootstrap до создания User", [col("telegram_user_id", "bigint", check="telegram_user_id > 0"),
       boolean("allowed", "true"), uid("changed_by_user_id", True), text("note", True)], owned=False)
 unique("telegram_access", "external", "telegram_user_id")

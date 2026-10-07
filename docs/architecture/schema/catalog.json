@@ -186,6 +186,12 @@
             "provider",
             "external_user_id"
           ]
+        },
+        {
+          "name": "uq_user_identity_one_per_user",
+          "columns": [
+            "user_id"
+          ]
         }
       ],
       "checks": [
@@ -223,7 +229,9 @@
         }
       ],
       "indexes": [],
-      "rules": [],
+      "rules": [
+        "Первый выпуск: один Telegram-аккаунт — один BrewBot-пользователь. User и Identity создаются атомарно; объединение аккаунтов не предусмотрено."
+      ],
       "status": "Предложено",
       "migration": null,
       "catalog_verified": false

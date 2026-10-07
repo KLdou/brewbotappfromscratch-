@@ -17,7 +17,7 @@
 | Таблица | Модуль / словарь | Этап | SHA-256 описания |
 | --- | --- | --- | --- |
 | `app_user` | [Identity, доступ и операции](modules/01-identity.md#app_user) | Первый выпуск | `afbc46485001b5bdea400c0e619f1d97ffa0893c434bff0b3176c42b8519f54a` |
-| `user_identity` | [Identity, доступ и операции](modules/01-identity.md#user_identity) | Первый выпуск | `6858b9187788c7049a58a967325226bd49b1cdf5e4edde157f440544e08c10ed` |
+| `user_identity` | [Identity, доступ и операции](modules/01-identity.md#user_identity) | Первый выпуск | `87d8b9bebbe64d74cf505a8138aca4912a0eb298558bed775fbc73fc137e5dad` |
 | `telegram_access` | [Identity, доступ и операции](modules/01-identity.md#telegram_access) | Первый выпуск | `e3ab1a8ee6fcb7687a77cdb8fbe5dad377d78122e4ea194eebe9b70ff1365f26` |
 | `api_session` | [Identity, доступ и операции](modules/01-identity.md#api_session) | Первый выпуск | `1eb15b56667df2b3945bbb2acb906cf7ce9f9e394c1e7d94ee2d716e09d657c5` |
 | `user_settings` | [Identity, доступ и операции](modules/01-identity.md#user_settings) | Первый выпуск | `5012d599ea4d733afdf24902ffb8900aecdb632c56ecf39a43cad7c140b40937` |

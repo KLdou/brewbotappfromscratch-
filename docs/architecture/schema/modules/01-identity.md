@@ -148,6 +148,7 @@ PK `pk_user_identity`: `id`.
 
 - `uq_user_identity_owner`: `(user_id, id)`.
 - `uq_user_identity_provider_external`: `(provider, external_user_id)`.
+- `uq_user_identity_one_per_user`: `(user_id)`.
 
 Внешние ключи (все `ON UPDATE NO ACTION`, `MATCH SIMPLE`):
 
@@ -162,6 +163,10 @@ CHECK (NULL допустим только у nullable-колонок; NOT NULL �
 Индексы сверх автоматически создаваемых PK/UNIQUE:
 
 Нет; нужные пути покрыты PK/UNIQUE.
+
+Правила сервиса/истории:
+
+- Первый выпуск: один Telegram-аккаунт — один BrewBot-пользователь. User и Identity создаются атомарно; объединение аккаунтов не предусмотрено.
 
 ## telegram_access
 
