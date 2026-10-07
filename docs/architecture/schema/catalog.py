@@ -281,10 +281,11 @@ table(m, "recipe_ingredient", "Исходная строка состава; AA 
       enum("stage", "Mash|Boil|Whirlpool|Fermentation|Packaging|WaterTreatment|Other"), text("notes", True)], mutable=False)
 table(m, "recipe_step", "Иерархический технологический процесс исходной ревизии", [uid("recipe_version_id"), uid("parent_step_id", True), uid("ingredient_id", True), *step_fields()], mutable=False)
 table(m, "brew_plan", "Адаптированный план и ссылка на неизменяемую исходную ревизию", [uid("source_recipe_version_id"), text("source_recipe_name"), text("name"),
-      enum("status", "Draft|Planned|Ready|Started|Cancelled|Completed"), col("scheduled_on", "date", True), instant("scheduled_at", True),
+      enum("status", "Draft|Planned|Started|Cancelled|Completed"), col("scheduled_on", "date", True), instant("scheduled_at", True),
       text("schedule_time_zone", True), enum("schedule_precision", "Unscheduled|Date|Instant", default="'Unscheduled'"), instant("frozen_at", True),
       *targets(), uid("beer_style_id", True), uid("calculation_policy_id", True), uid("current_calculation_id", True), text("notes", True)], archived=True,
       rules=["Изменение Recipe не обновляет план. После frozen_at содержимое и дочерние строки заморожены; lifecycle-status меняется отдельной командой.",
+      "Ready отсутствует: обеспеченность ингредиентами вычисляется отдельно по потребностям, резервам и актуальным остаткам и не меняет lifecycle-status плана.",
       "Default target_volume_basis IntoFermenter задаёт сервис и записывает явно; DB не придумывает цель при NULL."])
 check("brew_plan", "schedule", "(schedule_precision = 'Unscheduled' AND scheduled_on IS NULL AND scheduled_at IS NULL AND schedule_time_zone IS NULL) OR (schedule_precision = 'Date' AND scheduled_on IS NOT NULL AND scheduled_at IS NULL AND schedule_time_zone IS NOT NULL) OR (schedule_precision = 'Instant' AND scheduled_on IS NOT NULL AND scheduled_at IS NOT NULL AND schedule_time_zone IS NOT NULL)")
 table(m, "brew_plan_ingredient", "Адаптированный состав и сохранённые свойства/допущения", [uid("brew_plan_id"), uid("source_recipe_version_id"), uid("source_ingredient_id", True),
@@ -767,7 +768,7 @@ index("inventory_reservation", "active_package", "user_id", "inventory_item_id",
 for t in ["recipe", "brew_plan", "brew_session", "equipment"]:
     keys = ["user_id"] + (["status"] if t in ["brew_plan", "brew_session"] else []) + ["updated_at DESC", "id"]
     index(t, "viewer", *keys, where="archived_at IS NULL", purpose="Изолированные списки viewer")
-index("brew_plan", "schedule", "user_id", "scheduled_on DESC", "scheduled_at DESC", "id", where="status IN ('Draft', 'Planned', 'Ready')", purpose="Поздние планы по известной дате; NULL/равные даты уточняет код")
+index("brew_plan", "schedule", "user_id", "scheduled_on DESC", "scheduled_at DESC", "id", where="status IN ('Draft', 'Planned')", purpose="Поздние планы по известной дате; NULL/равные даты уточняет код")
 index("measurement_revision", "density_date", "user_id", "brew_session_id", "observed_on", "created_at", "id", purpose="Серия дат, несколько показаний в день; только current-ревизии выбирает query")
 index("brew_event", "timeline", "user_id", "brew_session_id", "created_at", "id", purpose="Полная история записи событий, без выдуманного occurred_at")
 index("brew_equipment_use", "occupied", "user_id", "equipment_id", "started_at", where="ended_at IS NULL", purpose="Предупреждение о занятости; не запрет пересечения")

@@ -51,6 +51,11 @@ client-side persistence/calculations are not the new domain authority.
 This matrix identifies data requirements. It does not mandate a new database table for each row
 or new physical duplication of every displayed value.
 
+BrewPlan lifecycle statuses are Draft, Planned, Started, Cancelled and Completed. There is no
+Ready status. Ingredient coverage and per-line deficits are separate Application projections of
+requirements, reservations and current stock; changing coverage does not change lifecycle status.
+Reading that projection neither reserves stock nor starts brewing.
+
 ## Read API and adapter rules
 
 1. Create typed Application queries for owner-scoped list, detail, timeline, measurement-series

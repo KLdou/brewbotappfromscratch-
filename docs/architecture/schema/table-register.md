@@ -41,7 +41,7 @@
 | `recipe_version` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#recipe_version) | Первый выпуск | `5c5153f40ef13c903c3fd8748aa88eed891f8fc5139046c732a6ce2e26056b1a` |
 | `recipe_ingredient` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#recipe_ingredient) | Первый выпуск | `22aaaec6c2f02a22ec3beb82a1c272f2d94cdb9c390ff413ae15d59ae982f5a8` |
 | `recipe_step` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#recipe_step) | Первый выпуск | `60fbb75300bc3fc25b3689379e0984ea651948c8e896071450f23691e9217ccd` |
-| `brew_plan` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#brew_plan) | Первый выпуск | `8f0904cafe173b98628d9b77487e125f35e968c6f86e4889844f2654f0f1a361` |
+| `brew_plan` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#brew_plan) | Первый выпуск | `2b5672a6f2f38559caf6496d69745c9797349debc72bd017fceb31861442ff79` |
 | `brew_plan_ingredient` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#brew_plan_ingredient) | Первый выпуск | `a086210b23b39ff3a43f4c5b5d7a6040494ac799f57ea481ce1a8f721f35629e` |
 | `brew_plan_step` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#brew_plan_step) | Первый выпуск | `1d71594cf99c170b1ba9559a7d90d3e02ae370c1ebb4c41c3b567b56f4446661` |
 | `brew_plan_equipment` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#brew_plan_equipment) | Первый выпуск | `6ed216b47bc25015c05616ee72f718786d9ffd95794f976299e103fb1cd05451` |

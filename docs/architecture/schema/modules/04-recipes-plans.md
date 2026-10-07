@@ -468,7 +468,7 @@ CHECK (NULL допустим только у nullable-колонок; NOT NULL �
 
 - `ck_brew_plan_value_source_recipe_name`: `btrim(source_recipe_name) <> ''`.
 - `ck_brew_plan_value_name`: `btrim(name) <> ''`.
-- `ck_brew_plan_value_status`: `status IN ('Draft', 'Planned', 'Ready', 'Started', 'Cancelled', 'Completed')`.
+- `ck_brew_plan_value_status`: `status IN ('Draft', 'Planned', 'Started', 'Cancelled', 'Completed')`.
 - `ck_brew_plan_value_schedule_time_zone`: `btrim(schedule_time_zone) <> ''`.
 - `ck_brew_plan_value_schedule_precision`: `schedule_precision IN ('Unscheduled', 'Date', 'Instant')`.
 - `ck_brew_plan_value_notes`: `btrim(notes) <> ''`.
@@ -479,12 +479,13 @@ CHECK (NULL допустим только у nullable-колонок; NOT NULL �
 Индексы сверх автоматически создаваемых PK/UNIQUE:
 
 - `ix_brew_plan_viewer`: btree `(user_id, status, updated_at DESC, id)` WHERE `archived_at IS NULL`. Изолированные списки viewer.
-- `ix_brew_plan_schedule`: btree `(user_id, scheduled_on DESC, scheduled_at DESC, id)` WHERE `status IN ('Draft', 'Planned', 'Ready')`. Поздние планы по известной дате; NULL/равные даты уточняет код.
+- `ix_brew_plan_schedule`: btree `(user_id, scheduled_on DESC, scheduled_at DESC, id)` WHERE `status IN ('Draft', 'Planned')`. Поздние планы по известной дате; NULL/равные даты уточняет код.
 - `ix_brew_plan_ref_user_id_source_recipe_version_id`: btree `(user_id, source_recipe_version_id)`. FK lookup/join: recipe_version.
 
 Правила сервиса/истории:
 
 - Изменение Recipe не обновляет план. После frozen_at содержимое и дочерние строки заморожены; lifecycle-status меняется отдельной командой.
+- Ready отсутствует: обеспеченность ингредиентами вычисляется отдельно по потребностям, резервам и актуальным остаткам и не меняет lifecycle-status плана.
 - Default target_volume_basis IntoFermenter задаёт сервис и записывает явно; DB не придумывает цель при NULL.
 
 ## brew_plan_ingredient
