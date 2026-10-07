@@ -194,6 +194,9 @@ Different package properties require an explicit package choice; recommendations
 packages, opening dates and approaching expiry. Missing alpha acid permits usage with incomplete IBU.
 For otherwise identical properties, automatically choose the open package over a closed one
 and report the package and balance. Splitting usage across packages requires clarification.
+Among otherwise identical open, unexpired packages, select the earliest best-before date;
+when best-before dates match, select the package opened earlier. Missing-date and exact-tie
+handling remains to be designed without treating unknown dates as known freshness facts.
 Expired packages are excluded from automatic selection, including the open-package preference.
 If the user explicitly selects an expired package, warn and allow actual usage without an extra
 confirmation solely for expiry. Physical-stock and other domain checks still apply.
