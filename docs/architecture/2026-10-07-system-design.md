@@ -201,7 +201,11 @@ forecasts from actual ingredients without rewriting RecipeVersion, the frozen pl
 
 Cancellation reconciles the user's confirmed used ingredients, preserves their consumption,
 releases unused reservations and records corrections for erroneous prior deductions. Cancelled
-is final. Completed sessions permit audited additions/corrections, including forgotten stock usage.
+is final with respect to resuming the brew. Both Cancelled and Completed sessions permit audited
+actual-usage additions/corrections, including forgotten stock usage. A confirmed Cancelled usage
+correction atomically updates actual composition and stock by the usage difference, applying
+the same physical-stock and affected-reservation checks. Preserve the Cancelled status, original
+recipe and frozen plan.
 Missing final gravity or packaged volume does not block Completed; mark missing data and leave
 dependent results unavailable until inputs are supplied. Late ingredient usage need not have an
 exact physical-use timestamp: link the brew/package/quantity and retain a separate audit recording
@@ -231,7 +235,7 @@ plan, brew session or store-purchase association. Retain actor ownership, the co
 and an auditable quantity delta; setting a corrected balance records the difference rather than
 rewriting history. These Application commands are available through Telegram in the first release;
 the viewer remains read-only. A standalone inventory adjustment does not change brew actuals.
-Whether Cancelled sessions allow actual-usage corrections remains to be clarified.
+Cancelled actual-usage corrections and their stock effects use the brewing correction command.
 
 InventoryItem and actual ingredient usage may retain the original name and known properties
 with a nullable CanonicalIngredientId. Mapping to an existing canonical ingredient requires
