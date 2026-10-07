@@ -374,6 +374,10 @@ lock-key derivation, retry limits и isolation доказательства фи
 
 ## Коммуникация, доставка и знания
 
+Разделение семи таблиц коммуникации, включая Notification / Delivery / DeliveryItem,
+[согласовано пользователем](../decisions/2026-10-07-product-clarifications.md#структура-коммуникации-и-уведомлений).
+Согласование относится к назначению таблиц; физический каталог и реализация ещё не приняты.
+
 TelegramInbox deduplicates `(bot_key, update_id)`; входящее Message дополнительно защищено
 от повторного исходного Telegram message. Conversation, Message и ToolExecution не дают
 LLM права записывать произвольные таблицы. Typed tools вызывают Application.
