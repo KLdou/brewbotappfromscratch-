@@ -237,6 +237,12 @@ rewriting history. These Application commands are available through Telegram in 
 the viewer remains read-only. A standalone inventory adjustment does not change brew actuals.
 Cancelled actual-usage corrections and their stock effects use the brewing correction command.
 
+After user confirmation, an existing standalone stock deduction for the same actual usage can
+be associated with a brew without decrementing stock again. Identify the existing transaction,
+ingredient package and quantity; a matching name or canonical ingredient alone does not establish
+that two records represent the same usage. Audit the association and make retries idempotent
+for both the stock transaction and the session usage record.
+
 InventoryItem and actual ingredient usage may retain the original name and known properties
 with a nullable CanonicalIngredientId. Mapping to an existing canonical ingredient requires
 an explicit user request and confirmation; no background matching worker is planned.
