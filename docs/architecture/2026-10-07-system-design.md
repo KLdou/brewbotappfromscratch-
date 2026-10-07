@@ -89,6 +89,8 @@ erDiagram
     BrewPlan ||--o{ BrewPlanEquipment : selects
     Equipment ||--o{ BrewPlanEquipment : selected
     BrewPlan ||--o{ InventoryReservation : reserves
+    CanonicalIngredient o|--o{ InventoryReservation : identifies_requirement
+    InventoryItem o|--o{ InventoryReservation : optionally_binds
     BrewPlan ||--o| BrewSession : runs
     BrewSession ||--o{ BrewSessionIngredientUsage : records
     BrewSession ||--o{ BrewSessionStep : executes
@@ -157,7 +159,9 @@ a new revision; equipment adaptation creates or edits a Draft BrewPlan.
 
 BrewPlan stores adapted typed ingredients, water groups, equipment choices and planned steps.
 Its reservations represent canonical ingredient requirements and do not require a physical
-inventory package. Draft plans may change; once started the operational plan is immutable.
+inventory package. An ingredient without Canonical instead reserves a specifically selected
+InventoryItem; matching names do not group unmapped stock. Draft plans may change; once started
+the operational plan is immutable.
 
 Starting brewing freezes the operational session snapshot in one transaction. Outstanding
 requirements remain reserved until consumed, explicitly released or cancelled; starting alone
@@ -182,6 +186,8 @@ is final. Completed sessions permit audited additions/corrections, including for
 
 The four volume checkpoints are pre-boil, post-boil, into-fermenter and packaged volume. Equipment
 and recipe defaults must not overwrite actual measured values.
+The default requested target volume is wort into the fermenter after brewing, cooling and transfer.
+Preserve any explicitly different volume basis from an imported source.
 
 ## Stores and inventory
 
@@ -192,7 +198,8 @@ form and lot properties live on the concrete records where relevant.
 InventoryItem and actual ingredient usage may retain the original name and known properties
 with a nullable CanonicalIngredientId. Mapping to an existing canonical ingredient requires
 an explicit user request and confirmation; no background matching worker is planned.
-Reservations for unmapped ingredients and mapping effects on historical snapshots remain open.
+Unmapped reservations bind to a selected package. Their detailed constraints and mapping effects
+on historical snapshots remain open.
 
 No global commercial SKU or Manufacturer table is proposed. Preserve original commercial names.
 Unmapped/NeedsReview offers cannot participate in user-facing purchase recommendations. A mapped
@@ -209,8 +216,10 @@ Telegram text starts after the foundational domain slice can operate without an 
 and incoming-message deduplication before enabling mutations through Telegram.
 
 Tools expose typed brewing commands and queries with domain-based deferred discovery. Record
-tool execution and relevant conversation context. Voice, summaries and retention jobs follow as
-separate tasks; do not send the complete chat history on every request.
+tool execution and relevant conversation context. Both text and voice are required for the first
+tester release, with separately reviewed implementation tasks. Unambiguous voice input does not
+require extra confirmation solely because it was spoken; domain confirmations still apply.
+Summaries and retention jobs have separate tasks; do not send the complete chat history on every request.
 
 Generic notification state is distinct from transport delivery/outbox state. Scheduled reminders,
 acknowledgments, retries and corrected actual start times require persisted domain data.
