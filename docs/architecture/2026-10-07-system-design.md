@@ -17,8 +17,9 @@ proposed versus implemented status. It must evolve with every schema change.
 
 Use a modular .NET application with Domain, Application, Infrastructure and API boundaries in one
 deployable server initially. Telegram transport, scheduled work and a later Web client reuse
-Application services. PostgreSQL holds structured state. Global document retrieval uses PostgreSQL
-full-text search and pgvector when the RAG phase is implemented.
+Application services. PostgreSQL holds structured state. The first tester release includes a small,
+versioned Markdown brewing guide with verified sources. PostgreSQL full-text search and pgvector
+follow when global document retrieval is expanded.
 
 The first executable project layout is proposed as:
 
@@ -200,6 +201,14 @@ and recipe defaults must not overwrite actual measured values.
 The default requested target volume is wort into the fermenter after brewing, cooling and transfer.
 Preserve any explicitly different volume basis from an imported source.
 
+Unknown starting water chemistry disables salt-treatment calculations and automatic pH prediction,
+without blocking water-volume calculations, planning or brewing. Record actual salt/acid additions
+as usage facts. Initial pH monitoring covers mash only: remind the user to measure 10–20 minutes
+after actual grain addition. Compare measured pH with the applicable target range and suggest
+correction and remeasurement when outside it. With unknown water chemistry, provide general
+substance guidance without calculating doses. Target ranges, measurement conditions and guidance
+require verified sources; their concrete values remain to be designed.
+
 ## Stores and inventory
 
 CanonicalIngredient identifies the ingredient. StoreOffer describes a concrete offer from one
@@ -209,8 +218,10 @@ form and lot properties live on the concrete records where relevant.
 InventoryItem and actual ingredient usage may retain the original name and known properties
 with a nullable CanonicalIngredientId. Mapping to an existing canonical ingredient requires
 an explicit user request and confirmation; no background matching worker is planned.
-Unmapped reservations bind to a selected package. Their detailed constraints and mapping effects
-on historical snapshots remain open.
+Apply the confirmed canonical link to past usage from that package as well, preserving original
+names, properties and quantities with an audit trail. Do not deduct stock again or rewrite recipes
+or frozen plans. Unmapped reservations bind to a selected package. Exact reservation constraints
+and the representation of mapping history remain to be designed.
 
 No global commercial SKU or Manufacturer table is proposed. Preserve original commercial names.
 Unmapped/NeedsReview offers cannot participate in user-facing purchase recommendations. A mapped
@@ -243,8 +254,10 @@ First-release recipes are proposed and refined through text/voice dialogue, then
 confirmation. External file/link import follows later. Recipe creation does not implicitly create
 an operational brew plan.
 
-RAG handles global knowledge, with full-text/vector retrieval and chunk-use tracing. The later
-Web client reuses suitable BrewBotApp layout, components, translations and charts. Its accepted
+Global knowledge starts with the first-release Markdown guide and verified source references;
+full-text/vector retrieval and chunk-use tracing follow later. The fallback when no applicable
+guide content exists remains open. Exact user facts and calculations come from Application services.
+The Web client reuses suitable BrewBotApp layout, components, translations and charts. Its accepted
 first scope is authenticated viewing through a Telegram Mini App: Recipes, Plans with actual
 sessions, Ingredient inventory and Equipment. Plan/session values share a page while preserving
 their identities. Login is Telegram-only, limited to the owner and selected testers by allowlist.
