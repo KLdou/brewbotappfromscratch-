@@ -146,6 +146,11 @@ runner/cleanup and test support only if named acceptance failures require it.
 
 - [ ] Prove Flush remains invisible to separate connection before COMMIT; later exception/cancellation rolls
   back previously flushed multi-module data. Tests verify real SQL was executed before error, not just tracking.
+- [ ] User-added transaction gate: two independent runtime DbContexts/UoWs contend on the same inventory row.
+  Acquire SELECT FOR UPDATE inside the first UoW; verify PostgreSQL identifies the second transaction as
+  blocked until the first commits or rolls back, with bounded waits and independent connections.
+  Prove multi-row stock/ledger changes commit atomically and a later failure leaves every affected row unchanged.
+  Use existing valid typed fixtures; no new business workflow or arbitrary SQL tool/API is exposed.
 - [ ] Prove deferred missing revision fails at COMMIT; simulate commit-success/lost-response against real session,
   expect unknown outcome with persisted row and no compensating delete/retry. Verify nested and failed/completed scope rejection.
 - [ ] Unique conflicts, dangling FK, cross-owner/context, invalid enum/unit/bounds, restrict delete and stale
