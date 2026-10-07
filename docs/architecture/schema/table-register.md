@@ -29,7 +29,7 @@
 | `canonical_ingredient` | [Глобальные справочники и расчётные допущения](modules/02-dictionary.md#canonical_ingredient) | Первый выпуск | `bed86d4cb80765db743c504139f7900c1eeb9328b8a1def76be31d12e3099327` |
 | `ingredient_tag` | [Глобальные справочники и расчётные допущения](modules/02-dictionary.md#ingredient_tag) | Первый выпуск | `f9a15af67ad553c04a9369ccee4518db4cad7892e8f4b9e7978b7ce9c44d9750` |
 | `canonical_ingredient_tag` | [Глобальные справочники и расчётные допущения](modules/02-dictionary.md#canonical_ingredient_tag) | Первый выпуск | `c4df257e323331f9213f45e4f783e746bb378b0338f1fcc8a5b9c498bcee542a` |
-| `beer_style` | [Глобальные справочники и расчётные допущения](modules/02-dictionary.md#beer_style) | Первый выпуск | `06aadcbd38ee3438327c49c5c1a41df6f6e6dc80e5ac7a124aa883a76247b54e` |
+| `beer_style` | [Глобальные справочники и расчётные допущения](modules/02-dictionary.md#beer_style) | Первый выпуск | `df566ff8f52e1a3c41270f495f2fd1e02d8fa7ddd3c1e207f104792c7ff2691b` |
 | `ingredient_reference` | [Глобальные справочники и расчётные допущения](modules/02-dictionary.md#ingredient_reference) | Первый выпуск | `9cb18e329605aea6ad1eaf503fdb2f1706a336034a06707ed5cd181245b62c97` |
 | `calculation_policy` | [Глобальные справочники и расчётные допущения](modules/02-dictionary.md#calculation_policy) | Первый выпуск | `9265c3659840384597b42b0767cab9e4e2bd3458d3bb8903f7d5fee6c1641fb9` |
 | `equipment` | [Оборудование, приборы и исходная вода](modules/03-equipment-water.md#equipment) | Первый выпуск | `7bb358ce0c02c00e6c53a7eea11d3dbc14bb9350fb31e1432228d1ed7b936c21` |

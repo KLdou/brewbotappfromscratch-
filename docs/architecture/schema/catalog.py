@@ -228,7 +228,8 @@ for ion in ["ca", "mg", "na", "cl", "so4", "hco3"]:
     style_ranges += [num(ion + "_min_ppm", minimum=0), num(ion + "_max_ppm", minimum=0)]
 table(m, "beer_style", "Стиль с явным стандартом/версией и диапазонами", [text("standard"), text("standard_version"), text("dataset_revision"), text("code"), text("name"), text("description", True),
       *style_ranges, enum("chloride_sulfate_preference", "Malt|Balanced|Hop", True), uid("source_document_version_id", True), boolean("is_active", "true")], owned=False, mutable=False,
-      rules=["Изменение содержимого создаёт новую dataset_revision; старый рецепт сохраняет прежние диапазоны. Отдельно разрешается только отключить выбор через is_active."])
+      rules=["Изменение содержимого создаёт новую dataset_revision; старый рецепт сохраняет прежние диапазоны. Отдельно разрешается только отключить выбор через is_active.",
+      "Диапазоны ионов воды и chloride/sulfate preference входят в стиль; отдельная таблица рекомендаций не выделяется. Неизвестные значения NULL; исходная вода хранится отдельно в WaterProfile."])
 unique("beer_style", "standard_code", "standard", "standard_version", "dataset_revision", "code")
 table(m, "ingredient_reference", "Версионированные средние справочные свойства", [uid("canonical_ingredient_id"), integer("revision_number", minimum=1),
       *properties(), uid("source_document_version_id"), text("source_locator", True), instant("effective_from")], owned=False, mutable=False,
