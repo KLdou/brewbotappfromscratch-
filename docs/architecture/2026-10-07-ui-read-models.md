@@ -1,7 +1,15 @@
 # Existing UI: data needed by the future viewer — 2026-10-07
 
-Status: initial source-based architecture inventory. Final screen selection and API schemas follow
-in bounded designs. This is not a promise of byte-compatible legacy API objects.
+Status: initial source-based architecture inventory; the first screen subset is accepted.
+Detailed screen designs and API schemas follow in bounded designs. This is not a promise
+of byte-compatible legacy API objects.
+
+The first screen subset is now accepted: Recipes, Plans with actual sessions, Ingredient inventory
+and Equipment, delivered as a read-only Telegram Mini App to the owner and selected testers.
+Plan/session detail combines planned and actual values while preserving separate identities.
+The matrix below still inventories future needs; separate Water, Reports, Trends and Store-price
+screens are not commitments for the first viewer. See the
+[product clarifications](../decisions/2026-10-07-product-clarifications.md).
 
 Authority: [UI reuse decision](../decisions/2026-10-07-reuse-existing-ui.md) and
 [system design](2026-10-07-system-design.md).

@@ -1,15 +1,25 @@
 # Reuse the existing UI for viewing — 2026-10-07
 
-Status: user-requested reuse requirement; viewing-only is the proposed first Web scope.
+Status: user-approved first Web scope; detailed implementation design remains open.
 
-The user wants to reuse the current BrewBotApp UI later and may simplify it to viewing rather
-than operational work. Database design must account for that future client now.
+The user wants to reuse the current BrewBotApp UI for viewing. Database design must account
+for that client now. Subsequent [product clarifications](2026-10-07-product-clarifications.md)
+record the accepted screen subset, Telegram-only access and brewing behavior.
 
 ## Decision
 
 Keep the new domain model and use the old UI as a source of reusable visual components,
-screen organization, tables, charts, formatting and translations. The first proposed Web delivery
+screen organization, tables, charts, formatting and translations. The first Web delivery
 provides authenticated viewing. Telegram and typed Application commands perform operational work.
+
+The selected sections are Recipes, Brew plans (including actual sessions), Ingredient inventory
+and Equipment. A common plan/session page displays planned and actual values without merging
+their domain records. Actual values remain absent until recorded. Separate Water, Reports and
+Store prices screens are outside this first subset. Stores remain part of the database design.
+
+The first client opens as a Telegram Mini App and authenticates through Telegram only.
+Access is limited to the project owner and selected testers; each user's data is isolated.
+Server-side Telegram validation, session and allowlist contracts need a detailed Identity/API design.
 
 The source UI is in `D:\Projects\BrewBotApp\frontend`. It is a reference, not a new data-migration
 source. The decision to transfer only Unified/Canonical dictionary data remains unchanged.
@@ -45,7 +55,7 @@ Authentication/session operations are infrastructure and need not be GET-only.
 
 Browser display settings, filters and selected tabs may stay local. Disposable owner-scoped
 read caching is possible. Legacy offline mutation queues, local business records and automatic
-replay are outside the proposed first viewer scope.
+replay are outside the first viewer scope.
 
 Existing screens are candidates, not a commitment to reproduce all old features. Sensor automation,
 yeast banking, legacy imports and other deferred features stay deferred. A view may omit an

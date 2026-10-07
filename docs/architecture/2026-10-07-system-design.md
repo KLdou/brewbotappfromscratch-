@@ -5,6 +5,8 @@ PostgreSQL DDL design or an implementation assignment.
 
 Sources: [product specification](../requirements/ai_first_homebrewing_architecture_spec.md)
 and [fresh-start decisions](../decisions/2026-10-07-fresh-start.md).
+The accepted [product clarifications](../decisions/2026-10-07-product-clarifications.md)
+take precedence for the discussed behavior; the remaining detailed design stays a draft.
 The later Web client reuses the existing UI under
 [the UI decision](../decisions/2026-10-07-reuse-existing-ui.md) and
 [screen data requirements](2026-10-07-ui-read-models.md).
@@ -76,7 +78,7 @@ erDiagram
     CanonicalIngredient o|--o{ CanonicalIngredient : parent
     CanonicalIngredient ||--o{ CanonicalIngredientTag : classified
     IngredientTag ||--o{ CanonicalIngredientTag : tags
-    CanonicalIngredient ||--o{ InventoryItem : identifies
+    CanonicalIngredient o|--o{ InventoryItem : identifies
     CanonicalIngredient o|--o{ StoreOffer : maps
     Recipe ||--o{ RecipeVersion : revisions
     RecipeVersion ||--o{ RecipeIngredient : requires
@@ -163,6 +165,21 @@ does not decrement stock. Actual ingredient addition is one application command 
 usage, selects/splits concrete packages, changes balances, updates the remaining reservation,
 writes inventory transactions and records the brew event atomically and idempotently.
 
+Physical stock shortages must be corrected before recording usage. Consuming stock reserved
+for another plan requires confirmation of the affected plan and resulting deficit. Starting
+with shortages is allowed after warning and confirmation, without waiving usage-time checks.
+Different package properties require an explicit package choice; recommendations consider open
+packages, opening dates and approaching expiry. Missing alpha acid permits usage with incomplete IBU.
+
+Use declared average malt extract and initial process efficiency assumptions when their actual
+inputs are unknown; specific values and sources remain to be designed. Reduced actual grain
+uses the same target initial gravity with a smaller calculated volume. Recalculate session
+forecasts from actual ingredients without rewriting RecipeVersion, the frozen plan or measurements.
+
+Cancellation reconciles the user's confirmed used ingredients, preserves their consumption,
+releases unused reservations and records corrections for erroneous prior deductions. Cancelled
+is final. Completed sessions permit audited additions/corrections, including forgotten stock usage.
+
 The four volume checkpoints are pre-boil, post-boil, into-fermenter and packaged volume. Equipment
 and recipe defaults must not overwrite actual measured values.
 
@@ -171,6 +188,11 @@ and recipe defaults must not overwrite actual measured values.
 CanonicalIngredient identifies the ingredient. StoreOffer describes a concrete offer from one
 store. InventoryItem describes a user's concrete physical package. Manufacturer name, origin,
 form and lot properties live on the concrete records where relevant.
+
+InventoryItem and actual ingredient usage may retain the original name and known properties
+with a nullable CanonicalIngredientId. Mapping to an existing canonical ingredient requires
+an explicit user request and confirmation; no background matching worker is planned.
+Reservations for unmapped ingredients and mapping effects on historical snapshots remain open.
 
 No global commercial SKU or Manufacturer table is proposed. Preserve original commercial names.
 Unmapped/NeedsReview offers cannot participate in user-facing purchase recommendations. A mapped
@@ -194,8 +216,11 @@ Generic notification state is distinct from transport delivery/outbox state. Sch
 acknowledgments, retries and corrected actual start times require persisted domain data.
 
 RAG handles global knowledge, with full-text/vector retrieval and chunk-use tracing. The later
-Web client reuses suitable BrewBotApp layout, components, translations and charts. Its proposed
-first scope is authenticated viewing: domain mutations remain in Telegram/application commands.
+Web client reuses suitable BrewBotApp layout, components, translations and charts. Its accepted
+first scope is authenticated viewing through a Telegram Mini App: Recipes, Plans with actual
+sessions, Ingredient inventory and Equipment. Plan/session values share a page while preserving
+their identities. Login is Telegram-only, limited to the owner and selected testers by allowlist.
+Domain mutations remain in Telegram/application commands.
 Use dedicated Application query projections and API adapters in place of old Dexie repositories
 and client-side domain calculations. Local filters and display preferences may remain local.
 
