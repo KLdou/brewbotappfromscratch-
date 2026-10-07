@@ -161,6 +161,11 @@ Recipe stores identity, ownership, visibility, source and revision selection. Re
 an immutable revision, optional targets, ingredient rows and hierarchical workflow. Editing creates
 a new revision; equipment adaptation creates or edits a Draft BrewPlan.
 
+A created BrewPlan retains a snapshot of its source recipe revision. Later recipe edits do not
+refresh the snapshot, plan ingredients or reservations, including for unstarted plans. When saving
+a new recipe revision, an informational reminder may identify plans based on an earlier revision;
+it does not offer or trigger synchronization. Independent Draft plan edits remain a separate action.
+
 BrewPlan stores adapted typed ingredients, water groups, equipment choices and planned steps.
 Its reservations represent canonical ingredient requirements and do not require a physical
 inventory package. An ingredient without Canonical instead reserves a specifically selected
