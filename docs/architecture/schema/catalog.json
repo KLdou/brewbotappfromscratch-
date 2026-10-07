@@ -797,6 +797,34 @@
           "note": "UTC; timestamptz"
         },
         {
+          "name": "confirmed_preview_hash",
+          "type": "char(64)",
+          "nullable": true,
+          "default": null,
+          "note": "SHA-256, lower-case hexadecimal; не секрет"
+        },
+        {
+          "name": "confirmed_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "default": null,
+          "note": "UTC; timestamptz"
+        },
+        {
+          "name": "confirmation_source_message_id",
+          "type": "uuid",
+          "nullable": true,
+          "default": null,
+          "note": ""
+        },
+        {
+          "name": "confirmation_callback_digest",
+          "type": "bytea",
+          "nullable": true,
+          "default": null,
+          "note": ""
+        },
+        {
           "name": "error_code",
           "type": "text",
           "nullable": true,
@@ -866,6 +894,16 @@
           "note": ""
         },
         {
+          "name": "ck_domain_operation_value_confirmed_preview_hash",
+          "expression": "confirmed_preview_hash ~ '^[0-9a-f]{64}$'",
+          "note": ""
+        },
+        {
+          "name": "ck_domain_operation_value_confirmation_callback_digest",
+          "expression": "octet_length(confirmation_callback_digest) = 32",
+          "note": ""
+        },
+        {
           "name": "ck_domain_operation_value_error_code",
           "expression": "btrim(error_code) <> ''",
           "note": ""
@@ -883,6 +921,11 @@
         {
           "name": "ck_domain_operation_commit_time",
           "expression": "(status = 'Committed') = (committed_at IS NOT NULL)",
+          "note": ""
+        },
+        {
+          "name": "ck_domain_operation_confirmation_evidence",
+          "expression": "(confirmed_at IS NULL AND confirmed_preview_hash IS NULL AND confirmation_source_message_id IS NULL AND confirmation_callback_digest IS NULL) OR (confirmed_at IS NOT NULL AND confirmed_preview_hash IS NOT NULL AND num_nonnulls(confirmation_source_message_id, confirmation_callback_digest) = 1)",
           "note": ""
         }
       ],
@@ -907,6 +950,23 @@
           "columns": [
             "user_id",
             "source_message_id"
+          ],
+          "table": "conversation_message",
+          "target": [
+            "user_id",
+            "id"
+          ],
+          "on_delete": "RESTRICT",
+          "on_update": "NO ACTION",
+          "match": "SIMPLE",
+          "deferrable": false,
+          "cross_owner_exception": false
+        },
+        {
+          "name": "fk_domain_operation_user_id_confirmation_source_message_id",
+          "columns": [
+            "user_id",
+            "confirmation_source_message_id"
           ],
           "table": "conversation_message",
           "target": [
@@ -1030,6 +1090,17 @@
           "purpose": "FK lookup/join: conversation_message"
         },
         {
+          "name": "ix_domain_operation_ref_user_id_confirmation_source_message_id",
+          "keys": [
+            "user_id",
+            "confirmation_source_message_id"
+          ],
+          "where": null,
+          "unique": false,
+          "method": "btree",
+          "purpose": "FK lookup/join: conversation_message"
+        },
+        {
           "name": "ix_domain_operation_ref_user_id_target_plan_id",
           "keys": [
             "user_id",
@@ -1088,6 +1159,7 @@
       "rules": [
         "Ключ создаёт адаптер/сервер, а не модель. Один ключ с другим request_hash отклоняется.",
         "Ожидающая подтверждения операция не удерживает DB-транзакцию или блокировки.",
+        "Подтверждение хранится в этой строке; без необходимости отдельного согласия все четыре поля NULL. После commit доказательство согласия неизменно.",
         "Параметры остатков находятся в operation_stock_line; рецепта/замера — в типизированной кандидатной ревизии."
       ],
       "status": "Предложено",
@@ -1223,176 +1295,6 @@
       "rules": [
         "Вспомогательная ссылка entity_kind/entity_id не FK; допустимые корни и их версии проверяет сервис команды."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
-    },
-    {
-      "name": "operation_confirmation",
-      "module": "01-identity",
-      "purpose": "Подтверждение конкретного превью пользователем",
-      "owned": true,
-      "mutable": false,
-      "phase": "Первый выпуск",
-      "columns": [
-        {
-          "name": "id",
-          "type": "uuid",
-          "nullable": false,
-          "default": null,
-          "note": "UUID создаёт приложение; DB default отсутствует"
-        },
-        {
-          "name": "user_id",
-          "type": "uuid",
-          "nullable": false,
-          "default": null,
-          "note": "Владелец; берётся из аутентифицированного контекста"
-        },
-        {
-          "name": "operation_id",
-          "type": "uuid",
-          "nullable": false,
-          "default": null,
-          "note": ""
-        },
-        {
-          "name": "preview_hash",
-          "type": "char(64)",
-          "nullable": false,
-          "default": null,
-          "note": "SHA-256, lower-case hexadecimal; не секрет"
-        },
-        {
-          "name": "source_message_id",
-          "type": "uuid",
-          "nullable": true,
-          "default": null,
-          "note": ""
-        },
-        {
-          "name": "callback_digest",
-          "type": "bytea",
-          "nullable": true,
-          "default": null,
-          "note": ""
-        },
-        {
-          "name": "confirmed_at",
-          "type": "timestamptz",
-          "nullable": false,
-          "default": null,
-          "note": "UTC; timestamptz"
-        },
-        {
-          "name": "created_at",
-          "type": "timestamptz",
-          "nullable": false,
-          "default": "CURRENT_TIMESTAMP",
-          "note": "Время записи, не время физического события"
-        }
-      ],
-      "pk": [
-        "id"
-      ],
-      "unique": [
-        {
-          "name": "uq_operation_confirmation_owner",
-          "columns": [
-            "user_id",
-            "id"
-          ]
-        },
-        {
-          "name": "uq_operation_confirmation_operation",
-          "columns": [
-            "user_id",
-            "operation_id"
-          ]
-        }
-      ],
-      "checks": [
-        {
-          "name": "ck_operation_confirmation_value_preview_hash",
-          "expression": "preview_hash ~ '^[0-9a-f]{64}$'",
-          "note": ""
-        },
-        {
-          "name": "ck_operation_confirmation_value_callback_digest",
-          "expression": "octet_length(callback_digest) = 32",
-          "note": ""
-        },
-        {
-          "name": "ck_operation_confirmation_evidence",
-          "expression": "num_nonnulls(source_message_id, callback_digest) = 1",
-          "note": ""
-        }
-      ],
-      "fks": [
-        {
-          "name": "fk_operation_confirmation_user_id",
-          "columns": [
-            "user_id"
-          ],
-          "table": "app_user",
-          "target": [
-            "id"
-          ],
-          "on_delete": "RESTRICT",
-          "on_update": "NO ACTION",
-          "match": "SIMPLE",
-          "deferrable": false,
-          "cross_owner_exception": false
-        },
-        {
-          "name": "fk_operation_confirmation_user_id_operation_id",
-          "columns": [
-            "user_id",
-            "operation_id"
-          ],
-          "table": "domain_operation",
-          "target": [
-            "user_id",
-            "id"
-          ],
-          "on_delete": "RESTRICT",
-          "on_update": "NO ACTION",
-          "match": "SIMPLE",
-          "deferrable": false,
-          "cross_owner_exception": false
-        },
-        {
-          "name": "fk_operation_confirmation_user_id_source_message_id",
-          "columns": [
-            "user_id",
-            "source_message_id"
-          ],
-          "table": "conversation_message",
-          "target": [
-            "user_id",
-            "id"
-          ],
-          "on_delete": "RESTRICT",
-          "on_update": "NO ACTION",
-          "match": "SIMPLE",
-          "deferrable": false,
-          "cross_owner_exception": false
-        }
-      ],
-      "indexes": [
-        {
-          "name": "ix_operation_confirmation_ref_user_id_source_message_id",
-          "keys": [
-            "user_id",
-            "source_message_id"
-          ],
-          "where": null,
-          "unique": false,
-          "method": "btree",
-          "purpose": "FK lookup/join: conversation_message"
-        }
-      ],
-      "rules": [],
       "status": "Предложено",
       "migration": null,
       "catalog_verified": false

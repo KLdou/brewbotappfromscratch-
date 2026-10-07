@@ -16,7 +16,7 @@
 <path d="M1125,615 L235,490" fill="none" stroke="#60a5fa" stroke-opacity="0.45" stroke-width="2" marker-end="url(#arrow)"/>
 <rect x="35" y="110" width="410" height="125" rx="8" fill="#1e293b" stroke="#38bdf8"/>
 <text x="51" y="138" font-size="16" fill="#e2e8f0">Identity, доступ и операции</text>
-<text x="51" y="209" font-size="12" fill="#cbd5e1">11 tables · 01-identity</text>
+<text x="51" y="209" font-size="12" fill="#cbd5e1">10 tables · 01-identity</text>
 <rect x="480" y="110" width="410" height="125" rx="8" fill="#1e293b" stroke="#38bdf8"/>
 <text x="496" y="138" font-size="16" fill="#e2e8f0">Глобальные справочники и</text>
 <text x="496" y="160" font-size="16" fill="#e2e8f0">расчётные допущения</text>

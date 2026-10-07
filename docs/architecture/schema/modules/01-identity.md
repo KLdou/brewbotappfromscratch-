@@ -12,14 +12,13 @@
 erDiagram
     measurement_device o|--o| user_settings : default_density_device_id
     conversation_message o|--o{ domain_operation : source_message_id
+    conversation_message o|--o{ domain_operation : confirmation_source_message_id
     brew_plan o|--o{ domain_operation : target_plan_id
     brew_session o|--o{ domain_operation : target_session_id
     recipe_version o|--o{ domain_operation : candidate_recipe_version_id
     measurement_revision o|--o{ domain_operation : candidate_measurement_revision_id
     brew_usage_revision o|--o{ domain_operation : candidate_usage_revision_id
     domain_operation ||--o{ operation_expectation : operation_id
-    domain_operation ||--o| operation_confirmation : operation_id
-    conversation_message o|--o{ operation_confirmation : source_message_id
     domain_operation ||--o{ operation_stock_line : operation_id
     inventory_item ||--o{ operation_stock_line : inventory_item_id
     brew_ingredient_usage o|--o{ operation_stock_line : existing_usage_id
@@ -56,17 +55,12 @@ erDiagram
         uuid candidate_recipe_version_id FK
         uuid candidate_measurement_revision_id FK
         uuid candidate_usage_revision_id FK
+        uuid confirmation_source_message_id FK
     }
     operation_expectation {
         uuid id PK
         uuid user_id FK
         uuid operation_id FK
-    }
-    operation_confirmation {
-        uuid id PK
-        uuid user_id FK
-        uuid operation_id FK
-        uuid source_message_id FK
     }
     operation_stock_line {
         uuid id PK
@@ -318,6 +312,10 @@ CHECK (NULL допустим только у nullable-колонок; NOT NULL �
 | `candidate_usage_revision_id` | `uuid` | да | — | — |  |
 | `expires_at` | `timestamptz` | да | — | — | UTC; timestamptz |
 | `committed_at` | `timestamptz` | да | — | — | UTC; timestamptz |
+| `confirmed_preview_hash` | `char(64)` | да | — | — | SHA-256, lower-case hexadecimal; не секрет |
+| `confirmed_at` | `timestamptz` | да | — | — | UTC; timestamptz |
+| `confirmation_source_message_id` | `uuid` | да | — | — |  |
+| `confirmation_callback_digest` | `bytea` | да | — | — |  |
 | `error_code` | `text` | да | — | — |  |
 | `created_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | Время записи, не время физического события |
 | `updated_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | UTC; timestamptz |
@@ -334,6 +332,7 @@ PK `pk_domain_operation`: `id`.
 
 - `fk_domain_operation_user_id`: `(user_id)` → [app_user](01-identity.md#app_user) `(id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
 - `fk_domain_operation_user_id_source_message_id`: `(user_id, source_message_id)` → [conversation_message](07-communication.md#conversation_message) `(user_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+- `fk_domain_operation_user_id_confirmation_source_message_id`: `(user_id, confirmation_source_message_id)` → [conversation_message](07-communication.md#conversation_message) `(user_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
 - `fk_domain_operation_user_id_target_plan_id`: `(user_id, target_plan_id)` → [brew_plan](04-recipes-plans.md#brew_plan) `(user_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
 - `fk_domain_operation_user_id_target_session_id`: `(user_id, target_session_id)` → [brew_session](06-brewing.md#brew_session) `(user_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
 - `fk_domain_operation_user_id_candidate_recipe_version_id`: `(user_id, candidate_recipe_version_id)` → [recipe_version](04-recipes-plans.md#recipe_version) `(user_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
@@ -346,15 +345,19 @@ CHECK (NULL допустим только у nullable-колонок; NOT NULL �
 - `ck_domain_operation_value_idempotency_key`: `btrim(idempotency_key) <> ''`.
 - `ck_domain_operation_value_request_hash`: `request_hash ~ '^[0-9a-f]{64}$'`.
 - `ck_domain_operation_value_status`: `status IN ('Prepared', 'AwaitingConfirmation', 'Committed', 'Rejected', 'Expired')`.
+- `ck_domain_operation_value_confirmed_preview_hash`: `confirmed_preview_hash ~ '^[0-9a-f]{64}$'`.
+- `ck_domain_operation_value_confirmation_callback_digest`: `octet_length(confirmation_callback_digest) = 32`.
 - `ck_domain_operation_value_error_code`: `btrim(error_code) <> ''`.
 - `ck_domain_operation_value_concurrency_version`: `concurrency_version >= 1`.
 - `ck_domain_operation_pending_expiry`: `status <> 'AwaitingConfirmation' OR expires_at IS NOT NULL`.
 - `ck_domain_operation_commit_time`: `(status = 'Committed') = (committed_at IS NOT NULL)`.
+- `ck_domain_operation_confirmation_evidence`: `(confirmed_at IS NULL AND confirmed_preview_hash IS NULL AND confirmation_source_message_id IS NULL AND confirmation_callback_digest IS NULL) OR (confirmed_at IS NOT NULL AND confirmed_preview_hash IS NOT NULL AND num_nonnulls(confirmation_source_message_id, confirmation_callback_digest) = 1)`.
 
 Индексы сверх автоматически создаваемых PK/UNIQUE:
 
 - `ix_domain_operation_pending`: btree `(user_id, expires_at, id)` WHERE `status = 'AwaitingConfirmation'`. Ожидающие подтверждения и expiration.
 - `ix_domain_operation_ref_user_id_source_message_id`: btree `(user_id, source_message_id)`. FK lookup/join: conversation_message.
+- `ix_domain_operation_ref_user_id_confirmation_source_message_id`: btree `(user_id, confirmation_source_message_id)`. FK lookup/join: conversation_message.
 - `ix_domain_operation_ref_user_id_target_plan_id`: btree `(user_id, target_plan_id)`. FK lookup/join: brew_plan.
 - `ix_domain_operation_ref_user_id_target_session_id`: btree `(user_id, target_session_id)`. FK lookup/join: brew_session.
 - `ix_domain_operation_ref_user_id_candidate_recipe_version_id`: btree `(user_id, candidate_recipe_version_id)`. FK lookup/join: recipe_version.
@@ -365,6 +368,7 @@ CHECK (NULL допустим только у nullable-колонок; NOT NULL �
 
 - Ключ создаёт адаптер/сервер, а не модель. Один ключ с другим request_hash отклоняется.
 - Ожидающая подтверждения операция не удерживает DB-транзакцию или блокировки.
+- Подтверждение хранится в этой строке; без необходимости отдельного согласия все четыре поля NULL. После commit доказательство согласия неизменно.
 - Параметры остатков находятся в operation_stock_line; рецепта/замера — в типизированной кандидатной ревизии.
 
 ## operation_expectation
@@ -407,46 +411,6 @@ CHECK (NULL допустим только у nullable-колонок; NOT NULL �
 Правила сервиса/истории:
 
 - Вспомогательная ссылка entity_kind/entity_id не FK; допустимые корни и их версии проверяет сервис команды.
-
-## operation_confirmation
-
-Подтверждение конкретного превью пользователем.
-
-Этап: Первый выпуск. Владелец: user_id.
-
-| Колонка | PostgreSQL | NULL | DB default / generated | Единица | Назначение |
-| --- | --- | --- | --- | --- | --- |
-| `id` | `uuid` | нет | — | — | UUID создаёт приложение; DB default отсутствует |
-| `user_id` | `uuid` | нет | — | — | Владелец; берётся из аутентифицированного контекста |
-| `operation_id` | `uuid` | нет | — | — |  |
-| `preview_hash` | `char(64)` | нет | — | — | SHA-256, lower-case hexadecimal; не секрет |
-| `source_message_id` | `uuid` | да | — | — |  |
-| `callback_digest` | `bytea` | да | — | — |  |
-| `confirmed_at` | `timestamptz` | нет | — | — | UTC; timestamptz |
-| `created_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | Время записи, не время физического события |
-
-PK `pk_operation_confirmation`: `id`.
-
-Уникальные ограничения:
-
-- `uq_operation_confirmation_owner`: `(user_id, id)`.
-- `uq_operation_confirmation_operation`: `(user_id, operation_id)`.
-
-Внешние ключи (все `ON UPDATE NO ACTION`, `MATCH SIMPLE`):
-
-- `fk_operation_confirmation_user_id`: `(user_id)` → [app_user](01-identity.md#app_user) `(id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
-- `fk_operation_confirmation_user_id_operation_id`: `(user_id, operation_id)` → [domain_operation](01-identity.md#domain_operation) `(user_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
-- `fk_operation_confirmation_user_id_source_message_id`: `(user_id, source_message_id)` → [conversation_message](07-communication.md#conversation_message) `(user_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
-
-CHECK (NULL допустим только у nullable-колонок; NOT NULL задан отдельно):
-
-- `ck_operation_confirmation_value_preview_hash`: `preview_hash ~ '^[0-9a-f]{64}$'`.
-- `ck_operation_confirmation_value_callback_digest`: `octet_length(callback_digest) = 32`.
-- `ck_operation_confirmation_evidence`: `num_nonnulls(source_message_id, callback_digest) = 1`.
-
-Индексы сверх автоматически создаваемых PK/UNIQUE:
-
-- `ix_operation_confirmation_ref_user_id_source_message_id`: btree `(user_id, source_message_id)`. FK lookup/join: conversation_message.
 
 ## operation_stock_line
 

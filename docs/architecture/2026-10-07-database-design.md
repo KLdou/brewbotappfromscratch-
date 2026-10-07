@@ -305,6 +305,16 @@ PlanEquipment и EquipmentUse содержат historical snapshots. EquipmentPe
 в своих типизированных ревизиях; критические параметры не спрятаны в generic JSON.
 `operation_expectation` перечисляет затрагиваемые версии корней.
 
+Согласованы пять таблиц операций: domain_operation, operation_expectation,
+operation_stock_line, operation_plan_impact и domain_audit. Подтверждение находится
+в domain_operation: confirmed_preview_hash, confirmed_at и ровно один из
+confirmation_source_message_id / confirmation_callback_digest. Если отдельное согласие
+не требуется, все четыре поля NULL; Committed не означает обязательное наличие согласия.
+CHECK обеспечивает полноту свидетельства, а необходимость согласия проверяет предметная
+команда. После commit эти поля защищаются от изменения наравне с результатом операции.
+Отдельной operation_confirmation нет. [Примеры строк для списания Magnum](schema/operation-examples.md)
+различают простое списание, чужой резерв и привязку к фактической варке.
+
 1. Адаптер проверяет Telegram identity/allowlist и передаёт actor-контекст отдельно от arguments.
 2. Команда с серверным idempotency key получает/создаёт operation. Другой request_hash
    с тем же ключом — конфликт, а не повторная запись.

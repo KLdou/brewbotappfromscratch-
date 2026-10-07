@@ -4,7 +4,7 @@
 
 | Модуль | Таблицы | Колонки | FK | Индексы сверх PK/UQ | SVG |
 | --- | ---: | ---: | ---: | ---: | --- |
-| [Identity, доступ и операции](modules/01-identity.md) | 11 | 119 | 27 | 15 | [SVG](svg/01-identity.svg) |
+| [Identity, доступ и операции](modules/01-identity.md) | 10 | 115 | 25 | 15 | [SVG](svg/01-identity.svg) |
 | [Глобальные справочники и расчётные допущения](modules/02-dictionary.md) | 6 | 86 | 7 | 7 | [SVG](svg/02-dictionary.svg) |
 | [Оборудование, приборы и исходная вода](modules/03-equipment-water.md) | 5 | 67 | 11 | 5 | [SVG](svg/03-equipment-water.svg) |
 | [Рецепты, снимки и планы](modules/04-recipes-plans.md) | 11 | 230 | 50 | 29 | [SVG](svg/04-recipes-plans.svg) |
@@ -21,9 +21,8 @@
 | `telegram_access` | [Identity, доступ и операции](modules/01-identity.md#telegram_access) | Первый выпуск | `e3ab1a8ee6fcb7687a77cdb8fbe5dad377d78122e4ea194eebe9b70ff1365f26` |
 | `api_session` | [Identity, доступ и операции](modules/01-identity.md#api_session) | Первый выпуск | `1eb15b56667df2b3945bbb2acb906cf7ce9f9e394c1e7d94ee2d716e09d657c5` |
 | `user_settings` | [Identity, доступ и операции](modules/01-identity.md#user_settings) | Первый выпуск | `5012d599ea4d733afdf24902ffb8900aecdb632c56ecf39a43cad7c140b40937` |
-| `domain_operation` | [Identity, доступ и операции](modules/01-identity.md#domain_operation) | Первый выпуск | `9f42b1765ea6b300bce39f1d672739fa52f75f8dc695677971641e978422cbdc` |
+| `domain_operation` | [Identity, доступ и операции](modules/01-identity.md#domain_operation) | Первый выпуск | `d2f00cc756c6d78ea867eeeca3a2934e9c7c9b2be05d7a7faff1e5b831f15074` |
 | `operation_expectation` | [Identity, доступ и операции](modules/01-identity.md#operation_expectation) | Первый выпуск | `8e4cc6580ccb127458e1c1e10bc0d567fd5bf7da8ce0b250f1c2ed9a98c3862f` |
-| `operation_confirmation` | [Identity, доступ и операции](modules/01-identity.md#operation_confirmation) | Первый выпуск | `bb5b23ba759047370aa7838433c18189648260d0454946cb02c3251c683cdd28` |
 | `operation_stock_line` | [Identity, доступ и операции](modules/01-identity.md#operation_stock_line) | Первый выпуск | `58db8420deee757ee71ab49e3216c766653d8d4706dc1d384e6b0c890a29c665` |
 | `operation_plan_impact` | [Identity, доступ и операции](modules/01-identity.md#operation_plan_impact) | Первый выпуск | `47db64a1cb04ffd5ada5b3c200f6bb87ec0c498803399ba60ed3b2eb82587385` |
 | `domain_audit` | [Identity, доступ и операции](modules/01-identity.md#domain_audit) | Первый выпуск | `94c3c7d724d090fc028af258cf1147a0c090967cee9c726b40e02f1394b9b602` |

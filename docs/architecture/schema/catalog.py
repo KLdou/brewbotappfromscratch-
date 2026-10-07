@@ -179,20 +179,19 @@ table(m, "domain_operation", "Идемпотентная команда, под�
       enum("status", "Prepared|AwaitingConfirmation|Committed|Rejected|Expired"), uid("source_message_id", True),
       uid("target_plan_id", True), uid("target_session_id", True), uid("candidate_recipe_version_id", True),
       uid("candidate_measurement_revision_id", True), uid("candidate_usage_revision_id", True), instant("expires_at", True), instant("committed_at", True),
+      digest("confirmed_preview_hash", True), instant("confirmed_at", True), uid("confirmation_source_message_id", True),
+      col("confirmation_callback_digest", "bytea", True, check="octet_length(confirmation_callback_digest) = 32"),
       text("error_code", True)], rules=["Ключ создаёт адаптер/сервер, а не модель. Один ключ с другим request_hash отклоняется.",
       "Ожидающая подтверждения операция не удерживает DB-транзакцию или блокировки.",
+      "Подтверждение хранится в этой строке; без необходимости отдельного согласия все четыре поля NULL. После commit доказательство согласия неизменно.",
       "Параметры остатков находятся в operation_stock_line; рецепта/замера — в типизированной кандидатной ревизии."])
 unique("domain_operation", "idempotency", "user_id", "idempotency_key")
 check("domain_operation", "pending_expiry", "status <> 'AwaitingConfirmation' OR expires_at IS NOT NULL")
 check("domain_operation", "commit_time", "(status = 'Committed') = (committed_at IS NOT NULL)")
+check("domain_operation", "confirmation_evidence", "(confirmed_at IS NULL AND confirmed_preview_hash IS NULL AND confirmation_source_message_id IS NULL AND confirmation_callback_digest IS NULL) OR (confirmed_at IS NOT NULL AND confirmed_preview_hash IS NOT NULL AND num_nonnulls(confirmation_source_message_id, confirmation_callback_digest) = 1)")
 table(m, "operation_expectation", "Проверяемая версия затронутого корня команды", [uid("operation_id"), text("entity_kind"), uid("entity_id"),
       integer("expected_version", minimum=1, sql_type="bigint")], mutable=False, rules=["Вспомогательная ссылка entity_kind/entity_id не FK; допустимые корни и их версии проверяет сервис команды."])
 unique("operation_expectation", "target", "user_id", "operation_id", "entity_kind", "entity_id")
-table(m, "operation_confirmation", "Подтверждение конкретного превью пользователем", [uid("operation_id"), digest("preview_hash"),
-      uid("source_message_id", True), col("callback_digest", "bytea", True, check="octet_length(callback_digest) = 32"),
-      instant("confirmed_at")], mutable=False)
-unique("operation_confirmation", "operation", "user_id", "operation_id")
-check("operation_confirmation", "evidence", "num_nonnulls(source_message_id, callback_digest) = 1")
 table(m, "operation_stock_line", "Типизированные изменения склада до подтверждения", [uid("operation_id"), integer("position"), uid("inventory_item_id"),
       num("amount_delta", False), uid("existing_usage_id", True), num("requested_actual_amount", minimum=0),
       uid("existing_transaction_id", True), num("associate_amount", minimum=0), *properties()], mutable=False)
@@ -590,9 +589,8 @@ for t in list(TABLES.values()):
 simple = {
     "user_settings": {"default_density_device_id": "measurement_device"},
     "telegram_access": {"changed_by_user_id": "app_user"},
-    "domain_operation": {"source_message_id": "conversation_message", "target_plan_id": "brew_plan", "target_session_id": "brew_session", "candidate_recipe_version_id": "recipe_version", "candidate_measurement_revision_id": "measurement_revision", "candidate_usage_revision_id": "brew_usage_revision"},
+    "domain_operation": {"source_message_id": "conversation_message", "confirmation_source_message_id": "conversation_message", "target_plan_id": "brew_plan", "target_session_id": "brew_session", "candidate_recipe_version_id": "recipe_version", "candidate_measurement_revision_id": "measurement_revision", "candidate_usage_revision_id": "brew_usage_revision"},
     "operation_expectation": {"operation_id": "domain_operation"},
-    "operation_confirmation": {"operation_id": "domain_operation", "source_message_id": "conversation_message"},
     "operation_stock_line": {"operation_id": "domain_operation", "inventory_item_id": "inventory_item"},
     "operation_plan_impact": {"operation_id": "domain_operation", "reservation_id": "inventory_reservation"},
     "domain_audit": {"operation_id": "domain_operation"},
