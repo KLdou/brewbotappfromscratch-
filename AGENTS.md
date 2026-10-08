@@ -14,13 +14,15 @@
 - Codex owns architecture, design documents, plans, task selection, independent acceptance
   and commits. Antigravity/Gemini is the preferred external implementer; Luna (`gpt-6-luna`)
   is the alternative internal Codex implementer. Codex may make trivial fixes directly.
-- At the first working interaction each calendar day in `Europe/Minsk`, ask the user:
-  "Сегодня работаем с Antigravity (рекомендуется) или Luna внутри Codex?" Wait for the
-  answer before assigning implementation. A prior-day choice or silence is not today's choice.
-- Persist the explicit daily choice in ignored `.agent-exchange/session.json` and reuse it
-  across restarts that day. Do not ask again unless the user changes the choice or it is unusable.
+- At the start of each working session (a new chat or a new working period after a break), ask:
+  "В этой сессии работаем с Antigravity (рекомендуется) или Luna внутри Codex?" Wait for the
+  answer before assigning implementation. Another session's choice or silence is not consent.
+- Persist the explicit choice and working-session ID in ignored `.agent-exchange/session.json`.
+  Reuse it during that continuous session, including context compaction and task corrections;
+  do not ask before every task or reset the choice at midnight. Ask again if limits are exhausted,
+  the executor is unavailable or the user changes the choice; never silently switch executors.
   Changing the executor requires the user's decision and a stopped/reconciled previous task.
-- Follow [the collaboration policy](docs/agent-collaboration.md) for daily selection, both
+- Follow [the collaboration policy](docs/agent-collaboration.md) for session selection, both
   transports, assignment/report templates and acceptance. This policy supersedes older
   Luna-only routing statements; it does not approve drafts or expand implementation scope.
 - Antigravity uses existing IDE sessions and [the file protocol](docs/agent-file-protocol.md)

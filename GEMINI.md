@@ -10,7 +10,7 @@ development instructions for this new repository. Old BrewBotApp contracts are r
   Execute exactly one bounded task from its written plan; do not commit, push or publish.
 - File mode starts only after the user's explicit activation in this IDE session. A file
   appearing does not start a model turn. Claim only a fresh READY assignment addressed to
-  Gemini with the matching daily selection, worktree, task ID and sequence.
+  Gemini with the matching working-session selection, worktree, task ID and sequence.
 - During RUNNING, Gemini alone writes task files. Stop all task commands and writes before
   publishing RESULT; then wait. During RESULT/REVIEWING, do not edit implementation files.
 - Run the assignment's exact gates, diagnose failures, and mark checklist items complete
