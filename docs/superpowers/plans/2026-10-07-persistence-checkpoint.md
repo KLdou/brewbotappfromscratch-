@@ -1,5 +1,22 @@
 # Persistence checkpoint - 2026-10-07
 
+## Current state - 2026-10-08
+
+Task2 accepted at `53a4eb5`: all74 EF rows/configurations, full physical migration and exact
+source/EF/PostgreSQL comparisons. Task3 is accepted after stopped source and independent reviews:
+typed runtime-role write/read graphs for all74 tables, meaningful fresh-context assertions and
+actual passing-TRX coverage. Final evidence: `.artifacts/persistence-verification/582af806fc344cf08bb679ef75a70b62/`.
+Build had0warnings/errors;31unit+16PostgreSQL+10RoundTrip passed;74/74coverage;schema/EF differences
+empty;owned cleanup empty. CPU16;threeprojectsparallel withprescribed settings;elapsed249.725s.
+Owned test administration coordinates expensive CREATE/migration/referenceDDL/DROP batches only;
+domain DML remainsparallel. DROP90s and outercleanup500s reflect an observed successful56s
+checkpoint wait. Application UoW commit20s and rollback/dispose5s are unchanged.
+
+Next: Task4 real UoW/row-lock/atomic-stock/constraint/drift gates and final schema documentation.
+Do not restore old draft backups or redispatch Tasks1-3. The Oct7 pause record below is historical.
+
+## Historical pause
+
 Stopped at the user's request for today. All implementer commands/writes have stopped;
 no Task2 PostgreSQL lease or background helper remains. Work resumes in the existing worktree.
 

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
 using BrewBotApp.TestSupport.Postgres;
@@ -14,7 +15,7 @@ public sealed class PersistenceBehaviorTests
         var runId = RequireRunnerRunId();
         await using var lease = await OwnedDatabaseLease.CreateAsync(settings, runId);
         var options = CreateOptions(lease.MigrationDataSource);
-        await MigrateAsync(options);
+        await MigrateUnderMaintenanceGateAsync(lease, options);
 
         var unsetId = Guid.NewGuid();
         var falseId = Guid.NewGuid();
@@ -37,7 +38,7 @@ public sealed class PersistenceBehaviorTests
         var runId = RequireRunnerRunId();
         await using var lease = await OwnedDatabaseLease.CreateAsync(settings, runId);
         var options = CreateOptions(lease.MigrationDataSource);
-        await MigrateAsync(options);
+        await MigrateUnderMaintenanceGateAsync(lease, options);
 
         var id = Guid.NewGuid();
         await using (var insert = new BrewBotDbContext(options))
@@ -94,6 +95,22 @@ public sealed class PersistenceBehaviorTests
         new DbContextOptionsBuilder<BrewBotDbContext>()
             .UseNpgsql(dataSource, npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", "public"))
             .Options;
+
+    private static async Task MigrateUnderMaintenanceGateAsync(OwnedDatabaseLease lease, DbContextOptions<BrewBotDbContext> options)
+    {
+        await using var maintenanceGate = await OwnedDatabaseMaintenanceGate.AcquireAsync(lease.ServerIdentity);
+        var maintenanceTimer = Stopwatch.StartNew();
+        try
+        {
+            await MigrateAsync(options);
+            OwnedDatabaseDiagnostics.Record("schema_test_maintenance", "migration", "succeeded", maintenanceTimer.Elapsed);
+        }
+        catch (Exception exception)
+        {
+            OwnedDatabaseDiagnostics.Record("schema_test_maintenance", "migration", "failed", maintenanceTimer.Elapsed, exception);
+            throw;
+        }
+    }
 
     private static async Task MigrateAsync(DbContextOptions<BrewBotDbContext> options)
     {

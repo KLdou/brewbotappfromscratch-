@@ -24,6 +24,7 @@ public sealed class OwnedDatabaseLease : IAsyncDisposable
     public string LeaseId => Record.LeaseId;
     public string DatabaseName => Record.DatabaseName;
     public string RoleName => Record.RoleName;
+    public string ServerIdentity => Record.ServerIdentity;
     public NpgsqlDataSource MigrationDataSource { get; }
     public NpgsqlDataSource RuntimeDataSource { get; }
 
@@ -49,12 +50,21 @@ public sealed class OwnedDatabaseLease : IAsyncDisposable
         NpgsqlDataSource? migration = null;
         NpgsqlDataSource? runtime = null;
         OwnedDatabaseRecord? record = null;
+        var stage = "admin_connect";
+        var stageTimer = Stopwatch.StartNew();
+        void CompleteStage(string nextStage)
+        {
+            OwnedDatabaseDiagnostics.Record("owned_database_create", stage, "succeeded", stageTimer.Elapsed);
+            stage = nextStage;
+            stageTimer.Restart();
+        }
         try
         {
             var boundedAdmin = new NpgsqlConnectionStringBuilder(settings.AdminConnectionString) { Timeout = 10, CommandTimeout = 10 };
             await using var admin = new NpgsqlConnection(boundedAdmin.ConnectionString);
             await admin.OpenAsync(cancellationToken);
             var server = await GetServerIdentityAsync(admin, cancellationToken);
+            CompleteStage("role_create");
             var owner = Process.GetCurrentProcess();
             var now = DateTimeOffset.UtcNow;
             var runner = GetRunnerIdentity(owner);
@@ -77,19 +87,36 @@ public sealed class OwnedDatabaseLease : IAsyncDisposable
             OwnedDatabaseRegistry.Save(record);
             if (stageObserver is not null) await stageObserver(record.Stage, record);
 
+            CompleteStage("database_create");
             record = record with { Stage = "DatabaseCreatePending" };
             OwnedDatabaseRegistry.Save(record);
-            await ExecuteAsync(admin, $"CREATE DATABASE {QuoteIdentifier(database)} OWNER {QuoteIdentifier(role)}", cancellationToken);
+            await using (var maintenanceGate = await OwnedDatabaseMaintenanceGate.AcquireAsync(server, cancellationToken))
+            {
+                var databaseCreateTimer = Stopwatch.StartNew();
+                try
+                {
+                    await ExecuteAsync(admin, $"CREATE DATABASE {QuoteIdentifier(database)} OWNER {QuoteIdentifier(role)}", cancellationToken, commandTimeoutSeconds: 60);
+                    OwnedDatabaseDiagnostics.Record("owned_database_maintenance", "create_database_command", "succeeded", databaseCreateTimer.Elapsed);
+                }
+                catch (Exception exception)
+                {
+                    OwnedDatabaseDiagnostics.Record("owned_database_maintenance", "create_database_command", "failed", databaseCreateTimer.Elapsed, exception);
+                    throw;
+                }
+            }
             record = record with { Stage = OwnedDatabaseStages.DatabaseCreated };
             OwnedDatabaseRegistry.Save(record);
+            CompleteStage("database_created_observer");
             if (stageObserver is not null) await stageObserver(record.Stage, record);
 
+            CompleteStage("database_mark");
             var databaseOid = await ScalarLongAsync(admin, "SELECT oid::bigint FROM pg_database WHERE datname = @name AND datdba = @owner", database, cancellationToken, ownerOid: record.RoleOid);
             await ExecuteAsync(admin, $"COMMENT ON DATABASE {QuoteIdentifier(database)} IS '{marker}'", cancellationToken);
             record = record with { DatabaseOid = databaseOid, Stage = OwnedDatabaseStages.DatabaseMarked };
             OwnedDatabaseRegistry.Save(record);
             if (stageObserver is not null) await stageObserver(record.Stage, record);
 
+            CompleteStage("owner_transfer");
             record = record with { Stage = "OwnerTransferPending" };
             OwnedDatabaseRegistry.Save(record);
             await ExecuteAsync(admin, $"ALTER DATABASE {QuoteIdentifier(database)} OWNER TO CURRENT_USER", cancellationToken);
@@ -97,12 +124,14 @@ public sealed class OwnedDatabaseLease : IAsyncDisposable
             OwnedDatabaseRegistry.Save(record);
             if (stageObserver is not null) await stageObserver(record.Stage, record);
 
+            CompleteStage("database_grants");
             await ExecuteAsync(admin, $"REVOKE ALL ON DATABASE {QuoteIdentifier(database)} FROM PUBLIC", cancellationToken);
             await ExecuteAsync(admin, $"GRANT CONNECT ON DATABASE {QuoteIdentifier(database)} TO {QuoteIdentifier(role)}", cancellationToken);
             record = record with { Stage = OwnedDatabaseStages.RuntimeGranted };
             OwnedDatabaseRegistry.Save(record);
             if (stageObserver is not null) await stageObserver(record.Stage, record);
 
+            CompleteStage("public_schema_grants");
             var adminBuilder = new NpgsqlConnectionStringBuilder(settings.AdminConnectionString) { Database = database };
             await using (var dbAdmin = new NpgsqlConnection(adminBuilder.ConnectionString))
             {
@@ -111,6 +140,7 @@ public sealed class OwnedDatabaseLease : IAsyncDisposable
                 await ExecuteAsync(dbAdmin, $"GRANT USAGE ON SCHEMA public TO {QuoteIdentifier(role)}", cancellationToken);
             }
 
+            CompleteStage("runtime_login");
             var password = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
             record = record with { Stage = "RuntimeLoginPending" };
             OwnedDatabaseRegistry.Save(record);
@@ -126,10 +156,13 @@ public sealed class OwnedDatabaseLease : IAsyncDisposable
             record = record with { Stage = OwnedDatabaseStages.Ready };
             OwnedDatabaseRegistry.Save(record);
             if (stageObserver is not null) await stageObserver(record.Stage, record);
+            CompleteStage("ready_complete");
             return new OwnedDatabaseLease(settings, record, migration, runtime, lockFile);
         }
         catch (Exception primary)
         {
+            OwnedDatabaseDiagnostics.Record("owned_database_create", stage, "failed", stageTimer.Elapsed, primary);
+            var cleanupTimer = Stopwatch.StartNew();
             var findings = await RunCleanupStepsAsync(
                 () => runtime is null ? ValueTask.CompletedTask : runtime.DisposeAsync(),
                 () => migration is null ? ValueTask.CompletedTask : migration.DisposeAsync(),
@@ -137,6 +170,11 @@ public sealed class OwnedDatabaseLease : IAsyncDisposable
                 () => OwnedDatabaseRegistry.ReleaseExclusiveLock(lockFile, leaseId),
                 TimeSpan.FromSeconds(10), runnerRunId, leaseId);
             if (findings.Count > 0) primary.Data["OwnedCleanupFindings"] = JsonSerializer.Serialize(findings);
+            foreach (var finding in findings)
+            {
+                OwnedDatabaseDiagnostics.Record("owned_database_cleanup", $"{finding.Resource}.{finding.Action}", finding.Outcome,
+                    cleanupTimer.Elapsed, finding.Outcome == "failed" ? new CleanupFindingException(finding) : null);
+            }
             throw;
         }
     }
@@ -145,6 +183,7 @@ public sealed class OwnedDatabaseLease : IAsyncDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        var cleanupTimer = Stopwatch.StartNew();
         var findings = await RunCleanupStepsAsync(
             () => RuntimeDataSource.DisposeAsync(),
             () => MigrationDataSource.DisposeAsync(),
@@ -156,10 +195,15 @@ public sealed class OwnedDatabaseLease : IAsyncDisposable
                 _leaseLock = null;
             },
             TimeSpan.FromSeconds(10), Record.RunnerRunId, LeaseId);
+        foreach (var finding in findings)
+        {
+            OwnedDatabaseDiagnostics.Record("owned_database_cleanup", $"{finding.Resource}.{finding.Action}", finding.Outcome,
+                cleanupTimer.Elapsed, finding.Outcome == "failed" ? new CleanupFindingException(finding) : null);
+        }
         if (findings.Count > 0)
         {
             throw new AggregateException("Owned PostgreSQL lease cleanup reported failures.", findings.Select(finding =>
-                new InvalidOperationException($"{finding.Resource}:{finding.Action}:{finding.ReasonCode}")));
+                new CleanupFindingException(finding)));
         }
     }
 
@@ -175,7 +219,8 @@ public sealed class OwnedDatabaseLease : IAsyncDisposable
         var findings = new List<CleanupFinding>();
         await AttemptAsync("runtime-pool", "dispose", () => runtimeDispose().AsTask(), stepTimeout, findings, runnerRunId, leaseId);
         await AttemptAsync("migration-pool", "dispose", () => migrationDispose().AsTask(), stepTimeout, findings, runnerRunId, leaseId);
-        var resourceCleanupTimeout = TimeSpan.FromTicks(checked(stepTimeout.Ticks * 15));
+        // Bound owned cleanup for 45s of verification, 300s of queueing, 15s revalidation, 90s DROP, and 15s role cleanup, with margin.
+        var resourceCleanupTimeout = TimeSpan.FromTicks(checked(stepTimeout.Ticks * 50));
         await AttemptAsync("owned-resources", "cleanup", resourceCleanup, resourceCleanupTimeout, findings, runnerRunId, leaseId);
         await AttemptAsync("lease-lock", "release", () =>
         {
@@ -195,14 +240,10 @@ public sealed class OwnedDatabaseLease : IAsyncDisposable
         {
             foreach (var inner in aggregate.Flatten().InnerExceptions)
             {
-                var parts = inner.Message.Split(':');
-                if (parts.Length >= 2 && (parts[0] is "database" or "role" or "server" or "registry"))
+                if (inner is CleanupFindingException structured)
                 {
-                    var reason = parts[1] is "OwnershipMismatch" or "CleanupTimeout" or "CleanupFailed" or "ConnectionFailure" or "ServerIdentityMismatch" or "OwnershipRecordInvalid"
-                        ? parts[1]
-                        : "CleanupFailed";
-                    var sqlState = parts.Length >= 3 && parts[2].Length == 5 && parts[2].All(char.IsAsciiLetterOrDigit) ? parts[2] : null;
-                    findings.Add(new(runnerRunId, leaseId, parts[0], action, "failed", reason, sqlState));
+                    var source = structured.Finding;
+                    findings.Add(new(runnerRunId, leaseId, source.Resource, source.Action, source.Outcome, source.ReasonCode, source.SqlState));
                 }
                 else
                 {
@@ -212,14 +253,22 @@ public sealed class OwnedDatabaseLease : IAsyncDisposable
         }
         catch (Exception exception)
         {
-            var reason = exception is Npgsql.PostgresException postgres ? $"PostgresError:{postgres.SqlState}"
+            var reason = exception is Npgsql.PostgresException ? "PostgresError"
                 : exception is Npgsql.NpgsqlException ? "ConnectionFailure"
                 : "CleanupFailed";
-            var sqlState = exception is Npgsql.PostgresException direct ? direct.SqlState
-                : exception.InnerException is Npgsql.PostgresException inner ? inner.SqlState
-                : null;
+            var sqlState = GetSqlState(exception);
             findings.Add(new(runnerRunId, leaseId, resource, action, "failed", reason, sqlState));
         }
+    }
+
+    private static string? GetSqlState(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is Npgsql.PostgresException postgres) return postgres.SqlState;
+        }
+
+        return null;
     }
 
     private static (int ProcessId, long StartTicks) GetRunnerIdentity(Process owner)
@@ -242,9 +291,10 @@ public sealed class OwnedDatabaseLease : IAsyncDisposable
         return (string)(await command.ExecuteScalarAsync(cancellationToken))!;
     }
 
-    internal static async Task ExecuteAsync(NpgsqlConnection connection, string sql, CancellationToken ct, NpgsqlTransaction? transaction = null)
+    internal static async Task ExecuteAsync(NpgsqlConnection connection, string sql, CancellationToken ct,
+        NpgsqlTransaction? transaction = null, int commandTimeoutSeconds = 10)
     {
-        await using var command = new NpgsqlCommand(sql, connection, transaction) { CommandTimeout = 10 };
+        await using var command = new NpgsqlCommand(sql, connection, transaction) { CommandTimeout = commandTimeoutSeconds };
         await command.ExecuteNonQueryAsync(ct);
     }
 

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Security.Cryptography;
+using BrewBotApp.TestSupport.Postgres;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Npgsql;
 
@@ -38,20 +39,52 @@ public static class SchemaCatalogVerifier
         IModel model,
         string liveSchema = "brew",
         string? migrationId = null,
+        string? expectedServerIdentity = null,
         string? evidenceDirectory = null,
         CancellationToken cancellationToken = default)
     {
         var referenceSchema = ReferenceSchemaBuilder.SchemaNameFor(leaseId);
         PostgresCatalogSnapshot reference;
-        await ReferenceSchemaBuilder.CreateAsync(adminDataSource, leaseId, catalogPath, cancellationToken);
-        try
+        string serverIdentity;
+        await using (var identityConnection = await adminDataSource.OpenConnectionAsync(cancellationToken))
         {
-            reference = await PostgresCatalogExporter.ExportAsync(adminDataSource, referenceSchema, cancellationToken);
+            serverIdentity = await OwnedDatabaseLease.GetServerIdentityAsync(identityConnection, cancellationToken);
         }
-        finally
+
+        if (expectedServerIdentity is not null && !string.Equals(serverIdentity, expectedServerIdentity, StringComparison.Ordinal))
         {
-            // The reference objects live only in this exact lease-owned schema.
-            await ReferenceSchemaBuilder.DropAsync(adminDataSource, leaseId, catalogPath, CancellationToken.None);
+            throw new InvalidOperationException("The schema verifier data source does not match the owned lease server identity.");
+        }
+
+        await using (var maintenanceGate = await OwnedDatabaseMaintenanceGate.AcquireAsync(serverIdentity, cancellationToken))
+        {
+            var maintenanceTimer = System.Diagnostics.Stopwatch.StartNew();
+            Exception? batchFailure = null;
+            try
+            {
+                await ReferenceSchemaBuilder.CreateAsync(adminDataSource, leaseId, catalogPath, cancellationToken);
+                reference = await PostgresCatalogExporter.ExportAsync(adminDataSource, referenceSchema, cancellationToken);
+            }
+            catch (Exception exception)
+            {
+                batchFailure = exception;
+                throw;
+            }
+            finally
+            {
+                try
+                {
+                    // The reference objects live only in this exact lease-owned schema.
+                    await ReferenceSchemaBuilder.DropAsync(adminDataSource, leaseId, catalogPath, CancellationToken.None);
+                }
+                catch (Exception exception)
+                {
+                    OwnedDatabaseDiagnostics.Record("schema_reference_maintenance", "reference_schema_batch", "failed", maintenanceTimer.Elapsed, exception);
+                    throw;
+                }
+                OwnedDatabaseDiagnostics.Record("schema_reference_maintenance", "reference_schema_batch",
+                    batchFailure is null ? "succeeded" : "failed", maintenanceTimer.Elapsed, batchFailure);
+            }
         }
 
         // Export the migrated schema only after the source reference has been removed.

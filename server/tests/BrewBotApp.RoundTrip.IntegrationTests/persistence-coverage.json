@@ -1,0 +1,374 @@
+{
+  "tables": [
+    {
+      "name": "app_user",
+      "module": "Identity",
+      "test": "IdentityRoundTripTests.AppUser_owned_graph_round_trips"
+    },
+    {
+      "name": "user_identity",
+      "module": "Identity",
+      "test": "IdentityRoundTripTests.AppUser_owned_graph_round_trips"
+    },
+    {
+      "name": "telegram_access",
+      "module": "Identity",
+      "test": "IdentityRoundTripTests.AppUser_owned_graph_round_trips"
+    },
+    {
+      "name": "api_session",
+      "module": "Identity",
+      "test": "IdentityRoundTripTests.AppUser_owned_graph_round_trips"
+    },
+    {
+      "name": "user_settings",
+      "module": "Identity",
+      "test": "IdentityRoundTripTests.AppUser_owned_graph_round_trips"
+    },
+    {
+      "name": "domain_operation",
+      "module": "Identity",
+      "test": "InventoryRoundTripTests.Inventory_ledger_graph_round_trips"
+    },
+    {
+      "name": "operation_expectation",
+      "module": "Identity",
+      "test": "InventoryRoundTripTests.Inventory_ledger_graph_round_trips"
+    },
+    {
+      "name": "operation_stock_line",
+      "module": "Identity",
+      "test": "InventoryRoundTripTests.Inventory_ledger_graph_round_trips"
+    },
+    {
+      "name": "operation_plan_impact",
+      "module": "Identity",
+      "test": "InventoryRoundTripTests.Inventory_ledger_graph_round_trips"
+    },
+    {
+      "name": "domain_audit",
+      "module": "Identity",
+      "test": "InventoryRoundTripTests.Inventory_ledger_graph_round_trips"
+    },
+    {
+      "name": "canonical_ingredient",
+      "module": "Dictionary",
+      "test": "DictionaryRoundTripTests.Canonical_and_reference_graph_round_trips"
+    },
+    {
+      "name": "ingredient_tag",
+      "module": "Dictionary",
+      "test": "DictionaryRoundTripTests.Canonical_and_reference_graph_round_trips"
+    },
+    {
+      "name": "canonical_ingredient_tag",
+      "module": "Dictionary",
+      "test": "DictionaryRoundTripTests.Canonical_and_reference_graph_round_trips"
+    },
+    {
+      "name": "beer_style",
+      "module": "Dictionary",
+      "test": "DictionaryRoundTripTests.Canonical_and_reference_graph_round_trips"
+    },
+    {
+      "name": "ingredient_reference",
+      "module": "Dictionary",
+      "test": "DictionaryRoundTripTests.Canonical_and_reference_graph_round_trips"
+    },
+    {
+      "name": "calculation_policy",
+      "module": "Dictionary",
+      "test": "DictionaryRoundTripTests.Canonical_and_reference_graph_round_trips"
+    },
+    {
+      "name": "equipment",
+      "module": "EquipmentWater",
+      "test": "EquipmentWaterRoundTripTests.Equipment_and_water_graph_round_trips"
+    },
+    {
+      "name": "equipment_power",
+      "module": "EquipmentWater",
+      "test": "EquipmentWaterRoundTripTests.Equipment_and_water_graph_round_trips"
+    },
+    {
+      "name": "equipment_performance",
+      "module": "EquipmentWater",
+      "test": "EquipmentWaterRoundTripTests.Equipment_and_water_graph_round_trips"
+    },
+    {
+      "name": "measurement_device",
+      "module": "EquipmentWater",
+      "test": "EquipmentWaterRoundTripTests.Equipment_and_water_graph_round_trips"
+    },
+    {
+      "name": "water_profile",
+      "module": "EquipmentWater",
+      "test": "EquipmentWaterRoundTripTests.Equipment_and_water_graph_round_trips"
+    },
+    {
+      "name": "recipe",
+      "module": "RecipesPlans",
+      "test": "RecipePlanRoundTripTests.Recipe_and_plan_graph_round_trips"
+    },
+    {
+      "name": "recipe_version",
+      "module": "RecipesPlans",
+      "test": "RecipePlanRoundTripTests.Recipe_and_plan_graph_round_trips"
+    },
+    {
+      "name": "recipe_ingredient",
+      "module": "RecipesPlans",
+      "test": "RecipePlanRoundTripTests.Recipe_and_plan_graph_round_trips"
+    },
+    {
+      "name": "recipe_step",
+      "module": "RecipesPlans",
+      "test": "RecipePlanRoundTripTests.Recipe_and_plan_graph_round_trips"
+    },
+    {
+      "name": "brew_plan",
+      "module": "RecipesPlans",
+      "test": "RecipePlanRoundTripTests.Recipe_and_plan_graph_round_trips"
+    },
+    {
+      "name": "brew_plan_ingredient",
+      "module": "RecipesPlans",
+      "test": "RecipePlanRoundTripTests.Recipe_and_plan_graph_round_trips"
+    },
+    {
+      "name": "brew_plan_step",
+      "module": "RecipesPlans",
+      "test": "RecipePlanRoundTripTests.Recipe_and_plan_graph_round_trips"
+    },
+    {
+      "name": "brew_plan_equipment",
+      "module": "RecipesPlans",
+      "test": "RecipePlanRoundTripTests.Recipe_and_plan_graph_round_trips"
+    },
+    {
+      "name": "brew_plan_water",
+      "module": "RecipesPlans",
+      "test": "RecipePlanRoundTripTests.Recipe_and_plan_graph_round_trips"
+    },
+    {
+      "name": "brew_plan_water_addition",
+      "module": "RecipesPlans",
+      "test": "RecipePlanRoundTripTests.Recipe_and_plan_graph_round_trips"
+    },
+    {
+      "name": "inventory_item",
+      "module": "Inventory",
+      "test": "InventoryRoundTripTests.Inventory_ledger_graph_round_trips"
+    },
+    {
+      "name": "inventory_valuation",
+      "module": "Inventory",
+      "test": "InventoryRoundTripTests.Inventory_ledger_graph_round_trips"
+    },
+    {
+      "name": "inventory_transaction",
+      "module": "Inventory",
+      "test": "InventoryRoundTripTests.Inventory_ledger_graph_round_trips"
+    },
+    {
+      "name": "inventory_reservation",
+      "module": "Inventory",
+      "test": "InventoryRoundTripTests.Inventory_ledger_graph_round_trips"
+    },
+    {
+      "name": "reservation_event",
+      "module": "Inventory",
+      "test": "InventoryRoundTripTests.Inventory_ledger_graph_round_trips"
+    },
+    {
+      "name": "inventory_mapping_event",
+      "module": "Inventory",
+      "test": "InventoryRoundTripTests.Inventory_ledger_graph_round_trips"
+    },
+    {
+      "name": "ingredient_stock_policy",
+      "module": "Inventory",
+      "test": "InventoryRoundTripTests.Inventory_ledger_graph_round_trips"
+    },
+    {
+      "name": "brew_session",
+      "module": "Brewing",
+      "test": "BrewingRoundTripTests.Actual_brew_graph_round_trips"
+    },
+    {
+      "name": "brew_session_step",
+      "module": "Brewing",
+      "test": "BrewingRoundTripTests.Actual_brew_graph_round_trips"
+    },
+    {
+      "name": "brew_ingredient_usage",
+      "module": "Brewing",
+      "test": "BrewingRoundTripTests.Actual_brew_graph_round_trips"
+    },
+    {
+      "name": "brew_usage_revision",
+      "module": "Brewing",
+      "test": "BrewingRoundTripTests.Actual_brew_graph_round_trips"
+    },
+    {
+      "name": "usage_ledger_allocation",
+      "module": "Brewing",
+      "test": "BrewingRoundTripTests.Actual_brew_graph_round_trips"
+    },
+    {
+      "name": "brew_measurement",
+      "module": "Brewing",
+      "test": "BrewingRoundTripTests.Actual_brew_graph_round_trips"
+    },
+    {
+      "name": "measurement_revision",
+      "module": "Brewing",
+      "test": "BrewingRoundTripTests.Actual_brew_graph_round_trips"
+    },
+    {
+      "name": "measurement_correction",
+      "module": "Brewing",
+      "test": "BrewingRoundTripTests.Actual_brew_graph_round_trips"
+    },
+    {
+      "name": "brew_measurement_selection",
+      "module": "Brewing",
+      "test": "BrewingRoundTripTests.Actual_brew_graph_round_trips"
+    },
+    {
+      "name": "brew_calculation",
+      "module": "Brewing",
+      "test": "BrewingRoundTripTests.Actual_brew_graph_round_trips"
+    },
+    {
+      "name": "calculation_usage_input",
+      "module": "Brewing",
+      "test": "BrewingRoundTripTests.Actual_brew_graph_round_trips"
+    },
+    {
+      "name": "calculation_measurement_input",
+      "module": "Brewing",
+      "test": "BrewingRoundTripTests.Actual_brew_graph_round_trips"
+    },
+    {
+      "name": "brew_event",
+      "module": "Brewing",
+      "test": "BrewingRoundTripTests.Actual_brew_graph_round_trips"
+    },
+    {
+      "name": "brew_equipment_use",
+      "module": "Brewing",
+      "test": "BrewingRoundTripTests.Actual_brew_graph_round_trips"
+    },
+    {
+      "name": "packaging_entry",
+      "module": "Brewing",
+      "test": "BrewingRoundTripTests.Actual_brew_graph_round_trips"
+    },
+    {
+      "name": "telegram_inbox",
+      "module": "Communication",
+      "test": "CommunicationRoundTripTests.Conversation_and_delivery_graph_round_trips"
+    },
+    {
+      "name": "conversation",
+      "module": "Communication",
+      "test": "CommunicationRoundTripTests.Conversation_and_delivery_graph_round_trips"
+    },
+    {
+      "name": "conversation_message",
+      "module": "Communication",
+      "test": "CommunicationRoundTripTests.Conversation_and_delivery_graph_round_trips"
+    },
+    {
+      "name": "tool_execution",
+      "module": "Communication",
+      "test": "CommunicationRoundTripTests.Conversation_and_delivery_graph_round_trips"
+    },
+    {
+      "name": "notification",
+      "module": "Communication",
+      "test": "CommunicationRoundTripTests.Conversation_and_delivery_graph_round_trips"
+    },
+    {
+      "name": "notification_delivery",
+      "module": "Communication",
+      "test": "CommunicationRoundTripTests.Conversation_and_delivery_graph_round_trips"
+    },
+    {
+      "name": "notification_delivery_item",
+      "module": "Communication",
+      "test": "CommunicationRoundTripTests.Conversation_and_delivery_graph_round_trips"
+    },
+    {
+      "name": "store",
+      "module": "Stores",
+      "test": "StoreShoppingRoundTripTests.Store_and_shopping_graph_round_trips"
+    },
+    {
+      "name": "store_offer",
+      "module": "Stores",
+      "test": "StoreShoppingRoundTripTests.Store_and_shopping_graph_round_trips"
+    },
+    {
+      "name": "store_offer_history",
+      "module": "Stores",
+      "test": "StoreShoppingRoundTripTests.Store_and_shopping_graph_round_trips"
+    },
+    {
+      "name": "store_delivery_rule",
+      "module": "Stores",
+      "test": "StoreShoppingRoundTripTests.Store_and_shopping_graph_round_trips"
+    },
+    {
+      "name": "shopping_list",
+      "module": "Stores",
+      "test": "StoreShoppingRoundTripTests.Store_and_shopping_graph_round_trips"
+    },
+    {
+      "name": "shopping_list_item",
+      "module": "Stores",
+      "test": "StoreShoppingRoundTripTests.Store_and_shopping_graph_round_trips"
+    },
+    {
+      "name": "knowledge_document",
+      "module": "KnowledgeSharing",
+      "test": "KnowledgeSharingRoundTripTests.Documents_and_sharing_graph_round_trips"
+    },
+    {
+      "name": "knowledge_document_version",
+      "module": "KnowledgeSharing",
+      "test": "KnowledgeSharingRoundTripTests.Documents_and_sharing_graph_round_trips"
+    },
+    {
+      "name": "knowledge_chunk",
+      "module": "KnowledgeSharing",
+      "test": "KnowledgeSharingRoundTripTests.Documents_and_sharing_graph_round_trips"
+    },
+    {
+      "name": "answer_source",
+      "module": "KnowledgeSharing",
+      "test": "KnowledgeSharingRoundTripTests.Documents_and_sharing_graph_round_trips"
+    },
+    {
+      "name": "recipe_share",
+      "module": "KnowledgeSharing",
+      "test": "KnowledgeSharingRoundTripTests.Documents_and_sharing_graph_round_trips"
+    },
+    {
+      "name": "brew_session_share",
+      "module": "KnowledgeSharing",
+      "test": "KnowledgeSharingRoundTripTests.Documents_and_sharing_graph_round_trips"
+    },
+    {
+      "name": "asset",
+      "module": "KnowledgeSharing",
+      "test": "KnowledgeSharingRoundTripTests.Documents_and_sharing_graph_round_trips"
+    },
+    {
+      "name": "brew_plan_revision",
+      "module": "RecipesPlans",
+      "test": "RecipePlanRoundTripTests.Recipe_and_plan_graph_round_trips"
+    }
+  ]
+}

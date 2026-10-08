@@ -1,4 +1,5 @@
 using BrewBotApp.TestSupport.Postgres;
+using System.Text.Json;
 
 namespace BrewBotApp.Infrastructure.Tests.Postgres;
 
@@ -51,12 +52,42 @@ public sealed class OwnedDatabaseLeaseCleanupTests
             () => ValueTask.CompletedTask,
             () => ValueTask.CompletedTask,
             () => Task.FromException(new AggregateException(
-                new InvalidOperationException("database:OwnershipMismatch:"),
-                new InvalidOperationException("role:PostgresError:2BP01"))),
+                new CleanupFindingException(new CleanupFinding("run", "lease", "database", "revalidate", "failed", "OwnershipMismatch")),
+                new CleanupFindingException(new CleanupFinding("run", "lease", "role", "drop", "failed", "PostgresError", "2BP01")))),
             () => { },
             TimeSpan.FromSeconds(1));
 
         Assert.Contains(findings, finding => finding.Resource == "database" && finding.ReasonCode == "OwnershipMismatch");
         Assert.Contains(findings, finding => finding.Resource == "role" && finding.SqlState == "2BP01");
+    }
+
+    [Fact]
+    public void Structured_cleanup_findings_preserve_primary_and_sqlstate_without_exception_text()
+    {
+        var primary = new InvalidOperationException("Primary test failure");
+        var cleanupFailure = new AggregateException("Owned cleanup failed.",
+            new CleanupFindingException(new CleanupFinding("run", "lease", "role", "drop", "failed", "PostgresError", "2BP01")));
+
+        OwnedDatabaseDiagnostics.AttachCleanupFindings(primary, cleanupFailure);
+
+        Assert.Equal("Primary test failure", primary.Message);
+        using var document = JsonDocument.Parse((string)primary.Data["OwnedLeaseCleanupFindings"]!);
+        var finding = document.RootElement[0];
+        Assert.Equal("role", finding.GetProperty("resource").GetString());
+        Assert.Equal("drop", finding.GetProperty("action").GetString());
+        Assert.Equal("PostgresError", finding.GetProperty("reason").GetString());
+        Assert.Equal("2BP01", finding.GetProperty("sqlState").GetString());
+        Assert.DoesNotContain("Primary test failure", primary.Data["OwnedLeaseCleanupFindings"]!.ToString());
+        Assert.DoesNotContain("Owned cleanup failed", primary.Data["OwnedLeaseCleanupFindings"]!.ToString());
+    }
+
+    [Fact]
+    public void Sqlstate_projection_reads_typed_cleanup_findings_through_nested_aggregates()
+    {
+        var finding = new CleanupFinding("run", "lease", "role", "drop", "failed", "PostgresError", "2BP01");
+        var exception = new AggregateException("Ignored outer message.",
+            new InvalidOperationException("Ignored wrapper message.", new CleanupFindingException(finding)));
+
+        Assert.Equal("2BP01", OwnedDatabaseDiagnostics.FindSqlState(exception));
     }
 }

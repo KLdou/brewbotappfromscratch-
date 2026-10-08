@@ -122,19 +122,19 @@ ReferenceSchemaBuilder,SchemaCatalogVerifier}.cs; Postgres.IntegrationTests/Sche
 **Create:** TestSupport/Fixtures/{IdentityGraph,DictionaryGraph,EquipmentWaterGraph,RecipePlanGraph,
 InventoryGraph,BrewingGraph,CommunicationGraph,StoreShoppingGraph,KnowledgeSharingGraph}.cs;
 RoundTrip.IntegrationTests/Modules/<Module>RoundTripTests.cs (nine modules), CoverageTests.cs;
-tests/persistence-coverage.json. **Modify:** TestSupport/Postgres fixture helper as needed, runner.
+server/tests/BrewBotApp.RoundTrip.IntegrationTests/persistence-coverage.json. **Modify:** TestSupport/Postgres fixture helper as needed, runner.
 
-- [ ] Each module test first fails its missing seed/behavior, then implement an explicitly authored valid graph.
+- [x] Each module test first fails its missing seed/behavior, then implement an explicitly authored valid graph.
   Shared prerequisite factories may reuse real typed rows, but no generic default-value generator from CHECK rules.
-- [ ] Every catalog model inserted via EF inside UoW; new context AsNoTracking reads it back. Assertions check
+- [x] Every catalog model inserted via EF inside UoW; new context AsNoTracking reads it back. Assertions check
   persisted IDs and meaningful typed values, unknown/null, numeric scales, UTC/date, arrays/bytea/JSON/generated fields.
-- [ ] Mandatory plan/revision loop uses known IDs and two Flush stages, not Raw SQL INSERT or disabled constraints.
+- [x] Mandatory plan/revision loop uses known IDs and two Flush stages, not Raw SQL INSERT or disabled constraints.
   Optional current pointers filled only in allowed stages of same transaction. Snapshot/revision/context references correct.
-- [ ] Test loaded parent and inverse child collections/references across modules, self-parent links, multiple FKs
+- [x] Test loaded parent and inverse child collections/references across modules, self-parent links, multiple FKs
   between same table pair. A scalar FK alone must not be mistaken for a loaded navigation.
-- [ ] Coverage manifest maps exactly 74 table names to real passing test names; no missing/extra table and no count-only pass.
-- [ ] Round-trip false for default=true, decimal precision edge, null Canonical commercial name, and generated tsvector.
-- [ ] Build once after final edit and run independent suites --no-build concurrently with configured PostgreSQL.
+- [x] Coverage manifest maps exactly 74 table names to real passing test names; no missing/extra table and no count-only pass.
+- [x] Round-trip false for default=true, decimal precision edge, null Canonical commercial name, and generated tsvector.
+- [x] Build once after final edit and run independent suites --no-build concurrently with configured PostgreSQL.
   Report fresh-context proof/coverage and actual cleanup. Codex review/commit: `test: round trip every persistence model in PostgreSQL`.
 
 ## Task 4 — Transaction/constraints/drift gates and documentation acceptance

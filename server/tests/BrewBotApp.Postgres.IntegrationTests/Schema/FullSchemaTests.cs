@@ -29,19 +29,34 @@ public sealed class FullSchemaTests
             .UseNpgsql(lease.MigrationDataSource, npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", "public"))
             .Options;
 
-        await using (var context = new BrewBotDbContext(options))
+        await using (var maintenanceGate = await OwnedDatabaseMaintenanceGate.AcquireAsync(lease.ServerIdentity))
         {
-            await context.Database.MigrateAsync();
+            var maintenanceTimer = Stopwatch.StartNew();
+            try
+            {
+                await using (var context = new BrewBotDbContext(options))
+                {
+                    await context.Database.MigrateAsync();
+                }
+
+                await GrantRuntimeDmlAsync(lease.MigrationDataSource, lease.RoleName);
+                OwnedDatabaseDiagnostics.Record("schema_test_maintenance", "migration_and_runtime_grants", "succeeded", maintenanceTimer.Elapsed);
+            }
+            catch (Exception exception)
+            {
+                OwnedDatabaseDiagnostics.Record("schema_test_maintenance", "migration_and_runtime_grants", "failed", maintenanceTimer.Elapsed, exception);
+                throw;
+            }
         }
 
-        await GrantRuntimeDmlAsync(lease.MigrationDataSource, lease.RoleName);
         var migrationId = await ReadMigrationIdAsync(lease.MigrationDataSource);
         await AssertRuntimePrivilegesAsync(lease.RuntimeDataSource, lease.RoleName);
         using var metadataContext = new BrewBotDbContext(options);
         var manifestPath = Path.Combine(FindRepoRoot(), "server", "src", "BrewBotApp.Infrastructure", "Persistence", "navigation-manifest.json");
         var result = await SchemaCatalogVerifier.VerifyAsync(lease.MigrationDataSource, lease.LeaseId, catalogPath, manifestPath,
             metadataContext.GetService<IDesignTimeModel>().Model,
-            migrationId: migrationId, evidenceDirectory: Environment.GetEnvironmentVariable("BREWBOT_TEST_SCHEMA_EVIDENCE_DIR"));
+            migrationId: migrationId, expectedServerIdentity: lease.ServerIdentity,
+            evidenceDirectory: Environment.GetEnvironmentVariable("BREWBOT_TEST_SCHEMA_EVIDENCE_DIR"));
         Assert.True(result.IsMatch, string.Join(Environment.NewLine, result.Differences));
         Assert.Equal(18, int.Parse(result.ServerVersion.Split('.')[0], System.Globalization.CultureInfo.InvariantCulture));
         Assert.Equal("20261007192548_InitialFullSchema", result.MigrationId);

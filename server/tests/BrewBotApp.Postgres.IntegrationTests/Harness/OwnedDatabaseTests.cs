@@ -127,7 +127,7 @@ public sealed class OwnedDatabaseTests
             started = child.Start();
             Assert.True(started);
             var output = child.StandardOutput.ReadLineAsync();
-            var completed = await Task.WhenAny(output, Task.Delay(TimeSpan.FromSeconds(60)));
+            var completed = await Task.WhenAny(output, Task.Delay(TimeSpan.FromSeconds(400)));
             Assert.Same(output, completed);
             var childInfo = (await output)?.Split('|');
             Assert.NotNull(childInfo);
@@ -182,7 +182,10 @@ public sealed class OwnedDatabaseTests
         {
             started = child.Start();
             Assert.True(started);
-            var readyLine = await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30));
+            var readinessBudget = stage == OwnedDatabaseStages.DatabaseCreated
+                ? TimeSpan.FromSeconds(400)
+                : TimeSpan.FromSeconds(30);
+            var readyLine = await child.StandardOutput.ReadLineAsync().WaitAsync(readinessBudget);
             Assert.NotNull(readyLine);
             childInfo = readyLine.Split('|');
             Assert.Equal(stage, childInfo[0]);

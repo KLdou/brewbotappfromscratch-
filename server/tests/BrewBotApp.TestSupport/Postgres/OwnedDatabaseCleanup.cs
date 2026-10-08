@@ -9,10 +9,22 @@ public sealed record CleanupReport(IReadOnlyList<CleanupFinding> Findings)
     public bool HasFailures => Findings.Any(f => f.Outcome == "failed");
 }
 
+public sealed class CleanupFindingException : Exception
+{
+    public CleanupFindingException(CleanupFinding finding)
+        : base($"Owned PostgreSQL cleanup failed for {finding.Resource} during {finding.Action} ({finding.ReasonCode}).")
+    {
+        Finding = finding;
+    }
+
+    public CleanupFinding Finding { get; }
+}
+
 public static class OwnedDatabaseCleanup
 {
     private static readonly TimeSpan ResourceTimeout = TimeSpan.FromSeconds(15);
-    private static readonly TimeSpan DatabaseDropTimeout = TimeSpan.FromSeconds(45);
+    // PostgreSQL may spend a measured checkpoint interval inside DROP DATABASE; keep this bounded admin budget scoped to DROP.
+    private static readonly TimeSpan DatabaseDropTimeout = TimeSpan.FromSeconds(90);
 
     public static Task<CleanupReport> CleanupStaleAsync(TestDatabaseSettings settings, CancellationToken cancellationToken = default) => CleanupStaleAsync(settings, null, cancellationToken);
 
@@ -32,7 +44,7 @@ public static class OwnedDatabaseCleanup
                 findings.Add(Finding(record, "lease", "skip", "skipped", "WorkerStillActive"));
                 continue;
             }
-            try { findings.AddRange(await CleanupRecordAsync(settings, record, false, false, registryDirectory)); }
+            try { findings.AddRange(await CleanupRecordAsync(settings, record, false, false, registryDirectory, cancellationToken)); }
             catch (Exception ex) { findings.Add(Finding(record, "server", "verify", "failed", Reason(ex), SqlState(ex))); }
         }
         return new CleanupReport(findings);
@@ -40,12 +52,13 @@ public static class OwnedDatabaseCleanup
 
     internal static async Task CleanupAsync(TestDatabaseSettings settings, OwnedDatabaseRecord record, bool allowCurrentWorker, bool lockAlreadyHeld, CancellationToken cancellationToken = default)
     {
-        var report = await CleanupRecordAsync(settings, record, allowCurrentWorker, lockAlreadyHeld, null);
+        var report = await CleanupRecordAsync(settings, record, allowCurrentWorker, lockAlreadyHeld, null, cancellationToken);
         var failures = report.Where(f => f.Outcome == "failed").ToArray();
-        if (failures.Length != 0) throw new AggregateException("Owned PostgreSQL cleanup failed.", failures.Select(f => new InvalidOperationException($"{f.Resource}:{f.ReasonCode}:{f.SqlState}")));
+        if (failures.Length != 0) throw new AggregateException("Owned PostgreSQL cleanup failed.", failures.Select(f => new CleanupFindingException(f)));
     }
 
-    private static async Task<IReadOnlyList<CleanupFinding>> CleanupRecordAsync(TestDatabaseSettings settings, OwnedDatabaseRecord record, bool allowCurrentWorker, bool lockAlreadyHeld, string? registryDirectory)
+    private static async Task<IReadOnlyList<CleanupFinding>> CleanupRecordAsync(TestDatabaseSettings settings, OwnedDatabaseRecord record,
+        bool allowCurrentWorker, bool lockAlreadyHeld, string? registryDirectory, CancellationToken cancellationToken)
     {
         var findings = new List<CleanupFinding>();
         if (!ValidIdentity(record)) return [Finding(record, "registry", "verify", "failed", "OwnershipRecordInvalid")];
@@ -109,16 +122,64 @@ public static class OwnedDatabaseCleanup
 
             if (dbVerified)
             {
+                OwnedDatabaseMaintenanceGate? gate = null;
                 try
                 {
-                    using var timeout = new CancellationTokenSource(DatabaseDropTimeout);
-                    await using var connection = new NpgsqlConnection(builder.ConnectionString);
-                    await connection.OpenAsync(timeout.Token).WaitAsync(TimeSpan.FromSeconds(5));
-                    await DropDatabaseAsync(connection, record.DatabaseName, timeout.Token).WaitAsync(DatabaseDropTimeout);
-                    findings.Add(Finding(record, "database", "drop", "succeeded", "OwnedResourceRemoved"));
-                    dbAbsent = true;
+                    gate = await OwnedDatabaseMaintenanceGate.AcquireAsync(record.ServerIdentity, cancellationToken);
+                    var revalidationTimer = Stopwatch.StartNew();
+                    try
+                    {
+                        using var timeout = new CancellationTokenSource(ResourceTimeout);
+                        await using var verify = new NpgsqlConnection(builder.ConnectionString);
+                        await verify.OpenAsync(timeout.Token).WaitAsync(ResourceTimeout);
+                        var currentServer = await OwnedDatabaseLease.GetServerIdentityAsync(verify, timeout.Token).WaitAsync(ResourceTimeout);
+                        if (!string.Equals(currentServer, record.ServerIdentity, StringComparison.Ordinal))
+                        {
+                            findings.Add(Finding(record, "database", "revalidate", "failed", "ServerIdentityMismatch"));
+                            OwnedDatabaseDiagnostics.Record("owned_database_cleanup", "database_revalidate_after_queue", "failed", revalidationTimer.Elapsed);
+                        }
+                        else
+                        {
+                            var currentDatabase = await FindDatabaseAsync(verify, record.DatabaseName, timeout.Token).WaitAsync(ResourceTimeout);
+                            if (!currentDatabase.Exists)
+                            {
+                                dbAbsent = true;
+                                findings.Add(Finding(record, "database", "drop", "succeeded", "AlreadyAbsentAfterQueue"));
+                                OwnedDatabaseDiagnostics.Record("owned_database_cleanup", "database_revalidate_after_queue", "already_absent", revalidationTimer.Elapsed);
+                            }
+                            else if (record.DatabaseOid.HasValue && currentDatabase.Oid == record.DatabaseOid && currentDatabase.Comment == OwnedDatabaseLease.Marker(record))
+                            {
+                                OwnedDatabaseDiagnostics.Record("owned_database_cleanup", "database_revalidate_after_queue", "succeeded", revalidationTimer.Elapsed);
+                                var dropTimer = Stopwatch.StartNew();
+                                try
+                                {
+                                    using var dropTimeout = new CancellationTokenSource(DatabaseDropTimeout);
+                                    await DropDatabaseWithCorrelationAsync(builder.ConnectionString, record.DatabaseName, dropTimeout.Token);
+                                    findings.Add(Finding(record, "database", "drop", "succeeded", "OwnedResourceRemoved"));
+                                    dbAbsent = true;
+                                    OwnedDatabaseDiagnostics.Record("owned_database_cleanup", "database_drop_command", "succeeded", dropTimer.Elapsed);
+                                }
+                                catch (Exception ex)
+                                {
+                                    findings.Add(Finding(record, "database", "drop", "failed", Reason(ex), SqlState(ex)));
+                                    OwnedDatabaseDiagnostics.Record("owned_database_cleanup", "database_drop_command", "failed", dropTimer.Elapsed, ex);
+                                }
+                            }
+                            else
+                            {
+                                findings.Add(Finding(record, "database", "revalidate", "failed", "OwnershipMismatch"));
+                                OwnedDatabaseDiagnostics.Record("owned_database_cleanup", "database_revalidate_after_queue", "failed", revalidationTimer.Elapsed);
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        findings.Add(Finding(record, "database", "revalidate", "failed", Reason(ex), SqlState(ex)));
+                        OwnedDatabaseDiagnostics.Record("owned_database_cleanup", "database_revalidate_after_queue", "failed", revalidationTimer.Elapsed, ex);
+                    }
                 }
                 catch (Exception ex) { findings.Add(Finding(record, "database", "drop", "failed", Reason(ex), SqlState(ex))); }
+                finally { if (gate is not null) await gate.DisposeAsync(); }
             }
             else if (dbAbsent) findings.Add(Finding(record, "database", "drop", "succeeded", "AlreadyAbsent"));
 
@@ -129,9 +190,31 @@ public static class OwnedDatabaseCleanup
                     using var timeout = new CancellationTokenSource(ResourceTimeout);
                     await using var connection = new NpgsqlConnection(builder.ConnectionString);
                     await connection.OpenAsync(timeout.Token).WaitAsync(ResourceTimeout);
-                    await OwnedDatabaseLease.ExecuteAsync(connection, $"DROP ROLE {OwnedDatabaseLease.QuoteIdentifier(record.RoleName)}", timeout.Token).WaitAsync(ResourceTimeout);
-                    findings.Add(Finding(record, "role", "drop", "succeeded", "OwnedResourceRemoved"));
-                    roleAbsent = true;
+                    var currentServer = await OwnedDatabaseLease.GetServerIdentityAsync(connection, timeout.Token).WaitAsync(ResourceTimeout);
+                    if (!string.Equals(currentServer, record.ServerIdentity, StringComparison.Ordinal))
+                    {
+                        findings.Add(Finding(record, "role", "revalidate", "failed", "ServerIdentityMismatch"));
+                        roleVerified = false;
+                    }
+                    var currentRole = roleVerified
+                        ? await OwnedDatabaseLease.GetRoleOwnershipAsync(connection, record.RoleName, timeout.Token).WaitAsync(ResourceTimeout)
+                        : default;
+                    if (roleVerified && (currentRole.Oid != record.RoleOid || currentRole.Comment != OwnedDatabaseLease.Marker(record)))
+                    {
+                        if (currentRole.Oid == 0)
+                        {
+                            findings.Add(Finding(record, "role", "drop", "succeeded", "AlreadyAbsentAfterWait"));
+                            roleAbsent = true;
+                        }
+                        else findings.Add(Finding(record, "role", "revalidate", "failed", "OwnershipMismatch"));
+                        roleVerified = false;
+                    }
+                    if (roleVerified)
+                    {
+                        await OwnedDatabaseLease.ExecuteAsync(connection, $"DROP ROLE {OwnedDatabaseLease.QuoteIdentifier(record.RoleName)}", timeout.Token).WaitAsync(ResourceTimeout);
+                        findings.Add(Finding(record, "role", "drop", "succeeded", "OwnedResourceRemoved"));
+                        roleAbsent = true;
+                    }
                 }
                 catch (Exception ex) { findings.Add(Finding(record, "role", "drop", "failed", Reason(ex), SqlState(ex))); }
             }
@@ -160,10 +243,82 @@ public static class OwnedDatabaseCleanup
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
+    private static async Task DropDatabaseWithCorrelationAsync(string connectionString, string name, CancellationToken cancellationToken)
+    {
+        var connection = new NpgsqlConnection(connectionString);
+        int? processId = null;
+        string? backendStart = null;
+        DateTimeOffset? commandStartedUtc = null;
+        DateTimeOffset? commandCompletedUtc = null;
+        var terminalState = "not_started";
+        var disposalCompleted = false;
+
+        try
+        {
+            await connection.OpenAsync(cancellationToken).WaitAsync(TimeSpan.FromSeconds(5));
+            processId = connection.ProcessID;
+            commandStartedUtc = DateTimeOffset.UtcNow;
+            terminalState = "running";
+            var commandTask = DropDatabaseAsync(connection, name, cancellationToken);
+            try
+            {
+                await commandTask.WaitAsync(DatabaseDropTimeout);
+                terminalState = commandTask.Status == TaskStatus.RanToCompletion ? "succeeded" : commandTask.Status.ToString();
+            }
+            catch
+            {
+                terminalState = commandTask.Status switch
+                {
+                    TaskStatus.Canceled => "canceled",
+                    TaskStatus.Faulted => "faulted",
+                    _ => "incomplete"
+                };
+                throw;
+            }
+            finally
+            {
+                commandCompletedUtc = DateTimeOffset.UtcNow;
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            terminalState = "canceled";
+            commandCompletedUtc ??= DateTimeOffset.UtcNow;
+            throw;
+        }
+        catch
+        {
+            if (terminalState is "not_started" or "running") terminalState = "faulted";
+            commandCompletedUtc ??= commandStartedUtc.HasValue ? DateTimeOffset.UtcNow : null;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                await connection.DisposeAsync();
+                disposalCompleted = true;
+            }
+            finally
+            {
+                OwnedDatabaseDiagnostics.RecordDropCommand(processId, backendStart, terminalState, commandStartedUtc,
+                    commandCompletedUtc, cancellationToken.IsCancellationRequested, disposalCompleted);
+            }
+        }
+    }
+
     private static bool ValidIdentity(OwnedDatabaseRecord record) => Guid.TryParseExact(record.RunnerRunId, "N", out _) && Guid.TryParseExact(record.LeaseId, "N", out _) && record.DatabaseName == $"bbtest_{record.LeaseId}" && record.RoleName == $"bbrun_{record.LeaseId}" && !string.IsNullOrWhiteSpace(record.Nonce) && !string.IsNullOrWhiteSpace(record.ServerIdentity);
     private static CleanupFinding Finding(OwnedDatabaseRecord r, string resource, string action, string outcome, string reason, string? sqlState = null) => new(r.RunnerRunId, r.LeaseId, resource, action, outcome, reason, sqlState);
-    private static string Reason(Exception e) => e switch { TimeoutException => "CleanupTimeout", OperationCanceledException => "CleanupTimeout", PostgresException p => $"PostgresError:{p.SqlState}", NpgsqlException => "ConnectionFailure", _ => "CleanupFailed" };
-    private static string? SqlState(Exception e) => e is PostgresException p ? p.SqlState : e.InnerException is PostgresException inner ? inner.SqlState : null;
+    private static string Reason(Exception e) => e switch { OwnedDatabaseMaintenanceGateTimeoutException => "MaintenanceGateQueueTimeout", TimeoutException => "CleanupTimeout", OperationCanceledException => "CleanupTimeout", PostgresException => "PostgresError", NpgsqlException => "ConnectionFailure", _ => "CleanupFailed" };
+    private static string? SqlState(Exception e)
+    {
+        for (var current = e; current is not null; current = current.InnerException)
+        {
+            if (current is PostgresException postgres) return postgres.SqlState;
+        }
+
+        return null;
+    }
     private static bool IsSameProcessRunning(int processId, long expectedStartUtcTicks)
     {
         try { using var process = Process.GetProcessById(processId); return OwnedDatabaseLease.GetProcessStartTicks(process) == expectedStartUtcTicks; }

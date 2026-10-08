@@ -11,6 +11,14 @@ internal static class Program
         if (args.Length >= 1 && args[0] == "cleanup") return await CleanupAsync(args);
         try
         {
+            if (args.Length == 2 && args[0] == "hold-maintenance-gate")
+            {
+                await using var gate = await OwnedDatabaseMaintenanceGate.AcquireAsync(args[1]);
+                Console.WriteLine("gate-held");
+                Console.Out.Flush();
+                await Task.Delay(Timeout.InfiniteTimeSpan);
+                return 0;
+            }
             if (args.Length == 1 && args[0] == "hold-lease")
             {
                 var settings = TestDatabaseSettings.Load();
@@ -35,7 +43,7 @@ internal static class Program
                 });
                 return 0;
             }
-            Console.Error.WriteLine("Usage: BrewBotApp.TestSupport.dll cleanup [--report path]|hold-lease|hold-allocation stage");
+            Console.Error.WriteLine("Usage: BrewBotApp.TestSupport.dll cleanup [--report path]|hold-maintenance-gate identity|hold-lease|hold-allocation stage");
             return 2;
         }
         catch (Exception exception)

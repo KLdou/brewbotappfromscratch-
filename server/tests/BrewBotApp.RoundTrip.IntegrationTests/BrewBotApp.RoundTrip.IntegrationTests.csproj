@@ -12,4 +12,7 @@
     <ProjectReference Include="../BrewBotApp.TestSupport/BrewBotApp.TestSupport.csproj" />
     <ProjectReference Include="../../src/BrewBotApp.Infrastructure/BrewBotApp.Infrastructure.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="persistence-coverage.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>
