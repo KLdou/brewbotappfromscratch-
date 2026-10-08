@@ -58,3 +58,29 @@ Prior physical-schema acceptance remains applicable.
 
 Execution decisions and their tradeoffs are recorded in the approved contract. The work stays
 on `feat/full-persistence` in the existing isolated worktree; no merge or push is part of acceptance.
+
+## GetTable extension — subsequent verification
+
+The [GetTable plan](../superpowers/plans/2026-10-08-unit-of-work-get-table.md) adds provider-backed
+generic query access through the same context. Its [Luna report](../superpowers/reports/2026-10-08-unit-of-work-get-table-luna.md)
+records RED/GREEN, exact commands, scope and limitations. Root inspected the actual source diff
+and evidence; one independent changed-feature review approved without findings.
+
+After the final source edit, the Release solution build with bare `-m` passed with zero warnings
+and errors (2.52 seconds). Infrastructure UoW query/phase/DI tests passed 29/29, and real runtime-role
+PostgreSQL UoW tests passed 27/27. The two selected projects ran concurrently with `--no-build
+--no-restore --framework net10.0`, `RunConfiguration.MaxCpuCount=0` and `xUnit.MaxParallelThreads=0`.
+Available logical processors: 16; total build/test/cleanup time: 24.105 seconds. All exit codes
+and failure counters were zero. Independent owned cleanup exited 0 with no findings.
+
+Evidence: `.artifacts/unit-of-work-get-table/700f86ecf66c4d1199175eeafbaa1818/`.
+TRX SHA256: Infrastructure `41090f34df989f4eaba225fe96cbf86186369356faf7a0b9e492fa01449af172`;
+PostgreSQL `6f2473567a774599cea0b59d2bbd8ba32b23a38588a9b288aa03004983ce9417`.
+Proofs include LINQ filtering/ordering/projection, async execution, explicit navigation loading,
+tracked edits saved by the same UoW and rollback of flushed queried changes. The migration hash
+above remains unchanged. Unchanged schema/harness/round-trip suites were excluded for this
+query-only extension; earlier accepted write lifecycle evidence remains applicable.
+
+At staging, root removed one surplus blank line at EOF in the new query test and reran the
+Release solution build with bare `-m`: zero warnings/errors, 2.35 seconds. The staged whitespace
+check then passed. Test behavior was unchanged, so the PostgreSQL/unit runs were not repeated.

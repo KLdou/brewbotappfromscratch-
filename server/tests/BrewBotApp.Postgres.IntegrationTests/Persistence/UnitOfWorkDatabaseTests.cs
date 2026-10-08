@@ -20,6 +20,93 @@ public sealed class UnitOfWorkDatabaseTests(OwnedPersistenceFixture fixture, ITe
     : IClassFixture<OwnedPersistenceFixture>
 {
     [Fact]
+    public async Task Get_table_supports_provider_backed_filtering_ordering_projection_and_async_execution()
+    {
+        var prefix = $"uow-query.{Guid.NewGuid():N}";
+        var ids = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        var parentId = Guid.NewGuid();
+        var childId = Guid.NewGuid();
+        await using (var seed = fixture.CreateRuntimeContext())
+        {
+            var parent = CreateCanonical(parentId, $"{prefix}.parent");
+            var child = CreateCanonical(childId, $"{prefix}.child");
+            child.ParentId = parentId;
+            seed.CanonicalIngredients.AddRange(
+                CreateCanonical(ids[0], $"{prefix}.z"),
+                CreateCanonical(ids[1], $"{prefix}.a"),
+                parent,
+                child);
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = fixture.CreateRuntimeContext();
+        await using var unitOfWork = new EfUnitOfWork(context, TimeProvider.System);
+        var keys = await unitOfWork.GetTable<CanonicalIngredientRow>()
+            .Where(row => row.CanonicalKey == $"{prefix}.a" || row.CanonicalKey == $"{prefix}.z")
+            .OrderBy(row => row.CanonicalKey)
+            .Select(row => row.CanonicalKey)
+            .ToArrayAsync();
+
+        Assert.Equal(new[] { $"{prefix}.a", $"{prefix}.z" }, keys);
+
+        var childWithParent = await unitOfWork.GetTable<CanonicalIngredientRow>()
+            .Where(row => row.Id == childId)
+            .Include(row => row.CanonicalIngredient)
+            .SingleAsync();
+        Assert.Equal($"{prefix}.parent", childWithParent.CanonicalIngredient!.CanonicalKey);
+    }
+
+    [Fact]
+    public async Task Get_table_results_are_tracked_and_saved_by_the_same_unit_of_work()
+    {
+        var id = Guid.NewGuid();
+        var key = $"uow-query-tracked.{id:N}";
+        await using (var seed = fixture.CreateRuntimeContext())
+        {
+            seed.CanonicalIngredients.Add(CreateCanonical(id, key));
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var context = fixture.CreateRuntimeContext())
+        await using (var unitOfWork = new EfUnitOfWork(context, TimeProvider.System))
+        {
+            var row = await unitOfWork.GetTable<CanonicalIngredientRow>().SingleAsync(item => item.Id == id);
+            row.Name = "Updated through tracked Unit of Work query";
+            await unitOfWork.SaveChangesAsync();
+        }
+
+        await using var verify = fixture.CreateRuntimeContext();
+        Assert.Equal("Updated through tracked Unit of Work query",
+            await verify.CanonicalIngredients.AsNoTracking().Where(row => row.Id == id).Select(row => row.Name).SingleAsync());
+    }
+
+    [Fact]
+    public async Task Get_table_changes_flushed_inside_uncommitted_transaction_are_rolled_back()
+    {
+        var id = Guid.NewGuid();
+        var key = $"uow-query-rollback.{id:N}";
+        await using (var seed = fixture.CreateRuntimeContext())
+        {
+            seed.CanonicalIngredients.Add(CreateCanonical(id, key));
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var context = fixture.CreateRuntimeContext())
+        await using (var unitOfWork = new EfUnitOfWork(context, TimeProvider.System))
+        {
+            var row = await unitOfWork.GetTable<CanonicalIngredientRow>().SingleAsync(item => item.Id == id);
+            row.Name = "Must roll back";
+            var transaction = await unitOfWork.BeginTransactionAsync();
+            await unitOfWork.SaveChangesAsync();
+            await transaction.DisposeAsync();
+        }
+
+        await using var verify = fixture.CreateRuntimeContext();
+        Assert.Equal("Direct Unit of Work proof",
+            await verify.CanonicalIngredients.AsNoTracking().Where(row => row.Id == id).Select(row => row.Name).SingleAsync());
+    }
+
+    [Fact]
     public async Task Direct_saves_without_transaction_commit_independently_and_can_repeat()
     {
         var firstId = Guid.NewGuid();
@@ -1021,6 +1108,8 @@ internal sealed class PostgresWorkerGroup
 
 internal sealed class CommitResponseLossSession(IUnitOfWorkSession inner) : IUnitOfWorkSession
 {
+    public IQueryable<T> GetTable<T>() where T : class => inner.GetTable<T>();
+
     public Task BeginAsync(CancellationToken cancellationToken) => inner.BeginAsync(cancellationToken);
     public Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
 
@@ -1037,6 +1126,8 @@ internal sealed class CommitResponseLossSession(IUnitOfWorkSession inner) : IUni
 
 internal sealed class CleanupFaultSession(IUnitOfWorkSession inner) : IUnitOfWorkSession
 {
+    public IQueryable<T> GetTable<T>() where T : class => inner.GetTable<T>();
+
     public Task BeginAsync(CancellationToken cancellationToken) => inner.BeginAsync(cancellationToken);
     public Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
     public Task CommitAsync(CancellationToken cancellationToken) => inner.CommitAsync(cancellationToken);
@@ -1058,6 +1149,8 @@ internal sealed class CleanupFaultSession(IUnitOfWorkSession inner) : IUnitOfWor
 
 internal sealed class ConfirmedCommitDisposeFaultSession(IUnitOfWorkSession inner) : IUnitOfWorkSession
 {
+    public IQueryable<T> GetTable<T>() where T : class => inner.GetTable<T>();
+
     public Task BeginAsync(CancellationToken cancellationToken) => inner.BeginAsync(cancellationToken);
     public Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
     public Task CommitAsync(CancellationToken cancellationToken) => inner.CommitAsync(cancellationToken);

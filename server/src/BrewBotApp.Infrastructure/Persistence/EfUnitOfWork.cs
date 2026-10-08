@@ -29,6 +29,17 @@ public sealed class EfUnitOfWork : IUnitOfWork
         _timeProvider = timeProvider;
     }
 
+    public IQueryable<T> GetTable<T>() where T : class
+    {
+        lock (_gate)
+        {
+            ThrowIfUnavailable();
+            if (_busy || _callbackActive)
+                throw new InvalidOperationException("The Unit of Work cannot provide a query while an operation is active.");
+            return _session.GetTable<T>();
+        }
+    }
+
     public async Task SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         EnterOperation();

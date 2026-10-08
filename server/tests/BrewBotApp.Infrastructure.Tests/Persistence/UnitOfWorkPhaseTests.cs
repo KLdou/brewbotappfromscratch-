@@ -434,6 +434,8 @@ public sealed class UnitOfWorkPhaseTests
 
     private sealed class RecordingSession : IUnitOfWorkSession
     {
+        public IQueryable<T> GetTable<T>() where T : class => Array.Empty<T>().AsQueryable();
+
         public List<string> Events { get; } = [];
         public Exception? CommitFailure { get; init; }
         public Exception? RollbackFailure { get; init; }

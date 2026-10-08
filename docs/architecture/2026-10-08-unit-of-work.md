@@ -10,6 +10,27 @@ Use direct saves when each save may commit independently:
 await unitOfWork.SaveChangesAsync(cancellationToken);
 ```
 
+For queries, use the mapped EF set supplied by the same scoped Unit of Work:
+
+```csharp
+var ingredients = await unitOfWork.GetTable<CanonicalIngredientRow>()
+    .Where(row => row.Kind == "Malt")
+    .OrderBy(row => row.Name)
+    .Select(row => new { row.Id, row.Name })
+    .ToArrayAsync(cancellationToken);
+```
+
+`GetTable<T>()` returns an EF-backed `IQueryable<T>`; filtering, ordering, projection,
+async execution and EF query extensions remain provider-backed. Entity queries are tracked by
+default, so edits to returned entities participate in this Unit of Work's later save or commit.
+`GetTable<T>()` does not enable lazy-loading proxies or `ILazyLoader`; navigation data should be
+requested explicitly with a projection or `Include`/`ThenInclude` when needed. Prefer projections
+for screen-shaped results, and avoid implicit navigation loads that can create N+1 database calls
+or broad includes that load unrelated data. Use EF's `AsNoTracking()` for read-only entity results.
+The query borrows the scoped context:
+acquire and execute it while the Unit of Work scope is alive, and do not execute concurrent
+operations on that context. It does not keep the context alive or save changes by itself.
+
 Without an explicit transaction, each call uses EF Core's ordinary atomic `SaveChangesAsync`
 behavior. Multiple saves are allowed, and a successful earlier save remains committed if a later
 operation fails.

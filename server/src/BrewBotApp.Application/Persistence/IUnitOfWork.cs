@@ -2,6 +2,8 @@ namespace BrewBotApp.Application.Persistence;
 
 public interface IUnitOfWork : IAsyncDisposable
 {
+    IQueryable<T> GetTable<T>() where T : class;
+
     Task SaveChangesAsync(CancellationToken cancellationToken = default);
 
     Task<IUnitOfWorkTransaction> BeginTransactionAsync(CancellationToken cancellationToken = default);
