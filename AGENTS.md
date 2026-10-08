@@ -63,11 +63,27 @@
 
 ## Tests and verification performance
 
+- Use the maximum available logical processors/cores for tests and other tasks that support
+  parallel execution, including builds, analysis and independent verification. Prefer each
+  tool's automatic/all-processors setting; do not introduce fixed worker caps or inherit serial
+  settings. Preserve required dependency ordering, collection locks and resource ownership.
+  An inherently sequential tool does not need duplicate work to simulate parallelism; a lower
+  concurrency setting requires a diagnosed conflict and a recorded reason.
 - New behavioral tests follow the new specification and its examples/invariants. Reuse calculation
   fixtures only after their semantics have been checked. No legacy test-count target applies here.
 - Record the actual available logical processor count, concurrency settings and elapsed time.
-- After the final source edit, build the new solution once with bare `-m`. Run independent test
-  projects concurrently against the same configuration/framework with `--no-build`.
+- Select tests for each commit, ticket or implementation step from the changed code and its
+  affected dependencies. Record the selected scope and why it is sufficient. API-only or
+  AI-adapter-only changes do not require PostgreSQL integration tests unless they change a
+  persistence contract or a workflow whose database behavior is affected.
+- Run targeted tests first. Expand to other projects or the full suite only for shared contract,
+  schema/migration, dependency/configuration changes or a concrete unresolved regression risk;
+  record the reason for expansion. Test-only fixes rerun the affected tests and their shared
+  fixture/helper coverage. Documentation-only changes use relevant document/generator checks.
+  Do not rerun unchanged passing suites solely for review, a checkpoint or commit ceremony.
+- After the final source edit, build the affected projects and their dependencies once with bare
+  `-m`; use a solution build when the change spans the solution. Run the selected independent
+  test projects concurrently against the same configuration/framework with `--no-build`.
 - For VSTest/xUnit use `-- RunConfiguration.MaxCpuCount=0 xUnit.MaxParallelThreads=0`.
   Preserve collection locks. A smaller limit requires a diagnosed conflict; do not inherit the
   old project's serial API exception automatically.
