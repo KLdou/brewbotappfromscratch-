@@ -69,3 +69,13 @@ Run ID: `008b01ec9d0f4f6ba7fa2cc764c42954`; test TRX: `.artifacts/persistence-ve
 - Offline `python -B docs/architecture/schema/render.py --check`: passed (74 tables, 1096 columns, 234 FKs); no schema metadata or migration changed in this fix.
 
 The earlier full run above remains the schema/74-table acceptance evidence. This scoped run supplements it for the test-only fix; no PostgreSQL schema re-verification was needed because no physical schema, EF model, or migration source changed.
+
+## Final acceptance
+
+Implementation committed at `b62c93e`. The independent
+[whole-branch review](review-full-persistence-2026-10-08.md) approved the persistence scope:
+no Critical or Important findings remain. One nonblocking diagnostic improvement in the
+test-only schema verifier is deferred: a reference-build/export failure can be replaced by
+a simultaneous reference-DROP failure. The gate still fails closed; production UoW and
+exact-owned database cleanup are unaffected. See the recorded disposition and all execution
+decisions in [persistence execution decisions](../../decisions/2026-10-08-persistence-execution.md).

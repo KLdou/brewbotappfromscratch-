@@ -166,8 +166,13 @@ runner/cleanup and test support only if named acceptance failures require it.
   complete coverage and cleanup evidence. Capture processor count/concurrency/elapsed/versions/hashes/results.
 - [x] Only after actual gates mark persistence rows implemented/catalog_verified with migration ID; feature
   phase stays separate. Update exact types/diagrams/SVG and documentation evidence. render.py --check final.
-- [ ] Codex reads stopped final diff, broad independent code review, fixes/rechecks concrete findings only;
+- [x] Codex reads stopped final diff, broad independent code review, fixes/rechecks concrete findings only;
   focused commit `test: verify full persistence contract and record PostgreSQL evidence`.
+
+Accepted at `b62c93e`; final whole-branch review approved the persistence scope with no
+Critical/Important findings. One nonblocking test-diagnostic Minor is explicitly deferred;
+see [final review](../../architecture/schema/review-full-persistence-2026-10-08.md) and
+[execution decisions](../../decisions/2026-10-08-persistence-execution.md).
 
 ## Execution rulings
 

@@ -111,6 +111,17 @@ are historical; the final policy is listed explicitly.
     SQL/signal waits and the existing bounded UoW commit/cleanup; no arbitrary callbacks are
     supported or exposed. Review accepted this explicit limitation rather than adding a general
     worker framework. If those callbacks change, their termination bounds must be reviewed again.
+26. **Deferred diagnostic improvement.** Final review found one Minor in the test-only
+    `SchemaCatalogVerifier`: if source-reference creation/export and its DROP both fail,
+    the finally-block DROP exception replaces the initial error. The gate still fails and
+    exact-owned lease cleanup/recovery remains responsible for resources; production UoW
+    primary-error handling is unaffected. Defer preserving both reference-batch exceptions
+    to the next test-harness change. The cost is poorer diagnosis of this double-failure path,
+    not a false passing gate or weakened data integrity.
+27. **Branch handoff.** Keep the committed `feat/full-persistence` branch and linked worktree.
+    The user authorized implementation and commits; merging or publishing was not requested.
+    This completes the authorized work without a new integration approval flow. The cost is
+    that the main checkout receives these changes only when integration is chosen later.
 
 All decisions are local to this persistence implementation. Database privileges in the test
 harness and SQL owner/context constraints do not implement actor authorization. No arbitrary

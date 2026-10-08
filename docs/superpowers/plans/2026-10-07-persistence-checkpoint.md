@@ -7,7 +7,11 @@ source/EF/PostgreSQL comparisons. Task3 is accepted after stopped source and ind
 typed runtime-role write/read graphs for all74 tables, meaningful fresh-context assertions and
 actual passing-TRX coverage. Its final evidence remains `.artifacts/persistence-verification/582af806fc344cf08bb679ef75a70b62/`.
 
-Task4 implementation gates are now green; Codex stopped-source review and commit remain pending.
+Task4 is accepted and committed at `b62c93e`. Stopped-source review and scoped correction
+review passed; final whole-branch review approved the persistence slice with no Critical or
+Important findings. One nonblocking test-diagnostic Minor is recorded in the
+[final review](../../architecture/schema/review-full-persistence-2026-10-08.md) and
+[execution decisions](../../decisions/2026-10-08-persistence-execution.md).
 Final runner evidence: `.artifacts/persistence-verification/3f8796d27eca484a9c7ecf9e258b964a/`.
 Build had 0 warnings/errors; 31 unit + 47 PostgreSQL + 10 round-trip tests passed; 74/74 table
 coverage; live/catalog and EF/source differences empty; owned cleanup had no findings. CPU16;
@@ -25,7 +29,9 @@ not change production code, EF mapping, migration, or schema metadata; see the a
 the [acceptance report](../../architecture/schema/verification-full-persistence-2026-10-07.md).
 
 The persistence schema is complete for all 74 storage tables. Feature-phase work remains separate.
-Do not restore old draft backups or redispatch Tasks1-3. The Oct7 pause record below is historical.
+All four implementation tasks are complete. Keep the committed `feat/full-persistence` branch
+and its worktree for review; integration/publishing have not been requested.
+Do not restore old draft backups or redispatch Tasks1-4. The Oct7 pause record below is historical.
 
 ## Historical pause
 
