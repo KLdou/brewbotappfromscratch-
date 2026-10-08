@@ -313,6 +313,7 @@ public sealed class OwnedDatabaseTests
     [Theory]
     [InlineData("missing")]
     [InlineData("malformed")]
+    [InlineData("placeholder")]
     public async Task Cleanup_cli_fails_closed_for_missing_or_malformed_configuration(string configCase)
     {
         var tempDirectory = Path.Combine(FindRepoRoot(), ".artifacts", "cleanup-config", Guid.NewGuid().ToString("N"));
@@ -348,6 +349,7 @@ public sealed class OwnedDatabaseTests
             Assert.NotEqual(0, process.ExitCode);
             var output = await process.StandardOutput.ReadToEndAsync();
             Assert.DoesNotContain("never-logged", output, StringComparison.Ordinal);
+            Assert.DoesNotContain("REPLACE_WITH_PRIVATE_PLACEHOLDER", output, StringComparison.Ordinal);
             using var report = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(reportPath));
             Assert.Contains(report.RootElement.GetProperty("Findings").EnumerateArray(), item =>
                 item.GetProperty("ReasonCode").GetString() == "ConfigurationRejected");

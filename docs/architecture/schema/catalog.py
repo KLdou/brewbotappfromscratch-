@@ -1,4 +1,4 @@
-"""Proposed database design data. Documentation only; never connects to a database."""
+"""Canonical persistence schema metadata for generated documentation; never connects to a database."""
 
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ import re
 
 
 TABLES: dict[str, dict] = {}
+MIGRATION_ID = "20261007192548_InitialFullSchema"
+PERSISTENCE_STATUS = "Реализована схема хранения"
 MODULES = {
     "01-identity": "Identity, доступ и операции",
     "02-dictionary": "Глобальные справочники и расчётные допущения",
@@ -116,7 +118,7 @@ def table(module, key, purpose, fields, *, owned=True, mutable=True, archived=Fa
         columns += [instant("archived_at", True)]
     entry = {"name": key, "module": module, "purpose": purpose, "owned": owned, "mutable": mutable,
              "phase": phase, "columns": columns, "pk": ["id"], "unique": [], "checks": [], "fks": [], "indexes": [],
-             "rules": list(rules), "status": "Предложено", "migration": None, "catalog_verified": False}
+             "rules": list(rules), "status": PERSISTENCE_STATUS, "migration": MIGRATION_ID, "catalog_verified": True}
     TABLES[key] = entry
     if owned:
         unique(key, "owner", "user_id", "id")
@@ -799,5 +801,6 @@ for t in TABLES.values():
 
 
 def catalog():
-    return {"schema": "brew", "status": "Предложено", "date": "2026-10-07", "migration": None,
-            "database_verified": False, "modules": MODULES, "tables": list(TABLES.values())}
+    return {"schema": "brew", "status": PERSISTENCE_STATUS, "date": "2026-10-08", "migration": MIGRATION_ID,
+            "database_verified": True, "verification": "verification-full-persistence-2026-10-07.md",
+            "modules": MODULES, "tables": list(TABLES.values())}

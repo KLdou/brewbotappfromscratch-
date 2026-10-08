@@ -1,4 +1,4 @@
-"""Rebuild/review the proposed map using Python's standard library; no DB access."""
+"""Rebuild/review the schema map using Python's standard library; no DB access."""
 
 from __future__ import annotations
 
@@ -107,7 +107,7 @@ def fmt(value):
 
 def module_markdown(module):
     tables = [t for t in TABLES.values() if t["module"] == module]
-    lines = [f"# {MODULES[module]}", "", "Статус: **Предложено**. Миграция: отсутствует. Сверка с PostgreSQL: не выполнялась.",
+    lines = [f"# {MODULES[module]}", "", "Статус: **Реализована схема хранения**. Миграция: `20261007192548_InitialFullSchema`. Сверка с PostgreSQL 18.6 пройдена; см. [свидетельство](../verification-full-persistence-2026-10-07.md). Этап бизнес-функций остаётся отдельным.",
              "", "Сгенерировано из [catalog.py](../catalog.py); редактируйте исходное описание, затем запускайте render.py.",
              "", f"[Обзор карты](../../database-map.md) · [SVG для браузера](../svg/{module}.svg) · [Правила схемы](../../2026-10-07-database-design.md)", "",
              "В ER ниже показаны ключевые связи; полный состав колонок, составные FK и их действия перечислены в словаре.", "", "```mermaid", "erDiagram"]
@@ -167,7 +167,7 @@ def svg_text(x, y, value, size=13, fill="#e2e8f0"):
 
 def svg_begin(width, height, title):
     return [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img">',
-            f"<title>{escape(title)}</title>", "<desc>Предложенная схема. Таблицы и миграции не реализованы. Полный словарь — в соседнем Markdown.</desc>",
+            f"<title>{escape(title)}</title>", "<desc>Verified PostgreSQL persistence schema. Feature workflows remain a separate phase. Full dictionary is in neighboring Markdown.</desc>",
             '<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#60a5fa"/></marker></defs>',
             '<rect width="100%" height="100%" fill="#0f172a"/>', '<g font-family="Consolas, monospace">']
 
@@ -192,7 +192,7 @@ def module_svg(module):
     edges = sorted({(t["name"], f["table"]) for t in local for f in t["fks"] if f["table"] != "app_user"})
     width = 1180 + len(edges) * 5
     out = svg_begin(width, y + 20, MODULES[module])
-    out += [svg_text(24, 35, MODULES[module], 20), svg_text(24, 63, "PROPOSED / Предложено · FK ON DELETE RESTRICT · all owned tables -> app_user", 12)]
+    out += [svg_text(24, 35, MODULES[module], 20), svg_text(24, 63, "PERSISTENCE IMPLEMENTED / Реализована схема хранения · FK ON DELETE RESTRICT · all owned tables -> app_user", 12)]
     for n, (src, dst) in enumerate(edges):
         sy, dy, lane = cards[src][0] + 25, cards[dst][0] + 25, 1110 + n * 5
         if src == dst:
@@ -212,7 +212,7 @@ def module_svg(module):
 def overview_svg():
     positions = {key: (35 + i % 3 * 445, 110 + i // 3 * 190) for i, key in enumerate(MODULES)}
     out = svg_begin(1380, 735, "Карта базы данных: модули")
-    out += [svg_text(35, 40, "BrewBot: proposed database / Предложенная карта БД", 22),
+    out += [svg_text(35, 40, "BrewBot: verified PostgreSQL persistence / Проверенная схема хранения", 22),
             svg_text(35, 70, "Module overview; exact table FK graph and column dictionaries are in module files", 13)]
     edges = [("02-dictionary", "04-recipes-plans"), ("02-dictionary", "05-inventory"), ("02-dictionary", "08-stores"),
              ("03-equipment-water", "04-recipes-plans"), ("04-recipes-plans", "06-brewing"), ("05-inventory", "06-brewing"),
@@ -227,7 +227,7 @@ def overview_svg():
             out.append(svg_text(x + 16, y + 28 + row * 22, value, 16))
         count = sum(t["module"] == key for t in TABLES.values())
         out.append(svg_text(x + 16, y + 99, f"{count} tables · {key}", 12, "#cbd5e1"))
-    out += [svg_text(35, 710, "Owner/context FK + immutable snapshots + typed actuals; no tables or migrations applied", 13), "</g>", "</svg>"]
+    out += [svg_text(35, 710, "74 persistence tables verified against PostgreSQL 18.6; business features remain a separate phase", 13), "</g>", "</svg>"]
     value = "\n".join(out) + "\n"
     ET.fromstring(value)
     return value
@@ -235,7 +235,7 @@ def overview_svg():
 
 def outputs():
     result = {ROOT / "catalog.json": json.dumps(catalog(), ensure_ascii=False, indent=2) + "\n"}
-    register = ["# Реестр предложенных таблиц", "", "Сгенерировано из catalog.py. Все строки: **Предложено**; migration = NULL; catalog verification = false.", "",
+    register = ["# Реестр проверенной схемы хранения", "", "Сгенерировано из catalog.py. Все 74 строки отмечены как реализованная схема хранения; migration = `20261007192548_InitialFullSchema`; live catalog verification = true. Статус не означает готовность бизнес-функций.", "",
                 "| Модуль | Таблицы | Колонки | FK | Индексы сверх PK/UQ | SVG |", "| --- | ---: | ---: | ---: | ---: | --- |"]
     for module, title in MODULES.items():
         tables = [t for t in TABLES.values() if t["module"] == module]

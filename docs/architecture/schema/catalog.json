@@ -1,9 +1,10 @@
 {
   "schema": "brew",
-  "status": "Предложено",
-  "date": "2026-10-07",
-  "migration": null,
-  "database_verified": false,
+  "status": "Реализована схема хранения",
+  "date": "2026-10-08",
+  "migration": "20261007192548_InitialFullSchema",
+  "database_verified": true,
+  "verification": "verification-full-persistence-2026-10-07.md",
   "modules": {
     "01-identity": "Identity, доступ и операции",
     "02-dictionary": "Глобальные справочники и расчётные допущения",
@@ -93,9 +94,9 @@
       "fks": [],
       "indexes": [],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "user_identity",
@@ -232,9 +233,9 @@
       "rules": [
         "Первый выпуск: один Telegram-аккаунт — один BrewBot-пользователь. User и Identity создаются атомарно; объединение аккаунтов не предусмотрено."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "telegram_access",
@@ -359,9 +360,9 @@
         }
       ],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "api_session",
@@ -496,9 +497,9 @@
       "rules": [
         "Секрет токена и Telegram initData в БД не сохраняются."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "user_settings",
@@ -686,9 +687,9 @@
       ],
       "indexes": [],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "domain_operation",
@@ -1162,9 +1163,9 @@
         "Подтверждение хранится в этой строке; без необходимости отдельного согласия все четыре поля NULL. После commit доказательство согласия неизменно.",
         "Параметры остатков находятся в operation_stock_line; рецепта/замера — в типизированной кандидатной ревизии."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "operation_expectation",
@@ -1295,9 +1296,9 @@
       "rules": [
         "Вспомогательная ссылка entity_kind/entity_id не FK; допустимые корни и их версии проверяет сервис команды."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "operation_stock_line",
@@ -1737,9 +1738,9 @@
         }
       ],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "operation_plan_impact",
@@ -1896,9 +1897,9 @@
         }
       ],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "domain_audit",
@@ -2053,9 +2054,9 @@
       "rules": [
         "entity_id не универсальный FK и не источник доменных данных; аудит дополняет, а не заменяет реляционные записи."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "canonical_ingredient",
@@ -2251,9 +2252,9 @@
         "Изменения дерева сериализуются advisory lock; одинаковый kind и отсутствие циклов проверяются внутри транзакции.",
         "Только административные команды; импорт Unified сохраняет проверенные IDs, ключи, имена и алиасы."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "ingredient_tag",
@@ -2361,9 +2362,9 @@
       "fks": [],
       "indexes": [],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "canonical_ingredient_tag",
@@ -2446,9 +2447,9 @@
         }
       ],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "beer_style",
@@ -2939,9 +2940,9 @@
         "Изменение содержимого создаёт новую dataset_revision; старый рецепт сохраняет прежние диапазоны. Отдельно разрешается только отключить выбор через is_active.",
         "Диапазоны ионов воды и chloride/sulfate preference входят в стиль; отдельная таблица рекомендаций не выделяется. Неизвестные значения NULL; исходная вода хранится отдельно в WaterProfile."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "ingredient_reference",
@@ -3255,9 +3256,9 @@
       "rules": [
         "Числа не засеваются без проверки источника и смысла extract/efficiency. Изменение создаёт новую запись."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "calculation_policy",
@@ -3405,9 +3406,9 @@
         }
       ],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "equipment",
@@ -3658,9 +3659,9 @@
         "Изменение operational_status/status_note выполняет Application с optimistic version и domain_audit; отдельная таблица текущего состояния не нужна.",
         "Занятость определяется открытыми фактическими интервалами BrewEquipmentUse. Изменение технического состояния или архивирование автоматически их не закрывает."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "equipment_power",
@@ -3803,9 +3804,9 @@
       ],
       "indexes": [],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "equipment_performance",
@@ -4060,9 +4061,9 @@
         }
       ],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "measurement_device",
@@ -4256,9 +4257,9 @@
       ],
       "indexes": [],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "water_profile",
@@ -4490,9 +4491,9 @@
         }
       ],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "recipe",
@@ -4722,9 +4723,9 @@
         "Proposed — внутренний черновик, не сохранённый пользователем рецепт; viewer его не показывает.",
         "Публичное копирование отложено; единственная намеренная межвладельческая ссылка — provenance copied_from_recipe_id."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "recipe_version",
@@ -5186,9 +5187,9 @@
         "Содержимое и дети вставляются одной транзакцией; после финализации не обновляются. Единственное разрешённое завершение кандидата — accepted_at.",
         "Правка предложения создаёт новую кандидатную ревизию. Номера могут иметь пропуски; это не concurrency_version."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "recipe_ingredient",
@@ -5583,9 +5584,9 @@
         }
       ],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "recipe_step",
@@ -5906,9 +5907,9 @@
         }
       ],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "brew_plan",
@@ -6267,9 +6268,9 @@
         "Draft показывает потребность и доступность без активных резервов. Переход в Planned создаёт потребности/резервы и выделяет только доступный подходящий запас; нехватка допустима и показывается отдельно.",
         "Default target_volume_basis IntoFermenter задаёт сервис и записывает явно; DB не придумывает цель при NULL."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "brew_plan_ingredient",
@@ -6821,9 +6822,9 @@
       "rules": [
         "Строка принадлежит неизменяемой ревизии плана; правка черновика создаёт новый комплект строк."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "brew_plan_step",
@@ -7223,9 +7224,9 @@
       "rules": [
         "Строка принадлежит неизменяемой ревизии плана; правка черновика создаёт новый комплект строк."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "brew_plan_equipment",
@@ -7549,9 +7550,9 @@
       "rules": [
         "Строка принадлежит неизменяемой ревизии плана; правка черновика создаёт новый комплект строк."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "brew_plan_water",
@@ -8125,9 +8126,9 @@
       "rules": [
         "Строка принадлежит неизменяемой ревизии плана; правка черновика создаёт новый комплект строк."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "brew_plan_water_addition",
@@ -8306,9 +8307,9 @@
       "rules": [
         "Строка принадлежит неизменяемой ревизии плана; правка черновика создаёт новый комплект строк."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "inventory_item",
@@ -8838,9 +8839,9 @@
         "initial_amount/unit неизменяемы; current_amount — проверяемая проекция суммы журнала с начальным приходом.",
         "Одна упаковка не объединяется с другой по имени/Canonical. Разные размерности не суммируются."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "inventory_valuation",
@@ -9040,9 +9041,9 @@
       "rules": [
         "Цена неизвестна: строки нет. Коррекция цены создаёт новую строку; старые usage-ревизии сохраняют прежнюю valuation_id."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "inventory_transaction",
@@ -9283,9 +9284,9 @@
         }
       ],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "inventory_reservation",
@@ -9645,9 +9646,9 @@
         "required_amount не стирается при потере обеспечения. deficit = max(required - fulfilled - reserved, 0).",
         "Плановая дата варки не expires_at; в первом выпуске expires_at NULL, освобождение по явной операции."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "reservation_event",
@@ -9819,9 +9820,9 @@
         }
       ],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "inventory_mapping_event",
@@ -10022,9 +10023,9 @@
       "rules": [
         "Команда меняет текущую классификацию связанных actual-usage; исходные снимки свойств не переписываются."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "ingredient_stock_policy",
@@ -10162,9 +10163,9 @@
       "rules": [
         "Никакой массовой фиктивной записи соли/сахара на склад; расход без склада допускается только по явной политике."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "brew_session",
@@ -10454,9 +10455,9 @@
         "UNIQUE plan: повтор старта возвращает ту же сессию. Cancelled нельзя возобновить, actual-данные можно исправлять.",
         "Замороженные строки BrewPlan являются операционным снимком; дублировать весь план ещё раз в JSON сессии не нужно."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "brew_session_step",
@@ -10786,9 +10787,9 @@
       "rules": [
         "Прошедший таймер не завершает шаг; actual_start управляет последующими напоминаниями."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "brew_ingredient_usage",
@@ -11088,9 +11089,9 @@
         "Для распределения по двум упаковкам создаются два usage в одной команде. Подмена упаковки — отмена старого usage и новый usage.",
         "Привязка Canonical позже меняет эту классификацию с аудитом, а не original_name/характеристики исторической ревизии."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "brew_usage_revision",
@@ -11594,9 +11595,9 @@
         }
       ],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "usage_ledger_allocation",
@@ -11873,9 +11874,9 @@
         "Сервис под блокировкой проверяет знак/доступную нераспределённую часть исходного движения и равенство состава сумме действующих связей.",
         "Associate не создаёт новую InventoryTransaction. ReverseAssociation сохраняет прежнюю связь и её историю."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "brew_measurement",
@@ -12031,9 +12032,9 @@
       "rules": [
         "Несколько наблюдений за день допустимы; уникальности по дате нет."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "measurement_revision",
@@ -12499,9 +12500,9 @@
         "Время суток для плотности не требуется. observed_on не выводится из created_at для поздней записи.",
         "Валидность raw_unit для kind и локальная дата observed_at проверяются кодом; сырые значения не заменяются конверсией."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "measurement_correction",
@@ -12747,9 +12748,9 @@
         }
       ],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "brew_measurement_selection",
@@ -12934,9 +12935,9 @@
         }
       ],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "brew_calculation",
@@ -13415,9 +13416,9 @@
         "NULL означает не рассчитано/неизвестно. measured/checkpoint и predicted_into_fermenter не подменяют друг друга.",
         "Новая actual-ревизия инвалидирует текущий указатель результата и инициирует расчёт кодом; старый результат остаётся в истории."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "calculation_usage_input",
@@ -13727,9 +13728,9 @@
         }
       ],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "calculation_measurement_input",
@@ -13923,9 +13924,9 @@
         }
       ],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "brew_event",
@@ -14223,9 +14224,9 @@
         }
       ],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "brew_equipment_use",
@@ -14562,9 +14563,9 @@
         "Нет EXCLUDE/уникальности, запрещающей пересечение: конфликт — предупреждение.",
         "Ферментер занят с фактического заполнения до фактического освобождения при розливе/переливе; Cancelled и плановая дата его автоматически не освобождают."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "packaging_entry",
@@ -14748,9 +14749,9 @@
         }
       ],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "telegram_inbox",
@@ -14950,9 +14951,9 @@
       "rules": [
         "Техническая карантинная таблица не является пользовательским доменом. После проверки allowlist фиксируется verified_user_id; чтение только инфраструктурой."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "conversation",
@@ -15182,9 +15183,9 @@
       "rules": [
         "Summary не является источником остатков и результатов. При нескольких активных варках контекст уточняется."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "conversation_message",
@@ -15500,9 +15501,9 @@
         "Оригинал audio временный, удаляется после успешной транскрипции. RawTranscript очищается примерно через 30 дней.",
         "Редактирование старого Telegram-сообщения не повторяет исходную предметную команду; коррекция проходит отдельный путь."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "tool_execution",
@@ -15776,9 +15777,9 @@
       "rules": [
         "Около 30 дней; редактирование/удаление trace не меняет DomainOperation, склад, actual или аудит. JSON — трасса транспорта, не первичные факты."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "notification",
@@ -16145,9 +16146,9 @@
         "MashPh привязан к фактическому mash-in; время в пределах 10–20 минут — версионированная политика планировщика, не догадка LLM.",
         "После простоя один логический catch-up batch; состояние шагов не завершается автоматически."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "notification_delivery",
@@ -16392,9 +16393,9 @@
         }
       ],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "notification_delivery_item",
@@ -16539,9 +16540,9 @@
         }
       ],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "store",
@@ -16675,9 +16676,9 @@
       "fks": [],
       "indexes": [],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "store_offer",
@@ -17207,9 +17208,9 @@
         "Подтверждённая mapping не меняется парсером; Names не уникальны. Unmapped/NeedsReview не участвуют в рекомендациях.",
         "URL может изменяться у той же записи; исчезновение страницы и InStock=false различаются. Нормализованная цена/кг только производная."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "store_offer_history",
@@ -17353,9 +17354,9 @@
         }
       ],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "store_delivery_rule",
@@ -17504,9 +17505,9 @@
       "rules": [
         "Диапазоны внутри store/currency не пересекаются; проверяет административный сервис под блокировкой магазина."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "shopping_list",
@@ -17664,9 +17665,9 @@
         }
       ],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "shopping_list_item",
@@ -18001,9 +18002,9 @@
       "rules": [
         "Фактическая покупка создаёт целые InventoryItem с initial_amount и valuation. Actual purchased amount — сумма пакетов, а не RequiredAmount."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "knowledge_document",
@@ -18131,9 +18132,9 @@
       ],
       "indexes": [],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "knowledge_document_version",
@@ -18316,9 +18317,9 @@
         "Для Markdown source_locator — относительный путь, git_revision фиксирует редакцию. Не выдумывать книгу/ссылку.",
         "Отсутствие доступного проверенного содержания не разрешает приписывать источнику ответ."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "knowledge_chunk",
@@ -18457,9 +18458,9 @@
         }
       ],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "answer_source",
@@ -18710,9 +18711,9 @@
         "Для ModelGeneral ссылки NULL. Markdown требует реальную document-version; Rag — реальный chunk той же версии.",
         "Trace можно очищать примерно через 30 дней; сами источники остаются. Ошибка удаления trace не меняет домен."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "recipe_share",
@@ -18909,9 +18910,9 @@
       "rules": [
         "Хранится SHA-256 токена; публичный ответ — отдельная allowlist-проекция без внутренних IDs, цен, склада и private notes."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "brew_session_share",
@@ -19070,9 +19071,9 @@
       "rules": [
         "Хранится SHA-256 токена; публичный ответ — отдельная allowlist-проекция без внутренних IDs, цен, склада и private notes."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "asset",
@@ -19300,9 +19301,9 @@
         }
       ],
       "rules": [],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     },
     {
       "name": "brew_plan_revision",
@@ -19681,9 +19682,9 @@
       "rules": [
         "После вставки не изменяется. Старт замораживает указатель BrewPlan.frozen_revision_id; новая версия Recipe на него не влияет."
       ],
-      "status": "Предложено",
-      "migration": null,
-      "catalog_verified": false
+      "status": "Реализована схема хранения",
+      "migration": "20261007192548_InitialFullSchema",
+      "catalog_verified": true
     }
   ]
 }

@@ -14,6 +14,10 @@
 
 ## Global Constraints
 
+- User clarification2026-10-08: verification follows changed code and affected dependencies,
+  as recorded in AGENTS.md. The initial full-persistence change requires the full schema and
+  three-project gates; narrow later review fixes rerun affected tests/helpers and owned cleanup,
+  preserving prior unchanged-suite evidence. Use all available processors where supported.
 - Worktree `.worktrees/full-persistence`, branch feat/full-persistence. Luna не коммитит; Codex принимает остановленный результат.
 - AGENTS.md, исходные требования/fresh-start и catalog.json обязательны; исходные требования не менять.
 - Точный schema contract: 74 таблицы/1096 колонок/234 FK/132 extra UQ/163 extra indexes.
@@ -144,23 +148,23 @@ docs/architecture/schema/verification-full-persistence-2026-10-07.md.
 **Modify:** catalog.py/render.py/README.md/database-map.md generated schema artifacts, root README.md,
 runner/cleanup and test support only if named acceptance failures require it.
 
-- [ ] Prove Flush remains invisible to separate connection before COMMIT; later exception/cancellation rolls
+- [x] Prove Flush remains invisible to separate connection before COMMIT; later exception/cancellation rolls
   back previously flushed multi-module data. Tests verify real SQL was executed before error, not just tracking.
-- [ ] User-added transaction gate: two independent runtime DbContexts/UoWs contend on the same inventory row.
+- [x] User-added transaction gate: two independent runtime DbContexts/UoWs contend on the same inventory row.
   Acquire SELECT FOR UPDATE inside the first UoW; verify PostgreSQL identifies the second transaction as
   blocked until the first commits or rolls back, with bounded waits and independent connections.
   Prove multi-row stock/ledger changes commit atomically and a later failure leaves every affected row unchanged.
   Use existing valid typed fixtures; no new business workflow or arbitrary SQL tool/API is exposed.
-- [ ] Prove deferred missing revision fails at COMMIT; simulate commit-success/lost-response against real session,
+- [x] Prove deferred missing revision fails at COMMIT; simulate commit-success/lost-response against real session,
   expect unknown outcome with persisted row and no compensating delete/retry. Verify nested and failed/completed scope rejection.
-- [ ] Unique conflicts, dangling FK, cross-owner/context, invalid enum/unit/bounds, restrict delete and stale
+- [x] Unique conflicts, dangling FK, cross-owner/context, invalid enum/unit/bounds, restrict delete and stale
   concurrency checks under actual runtime current_user. No claim of actor authorization/business rules implementation.
-- [ ] Drift tests deliberately change nullable/default/generated/check/FK/index contracts in owned fixtures;
+- [x] Drift tests deliberately change nullable/default/generated/check/FK/index contracts in owned fixtures;
   comparator must report each exact difference. Unit/model tests alone are not real DB proof.
-- [ ] Runner kill/cleanup tests, missing/malformed settings nonzero probes, no leaked owned verified resources.
-- [ ] Final source edit -> single bare -m build -> independent suites concurrently --no-build, schema full gate,
+- [x] Runner kill/cleanup tests, missing/malformed settings nonzero probes, no leaked owned verified resources.
+- [x] Final source edit -> single bare -m build -> independent suites concurrently --no-build, schema full gate,
   complete coverage and cleanup evidence. Capture processor count/concurrency/elapsed/versions/hashes/results.
-- [ ] Only after actual gates mark persistence rows implemented/catalog_verified with migration ID; feature
+- [x] Only after actual gates mark persistence rows implemented/catalog_verified with migration ID; feature
   phase stays separate. Update exact types/diagrams/SVG and documentation evidence. render.py --check final.
 - [ ] Codex reads stopped final diff, broad independent code review, fixes/rechecks concrete findings only;
   focused commit `test: verify full persistence contract and record PostgreSQL evidence`.

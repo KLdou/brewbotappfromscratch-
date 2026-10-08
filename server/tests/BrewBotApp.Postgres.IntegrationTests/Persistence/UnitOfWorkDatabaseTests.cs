@@ -1,0 +1,936 @@
+using System.Diagnostics;
+using System.Runtime.ExceptionServices;
+using BrewBotApp.Application.Persistence;
+using BrewBotApp.Infrastructure.Persistence;
+using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
+using BrewBotApp.Infrastructure.Persistence.Models.Identity;
+using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
+using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
+using BrewBotApp.TestSupport.Fixtures;
+using BrewBotApp.TestSupport.Postgres;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Npgsql;
+using Xunit.Abstractions;
+
+namespace BrewBotApp.Postgres.IntegrationTests.Persistence;
+
+public sealed class UnitOfWorkDatabaseTests(OwnedPersistenceFixture fixture, ITestOutputHelper output)
+    : IClassFixture<OwnedPersistenceFixture>
+{
+    [Fact]
+    public async Task Intermediate_flush_is_invisible_to_an_independent_runtime_connection_until_commit()
+    {
+        var graph = CreateInventoryGraph();
+        var flushed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cancellation = new CancellationTokenSource();
+        await using var context = fixture.CreateRuntimeContext();
+        var workers = new PostgresWorkerGroup();
+
+        await workers.RunAsync(async () =>
+        {
+            var writeTask = new EfUnitOfWork(context, TimeProvider.System).ExecuteAsync(async (scope, token) =>
+            {
+                context.AppUsers.Add(graph.User);
+                context.Set<DomainOperationRow>().Add(graph.Operation);
+                context.Set<RecipeRow>().Add(graph.PlanGraph.Recipe);
+                context.Set<RecipeVersionRow>().Add(graph.PlanGraph.RecipeVersion);
+                context.Set<CanonicalIngredientRow>().Add(graph.Canonical);
+                context.BrewPlans.Add(graph.Plan);
+                await scope.FlushAsync(token);
+                graph.PlanGraph.Revision.BrewPlan = graph.Plan;
+                context.Set<BrewPlanRevisionRow>().Add(graph.PlanGraph.Revision);
+                await scope.FlushAsync(token);
+                context.Set<InventoryItemRow>().Add(graph.Item);
+                await scope.FlushAsync(token);
+                flushed.SetResult();
+                await allowCommit.Task.WaitAsync(token);
+                return graph.Item.Id;
+            }, cancellation.Token);
+            workers.Track(writeTask, cancellation, () => allowCommit.TrySetResult());
+
+            await flushed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await using var independentRead = fixture.CreateRuntimeContext();
+            var beforeCommit = await independentRead.InventoryItems.AsNoTracking()
+                .SingleOrDefaultAsync(row => row.Id == graph.Item.Id);
+            Assert.Null(beforeCommit);
+
+            allowCommit.SetResult();
+            Assert.Equal(graph.Item.Id, await writeTask.WaitAsync(TimeSpan.FromSeconds(20)));
+            workers.MarkObserved(writeTask);
+
+            await using var committedRead = fixture.CreateRuntimeContext();
+            Assert.Equal(graph.Item.Id, (await committedRead.InventoryItems.AsNoTracking()
+                .SingleAsync(row => row.Id == graph.Item.Id)).Id);
+        });
+        Assert.True(workers.AllWorkersJoinedBeforeReturn);
+    }
+
+    [Fact]
+    public async Task Callback_failure_after_successful_sql_flush_rolls_back_every_module_row()
+    {
+        var graph = CreateInventoryGraph();
+        var failure = new InvalidOperationException("injected after SQL flush");
+        await using var context = fixture.CreateRuntimeContext();
+
+        var actual = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new EfUnitOfWork(context, TimeProvider.System).ExecuteAsync<object?>(async (scope, token) =>
+            {
+                await AddInventoryGraphThroughFlushAsync(context, scope, graph, token);
+                await AssertSqlRowVisibleInsideTransactionAsync(context, graph.Item.Id, token);
+                throw failure;
+            }));
+
+        Assert.Same(failure, actual);
+        await AssertGraphAbsentAsync(graph);
+    }
+
+    [Fact]
+    public async Task Injected_failure_after_worker_sql_flush_is_primary_and_worker_joins_before_context_disposal()
+    {
+        var graph = CreateInventoryGraph();
+        var injectedFailure = new InvalidOperationException("injected after worker SQL flush");
+        var releaseFailure = new IOException("injected cleanup release failure after opening the worker gate");
+        var flushed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cancellation = new CancellationTokenSource();
+        await using var context = fixture.CreateRuntimeContext();
+        var workers = new PostgresWorkerGroup();
+
+        var actual = await Assert.ThrowsAsync<InvalidOperationException>(() => workers.RunAsync(async () =>
+        {
+            var writeTask = new EfUnitOfWork(context, TimeProvider.System).ExecuteAsync(async (scope, token) =>
+            {
+                await AddInventoryGraphThroughFlushAsync(context, scope, graph, token);
+                await AssertSqlRowVisibleInsideTransactionAsync(context, graph.Item.Id, token);
+                flushed.SetResult();
+                await allowCommit.Task.WaitAsync(token);
+                return graph.Item.Id;
+            }, cancellation.Token);
+            workers.Track(writeTask, cancellation, () =>
+            {
+                allowCommit.TrySetResult();
+                throw releaseFailure;
+            });
+
+            await flushed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            throw injectedFailure;
+        }));
+
+        Assert.Same(injectedFailure, actual);
+        var cleanupFailures = Assert.IsType<List<Exception>>(actual.Data[PostgresWorkerGroup.CleanupFailuresDataKey]);
+        Assert.Collection(cleanupFailures, failure => Assert.Same(releaseFailure, failure));
+        Assert.True(workers.AllWorkersJoinedBeforeReturn);
+        Assert.Equal(1, workers.JoinedWorkerCount);
+        await AssertGraphAbsentAsync(graph);
+    }
+
+    [Fact]
+    public async Task Cancellation_after_successful_sql_flush_rolls_back_every_module_row()
+    {
+        var graph = CreateInventoryGraph();
+        using var cancellation = new CancellationTokenSource();
+        await using var context = fixture.CreateRuntimeContext();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            new EfUnitOfWork(context, TimeProvider.System).ExecuteAsync<object?>(async (scope, token) =>
+            {
+                await AddInventoryGraphThroughFlushAsync(context, scope, graph, token);
+                await AssertSqlRowVisibleInsideTransactionAsync(context, graph.Item.Id, token);
+                cancellation.Cancel();
+                token.ThrowIfCancellationRequested();
+                return 0;
+            }, cancellation.Token));
+
+        await AssertGraphAbsentAsync(graph);
+    }
+
+    [Fact]
+    public async Task Failed_multi_row_stock_and_ledger_flush_leaves_every_affected_row_unchanged()
+    {
+        var graph = CreateInventoryGraph();
+        await SeedInventoryGraphAsync(fixture, graph);
+        const decimal initialAmount = 4_900m;
+        const decimal attemptedAmount = 4_750m;
+        var attemptedTransactionId = Guid.NewGuid();
+        var failure = new InvalidOperationException("injected after stock and ledger SQL flush");
+
+        await using var context = fixture.CreateRuntimeContext();
+        var actual = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new EfUnitOfWork(context, TimeProvider.System).ExecuteAsync<object?>(async (scope, token) =>
+            {
+                var item = await context.InventoryItems.SingleAsync(row => row.Id == graph.Item.Id, token);
+                item.CurrentAmount = attemptedAmount;
+                context.Set<InventoryTransactionRow>().Add(new InventoryTransactionRow
+                {
+                    Id = attemptedTransactionId,
+                    UserId = graph.User.Id,
+                    InventoryItemId = graph.Item.Id,
+                    OperationId = graph.Operation.Id,
+                    LineNumber = 8,
+                    Kind = "BrewUsage",
+                    AmountDelta = -150m,
+                    OccurredAt = DateTimeOffset.UtcNow,
+                    Reason = "Atomic rollback proof",
+                    CreatedAt = DateTimeOffset.UtcNow
+                });
+                await scope.FlushAsync(token);
+                await AssertStockAndLedgerInsideTransactionAsync(context, graph.Item.Id, attemptedTransactionId, attemptedAmount, token);
+                throw failure;
+            }));
+
+        Assert.Same(failure, actual);
+        await using var verify = fixture.CreateRuntimeContext();
+        var storedItem = await verify.InventoryItems.AsNoTracking().SingleAsync(row => row.Id == graph.Item.Id);
+        var transactions = await verify.Set<InventoryTransactionRow>().AsNoTracking()
+            .Where(row => row.InventoryItemId == graph.Item.Id).ToListAsync();
+        Assert.Equal(initialAmount, storedItem.CurrentAmount);
+        Assert.DoesNotContain(transactions, row => row.Id == attemptedTransactionId);
+        Assert.Single(transactions, row => row.Id == graph.Transaction.Id);
+    }
+
+    [Fact]
+    public async Task Successful_stock_and_ledger_updates_commit_together_and_are_visible_from_fresh_contexts()
+    {
+        var graph = CreateInventoryGraph();
+        await SeedInventoryGraphAsync(fixture, graph);
+        var transactionId = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        await using var context = fixture.CreateRuntimeContext();
+        await new EfUnitOfWork(context, TimeProvider.System).ExecuteAsync(async (scope, token) =>
+        {
+            var item = await context.InventoryItems.SingleAsync(row => row.Id == graph.Item.Id, token);
+            item.CurrentAmount -= 150m;
+            context.Set<InventoryTransactionRow>().Add(new InventoryTransactionRow
+            {
+                Id = transactionId,
+                UserId = graph.User.Id,
+                InventoryItemId = graph.Item.Id,
+                OperationId = graph.Operation.Id,
+                LineNumber = 8,
+                Kind = "BrewUsage",
+                AmountDelta = -150m,
+                OccurredAt = now,
+                Reason = "Atomic stock and ledger commit proof",
+                CreatedAt = now
+            });
+            await scope.FlushAsync(token);
+            await AssertStockAndLedgerInsideTransactionAsync(context, graph.Item.Id, transactionId, 4_750m, token);
+            return 0;
+        });
+
+        await using var verify = fixture.CreateRuntimeContext();
+        var stored = await verify.InventoryItems.AsNoTracking().SingleAsync(row => row.Id == graph.Item.Id);
+        var ledger = await verify.Set<InventoryTransactionRow>().AsNoTracking().SingleAsync(row => row.Id == transactionId);
+        Assert.Equal(4_750m, stored.CurrentAmount);
+        Assert.Equal(-150m, ledger.AmountDelta);
+    }
+
+    [Fact]
+    public async Task Caught_sql_flush_failure_poisons_scope_and_preserves_the_original_database_failure()
+    {
+        var graph = CreateInventoryGraph();
+        await SeedInventoryGraphAsync(fixture, graph);
+        await using var context = fixture.CreateRuntimeContext();
+        var failure = await Assert.ThrowsAsync<DbUpdateException>(() =>
+            new EfUnitOfWork(context, TimeProvider.System).ExecuteAsync(async (scope, token) =>
+            {
+                var item = await context.InventoryItems.SingleAsync(row => row.Id == graph.Item.Id, token);
+                item.CurrentAmount = -1m;
+                var firstFlushFailure = await Assert.ThrowsAsync<DbUpdateException>(() => scope.FlushAsync(token));
+                Assert.Equal("23514", FindPostgresException(firstFlushFailure).SqlState);
+                await Assert.ThrowsAsync<InvalidOperationException>(() => scope.FlushAsync(token));
+                return 0;
+            }));
+
+        Assert.Equal("ck_inventory_item_value_current_amount", FindPostgresException(failure).ConstraintName);
+        await using var verify = fixture.CreateRuntimeContext();
+        Assert.Equal(4_900m, (await verify.InventoryItems.AsNoTracking().SingleAsync(row => row.Id == graph.Item.Id)).CurrentAmount);
+    }
+
+    [Fact]
+    public async Task Real_rollback_and_disposal_faults_do_not_mask_the_flushed_callback_failure()
+    {
+        var graph = CreateInventoryGraph();
+        var callbackFailure = new InvalidOperationException("primary callback failure after SQL flush");
+        await using var context = fixture.CreateRuntimeContext();
+        var unitOfWork = new EfUnitOfWork(new CleanupFaultSession(new EfUnitOfWorkSession(context)), TimeProvider.System);
+
+        var actual = await Assert.ThrowsAsync<InvalidOperationException>(() => unitOfWork.ExecuteAsync<object?>(async (scope, token) =>
+        {
+            await AddInventoryGraphThroughFlushAsync(context, scope, graph, token);
+            await AssertSqlRowVisibleInsideTransactionAsync(context, graph.Item.Id, token);
+            throw callbackFailure;
+        }));
+
+        Assert.Same(callbackFailure, actual);
+        var cleanupFailures = Assert.IsType<List<Exception>>(actual.Data["PersistenceCleanupFailure"]);
+        Assert.Equal(2, cleanupFailures.Count);
+        Assert.All(cleanupFailures, cleanup => Assert.IsType<IOException>(cleanup));
+        await AssertGraphAbsentAsync(graph);
+    }
+
+    [Fact]
+    public async Task Real_rollback_and_disposal_faults_do_not_mask_a_postgres_flush_failure()
+    {
+        var graph = CreateInventoryGraph();
+        await SeedInventoryGraphAsync(fixture, graph);
+        await using var context = fixture.CreateRuntimeContext();
+        var unitOfWork = new EfUnitOfWork(new CleanupFaultSession(new EfUnitOfWorkSession(context)), TimeProvider.System);
+
+        var actual = await Assert.ThrowsAsync<DbUpdateException>(() => unitOfWork.ExecuteAsync(async (scope, token) =>
+        {
+            var item = await context.InventoryItems.SingleAsync(row => row.Id == graph.Item.Id, token);
+            item.CurrentAmount = -1m;
+            await scope.FlushAsync(token);
+            return 0;
+        }));
+
+        Assert.Equal("ck_inventory_item_value_current_amount", FindPostgresException(actual).ConstraintName);
+        var cleanupFailures = Assert.IsType<List<Exception>>(actual.Data["PersistenceCleanupFailure"]);
+        Assert.Equal(2, cleanupFailures.Count);
+        Assert.All(cleanupFailures, cleanup => Assert.IsType<IOException>(cleanup));
+        await using var verify = fixture.CreateRuntimeContext();
+        Assert.Equal(4_900m, (await verify.InventoryItems.AsNoTracking().SingleAsync(row => row.Id == graph.Item.Id)).CurrentAmount);
+    }
+
+    [Fact]
+    public async Task Lost_commit_response_after_real_commit_is_unknown_and_does_not_compensate_or_retry()
+    {
+        var id = Guid.NewGuid();
+        var key = $"task4.commit-response.{Guid.NewGuid():N}";
+        await using var context = fixture.CreateRuntimeContext();
+        var unitOfWork = new EfUnitOfWork(new CommitResponseLossSession(new EfUnitOfWorkSession(context)), TimeProvider.System);
+
+        var failure = await Assert.ThrowsAsync<CommitOutcomeUnknownException>(() => unitOfWork.ExecuteAsync(async (_, token) =>
+        {
+            context.CanonicalIngredients.Add(new CanonicalIngredientRow
+            {
+                Id = id,
+                CanonicalKey = key,
+                Kind = "Malt",
+                Name = "Lost response proof",
+                Aliases = [],
+                DefaultStockMode = "Tracked"
+            });
+            return await Task.FromResult(id);
+        }));
+
+        Assert.IsType<InvalidOperationException>(failure.InnerException);
+        await using var verify = fixture.CreateRuntimeContext();
+        var stored = await verify.CanonicalIngredients.AsNoTracking().Where(row => row.Id == id).ToListAsync();
+        Assert.Single(stored);
+        Assert.Equal(key, stored[0].CanonicalKey);
+    }
+
+    [Fact]
+    public async Task Confirmed_real_commit_result_survives_session_disposal_failure()
+    {
+        var id = Guid.NewGuid();
+        var key = $"task4.confirmed-commit.{Guid.NewGuid():N}";
+        await using var context = fixture.CreateRuntimeContext();
+        var unitOfWork = new EfUnitOfWork(new ConfirmedCommitDisposeFaultSession(new EfUnitOfWorkSession(context)), TimeProvider.System);
+
+        var result = await unitOfWork.ExecuteAsync(async (_, _) =>
+        {
+            context.CanonicalIngredients.Add(new CanonicalIngredientRow
+            {
+                Id = id,
+                CanonicalKey = key,
+                Kind = "Malt",
+                Name = "Confirmed commit disposal proof",
+                Aliases = [],
+                DefaultStockMode = "Tracked"
+            });
+            return await Task.FromResult(id);
+        });
+
+        Assert.Equal(id, result);
+        await using var verify = fixture.CreateRuntimeContext();
+        Assert.Equal(key, await verify.CanonicalIngredients.AsNoTracking().Where(row => row.Id == id)
+            .Select(row => row.CanonicalKey).SingleAsync());
+    }
+
+    [Fact]
+    public async Task Missing_plan_revision_is_rejected_at_commit_by_the_deferred_physical_foreign_key()
+    {
+        var graph = RecipePlanGraph.Create();
+        var missingRevisionId = Guid.NewGuid();
+        graph.Plan.CurrentRevisionId = missingRevisionId;
+        await using var context = fixture.CreateRuntimeContext();
+
+        var outcome = await Assert.ThrowsAsync<CommitOutcomeUnknownException>(() =>
+            new EfUnitOfWork(context, TimeProvider.System).ExecuteAsync(async (scope, token) =>
+            {
+                context.AppUsers.Add(graph.User);
+                context.Set<DomainOperationRow>().Add(graph.Operation);
+                context.Set<RecipeRow>().Add(graph.Recipe);
+                context.Set<RecipeVersionRow>().Add(graph.RecipeVersion);
+                context.BrewPlans.Add(graph.Plan);
+                await scope.FlushAsync(token);
+                await using var check = new NpgsqlCommand("SELECT 1 FROM brew.brew_plan WHERE id = @id", (NpgsqlConnection)context.Database.GetDbConnection(),
+                    (NpgsqlTransaction?)context.Database.CurrentTransaction?.GetDbTransaction());
+                check.Parameters.AddWithValue("id", graph.Plan.Id);
+                Assert.Equal(1, await check.ExecuteScalarAsync(token));
+                return graph.Plan.Id;
+            }));
+
+        var postgres = FindPostgresException(outcome);
+        Assert.Equal("23503", postgres.SqlState);
+        Assert.Equal("fk_brew_plan_user_id_id_current_revision_id", postgres.ConstraintName);
+        await using var verify = fixture.CreateRuntimeContext();
+        Assert.False(await verify.BrewPlans.AnyAsync(row => row.Id == graph.Plan.Id));
+    }
+
+    [Fact]
+    public async Task Runtime_role_has_domain_dml_but_no_ddl_migration_or_privileged_role_capabilities()
+    {
+        await using var connection = await fixture.Lease.RuntimeDataSource.OpenConnectionAsync();
+        await using (var command = new NpgsqlCommand("""
+            SELECT current_user,
+                   has_schema_privilege(current_user, 'brew', 'USAGE'),
+                   has_schema_privilege(current_user, 'brew', 'CREATE'),
+                   has_schema_privilege(current_user, 'public', 'CREATE'),
+                   has_database_privilege(current_user, current_database(), 'CREATE'),
+                   has_table_privilege(current_user, 'public."__EFMigrationsHistory"', 'SELECT'),
+                   r.rolsuper, r.rolcreatedb, r.rolcreaterole,
+                   EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid),
+                   has_table_privilege(current_user, 'brew.inventory_item', 'SELECT'),
+                   has_table_privilege(current_user, 'brew.inventory_item', 'INSERT'),
+                   has_table_privilege(current_user, 'brew.inventory_item', 'UPDATE'),
+                   has_table_privilege(current_user, 'brew.inventory_item', 'DELETE')
+            FROM pg_roles r WHERE r.rolname = current_user
+            """, connection))
+        {
+            await using var reader = await command.ExecuteReaderAsync();
+            Assert.True(await reader.ReadAsync());
+            Assert.Equal(fixture.Lease.RoleName, reader.GetString(0));
+            Assert.True(reader.GetBoolean(1));
+            Assert.False(reader.GetBoolean(2));
+            Assert.False(reader.GetBoolean(3));
+            Assert.False(reader.GetBoolean(4));
+            Assert.False(reader.GetBoolean(5));
+            Assert.False(reader.GetBoolean(6));
+            Assert.False(reader.GetBoolean(7));
+            Assert.False(reader.GetBoolean(8));
+            Assert.False(reader.GetBoolean(9));
+            Assert.True(reader.GetBoolean(10));
+            Assert.True(reader.GetBoolean(11));
+            Assert.True(reader.GetBoolean(12));
+            Assert.True(reader.GetBoolean(13));
+        }
+
+        await AssertPermissionDeniedAsync(connection, "CREATE TABLE brew.inventory_item (id integer)");
+        await AssertPermissionDeniedAsync(connection, "CREATE TABLE public.\"__EFMigrationsHistory\" (id integer)");
+        await AssertPermissionDeniedAsync(connection, "CREATE ROLE " + OwnedDatabaseLease.QuoteIdentifier(fixture.Lease.RoleName));
+        await AssertPermissionDeniedAsync(connection, "CREATE DATABASE " + OwnedDatabaseLease.QuoteIdentifier(fixture.Lease.DatabaseName));
+        await AssertPermissionDeniedAsync(connection, "SELECT * FROM public.\"__EFMigrationsHistory\"");
+    }
+
+    [Fact]
+    public async Task Nested_reused_failed_and_completed_database_scopes_are_rejected()
+    {
+        await using var context = fixture.CreateRuntimeContext();
+        var unitOfWork = new EfUnitOfWork(context, TimeProvider.System);
+        IUnitOfWorkScope? savedScope = null;
+        await unitOfWork.ExecuteAsync(async (scope, token) =>
+        {
+            savedScope = scope;
+            await Assert.ThrowsAsync<InvalidOperationException>(() => unitOfWork.ExecuteAsync((_, _) => Task.FromResult(0), token));
+            return 0;
+        });
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => savedScope!.FlushAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => unitOfWork.ExecuteAsync((_, _) => Task.FromResult(1)));
+
+        await using var failedContext = fixture.CreateRuntimeContext();
+        var failedUnitOfWork = new EfUnitOfWork(failedContext, TimeProvider.System);
+        IUnitOfWorkScope? failedScope = null;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => failedUnitOfWork.ExecuteAsync<int>((scope, _) =>
+        {
+            failedScope = scope;
+            throw new InvalidOperationException("fail callback");
+        }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => failedScope!.FlushAsync());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Runtime_row_lock_blocks_second_context_until_first_transaction_finishes(bool firstRollsBack)
+    {
+        await RunRowLockScenarioAsync(firstRollsBack, injectedFailure: null);
+    }
+
+    [Fact]
+    public async Task Injected_failure_after_second_worker_is_blocked_is_primary_and_workers_join_before_context_disposal()
+    {
+        var injectedFailure = new InvalidOperationException("injected after PostgreSQL reported the second backend blocked");
+        var workers = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            RunRowLockScenarioAsync(firstRollsBack: false, injectedFailure));
+
+        Assert.Same(injectedFailure, workers);
+    }
+
+    [Fact]
+    public async Task First_lock_startup_failure_is_preserved_and_worker_is_joined_before_context_disposal()
+    {
+        var startupFailure = new InvalidOperationException("injected before first SELECT FOR UPDATE");
+        var lockStartup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cancellation = new CancellationTokenSource();
+        await using var context = fixture.CreateRuntimeContext();
+        var workers = new PostgresWorkerGroup();
+        Task<int>? firstTask = null;
+
+        var actual = await Assert.ThrowsAsync<InvalidOperationException>(() => workers.RunAsync(async () =>
+        {
+            firstTask = new EfUnitOfWork(context, TimeProvider.System).ExecuteAsync<int>((_, _) =>
+            {
+                lockStartup.TrySetException(startupFailure);
+                throw startupFailure;
+            }, cancellation.Token);
+            workers.Track(firstTask, cancellation, static () => { });
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => lockStartup.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+            var workerFailure = await Assert.ThrowsAsync<InvalidOperationException>(() => firstTask);
+            Assert.Same(startupFailure, workerFailure);
+            workers.MarkObserved(firstTask);
+            throw startupFailure;
+        }));
+
+        Assert.Same(startupFailure, actual);
+        Assert.NotNull(firstTask);
+        Assert.True(firstTask.IsCompleted);
+        Assert.True(workers.AllWorkersJoinedBeforeReturn);
+        Assert.Equal(1, workers.JoinedWorkerCount);
+    }
+
+    private async Task RunRowLockScenarioAsync(bool firstRollsBack, InvalidOperationException? injectedFailure)
+    {
+        var graph = CreateInventoryGraph();
+        await SeedInventoryGraphAsync(fixture, graph);
+        var firstLockAcquired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondUpdateStarted = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstFailure = new InvalidOperationException("release row lock by rollback");
+        using var firstCancellation = new CancellationTokenSource();
+        using var secondCancellation = new CancellationTokenSource();
+        await using var firstContext = fixture.CreateRuntimeContext();
+        await using var secondContext = fixture.CreateRuntimeContext();
+        var workers = new PostgresWorkerGroup();
+        Task<int>? firstTask = null;
+        Task<int>? secondTask = null;
+
+        if (injectedFailure is null)
+        {
+            await workers.RunAsync(RunScenarioBodyAsync);
+            Assert.True(workers.AllWorkersJoinedBeforeReturn);
+            Assert.Equal(2, workers.JoinedWorkerCount);
+            return;
+        }
+
+        var primary = await Assert.ThrowsAsync<InvalidOperationException>(() => workers.RunAsync(RunScenarioBodyAsync));
+        Assert.Same(injectedFailure, primary);
+        Assert.True(workers.AllWorkersJoinedBeforeReturn);
+        Assert.Equal(2, workers.JoinedWorkerCount);
+        await using var afterFailure = fixture.CreateRuntimeContext();
+        Assert.Equal(4_900m, await afterFailure.InventoryItems.AsNoTracking()
+            .Where(row => row.Id == graph.Item.Id).Select(row => row.CurrentAmount).SingleAsync());
+
+        ExceptionDispatchInfo.Capture(primary).Throw();
+
+        async Task RunScenarioBodyAsync()
+        {
+            firstTask = StartFirstRowLockWorker();
+            workers.Track(firstTask, firstCancellation, () => finishFirst.TrySetResult());
+            await firstLockAcquired.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            secondTask = Task.Run(async () => await new EfUnitOfWork(secondContext, TimeProvider.System)
+                .ExecuteAsync(async (scope, token) =>
+                {
+                    var backendPid = await ReadBackendPidAsync(secondContext, token);
+                    secondUpdateStarted.SetResult(backendPid);
+                    var item = await secondContext.InventoryItems.SingleAsync(row => row.Id == graph.Item.Id, token);
+                    item.CurrentAmount += 1m;
+                    await scope.FlushAsync(token);
+                    return 0;
+                }, secondCancellation.Token));
+            workers.Track(secondTask, secondCancellation, static () => { });
+
+            var secondPid = await secondUpdateStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var firstPid = await ReadBackendPidAsync(firstContext, CancellationToken.None);
+            await WaitUntilBlockedByAsync(fixture.Lease.RuntimeDataSource, firstPid, secondPid, TimeSpan.FromSeconds(10));
+            Assert.False(secondTask.IsCompleted);
+            if (injectedFailure is not null) throw injectedFailure;
+
+            finishFirst.SetResult();
+            if (firstRollsBack)
+            {
+                var rollback = await Assert.ThrowsAsync<InvalidOperationException>(() => firstTask);
+                Assert.Same(firstFailure, rollback);
+            }
+            else
+            {
+                await firstTask.WaitAsync(TimeSpan.FromSeconds(20));
+            }
+            workers.MarkObserved(firstTask);
+
+            await secondTask.WaitAsync(TimeSpan.FromSeconds(20));
+            workers.MarkObserved(secondTask);
+
+            await using var verify = fixture.CreateRuntimeContext();
+            var stored = await verify.InventoryItems.AsNoTracking().SingleAsync(row => row.Id == graph.Item.Id);
+            Assert.Equal(4_901m, stored.CurrentAmount);
+        }
+
+        Task<int> StartFirstRowLockWorker() => new EfUnitOfWork(firstContext, TimeProvider.System).ExecuteAsync(async (_, token) =>
+        {
+            var lockedItem = await firstContext.InventoryItems
+                .FromSqlInterpolated($"SELECT * FROM brew.inventory_item WHERE id = {graph.Item.Id} FOR UPDATE")
+                .SingleAsync(token);
+            Assert.Equal(graph.Item.Id, lockedItem.Id);
+            var isolation = await ReadTransactionIsolationAsync(firstContext, token);
+            output.WriteLine($"UoW transaction isolation observed from PostgreSQL: {isolation}");
+            firstLockAcquired.SetResult();
+            await finishFirst.Task.WaitAsync(token);
+            if (firstRollsBack) throw firstFailure;
+            return 0;
+        }, firstCancellation.Token);
+    }
+
+    internal static async Task SeedInventoryGraphAsync(OwnedPersistenceFixture fixture, InventoryGraph graph)
+    {
+        await using var seed = fixture.CreateRuntimeContext();
+        await new EfUnitOfWork(seed, TimeProvider.System).ExecuteAsync(async (scope, token) =>
+        {
+            await AddInventoryGraphThroughFlushAsync(seed, scope, graph, token);
+            return 0;
+        });
+    }
+
+    internal static InventoryGraph CreateInventoryGraph()
+    {
+        var graph = InventoryGraph.Create();
+        graph.Canonical.CanonicalKey = $"task4.inventory.{Guid.NewGuid():N}";
+        return graph;
+    }
+
+    internal static async Task AddInventoryGraphThroughFlushAsync(BrewBotDbContext context, IUnitOfWorkScope scope,
+        InventoryGraph graph, CancellationToken token)
+    {
+        context.AppUsers.Add(graph.User);
+        context.Set<DomainOperationRow>().Add(graph.Operation);
+        context.Set<RecipeRow>().Add(graph.PlanGraph.Recipe);
+        context.Set<RecipeVersionRow>().Add(graph.PlanGraph.RecipeVersion);
+        context.Set<CanonicalIngredientRow>().Add(graph.Canonical);
+        context.BrewPlans.Add(graph.Plan);
+        await scope.FlushAsync(token);
+
+        graph.PlanGraph.Recipe.CurrentVersionId = graph.PlanGraph.RecipeVersion.Id;
+        graph.PlanGraph.Revision.BrewPlan = graph.Plan;
+        context.Set<BrewPlanRevisionRow>().Add(graph.PlanGraph.Revision);
+        await scope.FlushAsync(token);
+
+        context.Set<BrewPlanIngredientRow>().Add(graph.PlanIngredient);
+        context.Set<InventoryItemRow>().Add(graph.Item);
+        context.Set<InventoryValuationRow>().Add(graph.Valuation);
+        context.Set<InventoryTransactionRow>().Add(graph.Transaction);
+        context.Set<InventoryReservationRow>().Add(graph.Reservation);
+        context.Set<ReservationEventRow>().Add(graph.ReservationEvent);
+        context.Set<InventoryMappingEventRow>().Add(graph.Mapping);
+        context.Set<IngredientStockPolicyRow>().Add(graph.StockPolicy);
+        context.Set<OperationStockLineRow>().Add(graph.OperationLine);
+        context.Set<OperationPlanImpactRow>().Add(graph.PlanImpact);
+        context.Set<DomainAuditRow>().Add(graph.Audit);
+        context.Set<OperationExpectationRow>().Add(graph.Expectation);
+        await scope.FlushAsync(token);
+        graph.Item.CurrentValuationId = graph.Valuation.Id;
+        await scope.FlushAsync(token);
+    }
+
+    private async Task AssertGraphAbsentAsync(InventoryGraph graph)
+    {
+        await using var verify = fixture.CreateRuntimeContext();
+        Assert.False(await verify.AppUsers.AnyAsync(row => row.Id == graph.User.Id));
+        Assert.False(await verify.BrewPlans.AnyAsync(row => row.Id == graph.Plan.Id));
+        Assert.False(await verify.InventoryItems.AnyAsync(row => row.Id == graph.Item.Id));
+        Assert.False(await verify.Set<InventoryTransactionRow>().AnyAsync(row => row.Id == graph.Transaction.Id));
+    }
+
+    private static async Task AssertSqlRowVisibleInsideTransactionAsync(BrewBotDbContext context, Guid itemId, CancellationToken token)
+    {
+        await using var command = new NpgsqlCommand("SELECT count(*) FROM brew.inventory_item WHERE id = @id",
+            (NpgsqlConnection)context.Database.GetDbConnection(), (NpgsqlTransaction?)context.Database.CurrentTransaction?.GetDbTransaction());
+        command.Parameters.AddWithValue("id", itemId);
+        Assert.Equal(1L, (long)(await command.ExecuteScalarAsync(token))!);
+    }
+
+    private static async Task AssertStockAndLedgerInsideTransactionAsync(BrewBotDbContext context, Guid itemId,
+        Guid transactionId, decimal expectedAmount, CancellationToken token)
+    {
+        await using var command = new NpgsqlCommand("SELECT current_amount, EXISTS (SELECT 1 FROM brew.inventory_transaction WHERE id = @transaction_id) FROM brew.inventory_item WHERE id = @item_id",
+            (NpgsqlConnection)context.Database.GetDbConnection(), (NpgsqlTransaction?)context.Database.CurrentTransaction?.GetDbTransaction());
+        command.Parameters.AddWithValue("item_id", itemId);
+        command.Parameters.AddWithValue("transaction_id", transactionId);
+        await using var reader = await command.ExecuteReaderAsync(token);
+        Assert.True(await reader.ReadAsync(token));
+        Assert.Equal(expectedAmount, reader.GetDecimal(0));
+        Assert.True(reader.GetBoolean(1));
+    }
+
+    private static async Task<string> ReadTransactionIsolationAsync(BrewBotDbContext context, CancellationToken token)
+    {
+        await using var command = new NpgsqlCommand("SHOW transaction_isolation", (NpgsqlConnection)context.Database.GetDbConnection());
+        return (string)(await command.ExecuteScalarAsync(token))!;
+    }
+
+    private static async Task<int> ReadBackendPidAsync(BrewBotDbContext context, CancellationToken token)
+    {
+        await using var command = new NpgsqlCommand("SELECT pg_backend_pid()", (NpgsqlConnection)context.Database.GetDbConnection());
+        return (int)(await command.ExecuteScalarAsync(token))!;
+    }
+
+    private static Npgsql.PostgresException FindPostgresException(Exception failure)
+    {
+        for (var current = failure; current is not null; current = current.InnerException)
+            if (current is Npgsql.PostgresException postgres) return postgres;
+        throw new Xunit.Sdk.XunitException("The persistence exception did not retain the PostgreSQL error.");
+    }
+
+    private static async Task AssertPermissionDeniedAsync(NpgsqlConnection connection, string sql)
+    {
+        var exception = await Assert.ThrowsAsync<PostgresException>(async () =>
+        {
+            await using var command = new NpgsqlCommand(sql, connection);
+            await command.ExecuteNonQueryAsync();
+        });
+        Assert.Equal("42501", exception.SqlState);
+    }
+
+    private static async Task WaitUntilBlockedByAsync(NpgsqlDataSource runtimeDataSource, int firstPid, int blockedPid, TimeSpan timeout)
+    {
+        var timer = Stopwatch.StartNew();
+        await using var observer = await runtimeDataSource.OpenConnectionAsync();
+        while (timer.Elapsed < timeout)
+        {
+            await using var command = new NpgsqlCommand("SELECT @first_pid = ANY(pg_blocking_pids(@blocked_pid))", observer);
+            command.Parameters.AddWithValue("first_pid", firstPid);
+            command.Parameters.AddWithValue("blocked_pid", blockedPid);
+            if ((bool)(await command.ExecuteScalarAsync())!) return;
+            await Task.Delay(TimeSpan.FromMilliseconds(50));
+        }
+
+        throw new TimeoutException($"PostgreSQL did not report backend {blockedPid} blocked by the first UoW within {timeout}.");
+    }
+}
+
+internal sealed class PostgresWorkerGroup
+{
+    public const string CleanupFailuresDataKey = "PostgresWorkerCleanupFailures";
+    private static readonly TimeSpan JoinTimeout = TimeSpan.FromSeconds(20);
+    private readonly List<Worker> _workers = [];
+    private readonly HashSet<Task> _observedTasks = new(ReferenceEqualityComparer.Instance);
+
+    public bool AllWorkersJoinedBeforeReturn { get; private set; }
+    public int JoinedWorkerCount { get; private set; }
+
+    public void Track(Task task, CancellationTokenSource cancellation, Action releaseSignal) =>
+        _workers.Add(new Worker(task, cancellation, releaseSignal));
+
+    public void MarkObserved(Task task) => _observedTasks.Add(task);
+
+    public async Task RunAsync(Func<Task> action)
+    {
+        Exception? primaryFailure = null;
+        try
+        {
+            await action();
+        }
+        catch (Exception failure)
+        {
+            primaryFailure = failure;
+        }
+
+        var cleanupFailures = await StopAndJoinAsync(primaryFailure is not null);
+        if (primaryFailure is not null)
+        {
+            if (cleanupFailures.Count > 0)
+            {
+                if (primaryFailure.Data[CleanupFailuresDataKey] is not List<Exception> retainedFailures)
+                {
+                    retainedFailures = [];
+                    primaryFailure.Data[CleanupFailuresDataKey] = retainedFailures;
+                }
+
+                retainedFailures.AddRange(cleanupFailures);
+            }
+
+            ExceptionDispatchInfo.Capture(primaryFailure).Throw();
+        }
+
+        if (cleanupFailures.Count > 0)
+            throw new AggregateException("One or more PostgreSQL test workers failed during cleanup.", cleanupFailures);
+
+    }
+
+    private async Task<List<Exception>> StopAndJoinAsync(bool cancelWorkers)
+    {
+        List<Exception> cleanupFailures = [];
+        if (cancelWorkers)
+        {
+            foreach (var worker in _workers)
+            {
+                try
+                {
+                    worker.Cancellation.Cancel();
+                }
+                catch (Exception failure)
+                {
+                    cleanupFailures.Add(failure);
+                }
+            }
+        }
+
+        foreach (var worker in _workers)
+        {
+            try
+            {
+                worker.ReleaseSignal();
+            }
+            catch (Exception failure)
+            {
+                cleanupFailures.Add(failure);
+            }
+        }
+
+        foreach (var worker in _workers)
+        {
+            try
+            {
+                await worker.Task.WaitAsync(JoinTimeout);
+            }
+            catch (TimeoutException timeout)
+            {
+                cleanupFailures.Add(new TimeoutException($"PostgreSQL worker did not join within {JoinTimeout}.", timeout));
+                try
+                {
+                    // Do not dispose a DbContext that may still be in use; the timeout remains a reported test failure.
+                    await worker.Task;
+                }
+                catch (Exception failure) when (!WasObserved(worker.Task) && !IsExpectedCancellation(worker.Task, cancelWorkers))
+                {
+                    cleanupFailures.Add(failure);
+                }
+                catch (Exception) when (WasObserved(worker.Task) || IsExpectedCancellation(worker.Task, cancelWorkers))
+                {
+                }
+            }
+            catch (Exception failure) when (!WasObserved(worker.Task) && !IsExpectedCancellation(worker.Task, cancelWorkers))
+            {
+                cleanupFailures.Add(failure);
+            }
+            catch (Exception) when (WasObserved(worker.Task) || IsExpectedCancellation(worker.Task, cancelWorkers))
+            {
+            }
+
+            if (worker.Task.IsCompleted) JoinedWorkerCount++;
+        }
+
+        AllWorkersJoinedBeforeReturn = JoinedWorkerCount == _workers.Count;
+        if (!AllWorkersJoinedBeforeReturn)
+            cleanupFailures.Add(new InvalidOperationException("A PostgreSQL worker remained active before its DbContext disposal."));
+
+        return cleanupFailures;
+    }
+
+    private bool WasObserved(Task task) => _observedTasks.Contains(task);
+
+    private static bool IsExpectedCancellation(Task task, bool cancelWorkers) => cancelWorkers && task.IsCanceled;
+
+    private sealed record Worker(Task Task, CancellationTokenSource Cancellation, Action ReleaseSignal);
+}
+
+internal sealed class CommitResponseLossSession(IUnitOfWorkSession inner) : IUnitOfWorkSession
+{
+    public Task BeginAsync(CancellationToken cancellationToken) => inner.BeginAsync(cancellationToken);
+    public Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
+
+    public async Task CommitAsync(CancellationToken cancellationToken)
+    {
+        await inner.CommitAsync(cancellationToken);
+        throw new InvalidOperationException("Injected loss after PostgreSQL confirmed COMMIT.");
+    }
+
+    public Task RollbackAsync(CancellationToken cancellationToken) => inner.RollbackAsync(cancellationToken);
+    public ValueTask DisposeAsync() => inner.DisposeAsync();
+}
+
+internal sealed class CleanupFaultSession(IUnitOfWorkSession inner) : IUnitOfWorkSession
+{
+    public Task BeginAsync(CancellationToken cancellationToken) => inner.BeginAsync(cancellationToken);
+    public Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
+    public Task CommitAsync(CancellationToken cancellationToken) => inner.CommitAsync(cancellationToken);
+
+    public async Task RollbackAsync(CancellationToken cancellationToken)
+    {
+        await inner.RollbackAsync(cancellationToken);
+        throw new IOException("Injected failure after the real PostgreSQL rollback.");
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await inner.DisposeAsync();
+        throw new IOException("Injected failure after real session disposal.");
+    }
+}
+
+internal sealed class ConfirmedCommitDisposeFaultSession(IUnitOfWorkSession inner) : IUnitOfWorkSession
+{
+    public Task BeginAsync(CancellationToken cancellationToken) => inner.BeginAsync(cancellationToken);
+    public Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
+    public Task CommitAsync(CancellationToken cancellationToken) => inner.CommitAsync(cancellationToken);
+    public Task RollbackAsync(CancellationToken cancellationToken) => inner.RollbackAsync(cancellationToken);
+
+    public async ValueTask DisposeAsync()
+    {
+        await inner.DisposeAsync();
+        throw new IOException("Injected failure after confirmed PostgreSQL commit and session disposal.");
+    }
+}
+
+public sealed class OwnedPersistenceFixture : IAsyncLifetime
+{
+    public OwnedDatabaseLease Lease { get; private set; } = null!;
+
+    public async Task InitializeAsync()
+    {
+        var settings = TestDatabaseSettings.Load();
+        var runId = Environment.GetEnvironmentVariable("BREWBOT_TEST_RUN_ID");
+        if (!Guid.TryParseExact(runId, "N", out _))
+            throw new InvalidOperationException("BREWBOT_TEST_RUN_ID must be set by the owned-database runner.");
+        Lease = await OwnedDatabaseLease.CreateAsync(settings, runId!);
+        var options = new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql(Lease.MigrationDataSource, npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", "public"))
+            .Options;
+        await using (await OwnedDatabaseMaintenanceGate.AcquireAsync(Lease.ServerIdentity))
+        {
+            await using var migration = new BrewBotDbContext(options);
+            await migration.Database.MigrateAsync();
+            await using var connection = await Lease.MigrationDataSource.OpenConnectionAsync();
+            await using var command = new NpgsqlCommand("GRANT USAGE ON SCHEMA brew TO " + OwnedDatabaseLease.QuoteIdentifier(Lease.RoleName) + "; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA brew TO " + OwnedDatabaseLease.QuoteIdentifier(Lease.RoleName) + ";", connection);
+            await command.ExecuteNonQueryAsync();
+        }
+    }
+
+    public BrewBotDbContext CreateRuntimeContext()
+    {
+        var options = new DbContextOptionsBuilder<BrewBotDbContext>().UseNpgsql(Lease.RuntimeDataSource).Options;
+        return new BrewBotDbContext(options);
+    }
+
+    public async Task DisposeAsync()
+    {
+        if (Lease is not null) await Lease.DisposeAsync();
+    }
+}

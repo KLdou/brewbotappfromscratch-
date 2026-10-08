@@ -112,6 +112,9 @@ internal static class Program
                     try { _ = TestDatabaseSettings.FromSources(null, null, malformedPath); }
                     finally { File.Delete(malformedPath); }
                     return new CleanupReport([new("unknown", "unknown", "configuration", "probe", "failed", "UnexpectedConfigurationAccepted")]);
+                case "placeholder":
+                    _ = TestDatabaseSettings.FromSources("Host=synthetic;Username=probe;Password=REPLACE_WITH_PRIVATE_PLACEHOLDER;Database=postgres", null, null);
+                    return new CleanupReport([new("unknown", "unknown", "configuration", "probe", "failed", "UnexpectedConfigurationAccepted")]);
                 case "user":
                     _ = TestDatabaseSettings.FromSources(null, "Host=user-probe;Username=probe;Password=synthetic;Database=postgres", null);
                     return new CleanupReport([new("unknown", "unknown", "configuration", "probe", "succeeded", "SyntheticUserSourceAccepted")]);

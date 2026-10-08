@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1380" height="735" viewBox="0 0 1380 735" role="img">
 <title>Карта базы данных: модули</title>
-<desc>Предложенная схема. Таблицы и миграции не реализованы. Полный словарь — в соседнем Markdown.</desc>
+<desc>Verified PostgreSQL persistence schema. Feature workflows remain a separate phase. Full dictionary is in neighboring Markdown.</desc>
 <defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#60a5fa"/></marker></defs>
 <rect width="100%" height="100%" fill="#0f172a"/>
 <g font-family="Consolas, monospace">
-<text x="35" y="40" font-size="22" fill="#e2e8f0">BrewBot: proposed database / Предложенная карта БД</text>
+<text x="35" y="40" font-size="22" fill="#e2e8f0">BrewBot: verified PostgreSQL persistence / Проверенная схема хранения</text>
 <text x="35" y="70" font-size="13" fill="#e2e8f0">Module overview; exact table FK graph and column dictionaries are in module files</text>
 <path d="M680,235 L235,300" fill="none" stroke="#60a5fa" stroke-opacity="0.45" stroke-width="2" marker-end="url(#arrow)"/>
 <path d="M680,235 L680,300" fill="none" stroke="#60a5fa" stroke-opacity="0.45" stroke-width="2" marker-end="url(#arrow)"/>
@@ -47,6 +47,6 @@
 <text x="941" y="518" font-size="16" fill="#e2e8f0">Источники знаний, последующий</text>
 <text x="941" y="540" font-size="16" fill="#e2e8f0">RAG и публикация</text>
 <text x="941" y="589" font-size="12" fill="#cbd5e1">7 tables · 09-knowledge-sharing</text>
-<text x="35" y="710" font-size="13" fill="#e2e8f0">Owner/context FK + immutable snapshots + typed actuals; no tables or migrations applied</text>
+<text x="35" y="710" font-size="13" fill="#e2e8f0">74 persistence tables verified against PostgreSQL 18.6; business features remain a separate phase</text>
 </g>
 </svg>
