@@ -34,7 +34,11 @@
   confirms all writes and commands have stopped. Do not inspect partial implementation.
 - Neither implementer commits. Codex makes a focused Conventional Commit after actual diff review
   and all task verification gates, recording its hash before the next handoff. Stage only reviewed
-  files. Do not push, merge, publish or change remotes without authorization.
+  files. After the user's explicit final acceptance of a feature, Codex may merge its reviewed,
+  verified changes into the primary branch without asking for separate merge permission.
+  The primary branch currently is `main` (the user's "master"). Implementation approval,
+  passing checks and Codex acceptance alone are not the user's final acceptance. Do not include
+  unaccepted work in that merge. Push, publication and remote changes still require authorization.
 - Full implementer reports go to `docs/superpowers/reports/<date>-<task>-<executor>.md`, where
   executor is `antigravity` or `luna`. Keep raw logs/TRX/temporary evidence in ignored `.artifacts/`.
   A report must identify the assignment, changed files, exact commands/results, limitations,
