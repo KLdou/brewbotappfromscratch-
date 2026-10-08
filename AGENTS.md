@@ -53,6 +53,10 @@
 
 - Preserve Domain, Application, Infrastructure and API boundaries; the API and AI adapters
   call Application commands and queries.
+- Prefer explicit EF projections (`Select`) and eager loading (`Include`/`ThenInclude`) for
+  known data requirements, ideally in one database query. Avoid implicit navigation lazy loading
+  and N+1 queries; do not enable lazy-loading proxies by default. Use split queries or separate
+  loads only for a justified query-shape/performance reason, rather than loading every relation.
 - AI does not receive arbitrary SQL/table CRUD tools. PostgreSQL stores domain facts; RAG stores
   global document knowledge. Domain writes must work independently of an LLM.
 - Separate RecipeVersion, BrewPlan and BrewSession actual data. Optimistic concurrency versions
