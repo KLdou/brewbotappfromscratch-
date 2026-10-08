@@ -12,12 +12,35 @@
 ## Roles and handoff
 
 - Codex owns architecture, design documents, plans, task selection, independent acceptance
-  and commits. Luna is the requested implementation model (`gpt-6-luna`).
+  and commits. Antigravity/Gemini is the preferred external implementer; Luna (`gpt-6-luna`)
+  is the alternative internal Codex implementer. Codex may make trivial fixes directly.
+- At the first working interaction each calendar day in `Europe/Minsk`, ask the user:
+  "Сегодня работаем с Antigravity (рекомендуется) или Luna внутри Codex?" Wait for the
+  answer before assigning implementation. A prior-day choice or silence is not today's choice.
+- Persist the explicit daily choice in ignored `.agent-exchange/session.json` and reuse it
+  across restarts that day. Do not ask again unless the user changes the choice or it is unusable.
+  Changing the executor requires the user's decision and a stopped/reconciled previous task.
+- Follow [the collaboration policy](docs/agent-collaboration.md) for daily selection, both
+  transports, assignment/report templates and acceptance. This policy supersedes older
+  Luna-only routing statements; it does not approve drafts or expand implementation scope.
+- Antigravity uses existing IDE sessions and [the file protocol](docs/agent-file-protocol.md)
+  after explicit file-mode activation. Outside file mode, provide a copyable assignment and
+  wait for the user to forward completion. Do not launch agents via CLI/API/UI automation.
+- Luna uses native Codex subagent tools with an explicit `gpt-6-luna` model, `medium` reasoning
+  by default and an isolated context. Check the live tool allowlist; never silently substitute
+  a model or fall back from Antigravity to Luna. If tools/model are unavailable, ask the user.
 - Assign one bounded task at a time with exact paths, contracts, exclusions, checks and report path.
 - Only the implementer edits task source while running. Codex reviews after the implementer
   confirms all writes and commands have stopped. Do not inspect partial implementation.
-- Luna does not commit. Codex makes a focused Conventional Commit only after actual diff review
-  and the task's verification gates. Do not push, publish or change remotes without authorization.
+- Neither implementer commits. Codex makes a focused Conventional Commit after actual diff review
+  and all task verification gates, recording its hash before the next handoff. Stage only reviewed
+  files. Do not push, merge, publish or change remotes without authorization.
+- Full implementer reports go to `docs/superpowers/reports/<date>-<task>-<executor>.md`, where
+  executor is `antigravity` or `luna`. Keep raw logs/TRX/temporary evidence in ignored `.artifacts/`.
+  A report must identify the assignment, changed files, exact commands/results, limitations,
+  cleanup and confirmation that writes/commands have stopped. Never claim a gate from checkboxes.
+- Codex prepares the next authorized task after acceptance. Limit each task family to three
+  correction rounds; then ask the user. Honor stop requests and `.agent-exchange/STOP`.
 - Keep temporary evidence under ignored `.artifacts/` or `.superpowers/`, never a root `worker/`.
 
 ## Architecture

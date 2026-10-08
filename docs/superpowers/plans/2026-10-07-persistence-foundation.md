@@ -4,6 +4,8 @@
 > проверки без registration/API. Этот узкий план больше не исполняется; см.
 > [новый дизайн](../specs/2026-10-07-full-persistence-design.md). Его технические решения
 > runner/UoW и reviews остаются reference, а не приёмкой нового объёма.
+> Исполнителя теперь определяет [дневной выбор Antigravity/Luna](../../agent-collaboration.md),
+> а не прежние Luna-only формулировки ниже. Это не разрешает выполнение superseded-плана.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 

@@ -11,7 +11,8 @@ Status: user-approved direction; detailed system design remains a draft.
 4. Transfer only Unified dictionary data, called Canonical in the new specification.
 5. Old recipes, inventory, brew sessions and other application history do not need transfer.
 6. Keep .NET and PostgreSQL. Review existing calculations and fixtures for selective reuse.
-7. Codex designs and independently reviews; Luna implements bounded assignments.
+7. Codex designs and independently reviews; Luna was the initial bounded-task implementer.
+   Executor selection is superseded by [the 2026-10-08 collaboration decision](2026-10-08-agent-collaboration.md).
 8. Reuse the existing BrewBotApp UI later, potentially simplified to viewing only. Account for
    its data needs while designing the new database. Details are recorded in
    [the UI decision](2026-10-07-reuse-existing-ui.md).
