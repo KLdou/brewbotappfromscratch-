@@ -96,26 +96,26 @@ Infrastructure.Tests/Mapping/ModelContractTests.cs; TestSupport/Schema/{EfSchema
 ReferenceSchemaBuilder,SchemaCatalogVerifier}.cs; Postgres.IntegrationTests/Schema/FullSchemaTests.cs.
 **Modify:** BrewBotDbContext, scripts/verify-persistence.ps1, schema/export-catalog.sql (read-only metadata only).
 
-- [ ] Model-contract RED: exactly catalog entity/property/physical FK/PK/UQ/index sets with the explicit EF representation manifest, no shadow columns, nav per FK
+- [x] Model-contract RED: exactly catalog entity/property/physical FK/PK/UQ/index sets with the explicit EF representation manifest, no shadow columns, nav per FK
   and inverse cardinality; unsupported types/constructs fail. Then implement generator and generated C#.
-- [ ] Stable property/nav names in manifest; Guid/int/long/DateOnly/UTC DateTimeOffset/decimal/string/string[]/
+- [x] Stable property/nav names in manifest; Guid/int/long/DateOnly/UTC DateTimeOffset/decimal/string/string[]/
   byte[]/JsonDocument/NpgsqlTsVector, nullable matching catalog. Separate ordinary typed files, not dynamic entities.
-- [ ] Explicit mappings include all columns/defaults/generated expressions/checks/keys/FK actions/index predicates.
+- [x] Explicit mappings include all columns/defaults/generated expressions/checks/keys/FK actions/index predicates.
   Remove unrequested convention indexes. Boolean default=true must permit explicit false. No lazy loading.
-- [ ] Implement concurrency token increments for mutable entities without changing created_at or revision_number.
+- [x] Implement concurrency token increments for mutable entities without changing created_at or revision_number.
   Immutable business behavior is not invented; this phase is persistence/schema, not all Application guards.
-- [ ] Generate migration from EF model; history in public, domain schema brew. Handle create-table cycles by
+- [x] Generate migration from EF model; history in public, domain schema brew. Handle create-table cycles by
   adding FKs after referenced tables exist. Preserve the catalog's single DEFERRABLE INITIALLY DEFERRED FK
   with explicit SQL/provider annotation and corresponding model metadata; do not make it nullable.
-- [ ] Design-time factory models without connecting to any old/application DB. Migration applies only to
+- [x] Design-time factory models without connecting to any old/application DB. Migration applies only to
   verified owned test DB; runtime login receives DML/USAGE after admin migration, no history writes/DDL.
-- [ ] Implement exporters + exact 3-way comparer. Full live pg catalogs compared with EF/migration and source
+- [x] Implement exporters + exact 3-way comparer. Full live pg catalogs compared with EF/migration and source
   catalog, including expression/index method/direction/predicate/FK match/actions/deferral. Reference DDL from
   catalog in own scratch schema supplies PostgreSQL canonical definitions; normalize only known schema aliases.
   Unsupported expressions/metadata must fail, never be silently ignored. Remove reference schema before final export.
-- [ ] Generator --check, restore/migration/build/model-contract tests; run real full-schema gate once connection
+- [x] Generator --check, restore/migration/build/model-contract tests; run real full-schema gate once connection
   exists. Record structural hash excluding status/evidence, final catalog hash separately, migration/provider/server versions.
-- [ ] Report then Codex review/commit: `feat: map full PostgreSQL schema with typed EF models`.
+- [x] Report then Codex review/commit: `feat: map full PostgreSQL schema with typed EF models`.
 
 ## Task 3 — Hand-authored graphs: EF write/read coverage for all 74 models
 

@@ -12,6 +12,7 @@ public sealed record CleanupReport(IReadOnlyList<CleanupFinding> Findings)
 public static class OwnedDatabaseCleanup
 {
     private static readonly TimeSpan ResourceTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan DatabaseDropTimeout = TimeSpan.FromSeconds(45);
 
     public static Task<CleanupReport> CleanupStaleAsync(TestDatabaseSettings settings, CancellationToken cancellationToken = default) => CleanupStaleAsync(settings, null, cancellationToken);
 
@@ -110,10 +111,10 @@ public static class OwnedDatabaseCleanup
             {
                 try
                 {
-                    using var timeout = new CancellationTokenSource(ResourceTimeout);
+                    using var timeout = new CancellationTokenSource(DatabaseDropTimeout);
                     await using var connection = new NpgsqlConnection(builder.ConnectionString);
-                    await connection.OpenAsync(timeout.Token).WaitAsync(ResourceTimeout);
-                    await OwnedDatabaseLease.ExecuteAsync(connection, $"DROP DATABASE {OwnedDatabaseLease.QuoteIdentifier(record.DatabaseName)} WITH (FORCE)", timeout.Token).WaitAsync(ResourceTimeout);
+                    await connection.OpenAsync(timeout.Token).WaitAsync(TimeSpan.FromSeconds(5));
+                    await DropDatabaseAsync(connection, record.DatabaseName, timeout.Token).WaitAsync(DatabaseDropTimeout);
                     findings.Add(Finding(record, "database", "drop", "succeeded", "OwnedResourceRemoved"));
                     dbAbsent = true;
                 }
@@ -148,6 +149,15 @@ public static class OwnedDatabaseCleanup
         command.Parameters.AddWithValue("name", name);
         await using var reader = await command.ExecuteReaderAsync(ct).WaitAsync(ResourceTimeout);
         return await reader.ReadAsync(ct) ? (true, reader.GetInt64(0), reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetInt64(2)) : (false, 0, null, 0);
+    }
+
+    private static async Task DropDatabaseAsync(NpgsqlConnection connection, string name, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand($"DROP DATABASE {OwnedDatabaseLease.QuoteIdentifier(name)} WITH (FORCE)", connection)
+        {
+            CommandTimeout = (int)DatabaseDropTimeout.TotalSeconds
+        };
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private static bool ValidIdentity(OwnedDatabaseRecord record) => Guid.TryParseExact(record.RunnerRunId, "N", out _) && Guid.TryParseExact(record.LeaseId, "N", out _) && record.DatabaseName == $"bbtest_{record.LeaseId}" && record.RoleName == $"bbrun_{record.LeaseId}" && !string.IsNullOrWhiteSpace(record.Nonce) && !string.IsNullOrWhiteSpace(record.ServerIdentity);

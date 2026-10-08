@@ -16,6 +16,7 @@ $env:BREWBOT_TEST_RUN_ID = $runId
 $env:BREWBOT_TEST_OWNERSHIP_DIR = Join-Path $repoRoot '.artifacts/owned-test-databases'
 $env:BREWBOT_TEST_RUNNER_PID = [string]$PID
 $env:BREWBOT_TEST_RUNNER_START_UTC_TICKS = [string][Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniversalTime().Ticks
+$env:BREWBOT_TEST_SCHEMA_EVIDENCE_DIR = Join-Path $artifactDirectory 'schema-exports'
 if (-not [string]::IsNullOrWhiteSpace($EnvFile)) {
     $env:BREWBOT_TEST_ENV_FILE = (Resolve-Path -LiteralPath $EnvFile).Path
 }

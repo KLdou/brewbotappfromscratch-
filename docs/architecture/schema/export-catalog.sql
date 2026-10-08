@@ -16,7 +16,8 @@ SELECT jsonb_build_object(
                     'nullable', NOT a.attnotnull,
                     'default_or_generated', pg_get_expr(d.adbin, d.adrelid),
                     'generated', a.attgenerated,
-                    'identity', a.attidentity
+                    'identity', a.attidentity,
+                    'order', a.attnum
                 ) ORDER BY a.attnum)
                 FROM pg_attribute a
                 LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
@@ -26,6 +27,20 @@ SELECT jsonb_build_object(
                 SELECT jsonb_agg(jsonb_build_object(
                     'name', k.conname,
                     'type', k.contype,
+                    'columns', coalesce((
+                        SELECT jsonb_agg(a.attname ORDER BY cols.ordinality)
+                        FROM unnest(k.conkey) WITH ORDINALITY AS cols(attnum, ordinality)
+                        JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = cols.attnum
+                    ), '[]'::jsonb),
+                    'referenced_table', (SELECT relname FROM pg_class WHERE oid = k.confrelid),
+                    'referenced_columns', coalesce((
+                        SELECT jsonb_agg(a.attname ORDER BY cols.ordinality)
+                        FROM unnest(k.confkey) WITH ORDINALITY AS cols(attnum, ordinality)
+                        JOIN pg_attribute a ON a.attrelid = k.confrelid AND a.attnum = cols.attnum
+                    ), '[]'::jsonb),
+                    'match', CASE k.confmatchtype WHEN 'f' THEN 'FULL' WHEN 'p' THEN 'PARTIAL' ELSE 'SIMPLE' END,
+                    'on_update', CASE k.confupdtype WHEN 'r' THEN 'RESTRICT' WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' ELSE 'NO ACTION' END,
+                    'on_delete', CASE k.confdeltype WHEN 'r' THEN 'RESTRICT' WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' ELSE 'NO ACTION' END,
                     'definition', pg_get_constraintdef(k.oid, false),
                     'validated', k.convalidated,
                     'deferrable', k.condeferrable,
@@ -38,6 +53,10 @@ SELECT jsonb_build_object(
                     'name', ci.relname,
                     'method', am.amname,
                     'definition', pg_get_indexdef(i.indexrelid),
+                    'keys', (
+                        SELECT jsonb_agg(pg_get_indexdef(i.indexrelid, key_positions.position, false) ORDER BY key_positions.position)
+                        FROM generate_series(1, i.indnkeyatts) AS key_positions(position)
+                    ),
                     'predicate', pg_get_expr(i.indpred, i.indrelid),
                     'unique', i.indisunique,
                     'primary', i.indisprimary,

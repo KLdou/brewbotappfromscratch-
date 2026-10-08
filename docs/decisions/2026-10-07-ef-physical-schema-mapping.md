@@ -64,3 +64,30 @@ Acceptance includes nullable draft plan/unknown stock usage/plan-scope calculati
 freezing a plan through an ordinary tracked update; six fresh-context navigation loads and inverses;
 existing-target wrong-owner/context rejection; and exact physical catalog absence of reduced FKs,
 extra indexes or shadow columns. Final table counts remain 74/1096/234/132/163.
+
+## Expression-index representation (2026-10-08)
+
+Two catalog indexes have SQL expressions that EF10 cannot represent as property indexes:
+`ix_canonical_ingredient_name_prefix` on `lower(name) text_pattern_ops`, and
+`ix_store_offer_name` on `(store_id, lower(original_name) text_pattern_ops)`.
+Preserve both exact physical indexes in the frozen migration and live catalog comparison;
+record their absence from runtime EF index metadata in the exact representation manifest.
+Do not introduce computed/shadow columns or approximate their expressions with plain columns.
+All other extra indexes, including DESC keys and distinct named indexes sharing property tuples,
+remain mapped faithfully.
+
+Diagnostic counts: 74 PK, 50 runtime alternate principal keys, 82 physical non-principal UNIQUE
+constraints represented by runtime unique indexes, 161 ordinary extra runtime indexes and
+2 physical-only expression indexes. Thus243 runtime indexes and369 physical indexes including
+PK/UNIQUE backing indexes. Exact named sets and definitions, not these counts, decide acceptance.
+The earlier245 runtime-index estimate included the two expression indexes and is superseded.
+
+## Initial migration rendering (2026-10-08)
+
+The initial EF scaffold keeps its normal Migration/Designer/ModelSnapshot lifecycle and migrationID.
+Its Up/Down operations are frozen source-rendered SQL declarations for the complete initial physical
+schema, rather than individual scaffold operations patched one at a time. This is an accepted concrete
+way to preserve the full physical constraint/index contract and cycle ordering; no EF migration services
+or pipeline are replaced. The frozen source is reviewed and tested against an independently rendered
+reference and a complete EF/source contract comparison. Normal generation never rewrites this migration.
+Future migrations still require explicit physical-manifest review and source/EF/live verification.

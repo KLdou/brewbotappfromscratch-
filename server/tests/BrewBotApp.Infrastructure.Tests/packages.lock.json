@@ -185,6 +185,7 @@
       "brewbotapp.testsupport": {
         "type": "Project",
         "dependencies": {
+          "Microsoft.EntityFrameworkCore.Relational": "[10.0.12, )",
           "Npgsql": "[10.0.3, )"
         }
       },

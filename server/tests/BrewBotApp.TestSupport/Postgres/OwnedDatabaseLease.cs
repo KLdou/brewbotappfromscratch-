@@ -175,7 +175,7 @@ public sealed class OwnedDatabaseLease : IAsyncDisposable
         var findings = new List<CleanupFinding>();
         await AttemptAsync("runtime-pool", "dispose", () => runtimeDispose().AsTask(), stepTimeout, findings, runnerRunId, leaseId);
         await AttemptAsync("migration-pool", "dispose", () => migrationDispose().AsTask(), stepTimeout, findings, runnerRunId, leaseId);
-        var resourceCleanupTimeout = TimeSpan.FromTicks(checked(stepTimeout.Ticks * 10));
+        var resourceCleanupTimeout = TimeSpan.FromTicks(checked(stepTimeout.Ticks * 15));
         await AttemptAsync("owned-resources", "cleanup", resourceCleanup, resourceCleanupTimeout, findings, runnerRunId, leaseId);
         await AttemptAsync("lease-lock", "release", () =>
         {
