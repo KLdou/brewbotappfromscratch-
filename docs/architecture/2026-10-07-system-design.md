@@ -31,6 +31,10 @@ Domain types remain separate. Application owns the operation through IUnitOfWork
 over one scoped DbContext/transaction. All trusted user identifiers (including Telegram IDs and
 email) come from verified transport/session context, never from agent arguments.
 
+The user-approved [scoped UoW contract](../superpowers/specs/2026-10-08-scoped-unit-of-work-design.md)
+adds direct SaveChangesAsync and explicit BeginTransactionAsync/CommitAsync. One DI scope shares
+one context across consumers; Application handlers choose save/transaction boundaries.
+
 Use a modular .NET application with Domain, Application, Infrastructure and API boundaries in one
 deployable server initially. Telegram transport, scheduled work and a later Web client reuse
 Application services. PostgreSQL holds structured state. The first tester release includes a small,

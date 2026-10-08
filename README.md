@@ -71,3 +71,7 @@ TRX/логи в `.artifacts/persistence-verification/`. Cleanup проверяе
 
 Подготовка этого репозитория не запускает приложение, не меняет существующие базы данных
 и не выполняет перенос данных. Очистка старых тестовых PostgreSQL-баз остаётся отдельной задачей.
+
+## Persistence command writes
+
+The scoped Unit of Work save and transaction contract is documented in [Unit of Work usage](docs/architecture/2026-10-08-unit-of-work.md).

@@ -87,6 +87,10 @@ Readonly/append-only предметные правила и разрешённы
 
 ## Unit of Work и циклические ссылки
 
+Update2026-10-08: the required callback interface below is historical. The user approved
+[direct scoped saves and explicit transactions](2026-10-08-scoped-unit-of-work-design.md).
+Physical-schema, cyclic-write and integrity requirements remain unchanged.
+
 Application объявляет IUnitOfWork и IUnitOfWorkScope. Infrastructure реализует их одним
 scoped BrewBotDbContext и одной явной транзакцией. Репозитории самостоятельно не коммитят.
 ExecuteAsync выполняет callback, финальное сохранение и COMMIT. Scope предоставляет

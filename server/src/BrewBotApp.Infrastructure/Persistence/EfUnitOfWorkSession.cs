@@ -31,12 +31,19 @@ internal sealed class EfUnitOfWorkSession(BrewBotDbContext context) : IUnitOfWor
         }
     }
 
+    public async Task DisposeTransactionAsync(CancellationToken cancellationToken)
+    {
+        var transaction = _transaction;
+        _transaction = null;
+        if (transaction is not null)
+            await transaction.DisposeAsync().AsTask().WaitAsync(cancellationToken);
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_transaction is not null)
         {
-            await _transaction.DisposeAsync();
-            _transaction = null;
+            await DisposeTransactionAsync(CancellationToken.None);
         }
     }
 }

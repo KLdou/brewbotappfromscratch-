@@ -6,4 +6,5 @@ internal interface IUnitOfWorkSession : IAsyncDisposable
     Task FlushAsync(CancellationToken cancellationToken);
     Task CommitAsync(CancellationToken cancellationToken);
     Task RollbackAsync(CancellationToken cancellationToken);
+    Task DisposeTransactionAsync(CancellationToken cancellationToken);
 }

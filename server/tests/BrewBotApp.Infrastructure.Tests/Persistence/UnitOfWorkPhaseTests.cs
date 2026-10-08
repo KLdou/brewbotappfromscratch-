@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.IO;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Infrastructure.Persistence;
 
@@ -5,6 +7,201 @@ namespace BrewBotApp.Infrastructure.Tests.Persistence;
 
 public sealed class UnitOfWorkPhaseTests
 {
+    [Fact]
+    public async Task Direct_saves_can_repeat_without_an_explicit_transaction()
+    {
+        var session = new RecordingSession();
+        var unitOfWork = new EfUnitOfWork(session, TimeProvider.System);
+
+        await unitOfWork.SaveChangesAsync();
+        await unitOfWork.SaveChangesAsync();
+
+        Assert.Equal(new[] { "flush", "flush" }, session.Events);
+    }
+
+    [Fact]
+    public async Task Explicit_transaction_flushes_then_final_saves_commits_and_can_be_reused()
+    {
+        var session = new RecordingSession();
+        var unitOfWork = new EfUnitOfWork(session, TimeProvider.System);
+
+        await using (var transaction = await unitOfWork.BeginTransactionAsync())
+        {
+            await unitOfWork.SaveChangesAsync();
+            session.Events.Add("between-saves");
+            await transaction.CommitAsync();
+        }
+
+        await unitOfWork.SaveChangesAsync();
+
+        Assert.Equal(new[] { "begin", "flush", "between-saves", "flush", "commit", "transaction-dispose", "flush" }, session.Events);
+    }
+
+    [Fact]
+    public async Task Uncommitted_transaction_disposal_rolls_back_and_poisons_unit_of_work()
+    {
+        var session = new RecordingSession();
+        var unitOfWork = new EfUnitOfWork(session, TimeProvider.System);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+
+        await transaction.DisposeAsync();
+
+        Assert.Equal(new[] { "begin", "rollback", "transaction-dispose" }, session.Events);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => unitOfWork.SaveChangesAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transaction.CommitAsync());
+    }
+
+    [Fact]
+    public async Task Caught_direct_save_failure_prevents_commit()
+    {
+        var failure = new IOException("save failed");
+        var session = new RecordingSession { FlushFailureAt = 1, FlushFailure = failure };
+        var unitOfWork = new EfUnitOfWork(session, TimeProvider.System);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+
+        Assert.Same(failure, await Assert.ThrowsAsync<IOException>(() => unitOfWork.SaveChangesAsync()));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transaction.CommitAsync());
+
+        Assert.Equal(new[] { "begin", "flush", "rollback", "transaction-dispose" }, session.Events);
+    }
+
+    [Fact]
+    public async Task Direct_final_save_failure_cleans_once_and_preserves_primary_and_secondary_failures()
+    {
+        var primary = new IOException("final save failed");
+        var rollbackFailure = new IOException("rollback failed");
+        var disposalFailure = new IOException("transaction dispose failed");
+        var session = new RecordingSession
+        {
+            FlushFailureAt = 1,
+            FlushFailure = primary,
+            RollbackFailure = rollbackFailure,
+            TransactionDisposeFailure = disposalFailure
+        };
+        var unitOfWork = new EfUnitOfWork(session, TimeProvider.System);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+
+        var actual = await Assert.ThrowsAsync<IOException>(() => transaction.CommitAsync());
+
+        Assert.Same(primary, actual);
+        var cleanupFailures = Assert.IsType<List<Exception>>(actual.Data["PersistenceCleanupFailure"]);
+        Assert.Collection(cleanupFailures,
+            failure => Assert.Same(rollbackFailure, failure),
+            failure => Assert.Same(disposalFailure, failure));
+        Assert.Equal(new[] { "begin", "flush", "rollback", "transaction-dispose" }, session.Events);
+    }
+
+    [Fact]
+    public async Task Concurrent_direct_operations_are_rejected()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new RecordingSession { FlushEntered = entered, FlushGate = release.Task };
+        var unitOfWork = new EfUnitOfWork(session, TimeProvider.System);
+        var save = unitOfWork.SaveChangesAsync();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => unitOfWork.SaveChangesAsync());
+        release.SetResult();
+        await save;
+    }
+
+    [Fact]
+    public async Task Nested_transaction_is_rejected()
+    {
+        var session = new RecordingSession();
+        var unitOfWork = new EfUnitOfWork(session, TimeProvider.System);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => unitOfWork.BeginTransactionAsync());
+        await transaction.CommitAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transaction.CommitAsync());
+    }
+
+    [Fact]
+    public async Task Forgotten_handle_rolls_back_when_unit_of_work_is_disposed()
+    {
+        var session = new RecordingSession();
+        var unitOfWork = new EfUnitOfWork(session, TimeProvider.System);
+        await unitOfWork.BeginTransactionAsync();
+
+        await unitOfWork.DisposeAsync();
+
+        Assert.Equal(new[] { "begin", "rollback", "transaction-dispose", "dispose" }, session.Events);
+        await unitOfWork.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Confirmed_commit_with_transaction_disposal_fault_returns_success_and_poisons_reuse()
+    {
+        var session = new RecordingSession { TransactionDisposeFailure = new IOException("dispose failed") };
+        var unitOfWork = new EfUnitOfWork(session, TimeProvider.System);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+
+        await transaction.CommitAsync();
+
+        Assert.Contains("commit", session.Events);
+        Assert.Equal(1, session.Events.Count(value => value == "transaction-dispose"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => unitOfWork.SaveChangesAsync());
+    }
+
+    [Fact]
+    public async Task Cancellation_before_direct_commit_starts_rolls_back()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var session = new RecordingSession();
+        var unitOfWork = new EfUnitOfWork(session, TimeProvider.System);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => transaction.CommitAsync(cancellation.Token));
+
+        Assert.Contains("rollback", session.Events);
+        Assert.DoesNotContain("commit", session.Events);
+    }
+
+    [Fact]
+    public async Task Reused_transaction_handle_and_disposed_unit_of_work_are_rejected()
+    {
+        var session = new RecordingSession();
+        var unitOfWork = new EfUnitOfWork(session, TimeProvider.System);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+        await transaction.CommitAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transaction.CommitAsync());
+        await unitOfWork.DisposeAsync();
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => unitOfWork.SaveChangesAsync());
+    }
+
+    [Fact]
+    public async Task Implicit_disposal_reports_cleanup_faults_without_throwing_and_invalidates_uow()
+    {
+        using var writer = new StringWriter();
+        using var listener = new TextWriterTraceListener(writer);
+        Trace.Listeners.Add(listener);
+        try
+        {
+            var session = new RecordingSession
+            {
+                RollbackFailure = new IOException("rollback failed"),
+                TransactionDisposeFailure = new IOException("transaction disposal failed"),
+                DisposeFailure = new IOException("session disposal failed")
+            };
+            var unitOfWork = new EfUnitOfWork(session, TimeProvider.System);
+            await unitOfWork.BeginTransactionAsync();
+
+            await unitOfWork.DisposeAsync();
+            listener.Flush();
+
+            Assert.Contains("IOException", writer.ToString());
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => unitOfWork.SaveChangesAsync());
+        }
+        finally
+        {
+            Trace.Listeners.Remove(listener);
+        }
+    }
+
     [Fact]
     public async Task Execute_flushes_callback_work_then_commits()
     {
@@ -19,7 +216,7 @@ public sealed class UnitOfWorkPhaseTests
         });
 
         Assert.Equal(42, result);
-        Assert.Equal(new[] { "begin", "callback-start", "flush", "callback-end", "flush", "commit", "dispose" }, session.Events);
+        Assert.Equal(new[] { "begin", "callback-start", "flush", "callback-end", "flush", "commit", "transaction-dispose", "dispose" }, session.Events);
     }
 
     [Fact]
@@ -41,6 +238,27 @@ public sealed class UnitOfWorkPhaseTests
         Assert.Equal(1, session.Events.Count(value => value == "begin"));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             unitOfWork.ExecuteAsync((_, _) => Task.FromResult(1)));
+    }
+
+    [Fact]
+    public async Task Callback_adapter_rejects_overlapping_flushes()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new RecordingSession { FlushEntered = entered, FlushGate = release.Task };
+        var unitOfWork = new EfUnitOfWork(session, TimeProvider.System);
+
+        var execution = unitOfWork.ExecuteAsync(async (scope, token) =>
+        {
+            var firstFlush = scope.FlushAsync(token);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => scope.FlushAsync(token));
+            release.SetResult();
+            await firstFlush;
+            return 1;
+        });
+
+        Assert.Equal(1, await execution);
     }
 
     [Fact]
@@ -92,7 +310,7 @@ public sealed class UnitOfWorkPhaseTests
         }));
 
         Assert.Same(original, actual);
-        Assert.Equal(new[] { "begin", "rollback", "dispose" }, session.Events);
+        Assert.Equal(new[] { "begin", "rollback", "transaction-dispose", "dispose" }, session.Events);
         await Assert.ThrowsAsync<InvalidOperationException>(() => saved!.FlushAsync());
         await Assert.ThrowsAsync<InvalidOperationException>(() => unitOfWork.ExecuteAsync((_, _) => Task.FromResult(1)));
     }
@@ -114,7 +332,7 @@ public sealed class UnitOfWorkPhaseTests
         }));
 
         Assert.Same(original, actual);
-        Assert.Equal(new[] { "begin", "flush", "flush", "rollback", "dispose" }, session.Events);
+        Assert.Equal(new[] { "begin", "flush", "flush", "rollback", "transaction-dispose", "dispose" }, session.Events);
         await Assert.ThrowsAsync<InvalidOperationException>(() => saved!.FlushAsync());
     }
 
@@ -129,7 +347,7 @@ public sealed class UnitOfWorkPhaseTests
             unitOfWork.ExecuteAsync((_, _) => Task.FromResult(1)));
 
         Assert.Same(original, actual);
-        Assert.Equal(new[] { "begin", "flush", "rollback", "dispose" }, session.Events);
+        Assert.Equal(new[] { "begin", "flush", "rollback", "transaction-dispose", "dispose" }, session.Events);
     }
 
     [Fact]
@@ -142,7 +360,7 @@ public sealed class UnitOfWorkPhaseTests
         var actual = await Assert.ThrowsAsync<IOException>(() => unitOfWork.ExecuteAsync((_, _) => Task.FromResult(1)));
 
         Assert.Same(original, actual);
-        Assert.Equal(new[] { "begin", "rollback", "dispose" }, session.Events);
+        Assert.Equal(new[] { "begin", "rollback", "transaction-dispose", "dispose" }, session.Events);
     }
 
     [Fact]
@@ -222,10 +440,13 @@ public sealed class UnitOfWorkPhaseTests
         public Exception? DisposeFailure { get; init; }
         public Exception? BeginFailure { get; init; }
         public Exception? FlushFailure { get; init; }
+        public Exception? TransactionDisposeFailure { get; init; }
         public int? FlushFailureAt { get; init; }
         public Action? AfterCommit { get; init; }
         public TaskCompletionSource? CommitEntered { get; init; }
         public Task? CommitGate { get; init; }
+        public TaskCompletionSource? FlushEntered { get; init; }
+        public Task? FlushGate { get; init; }
         public CancellationToken CommitToken { get; private set; }
         public CancellationToken RollbackToken { get; private set; }
         private int _flushCount;
@@ -236,17 +457,21 @@ public sealed class UnitOfWorkPhaseTests
             return BeginFailure is null ? Task.CompletedTask : Task.FromException(BeginFailure);
         }
 
-        public Task FlushAsync(CancellationToken cancellationToken)
+        public async Task FlushAsync(CancellationToken cancellationToken)
         {
             Events.Add("flush");
             _flushCount++;
             if (_flushCount == FlushFailureAt)
             {
-                return Task.FromException(FlushFailure!);
+                throw FlushFailure!;
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            return Task.CompletedTask;
+            FlushEntered?.TrySetResult();
+            if (FlushGate is not null)
+            {
+                await FlushGate.WaitAsync(cancellationToken);
+            }
         }
 
         public async Task CommitAsync(CancellationToken cancellationToken)
@@ -277,6 +502,12 @@ public sealed class UnitOfWorkPhaseTests
         {
             Events.Add("dispose");
             return DisposeFailure is null ? ValueTask.CompletedTask : ValueTask.FromException(DisposeFailure);
+        }
+
+        public Task DisposeTransactionAsync(CancellationToken cancellationToken)
+        {
+            Events.Add("transaction-dispose");
+            return TransactionDisposeFailure is null ? Task.CompletedTask : Task.FromException(TransactionDisposeFailure);
         }
     }
 }

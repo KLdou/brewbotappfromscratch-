@@ -10,6 +10,7 @@ using BrewBotApp.TestSupport.Fixtures;
 using BrewBotApp.TestSupport.Postgres;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Xunit.Abstractions;
 
@@ -18,6 +19,151 @@ namespace BrewBotApp.Postgres.IntegrationTests.Persistence;
 public sealed class UnitOfWorkDatabaseTests(OwnedPersistenceFixture fixture, ITestOutputHelper output)
     : IClassFixture<OwnedPersistenceFixture>
 {
+    [Fact]
+    public async Task Direct_saves_without_transaction_commit_independently_and_can_repeat()
+    {
+        var firstId = Guid.NewGuid();
+        var secondId = Guid.NewGuid();
+        await using var context = fixture.CreateRuntimeContext();
+        await using var unitOfWork = new EfUnitOfWork(context, TimeProvider.System);
+
+        context.CanonicalIngredients.Add(CreateCanonical(firstId, $"direct-save.{firstId:N}"));
+        await unitOfWork.SaveChangesAsync();
+        context.CanonicalIngredients.Add(CreateCanonical(secondId, $"direct-save.{secondId:N}"));
+        await unitOfWork.SaveChangesAsync();
+
+        await using var verify = fixture.CreateRuntimeContext();
+        Assert.Equal(2, await verify.CanonicalIngredients.AsNoTracking()
+            .CountAsync(row => row.Id == firstId || row.Id == secondId));
+    }
+
+    [Fact]
+    public async Task Direct_explicit_transaction_hides_flush_until_final_commit_save()
+    {
+        var flushedId = Guid.NewGuid();
+        var finalId = Guid.NewGuid();
+        await using var context = fixture.CreateRuntimeContext();
+        await using var unitOfWork = new EfUnitOfWork(context, TimeProvider.System);
+        await using var transaction = await unitOfWork.BeginTransactionAsync();
+
+        context.CanonicalIngredients.Add(CreateCanonical(flushedId, $"direct-transaction.{flushedId:N}"));
+        await unitOfWork.SaveChangesAsync();
+        await using (var independentRead = fixture.CreateRuntimeContext())
+            Assert.False(await independentRead.CanonicalIngredients.AsNoTracking().AnyAsync(row => row.Id == flushedId));
+
+        context.CanonicalIngredients.Add(CreateCanonical(finalId, $"direct-transaction.{finalId:N}"));
+        await transaction.CommitAsync();
+
+        await using var verify = fixture.CreateRuntimeContext();
+        Assert.Equal(2, await verify.CanonicalIngredients.AsNoTracking()
+            .CountAsync(row => row.Id == flushedId || row.Id == finalId));
+    }
+
+    [Fact]
+    public async Task Direct_uncommitted_transaction_disposal_rolls_back_flushed_rows()
+    {
+        var id = Guid.NewGuid();
+        await using var context = fixture.CreateRuntimeContext();
+        await using var unitOfWork = new EfUnitOfWork(context, TimeProvider.System);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+        context.CanonicalIngredients.Add(CreateCanonical(id, $"direct-rollback.{id:N}"));
+        await unitOfWork.SaveChangesAsync();
+
+        await transaction.DisposeAsync();
+
+        await using var verify = fixture.CreateRuntimeContext();
+        Assert.False(await verify.CanonicalIngredients.AsNoTracking().AnyAsync(row => row.Id == id));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => unitOfWork.SaveChangesAsync());
+    }
+
+    [Fact]
+    public async Task Disposing_di_scope_with_forgotten_transaction_rolls_back_flushed_rows()
+    {
+        var id = Guid.NewGuid();
+        var key = $"di-scope-rollback.{id:N}";
+        var services = new ServiceCollection();
+        services.AddDbContext<BrewBotDbContext>(options => options.UseNpgsql(fixture.Lease.RuntimeDataSource));
+        services.AddScoped<EfUnitOfWorkSession>(provider => new EfUnitOfWorkSession(
+            provider.GetRequiredService<BrewBotDbContext>()));
+        services.AddScoped<IUnitOfWork>(provider => new EfUnitOfWork(
+            provider.GetRequiredService<EfUnitOfWorkSession>(), TimeProvider.System));
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        await using (var scope = provider.CreateAsyncScope())
+        {
+            var context = scope.ServiceProvider.GetRequiredService<BrewBotDbContext>();
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            _ = await unitOfWork.BeginTransactionAsync();
+            context.CanonicalIngredients.Add(CreateCanonical(id, key));
+            await unitOfWork.SaveChangesAsync();
+        }
+
+        await using var verify = fixture.CreateRuntimeContext();
+        Assert.False(await verify.CanonicalIngredients.AsNoTracking().AnyAsync(row => row.Id == id));
+    }
+
+    [Fact]
+    public async Task Two_scoped_consumers_share_one_uow_and_persist_both_changes_with_one_final_save()
+    {
+        var firstId = Guid.NewGuid();
+        var secondId = Guid.NewGuid();
+        var firstKey = $"shared-scope.{firstId:N}";
+        var secondKey = $"shared-scope.{secondId:N}";
+        var services = new ServiceCollection();
+        services.AddDbContext<BrewBotDbContext>(options => options.UseNpgsql(fixture.Lease.RuntimeDataSource));
+        services.AddScoped<EfUnitOfWorkSession>(provider => new EfUnitOfWorkSession(
+            provider.GetRequiredService<BrewBotDbContext>()));
+        services.AddScoped<IUnitOfWork>(provider => new EfUnitOfWork(
+            provider.GetRequiredService<EfUnitOfWorkSession>(), TimeProvider.System));
+        services.AddScoped<FirstScopedConsumer>();
+        services.AddScoped<SecondScopedConsumer>();
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+
+        await using (var scope = provider.CreateAsyncScope())
+        {
+            var first = scope.ServiceProvider.GetRequiredService<FirstScopedConsumer>();
+            var second = scope.ServiceProvider.GetRequiredService<SecondScopedConsumer>();
+            Assert.Same(first.UnitOfWork, second.UnitOfWork);
+            Assert.Same(first.Context, second.Context);
+
+            first.Stage(firstId, firstKey);
+            second.Stage(secondId, secondKey);
+
+            await using (var independentRead = fixture.CreateRuntimeContext())
+                Assert.False(await independentRead.CanonicalIngredients.AsNoTracking()
+                    .AnyAsync(row => row.Id == firstId || row.Id == secondId));
+
+            await first.UnitOfWork.SaveChangesAsync();
+        }
+
+        await using var verify = fixture.CreateRuntimeContext();
+        var stored = await verify.CanonicalIngredients.AsNoTracking()
+            .Where(row => row.Id == firstId || row.Id == secondId)
+            .Select(row => row.CanonicalKey)
+            .ToArrayAsync();
+        Assert.Equal(2, stored.Length);
+        Assert.Contains(firstKey, stored);
+        Assert.Contains(secondKey, stored);
+    }
+
+    [Fact]
+    public async Task Direct_caught_postgres_save_failure_cannot_be_committed()
+    {
+        var graph = CreateInventoryGraph();
+        await SeedInventoryGraphAsync(fixture, graph);
+        await using var context = fixture.CreateRuntimeContext();
+        await using var unitOfWork = new EfUnitOfWork(context, TimeProvider.System);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+        var item = await context.InventoryItems.SingleAsync(row => row.Id == graph.Item.Id);
+        item.CurrentAmount = -1m;
+
+        var failure = await Assert.ThrowsAsync<DbUpdateException>(() => unitOfWork.SaveChangesAsync());
+        Assert.Equal("23514", FindPostgresException(failure).SqlState);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transaction.CommitAsync());
+
+        await using var verify = fixture.CreateRuntimeContext();
+        Assert.Equal(4_900m, (await verify.InventoryItems.AsNoTracking().SingleAsync(row => row.Id == graph.Item.Id)).CurrentAmount);
+    }
+
     [Fact]
     public async Task Intermediate_flush_is_invisible_to_an_independent_runtime_connection_until_commit()
     {
@@ -301,21 +447,11 @@ public sealed class UnitOfWorkDatabaseTests(OwnedPersistenceFixture fixture, ITe
         var id = Guid.NewGuid();
         var key = $"task4.commit-response.{Guid.NewGuid():N}";
         await using var context = fixture.CreateRuntimeContext();
-        var unitOfWork = new EfUnitOfWork(new CommitResponseLossSession(new EfUnitOfWorkSession(context)), TimeProvider.System);
+        await using var unitOfWork = new EfUnitOfWork(new CommitResponseLossSession(new EfUnitOfWorkSession(context)), TimeProvider.System);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+        context.CanonicalIngredients.Add(CreateCanonical(id, key));
 
-        var failure = await Assert.ThrowsAsync<CommitOutcomeUnknownException>(() => unitOfWork.ExecuteAsync(async (_, token) =>
-        {
-            context.CanonicalIngredients.Add(new CanonicalIngredientRow
-            {
-                Id = id,
-                CanonicalKey = key,
-                Kind = "Malt",
-                Name = "Lost response proof",
-                Aliases = [],
-                DefaultStockMode = "Tracked"
-            });
-            return await Task.FromResult(id);
-        }));
+        var failure = await Assert.ThrowsAsync<CommitOutcomeUnknownException>(() => transaction.CommitAsync());
 
         Assert.IsType<InvalidOperationException>(failure.InnerException);
         await using var verify = fixture.CreateRuntimeContext();
@@ -616,6 +752,22 @@ public sealed class UnitOfWorkDatabaseTests(OwnedPersistenceFixture fixture, ITe
         return graph;
     }
 
+    private static CanonicalIngredientRow CreateCanonical(Guid id, string key)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return new CanonicalIngredientRow
+        {
+            Id = id,
+            CanonicalKey = key,
+            Kind = "Malt",
+            Name = "Direct Unit of Work proof",
+            Aliases = [],
+            DefaultStockMode = "Tracked",
+            CreatedAt = now,
+            UpdatedAt = now
+        };
+    }
+
     internal static async Task AddInventoryGraphThroughFlushAsync(BrewBotDbContext context, IUnitOfWorkScope scope,
         InventoryGraph graph, CancellationToken token)
     {
@@ -722,6 +874,22 @@ public sealed class UnitOfWorkDatabaseTests(OwnedPersistenceFixture fixture, ITe
         }
 
         throw new TimeoutException($"PostgreSQL did not report backend {blockedPid} blocked by the first UoW within {timeout}.");
+    }
+
+    private sealed class FirstScopedConsumer(IUnitOfWork unitOfWork, BrewBotDbContext context)
+    {
+        public IUnitOfWork UnitOfWork { get; } = unitOfWork;
+        public BrewBotDbContext Context { get; } = context;
+
+        public void Stage(Guid id, string key) => Context.CanonicalIngredients.Add(CreateCanonical(id, key));
+    }
+
+    private sealed class SecondScopedConsumer(IUnitOfWork unitOfWork, BrewBotDbContext context)
+    {
+        public IUnitOfWork UnitOfWork { get; } = unitOfWork;
+        public BrewBotDbContext Context { get; } = context;
+
+        public void Stage(Guid id, string key) => Context.CanonicalIngredients.Add(CreateCanonical(id, key));
     }
 }
 
@@ -863,6 +1031,7 @@ internal sealed class CommitResponseLossSession(IUnitOfWorkSession inner) : IUni
     }
 
     public Task RollbackAsync(CancellationToken cancellationToken) => inner.RollbackAsync(cancellationToken);
+    public Task DisposeTransactionAsync(CancellationToken cancellationToken) => inner.DisposeTransactionAsync(cancellationToken);
     public ValueTask DisposeAsync() => inner.DisposeAsync();
 }
 
@@ -878,6 +1047,8 @@ internal sealed class CleanupFaultSession(IUnitOfWorkSession inner) : IUnitOfWor
         throw new IOException("Injected failure after the real PostgreSQL rollback.");
     }
 
+    public Task DisposeTransactionAsync(CancellationToken cancellationToken) => inner.DisposeTransactionAsync(cancellationToken);
+
     public async ValueTask DisposeAsync()
     {
         await inner.DisposeAsync();
@@ -891,6 +1062,7 @@ internal sealed class ConfirmedCommitDisposeFaultSession(IUnitOfWorkSession inne
     public Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
     public Task CommitAsync(CancellationToken cancellationToken) => inner.CommitAsync(cancellationToken);
     public Task RollbackAsync(CancellationToken cancellationToken) => inner.RollbackAsync(cancellationToken);
+    public Task DisposeTransactionAsync(CancellationToken cancellationToken) => inner.DisposeTransactionAsync(cancellationToken);
 
     public async ValueTask DisposeAsync()
     {
