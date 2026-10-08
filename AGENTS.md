@@ -57,6 +57,10 @@
   known data requirements, ideally in one database query. Avoid implicit navigation lazy loading
   and N+1 queries; do not enable lazy-loading proxies by default. Use split queries or separate
   loads only for a justified query-shape/performance reason, rather than loading every relation.
+- When the required property set is known, project only those properties before materialization;
+  do not fetch a complete entity merely to read a few fields. Loading complete entities is
+  acceptable when passing them to another class, method or handler whose required fields are
+  not known at the call site.
 - AI does not receive arbitrary SQL/table CRUD tools. PostgreSQL stores domain facts; RAG stores
   global document knowledge. Domain writes must work independently of an LLM.
 - Separate RecipeVersion, BrewPlan and BrewSession actual data. Optimistic concurrency versions
