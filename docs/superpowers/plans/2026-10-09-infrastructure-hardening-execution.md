@@ -39,8 +39,8 @@
 
 | ID | Deliverable | Scope / проверка | Зависимость | Статус |
 | --- | --- | --- | --- | --- |
-| INF-01 | Живое воспроизведение false-success commit | Только ignored probe + полный report; production source без изменений; owned PostgreSQL proof и cleanup | baseline | Подготовлен к передаче |
-| INF-02 | Проверенный способ наблюдения query faults | Только ignored prototypes + report по Task 1 observation checkpoint; early/late/sync/async/cancellation/client controls, точные доступные EF hooks | INF-01 | Ожидает |
+| INF-01 | Живое воспроизведение false-success commit | Только ignored probe + полный report; production source без изменений; owned PostgreSQL proof и cleanup | baseline | Принят после correction 1 и independent replay Codex; actual SQL/cleanup proof в отчёте |
+| INF-02 | Проверенный способ наблюдения query faults | Только ignored prototypes + report по Task 1 observation checkpoint; early/late/sync/async/cancellation/client controls, точные доступные EF hooks | INF-01 | Следующее bounded назначение подготовлено ниже |
 | INF-03 | Минимальный query-fault guard и безопасный disposal | Task 1 runtime allowlist и named regressions: false commit, isolation, active poisoned handle cleanup; gate U | INF-02 и решение Codex по точным internal signatures | Ожидает |
 | INF-04 | Доказательства позднего чтения и отмены | Task 1 named late-reader/server-cancel/sync/negative-control tests; исправления только выявленных пробелов observer, gate U | INF-03 | Ожидает |
 | INF-05 | Nonthrowing diagnostics | Task 2 helper + три regressions + локальная Trace collection isolation; gate U | INF-04 | Ожидает |
@@ -80,13 +80,86 @@ INF-01/02/06/08/13 — ограниченные evidence deliverables. Их acce
 
 **Acceptance by Codex:** проверить исходник retained probe, evidence и fresh-read/no-op-save sequence; при возможности независимо повторить точный probe без изменения гипотезы, с новым owned run identity и обязательным cleanup. Проверить tracked diff: только report. Коммитировать принятый research report, записать hash в review, затем отдельный READY для INF-02. Если есть blocker или cleanup failure — не считать шаг принятым.
 
+## INF-02 — bounded observation checkpoint
+
+**Goal:** Establish which pinned public EF hooks can reliably attribute execution failures to
+the exact context, including later reader iteration and real server cancellation, while
+preserving caller diagnostics and benign client-error behavior. This is research, not a runtime fix.
+
+**Tracked write allowlist:** only `docs/superpowers/reports/2026-10-09-infra-02-antigravity.md`.
+**Ignored writes:** `.artifacts/infrastructure-hardening/infra-02/<run-id>/`, existing owned
+database bookkeeping/cleanup artifacts, normal bin/obj. No source/dependency/project/lock/migration,
+plan, previous report, protocol or user-owned architecture-review edits; no commits/next task.
+
+**Read/consume:** Task 1 observation checkpoint in the main hardening plan, accepted INF-01
+report section 8, actual `EfUnitOfWork`, `EfUnitOfWorkSession`, `BrewBotDbContext`, DI and
+`OwnedPersistenceFixture`, existing TestSupport owned harness and monitor protocol.
+Public UoW contracts, timeout/unknown-outcome policy and physical schema stay unchanged.
+
+**Deliverable:** A runnable ignored console prototype referencing the existing PG test project
+and an evidence matrix/report. Use the pinned EF/Npgsql/provider assemblies, verify exact event
+IDs/payload types/public extension points from actual source/runtime, and distinguish observations
+from recommendations. Do not wrap every IQueryable or replace EF internals. DbDataReader wrapping
+is allowed only for labelled deterministic late-reader fault injection in the prototype.
+
+- [ ] Claim exact fresh READY task/session/worktree under writer.lock before edits. Record base,
+  clean source baseline and exclusion of user-owned untracked external review. Honor STOP.
+- [ ] Create one compact-GUID owned run, seed minimal valid user/inventory rows, and reuse its
+  fixture sequentially with separate contexts/transactions per scenario. Register only probe-local
+  observer/interceptors. Capture safe parameter-free event/command metadata; never retain context
+  objects in long-lived evidence collections. No secret printing or old/application databases.
+- [ ] Prove eight matrix rows: synchronous early server `22012`; asynchronous early `22012`;
+  synchronous late-reader injected database/IO failure; asynchronous late-reader injected failure;
+  actual in-flight server cancellation; already-cancelled token before execution; translation error
+  before SQL; Single/SingleAsync result-count exception after successful SQL. For each record
+  command/reader phase, exact exception/SQLSTATE, which hooks fired, public payload context identity,
+  and whether observer state changed. Preserve original exception identity where observable.
+- [ ] Gate late-reader injection after successful reader creation and at least one successful
+  row read; distinguish injected provider/read failure from real PostgreSQL transaction abort.
+  Early real-server `22012` remains separate proof. A command-error interceptor alone does not
+  satisfy late iteration coverage. If the public hook cannot supply context identity, report that
+  limitation rather than substituting ambient/global attribution or changing IQueryable semantics.
+- [ ] For server cancellation, record owned backend PID before starting; use an independent owned
+  admin catalog read/controlled gate to prove that backend entered the command, then cancel.
+  Pre-cancel before SQL is a negative control, not server-abort evidence. Bound gates/queries and
+  join every started task before disposing context/fixture; no arbitrary long sleeps/concurrent
+  operations on one DbContext. Probe-local controlled read-only SQL is allowed in the owned DB.
+- [ ] Prove context isolation and shared-context behavior: direct DbContext query and GetTable query
+  are attributed to that same context, fault in context A does not mark context B, caller logging
+  still receives events with the observer installed. For any global listener prove release of a
+  disposed scope using bounded lifetime/weak-reference evidence; do not keep per-scope strong roots.
+- [ ] Record the smallest feasible production candidate: exact proposed file paths/internal
+  signatures, registration/lifetime for DI and directly constructed contexts, handling of both
+  command and iteration events, negative controls, and disposal/unsubscription. These are proposals
+  in the report only. Codex chooses and records the production contract before INF-03. If no public
+  candidate meets constraints, return incomplete with evidence/options; do not invent a framework.
+- [ ] After final probe source edit, build solution once Release bare `-m`; restore only the new
+  ignored project with `--no-dependencies -p:RestoreLockedMode=false`, build it with `-m
+  --no-dependencies --no-restore`, then run without rebuild. No unrelated test suites. Existing
+  package locks must remain unchanged. Actual logical CPU count/concurrency/elapsed recorded.
+- [ ] Use `BREWBOT_TEST_ENV_FILE=D:/Projects/brewbotappfromscratch/.env` via loader only. Runner must
+  set run ID, ownership directory, runner PID/start ticks and schema evidence path. Compatible
+  process stop/join (Windows PowerShell 5.1 has no Process.Kill(bool)), fail-closed exit propagation,
+  independent finally runner cleanup, exact name <=63 bytes and catalog/resource absence proof.
+  Do not reuse INF-01's original timeout runner unchanged or clear global pools.
+- [ ] Full report with exact commands/exits, eight-row facts, retained artifacts, versions, original
+  exceptions, proposed hooks/signatures, limitations, resource identities and cleanup. Retain failed
+  prototypes honestly. Stop ALL task commands/writes before RESULT, then use shared scripted wait
+  with Role Gemini/last published RESULT sequence. No automatic implementation of INF-03.
+
+**Codex acceptance:** Inspect source and evidence after stopped RESULT; replay the key public-hook
+observations independently where feasible; reconcile hooks/payload attribution and negative controls.
+Accept the bounded research report without declaring runtime fixed. Commit reviewed documents,
+record hash, then prepare the exact internal-signature decision and separate INF-03 assignment.
+
 ## Handoff / execution ledger
 
 - [x] Пользователь выбрал Antigravity и явно активировал файловый transport со стороны Codex; повторный вопрос об исполнителе не нужен.
 - [x] Предыдущие native implementers/reviewers остановлены; текущих RUNNING mailbox в основном checkout/worktree на подготовке нет.
 - [x] Сохранён существующий isolated worktree; production baseline не пересобирался ради документального handoff.
-- [ ] Codex сохраняет новый session ID/executor/transport, после документационного коммита публикует ровно INF-01 READY с этим base commit.
-- [ ] Пользователь активирует Gemini-side file mode в существующем Antigravity чате; только после этого Gemini claim READY. До фактического RUNNING получение задания исполнителем не заявляется.
-- [ ] INF-01 RESULT → Codex REVIEWING → evidence/gates → commit/hash → следующая ограниченная передача.
+- [x] Codex сохранил session `447a8bcb-40b0-47cf-827c-bfacc9671255` (`antigravity/file`) и опубликовал INF-01 READY на base `b55a34713a968a783d04035738f7ec4ec9ce222a`.
+- [x] Пользователь подтвердил активный Gemini-side file mode; INF-01 прошёл claim RUNNING и RESULT, затем Codex claim REVIEWING sequence 4. Получение первого задания подтверждено фактическим обменом.
+- [x] INF-01 RESULT → REVIEWING → independent strict replay/owned cleanup completed. Accepted research
+  report and INF-02 brief prepared for focused commit/hash before next READY; production remains unchanged.
 
 При завершении Codex turn наблюдение за mailbox прекращается; файлы сохраняют задание, но не гарантируют постоянный мониторинг или автоматическое пробуждение IDE. После старта Gemini пользователь может возобновить Codex для приёмки. Никакого merge/push до соответствующей авторизации.
