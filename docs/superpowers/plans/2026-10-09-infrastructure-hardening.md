@@ -10,6 +10,8 @@
 
 **Spec:** [Scoped UoW contract](../specs/2026-10-08-scoped-unit-of-work-design.md), [GetTable contract](2026-10-08-unit-of-work-get-table.md), [full persistence design](../specs/2026-10-07-full-persistence-design.md), [EF/physical mapping decision](../../decisions/2026-10-07-ef-physical-schema-mapping.md). Основания исправлений и ограничения доказательств: [итоги двух независимых проверок](../reports/2026-10-09-infrastructure-review-verification.md).
 
+Дополнение после внешнего ревью: [проверка замечаний Antigravity](../reports/2026-10-09-antigravity-review-assessment.md). Добавлены Task 6 и Application-boundary checkpoint; замечания про linked commit token и HasChanges fast path не приняты.
+
 Статус: **план для рассмотрения; исправления не реализованы и не проверены**. База аудита: `07487dbcd5a27f0cf49549a71d273a90bdd6c397`, ветка `feat/full-persistence`, worktree `D:/Projects/brewbotappfromscratch/.worktrees/full-persistence`. Подготовка плана не означает окончательную приёмку предыдущих фич или разрешение merge.
 
 ## Global Constraints
@@ -36,7 +38,7 @@
 
 ## Порядок и границы задач
 
-Работать в порядке 1 → 2 → 3 → 4 → 5. Task 3 включает отдельный архитектурный checkpoint: ограничение ожидания и гарантированная остановка операции требуют доказанного решения, а не замены `WaitAsync` на безусловное ожидание. Задачи 4 и 5 независимы и могут быть выбраны следующими, если решение по Task 3 требует пользовательского выбора контракта.
+Работать в порядке 1 → 2 → 3 → 4 → 5 → 6. Task 3 включает отдельный архитектурный checkpoint: ограничение ожидания и гарантированная остановка операции требуют доказанного решения, а не замены `WaitAsync` на безусловное ожидание. Задачи 4–6 независимы и могут быть выбраны следующими, если решение по Task 3 требует пользовательского выбора контракта. Отдельный Application-boundary checkpoint обязателен до первых прикладных команд; он не блокирует исправления текущего persistence slice.
 
 ### Task 1 — запрет ложного успешного commit после ошибки запроса (P1)
 
@@ -55,6 +57,7 @@
 - [ ] **Observation checkpoint:** In ignored prototypes, verify pinned EF hooks for synchronous/asynchronous command failure, cancellation, and failure during later reader enumeration. Prove hooks can identify the owning context, cannot leak a disposed scope, and work without overwriting caller logging configuration. A command interceptor alone is accepted only if late-reader coverage is independently supplied. Record chosen public EF extension points, exact new file/signatures and registration/lifetime in the architecture note; Codex reviews before the production implementation handoff. Do not wrap all `IQueryable` or replace EF internals speculatively.
 - [ ] **RED:** Add `Late_reader_database_failure_faults_the_same_unit_of_work`, `Database_command_cancellation_faults_the_same_unit_of_work`, `Synchronous_database_query_failure_faults_the_same_unit_of_work`, `Query_fault_is_isolated_between_scopes`, and `Client_query_error_does_not_claim_server_transaction_abort`. Gate late failure deterministically after successful reader creation; if injected, label that proof and retain the separate real-server `22012` proof. For server cancellation, first prove that the owned backend started the command, then cancel it; cancellation before execution is a separate negative control and cannot prove server abort. Preserve original query exception. Verify a newly created scope remains usable, while an observer-faulted UoW cannot commit its previously flushed work. A caught client translation/result-count exception with no database execution failure must not be reported as a PostgreSQL abort or an unknown commit outcome.
 - [ ] Implement the checkpoint-approved minimal observation and lifecycle checks. Keep established final-save and unknown-commit phase semantics. Include direct-context queries in the same context's fault observation; checking only when `GetTable` is called is insufficient.
+- [ ] Add `Disposing_active_handle_after_observed_query_fault_rolls_back_without_masking_failure`. Query observation introduces a poisoned UoW outside SaveCore while its handle may still be active: reject new work, but permit this handle's cleanup without the strict write-acquisition guard masking the original exception. Verify one rollback/dispose, idempotent repeated handle disposal and fresh-context rollback proof. This new state must not inherit an unsafe EnterOperation path.
 - [ ] Run gate **U** below, including existing tracked-query, transaction reuse, caught-save, cancellation, unknown-outcome and callback-consumer proofs. Update the usage guide with the affected scope/error recovery behavior; no new promise of concurrent query safety.
 - [ ] After executor STOP, Codex reviews actual diff/evidence and commits `fix: reject commits after database query failures`.
 
@@ -77,6 +80,8 @@
 **Proof files:** Create `docs/architecture/2026-10-09-cleanup-operation-ownership.md`; prototypes/logs only in `.artifacts/infrastructure-hardening/cleanup-ownership/`. Read `EfUnitOfWork.cs`, `EfUnitOfWorkSession.cs`, `IUnitOfWorkSession.cs`, current DI disposal behavior and pinned Npgsql cancellation/disposal implementation. No production source changes during the proof handoff.
 
 **Required proof contract:** Distinguish caller wait deadline, actual task completion, transaction ownership and borrowed DbContext/connection ownership. Demonstrate an owned provider stop/abort-and-join sequence or an explicitly owned deferred cleanup lifetime that prevents DI from disposing the same context concurrently. Record API availability, who owns each live task/resource, the bound seen by callers and how late faults are observed. Retain the accepted 5-second independent bounds. Merely clearing `_transaction`, attaching a continuation, closing a connection without joining, increasing timeouts, or an unbounded join is not a solution.
+
+The two current WaitAsync wrappers (UoW and session) are confirmed duplication. The reviewed correction must assign one deadline owner, while retaining ownership/observation of the actual provider task. Removing only one wrapper is not acceptance evidence for the lifetime fix.
 
 - [ ] Build a deterministic delayed cleanup prototype whose task remains incomplete after cancellation and later faults. Show the existing overlap path and the candidate ordering, including DI scope disposal. No claimed universal provider leak.
 - [ ] Validate the candidate with pinned real Npgsql in an owned database; use controlled gates/cancellation, not arbitrary sleeps. Prove completion/lock release, absence of concurrent operations over one owned resource and observation of late faults; run owned cleanup even if the prototype fails.
@@ -118,6 +123,29 @@
 - [ ] Run the new tests before changing registration; retain failure of the earlier custom clock case.
 - [ ] Apply the fallback registration, run gate **C** below, then STOP/review and commit `fix: preserve caller supplied persistence clock`.
 
+### Task 6 — explicit public migrations history in DI (conditional configuration risk)
+
+**Files:** Modify `server/src/BrewBotApp.Infrastructure/DependencyInjection.cs`; test `server/tests/BrewBotApp.Infrastructure.Tests/Persistence/UnitOfWorkDependencyInjectionTests.cs`; create `server/tests/BrewBotApp.Postgres.IntegrationTests/Schema/DependencyInjectionMigrationTests.cs`; update `docs/architecture/schema/README.md` with the unified DI/design-time history configuration.
+
+**Interfaces:** `AddBrewBotPersistence` remains unchanged. Its UseNpgsql options explicitly use `MigrationsHistoryTable("__EFMigrationsHistory", "public")`, matching the existing design factory and fixtures. The application model's `HasDefaultSchema("brew")` remains unchanged. Do not claim it currently controls history schema: unqualified history SQL depends on search_path.
+
+- [ ] **RED:** Add `Dependency_injection_history_sql_explicitly_targets_public` and `Design_factory_and_dependency_injection_history_configuration_agree`. Resolve pinned EF history services from the DI context without connecting; assert schema-qualified public in create/insert history SQL, then compare the design factory. Current DI SQL is unqualified, not automatically brew; retain that precise RED evidence.
+- [ ] Add `Dependency_injection_migrates_owned_database_with_brew_first_search_path`. In an owned migration-role test database, precreate brew under the maintenance gate and set a test-only search_path with brew first. Migrate through a DI-resolved context, assert only public.__EFMigrationsHistory exists, and verify the expected migration ID. Use test-only `Pooling=false` for the string-configured DI connection so no additional unowned cached pool remains open; never clear global pools. Reuse the existing lease/runner identity and cleanup protocol.
+- [ ] Implement the explicit option. Run gate **H** below; FullSchemaTests must still match actual owned PostgreSQL catalogs. Frozen migration hash and physical schema remain unchanged; no automatic production migration startup is added.
+- [ ] After executor STOP and Codex acceptance, commit `fix: pin dependency injection migration history schema`.
+
+### Architecture checkpoint — entity access and staging before Application commands
+
+This is a separate design deliverable before the first production Application handler; no bulk model relocation or Add/Remove API is authorized by this review alone.
+
+**Read:** `server/src/BrewBotApp.Application/Persistence/IUnitOfWork.cs`, both existing project files, `server/src/BrewBotApp.Infrastructure/Persistence/Models/`, the model generator and accepted architecture contracts. **Create:** `docs/superpowers/specs/<execution-date>-application-persistence-boundary.md`; then a bounded implementation plan only after user design review.
+
+- [ ] Show the current compile-time gap with one minimal Application-consumer example: Row types live in Infrastructure, Application cannot reference them, and IQueryable supplies no Add/Remove staging.
+- [ ] Specify either minimal Application-visible plain persistence entity contracts with Infrastructure mappings, or typed Application data ports with Infrastructure implementations. Compare against the user's generic GetTable/LINQ preference; do not reverse the Application → Infrastructure dependency. Account explicitly for provider-specific `KnowledgeChunkRow.SearchText: NpgsqlTsVector` before moving types to a neutral layer.
+- [ ] Define exact query/projection and add/remove staging signatures and their lifetime, including where asynchronous query materialization occurs without EF references in Application. Stage changes on the same scoped context; only SaveChanges/Commit sends or commits them under the accepted lifecycle. Generic internal persistence methods must not become agent arbitrary CRUD tools.
+- [ ] Define acceptance: an actual Application consumer compiles without Infrastructure/EF/Npgsql references, performs the selected projected query and add/remove workflow through the accepted port, two consumers share one scope, no implicit save occurs, and an owned PostgreSQL regression proves commit/rollback. Test selection follows the eventual affected files rather than a blanket full suite.
+- [ ] Codex presents the small design and exact implementation allowlist for user review; executor selection follows repository session rules. Until then the existing persistence-only contracts remain operational within their accepted scope.
+
 ## Verification gates and commands
 
 Commands run from the feature worktree; this plan has not run them. RED runs occur before implementation; the final GREEN build happens once after the last source edit. Each project selection is one process, and independent projects run concurrently. Capture TRX, build exit, actual selected test count and all failure/error/abort/timeout counters; a zero-test selection fails acceptance.
@@ -127,8 +155,9 @@ Commands run from the feature worktree; this plan has not run them. RED runs occ
 | U: query/state/diagnostics/cleanup | `FullyQualifiedName~UnitOfWork` | `FullyQualifiedName~UnitOfWorkDatabaseTests\|FullyQualifiedName~ConstraintTests` | all: callback fixtures consume the changed lifecycle/context |
 | M: generator/model relationships | `FullyQualifiedName~ModelContractTests\|FullyQualifiedName~EfSourceSchemaContractTests` | `FullyQualifiedName~FullSchemaTests\|FullyQualifiedName~ConstraintTests` | `FullyQualifiedName~InverseCardinalityRoundTripTests\|FullyQualifiedName~IdentityRoundTripTests\|FullyQualifiedName~EquipmentWaterRoundTripTests\|FullyQualifiedName~RecipePlanRoundTripTests\|FullyQualifiedName~InventoryRoundTripTests\|FullyQualifiedName~BrewingRoundTripTests\|FullyQualifiedName~KnowledgeSharingRoundTripTests` |
 | C: clock fallback | `FullyQualifiedName~UnitOfWorkDependencyInjectionTests\|FullyQualifiedName~BrewBotDbContextUpdateTests` | excluded: no provider behavior changed | excluded: direct fixture clocks unchanged |
+| H: explicit migrations history | `FullyQualifiedName~UnitOfWorkDependencyInjectionTests` | `FullyQualifiedName~DependencyInjectionMigrationTests\|FullyQualifiedName~FullSchemaTests` | excluded: model/write lifecycle unchanged |
 
-The backslashes before `|` above escape Markdown only; actual VSTest filter uses plain `|`. Do not rerun unchanged configuration/ownership/kill/schema-drift suites for U/C. For M, FullSchemaTests must compare actual owned PostgreSQL catalogs, not only EF metadata. Shared generator changes justify every model-contract assertion, with PostgreSQL navigation reads limited to affected modules.
+The backslashes before `|` above escape Markdown only; actual VSTest filter uses plain `|`. Do not rerun unchanged configuration/ownership/kill/schema-drift suites for U/C/H. For M/H, FullSchemaTests must compare actual owned PostgreSQL catalogs, not only EF metadata. Shared generator changes justify every model-contract assertion, with PostgreSQL navigation reads limited to affected modules.
 
 ```powershell
 # Prepare the same ownership identity fields as scripts/verify-persistence.ps1.
@@ -151,7 +180,7 @@ dotnet test server/tests/BrewBotApp.Infrastructure.Tests/BrewBotApp.Infrastructu
 dotnet test server/tests/BrewBotApp.Postgres.IntegrationTests/BrewBotApp.Postgres.IntegrationTests.csproj -c Release --framework net10.0 --no-build --no-restore --filter '<matrix filter>' --logger 'trx;LogFileName=postgres.trx' --results-directory $evidence -- RunConfiguration.MaxCpuCount=0 xUnit.MaxParallelThreads=0
 dotnet test server/tests/BrewBotApp.RoundTrip.IntegrationTests/BrewBotApp.RoundTrip.IntegrationTests.csproj -c Release --framework net10.0 --no-build --no-restore --logger 'trx;LogFileName=roundtrip.trx' --results-directory $evidence -- RunConfiguration.MaxCpuCount=0 xUnit.MaxParallelThreads=0
 
-# In finally after U/M and every real-provider probe, even when tests fail.
+# In finally after U/M/H and every real-provider probe, even when tests fail.
 ./scripts/cleanup-owned-test-databases.ps1 -EnvFile D:/Projects/brewbotappfromscratch/.env
 
 # Additional M-only deterministic checks.
@@ -168,6 +197,7 @@ This is a command template, not a sequential full-suite runner: replace `<task>`
 - `DetectChanges`/metadata caching/one timestamp per save: first measure representative tracked batches; no performance fix is accepted from static call counts.
 - Replacing broad `IX_` removal with fail-fast validation: future explicit-index protection, separate proposal; no current missing index was established. Preserve the physical index set.
 - Navigation role renaming beyond the nine required singular inverses, callback retirement and further UoW file extraction: separate maintenance work when a consumer needs it.
+- DbContext pooling/shared DataSource registration require a measured workload and a proven context-state reset/lifetime contract; not an automatic DI improvement. Read-only queries already support AsNoTracking; no duplicate GetReadOnlyTable API or tracking-default change is planned.
 - No new repository layer, generic query wrapper, authentication or production API scaffolding follows from this audit.
 
 ## Plan self-review and resume point
@@ -175,6 +205,7 @@ This is a command template, not a sequential full-suite runner: replace `<task>`
 - [x] Each verified finding has an owner, exact current paths, test behavior and affected-area gate; optional findings are explicitly deferred.
 - [x] Existing public signatures, deadlines, unknown-commit policy, query-loading rules and physical-schema exceptions are preserved.
 - [x] Query observation and cleanup ownership have bounded evidence checkpoints before choosing new internal interfaces; the runtime cleanup task cannot be handed off with an unproven stop/join strategy.
+- [x] Antigravity additions are separated into one conditional DI configuration task and one pre-Application architecture checkpoint; disputed recommendations do not silently change accepted semantics.
 - [x] Review Focus cases map to named regression tests; static reasoning is distinguished from pending real PostgreSQL proof.
 - [ ] User reviews the plan; choose the executor for the new working session before any implementation handoff.
 - [ ] First implementation assignment: only Task 1's RED reproduction and observation checkpoint. Stop/report for Codex review before production correction; do not begin the other tasks.
