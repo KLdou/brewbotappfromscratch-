@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using BrewBotApp.Application.Persistence;
 
@@ -245,7 +244,7 @@ public sealed class EfUnitOfWork : IUnitOfWork
         catch (Exception failure)
         {
             lock (_gate) _poisoned = true;
-            Trace.TraceError("Persistence cleanup failed after a confirmed commit: {0}", failure.GetType().Name);
+            PersistenceDiagnostics.ReportCleanupFailure("post-commit session cleanup", failure);
         }
     }
 
@@ -297,8 +296,8 @@ public sealed class EfUnitOfWork : IUnitOfWork
         var failures = new List<Exception>();
         await RunCleanupCollectingAsync(failures, token => _session.RollbackAsync(token));
         await RunCleanupCollectingAsync(failures, token => _session.DisposeTransactionAsync(token));
-        if (failures.Count > 0)
-            Trace.TraceError("Persistence cleanup failed during {0}: {1}", operation, string.Join(", ", failures.Select(failure => failure.GetType().Name)));
+        foreach (var failure in failures)
+            PersistenceDiagnostics.ReportCleanupFailure(operation, failure);
     }
 
     private async Task RunCleanupPreservingAsync(Exception primaryFailure, Func<CancellationToken, Task> action)
@@ -339,7 +338,7 @@ public sealed class EfUnitOfWork : IUnitOfWork
         catch (Exception failure)
         {
             lock (_gate) _poisoned = true;
-            Trace.TraceError("Persistence cleanup failed during Unit of Work disposal: {0}", failure.GetType().Name);
+            PersistenceDiagnostics.ReportCleanupFailure("Unit of Work session disposal", failure);
         }
     }
 

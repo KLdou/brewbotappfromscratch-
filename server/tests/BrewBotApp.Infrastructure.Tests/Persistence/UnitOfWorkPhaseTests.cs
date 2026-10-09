@@ -5,6 +5,7 @@ using BrewBotApp.Infrastructure.Persistence;
 
 namespace BrewBotApp.Infrastructure.Tests.Persistence;
 
+[Collection("Trace listeners")]
 public sealed class UnitOfWorkPhaseTests
 {
     [Fact]
@@ -430,6 +431,174 @@ public sealed class UnitOfWorkPhaseTests
         Assert.All(cleanupFailures, exception => Assert.IsType<IOException>(exception));
         Assert.Contains("rollback", session.Events);
         Assert.Equal("dispose", session.Events[^1]);
+    }
+
+    [Fact]
+    public async Task Throwing_diagnostic_sink_cannot_replace_confirmed_commit_success()
+    {
+        var (listener, cleanup) = InstallThrowingTraceListener();
+        try
+        {
+            var session = new RecordingSession
+            {
+                TransactionDisposeFailure = new IOException("session transaction disposal failed")
+            };
+            var unitOfWork = new EfUnitOfWork(session, TimeProvider.System);
+
+            var result = await unitOfWork.ExecuteAsync((_, _) => Task.FromResult("committed-success"));
+
+            Assert.Equal("committed-success", result);
+            Assert.Contains("commit", session.Events);
+            Assert.DoesNotContain("rollback", session.Events);
+            Assert.Contains("transaction-dispose", session.Events);
+            Assert.Equal(new[] { "begin", "flush", "commit", "transaction-dispose", "dispose" }, session.Events);
+            Assert.Equal(1, listener.Invocations);
+
+            await unitOfWork.DisposeAsync();
+            Assert.Contains("dispose", session.Events);
+
+            Assert.True(listener.Invocations > 0, "Throwing trace listener must have been invoked.");
+        }
+        finally
+        {
+            cleanup();
+        }
+    }
+
+    [Fact]
+    public async Task Throwing_diagnostic_sink_cannot_replace_escaping_body_failure()
+    {
+        var (listener, cleanup) = InstallThrowingTraceListener();
+        try
+        {
+            var bodyFailure = new InvalidOperationException("body failed");
+            var rollbackFailure = new IOException("rollback failed");
+            var txDisposeFailure = new IOException("transaction dispose failed");
+            var sessionDisposeFailure = new IOException("session dispose failed");
+
+            var session = new RecordingSession
+            {
+                RollbackFailure = rollbackFailure,
+                TransactionDisposeFailure = txDisposeFailure,
+                DisposeFailure = sessionDisposeFailure
+            };
+            var unitOfWork = new EfUnitOfWork(session, TimeProvider.System);
+
+            var actual = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            {
+                await using (unitOfWork)
+                {
+                    await using (var tx = await unitOfWork.BeginTransactionAsync())
+                    {
+                        throw bodyFailure;
+                    }
+                }
+            });
+
+            Assert.Same(bodyFailure, actual);
+            Assert.Contains("begin", session.Events);
+            Assert.Contains("rollback", session.Events);
+            Assert.Contains("transaction-dispose", session.Events);
+            Assert.Contains("dispose", session.Events);
+            Assert.Equal(new[] { "begin", "rollback", "transaction-dispose", "dispose" }, session.Events);
+            Assert.Equal(3, listener.Invocations);
+        }
+        finally
+        {
+            cleanup();
+        }
+    }
+
+    [Fact]
+    public async Task Throwing_diagnostic_sink_cannot_skip_remaining_cleanup()
+    {
+        var (listener, cleanup) = InstallThrowingTraceListener();
+        try
+        {
+            var session = new RecordingSession
+            {
+                RollbackFailure = new IOException("rollback failed"),
+                TransactionDisposeFailure = new IOException("transaction dispose failed"),
+                DisposeFailure = new IOException("session dispose failed")
+            };
+            var unitOfWork = new EfUnitOfWork(session, TimeProvider.System);
+            var transaction = await unitOfWork.BeginTransactionAsync();
+
+            await unitOfWork.DisposeAsync();
+
+            Assert.Equal(new[] { "begin", "rollback", "transaction-dispose", "dispose" }, session.Events);
+
+            var eventCount = session.Events.Count;
+            await unitOfWork.DisposeAsync();
+            Assert.Equal(eventCount, session.Events.Count);
+
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => unitOfWork.SaveChangesAsync());
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => unitOfWork.BeginTransactionAsync());
+
+            Assert.Equal(3, listener.Invocations);
+        }
+        finally
+        {
+            cleanup();
+        }
+    }
+
+    private static (ThrowingTraceListener Listener, Action Cleanup) InstallThrowingTraceListener()
+    {
+        var originalListeners = new TraceListener[Trace.Listeners.Count];
+        Trace.Listeners.CopyTo(originalListeners, 0);
+        var originalAutoFlush = Trace.AutoFlush;
+
+        var throwingListener = new ThrowingTraceListener();
+        Trace.Listeners.Add(throwingListener);
+
+        return (throwingListener, () =>
+        {
+            Trace.Listeners.Clear();
+            Trace.Listeners.AddRange(originalListeners);
+            Trace.AutoFlush = originalAutoFlush;
+        });
+    }
+
+    private sealed class ThrowingTraceListener : TraceListener
+    {
+        public int Invocations { get; private set; }
+
+        public override void Write(string? message)
+        {
+            Invocations++;
+            throw new InvalidOperationException("ThrowingTraceListener: Write failure");
+        }
+
+        public override void WriteLine(string? message)
+        {
+            Invocations++;
+            throw new InvalidOperationException("ThrowingTraceListener: WriteLine failure");
+        }
+
+        public override void TraceEvent(TraceEventCache? eventCache, string source, TraceEventType eventType, int id, string? message)
+        {
+            Invocations++;
+            throw new InvalidOperationException("ThrowingTraceListener: TraceEvent failure");
+        }
+
+        public override void TraceEvent(TraceEventCache? eventCache, string source, TraceEventType eventType, int id, string? format, params object?[]? args)
+        {
+            Invocations++;
+            throw new InvalidOperationException("ThrowingTraceListener: TraceEvent failure");
+        }
+
+        public override void Fail(string? message)
+        {
+            Invocations++;
+            throw new InvalidOperationException("ThrowingTraceListener: Fail failure");
+        }
+
+        public override void Fail(string? message, string? detailMessage)
+        {
+            Invocations++;
+            throw new InvalidOperationException("ThrowingTraceListener: Fail failure");
+        }
     }
 
     private sealed class RecordingSession : IUnitOfWorkSession

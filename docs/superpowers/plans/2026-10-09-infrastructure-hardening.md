@@ -69,11 +69,13 @@ Codex acceptance: INF-03 commit5eef6dc plus [INF-04 evidence](../reports/2026-10
 
 **Interfaces:** Internal `PersistenceDiagnostics.ReportCleanupFailure(string operation, Exception failure) -> void` reports sanitized exception type/phase and must not propagate sink exceptions. It consumes no context or transaction and does no persistence. Existing primary/secondary cleanup exception attachment remains intact.
 
-- [ ] **RED:** Add `Throwing_diagnostic_sink_cannot_replace_confirmed_commit_success`, `Throwing_diagnostic_sink_cannot_replace_escaping_body_failure`, and `Throwing_diagnostic_sink_cannot_skip_remaining_cleanup`. Use an enabled throwing TraceListener plus a deterministic cleanup fault; assert the committed return/body exception identity and cleanup call sequence. Restore global listeners in `finally`. Existing phase tests already modify global listeners without an explicit collection: add `[CollectionDefinition("Trace listeners", DisableParallelization = true)]` in `TraceListenerCollection.cs` and put `UnitOfWorkPhaseTests` in that collection. This local isolation is required by the diagnosed shared Trace state; keep all other test collections and independent projects parallel.
-- [ ] Run the three tests before the fix and retain evidence of their specific failures. Confirm TRACE is enabled for the tested configuration; otherwise the test does not exercise the sink.
-- [ ] Route all existing cleanup Trace calls through the small nonthrowing helper. Sink failure must not prevent independent subsequent cleanup attempts or UoW faulting. An ILogger replacement is unnecessary.
-- [ ] Run gate **U**. Preserve confirmed/unknown-commit and implicit-disposal contracts; document diagnostic delivery as best effort when the sink itself is broken.
-- [ ] After STOP and Codex acceptance, commit `fix: preserve unit of work results when diagnostics fail`.
+- [x] **RED:** Add `Throwing_diagnostic_sink_cannot_replace_confirmed_commit_success`, `Throwing_diagnostic_sink_cannot_replace_escaping_body_failure`, and `Throwing_diagnostic_sink_cannot_skip_remaining_cleanup`. Use an enabled throwing TraceListener plus a deterministic cleanup fault; assert the committed return/body exception identity and cleanup call sequence. Restore global listeners in `finally`. Existing phase tests already modify global listeners without an explicit collection: add `[CollectionDefinition("Trace listeners", DisableParallelization = true)]` in `TraceListenerCollection.cs` and put `UnitOfWorkPhaseTests` in that collection. This local isolation is required by the diagnosed shared Trace state; keep all other test collections and independent projects parallel.
+- [x] Run the three tests before the fix and retain evidence of their specific failures. Confirm TRACE is enabled for the tested configuration; otherwise the test does not exercise the sink.
+- [x] Route all existing cleanup Trace calls through the small nonthrowing helper. Sink failure must not prevent independent subsequent cleanup attempts or UoW faulting. An ILogger replacement is unnecessary.
+- [x] Run gate **U**. Preserve confirmed/unknown-commit and implicit-disposal contracts; document diagnostic delivery as best effort when the sink itself is broken.
+- [x] After STOP and Codex acceptance, commit `fix: preserve unit of work results when diagnostics fail`.
+
+Codex acceptance: [INF-05 evidence](../reports/2026-10-09-infra-05-antigravity.md#8-codex-acceptance), Gate U113/113 and independent28/28 phase tests with active throwing sinks. Cleanup ownership after a deadline remains Task3.
 
 ### Task 3 — cleanup operation ownership after a deadline (P2, conditional)
 

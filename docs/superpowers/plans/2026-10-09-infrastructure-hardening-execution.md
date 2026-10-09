@@ -43,7 +43,7 @@
 | INF-02 | Проверенный способ наблюдения query faults | Только ignored prototypes + report по Task 1 observation checkpoint; early/late/sync/async/cancellation/client controls, точные доступные EF hooks | INF-01 | Принят после correction 2 и independent replay; ограничения в разделе 13 отчёта |
 | INF-03 | Минимальный query-fault guard и безопасный disposal | Task 1 runtime allowlist и named regressions: false commit, isolation, active poisoned handle cleanup; gate U | INF-02 и решение Codex по точным internal signatures | Accepted by Codex: Gate U95/95; independent replay13/13; exact catalog absence and runner failure cases verified. Report section11. |
 | INF-04 | Доказательства позднего чтения и отмены | Task 1 named late-reader/server-cancel/sync/negative-control tests; исправления только выявленных пробелов observer, gate U | INF-03 | Accepted by Codex after correction1: Gate U110/110, independent25/25,13 runner smokes, exact catalog absence. Report section6. |
-| INF-05 | Nonthrowing diagnostics | Task 2 helper + три regressions + локальная Trace collection isolation; gate U | INF-04 | Ожидает |
+| INF-05 | Nonthrowing diagnostics | Task 2 helper + три regressions + локальная Trace collection isolation; gate U | INF-04 | Accepted by Codex: Gate U113/113, independent phase tests28/28, real sink invocation and cleanup order verified. Report section8. |
 | INF-06 | Cleanup ownership prototype | Task 3 proof-only: ignored delayed-task/provider prototype + report; 5s bounds и DI ownership, без runtime edits | INF-05 | Ожидает |
 | INF-07 | Исправление cleanup ownership | Task 3 exact reviewed internal contract + deterministic/unit and owned-provider proof; gate U | INF-06 и доказанное решение Codex | Ожидает |
 | INF-08 | Независимая проверка nine cardinalities | Read-only catalog/model diagnostic в ignored evidence + report; exact 9, nullability, order, reduced FK/alias controls | INF-07 либо отдельный выбор Codex при cleanup blocker | Ожидает |
@@ -428,3 +428,74 @@ Record available16CPUs/concurrency/actual elapsed, actual commands/exits/cleanup
 frozen migration SHA256 and diff check. Stop ALL task writes/commands before RESULT with
 outcome/message/exact report_path/task_id/commands_stopped=true. Release own writer.lock in
 finally BEFORE the shared one-hour/poll10 wait. No commits/merge/push/next-task self-selection.
+
+## INF-06 - exact bounded cleanup ownership proof assignment
+
+Prerequisite: accepted/committed INF-05 (report section8). This is the Task3 architecture
+checkpoint, NOT permission for a runtime fix. Only two tracked deliverables are writable:
+- new docs/architecture/2026-10-09-cleanup-operation-ownership.md;
+- new docs/superpowers/reports/2026-10-09-infra-06-antigravity.md.
+All existing tracked source/tests/configuration/dependencies/plans/reports/schema/migrations
+are read-only. New prototypes, scripts and raw evidence belong only under ignored
+.artifacts/infrastructure-hardening/cleanup-ownership/<run-id>/ and supporting ignored
+prototype directories there. Preserve previous artifacts. No source links/copies may silently
+claim to exercise the accepted runtime: identify whether each probe calls the actual assembly,
+uses a test double, injects an EF callback gate or demonstrates only a candidate model.
+
+Read EfUnitOfWork, EfUnitOfWorkSession, IUnitOfWorkSession, BrewBotDbContext and
+DependencyInjection, existing DI/phase tests and the exact pinned EF10.0.12/Npgsql10.0.3
+public cancellation/disposal implementation. Record source/API evidence; do not infer that
+cancel, timeout, connection close or backend termination joins the original .NET operation.
+Use public provider/EF APIs, not unverified reflection into provider private stop methods.
+
+Required deliverables, one bounded proof task:
+1. Ownership/lifetime map: caller deadline, actual task completion, transaction, borrowed
+   context/connection and DI async scope, including disposal ordering. Identify both current
+   WaitAsync wrappers and the loss of a live transaction/task reference when _transaction
+   is cleared. Distinguish confirmed fact from a possible provider/network failure scenario.
+2. Deterministic controlled-gate reproduction: a cleanup task acknowledges entry, remains
+   incomplete after cancellation/deadline and later faults. Show the accepted runtime's
+   existing next-cleanup/context-disposal overlap path, including actual DI scope ordering
+   where possible. Use a controllable TimeProvider/gates for logical deadlines, plus an
+   independent real-time watchdog. No sleeps as proof, no universal provider-leak claim.
+   Always release every owned gate and join/observe every started task in finally.
+3. Evaluate a concrete public provider stop/abort-and-join sequence and/or an explicitly
+   owned deferred cleanup lifetime. Candidate evidence must show WHO retains the actual
+   pending task and its context until completion, HOW remaining cleanup/DI disposal are
+   prevented from overlapping it, HOW late exceptions are observed without replacing the
+   caller's primary failure or confirmed commit success, and WHO owns the one deadline.
+   A continuation alone, a cleared field, an unbounded caller join, an increased timeout
+   or merely removing one WaitAsync is insufficient.
+4. Real pinned Npgsql proof in an exactly owned PostgreSQL database: exercise the candidate
+   ordering with controlled execution/cancellation gates, prove backend/transaction lock
+   release and actual task completion, and record an event trace showing no overlapping
+   operations on the candidate-owned resource. If an injected EF gate is used, label it
+   separately from actual provider I/O and do not claim a physical socket stall was tested.
+   Observe exact owned backend/database identity before cancellation or any owned-backend
+   stop; never target another database/process. Observe and join tasks before lease teardown.
+5. Preserve independent5-second caller cleanup deadlines and20-second commit policy. A
+   candidate deferred lifetime must explicitly account for the current DI registration of
+   the raw disposable BrewBotDbContext: a background reference does not prevent the request
+   scope from disposing it. Identify any required DI/context-access contract change and
+   actual affected consumers. Do not implement that change in production during this task.
+
+The architecture note must distinguish Proposed/Proven/Unproven/Rejected candidates and
+name exact proposed production file paths/internal signatures/ownership/disposal sequence
+and the four named Task3 acceptance tests for the later Codex checkpoint. It is a proposal
+until independently accepted. Do not promise a bounded stop if only a bounded caller wait
+was proved. If safe ownership and the accepted caller bounds cannot both be demonstrated,
+report the precise conflicting contracts/options and outcome=incomplete/blocked for a
+design decision; a failed probe does not complete the checkpoint. No runtime self-selection.
+
+Verification is proof-specific: build only the ignored prototype with bare-m as needed,
+record pinned versions/actual16CPUs/concurrency/elapsed. No unchanged full solution rebuild
+or113-test rerun is required for documents/prototypes alone. Use the existing secret loader,
+new run GUID/exact runner PID/startticks/isolated ownership and capture lease identities
+before teardown. Retain actual commands/exits/event traces/assertions, finally attempts for
+ALL owned tasks/resources, runner cleanup after joins and direct matching-server catalog
+absence for exact owned database/role names <=63UTF8bytes. The reviewed previous runner
+helpers may be copied into new ignored files; unknown exits/errors fail closed. No global
+pool clearing, application data, foreign tasks/databases or credential output.
+Stop ALL task commands/writes before RESULT, full report with exact task ID, limitations,
+cleanup and outcome/message/report_path/commands_stopped=true. Release own writer.lock in
+finally BEFORE shared one-hour/poll10 waiting. No commits/merge/push, no INF-07 edits.

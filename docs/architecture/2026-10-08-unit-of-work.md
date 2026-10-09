@@ -65,11 +65,16 @@ commit with uncancelled tokens. Cancellation before commit begins rolls back. On
 call starts, an error is reported as `CommitOutcomeUnknownException`; callers must not retry or
 compensate automatically because PostgreSQL may have committed before the response was lost.
 
-Transaction rollback and disposal each have bounded cleanup time. Implicit asynchronous disposal
-does not throw cleanup errors over an exception already leaving the caller's `await using` body;
-cleanup faults are reported through .NET tracing and invalidate the Unit of Work. If commit is
-confirmed but transaction disposal fails, the successful commit is still returned and the Unit of
-Work rejects later writes in that scope.
+Caller waits for transaction rollback and disposal each have independent 5-second deadlines.
+Ownership of operations that outlive a deadline remains the separate INF-06/07 checkpoint. Implicit
+asynchronous disposal does not throw cleanup errors over an exception already leaving the
+caller's `await using` body; cleanup faults invalidate the Unit of Work.
+
+Internal best-effort diagnostics report the operation phase and exception type. A throwing
+TraceListener cannot replace confirmed commit success, mask an escaping body exception or
+prevent remaining cleanup stages. Each collected failure is reported independently. Diagnostic
+delivery may be lost when a sink fails. If commit is confirmed but transaction disposal fails,
+the successful commit is still returned and the Unit of Work rejects later writes in that scope.
 
 `ExecuteAsync` remains as an optional one-shot compatibility adapter for existing persistence
 fixtures. New application code can use the direct methods and does not need to wrap work in a
