@@ -48,6 +48,15 @@
 - Codex prepares the next authorized task after acceptance. Limit each task family to three
   correction rounds; then ask the user. Honor stop requests and `.agent-exchange/STOP`.
 - Keep temporary evidence under ignored `.artifacts/` or `.superpowers/`, never a root `worker/`.
+- Clean up execution artifacts at the end of every step. The implementer removes unneeded
+  temporary files before handoff; Codex removes remaining temporary evidence after acceptance,
+  before the next handoff. Preserve deliverables, durable reports and evidence still needed for
+  unresolved failures or explicit retention requirements. Delete only verified step-owned resources;
+  record cleanup results, retained items with reasons and cleanup failures in the report.
+- Useful reusable artifacts (for example, scripts that run all tests for a layer) may be kept
+  in the shared project directory `artifacts/reusable/`, with purpose, usage and prerequisites
+  documented beside them. Keep reusable tools in Git; their generated logs/output remain temporary.
+  Do not move existing maintained tooling solely to follow this convention.
 
 ## Architecture
 

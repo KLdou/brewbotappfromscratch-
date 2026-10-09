@@ -116,6 +116,9 @@ Write the full report to <absolute docs/superpowers/reports/date-task-executor.m
 Include changed files, exact commands/exit codes/results, CPU/concurrency/elapsed,
 real PostgreSQL evidence when required, cleanup, unmet criteria and blockers; redact secrets.
 Stop all task commands and writes before delivering completion.
+Clean up unneeded step-owned execution artifacts before handoff; retain evidence needed
+for acceptance. Record cleanup results, retained paths/reasons and failures in the report.
+Useful reusable tools may be retained in artifacts/reusable/ with purpose, usage and prerequisites.
 Antigravity/file: publish RESULT under docs/agent-file-protocol.md, then wait.
 Antigravity/manual or Luna/native: return short status, task ID, absolute report path
 and confirmation that all task commands and writes stopped; then wait.
@@ -124,6 +127,37 @@ and confirmation that all task commands and writes stopped; then wait.
 Транспортные файлы разрешены сверх allowlist только для координации. Полные отчёты сохраняются
 в `docs/superpowers/reports/<date>-<task>-antigravity.md` или `...-luna.md`.
 Логи/TRX/временные данные — в ignored `.artifacts/`. Исторические отчёты сохраняют исходные факты.
+
+## Очистка артефактов после шага
+
+Очистка артефактов выполнения обязательна при завершении каждого шага, до следующей передачи.
+Исполнитель перед сдачей удаляет уже ненужные временные файлы и созданные шагом временные
+ресурсы. Доказательства, необходимые для независимой приёмки, сохраняет до проверки Codex.
+После приёмки Codex фиксирует результаты проверок в постоянном отчёте и удаляет оставшиеся
+временные артефакты шага: сырые логи/TRX, временные выгрузки, скрипты и рабочие каталоги,
+включая соответствующие файлы в `.artifacts/` и `.superpowers/`.
+
+Полезные артефакты, которые можно переиспользовать, разрешено оставить и вынести в общую
+для проекта папку `artifacts/reusable/` внутри репозитория. Например, это может быть скрипт
+запуска всех тестов определённого слоя. Рядом сохранить краткое описание назначения, команды
+запуска и необходимых зависимостей/настроек; в отчёте указать путь и причину сохранения.
+Такие инструменты хранятся в Git и исключаются из очистки временных артефактов. Их сырые
+логи, TRX и другие результаты запусков остаются временными и создаются в ignored `.artifacts/`.
+Уже сопровождаемые инструменты, например в `scripts/`, переносить только ради этого правила
+не требуется. Секреты и локальные настройки в общую папку не помещают.
+
+Результаты задачи и постоянные отчёты сохраняются. Доказательства нерешённых ошибок и данные
+с отдельным требованием хранения сохраняются с указанием пути, причины и условия последующей
+очистки. При ошибке, отмене или прерывании шага очищают доступные ненужные ресурсы; при
+возобновлении проверяют оставшиеся ресурсы этого шага. STOP соблюдается и при очистке.
+
+Удалять можно только ресурсы с подтверждённой принадлежностью шагу. Перед рекурсивным
+удалением проверить абсолютный путь и его границы; не очищать общие каталоги целиком,
+ресурсы других задач, старое приложение, активные mailbox/session/STOP/lock-файлы.
+Правила владения и независимой очистки тестовых БД из AGENTS.md остаются обязательными.
+В отчёте указывают, что удалено, что оставлено и почему, а также все ошибки очистки.
+Неполную очистку нельзя выдавать за успешную; Codex фиксирует остатки и дальнейшее действие
+до закрытия шага или следующей передачи.
 
 ## Единственный писатель, приёмка и коммит
 
