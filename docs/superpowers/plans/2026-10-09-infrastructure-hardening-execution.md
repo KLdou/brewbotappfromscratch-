@@ -42,7 +42,7 @@
 | INF-01 | Живое воспроизведение false-success commit | Только ignored probe + полный report; production source без изменений; owned PostgreSQL proof и cleanup | baseline | Принят после correction 1 и independent replay Codex; actual SQL/cleanup proof в отчёте |
 | INF-02 | Проверенный способ наблюдения query faults | Только ignored prototypes + report по Task 1 observation checkpoint; early/late/sync/async/cancellation/client controls, точные доступные EF hooks | INF-01 | Принят после correction 2 и independent replay; ограничения в разделе 13 отчёта |
 | INF-03 | Минимальный query-fault guard и безопасный disposal | Task 1 runtime allowlist и named regressions: false commit, isolation, active poisoned handle cleanup; gate U | INF-02 и решение Codex по точным internal signatures | Accepted by Codex: Gate U95/95; independent replay13/13; exact catalog absence and runner failure cases verified. Report section11. |
-| INF-04 | Доказательства позднего чтения и отмены | Task 1 named late-reader/server-cancel/sync/negative-control tests; исправления только выявленных пробелов observer, gate U | INF-03 | Exact bounded assignment prepared below; follows accepted INF-03. |
+| INF-04 | Доказательства позднего чтения и отмены | Task 1 named late-reader/server-cancel/sync/negative-control tests; исправления только выявленных пробелов observer, gate U | INF-03 | Accepted by Codex after correction1: Gate U110/110, independent25/25,13 runner smokes, exact catalog absence. Report section6. |
 | INF-05 | Nonthrowing diagnostics | Task 2 helper + три regressions + локальная Trace collection isolation; gate U | INF-04 | Ожидает |
 | INF-06 | Cleanup ownership prototype | Task 3 proof-only: ignored delayed-task/provider prototype + report; 5s bounds и DI ownership, без runtime edits | INF-05 | Ожидает |
 | INF-07 | Исправление cleanup ownership | Task 3 exact reviewed internal contract + deterministic/unit and owned-provider proof; gate U | INF-06 и доказанное решение Codex | Ожидает |
@@ -354,3 +354,77 @@ commands_stopped=true. Stop all task commands/writes before publishing RESULT wi
 result.outcome=completed/incomplete/blocked, result.message, exact report_path/task_id and
 commands_stopped. Release ONLY your own writer.lock in finally, before scripted waiting.
 No commits, source changes outside this allowlist, INF-05 work, merge or push.
+
+## INF-05 - exact bounded diagnostics implementation assignment
+
+Prerequisite: INF-04 Codex acceptance recorded in its report section6 and committed before
+handoff. Implement only Task2 of the main plan: a broken diagnostic sink must not change
+confirmed commit success, replace an escaping body exception or prevent remaining cleanup.
+
+Tracked allowlist:
+- Modify server/src/BrewBotApp.Infrastructure/Persistence/EfUnitOfWork.cs ONLY at its three
+  current cleanup Trace call sites and the now-unused using directive if appropriate.
+- Create server/src/BrewBotApp.Infrastructure/Persistence/PersistenceDiagnostics.cs.
+- Modify server/tests/BrewBotApp.Infrastructure.Tests/Persistence/UnitOfWorkPhaseTests.cs.
+- Create server/tests/BrewBotApp.Infrastructure.Tests/Persistence/TraceListenerCollection.cs.
+- Update docs/architecture/2026-10-08-unit-of-work.md and write the assigned executor report
+  docs/superpowers/reports/2026-10-09-infra-05-antigravity.md.
+All other tracked files are read-only, including plans/old reports/user review/query observer
+files/context/session/DI/public APIs/dependencies/schema/migrations/generated artifacts.
+Ignored new evidence and runner copies: .artifacts/infrastructure-hardening/infra-05/.
+
+Exact helper: internal static class PersistenceDiagnostics, internal static void
+ReportCleanupFailure(string operation, Exception failure). Best-effort sanitized Trace
+output contains only a controlled operation/phase and exception type. Wrap formatting and
+delivery in a catch that prevents diagnostic sink exceptions from escaping. Do not log
+failure.Message/ToString/SQL, retain resources, perform DB work, add ILogger/framework/DI
+registrations, or change exception attachment. For the collected failure list, report each
+original exception via this helper; one broken sink must not skip the next failure/resource.
+Keep poison state, exact primary exception identity,20s commit and independent5s cleanup
+bounds, confirmed/unknown outcome semantics and existing public signatures unchanged.
+No cleanup lifetime/deadline ownership redesign (INF-06/07 are separate checkpoints).
+
+Required meaningful regressions in the existing phase tests:
+1. Throwing_diagnostic_sink_cannot_replace_confirmed_commit_success: deterministic session
+   transaction-disposal failure AFTER confirmed provider commit and an enabled throwing
+   TraceListener. Assert the callback still returns its committed result, no rollback,
+   and subsequent session cleanup is attempted. Sink invocation must actually be observed;
+   do not pass the test because TRACE or the listener was inactive.
+2. Throwing_diagnostic_sink_cannot_replace_escaping_body_failure: original exception thrown
+   from a direct await-using body with an active UoW transaction; cleanup failures and a
+   throwing listener during disposal must preserve the exact escaping exception reference.
+   Assert rollback, transaction-dispose and session-dispose attempts and sink invocation.
+3. Throwing_diagnostic_sink_cannot_skip_remaining_cleanup: deterministic failures in all
+   three cleanup stages; throwing diagnostics must not prevent session disposal, idempotent
+   repeated UoW disposal or expected disposed-state rejection. Assert exact cleanup order
+   and real listener invocation, not merely successful method return.
+
+Keep throwing listeners/test doubles local to UnitOfWorkPhaseTests. Restore the original
+global Trace listeners/settings in finally on success AND failure. Introduce
+[CollectionDefinition("Trace listeners", DisableParallelization = true)] in the new
+TraceListenerCollection, and [Collection("Trace listeners")] on UnitOfWorkPhaseTests.
+Only this diagnosed global-Trace collection is isolated; preserve other test parallelism.
+Record TRACE availability for the tested Release configuration and proof of actual sink calls.
+
+TDD: add tests/collection first, run the three named tests against the accepted runtime and
+retain actual RED failures. If they do not expose the sink problem, diagnose/report before
+editing runtime. Apply only the tiny helper/routing fix, then verify GREEN. No failing tests
+are committed as a finished result. Keep raw RED/GREEN evidence under new ignored run IDs.
+
+Verification: after the last source edit, build Release solution once with bare -m and keep
+the log. Full Gate U uses independent projects concurrently, Release/net10.0,--no-build,
+--no-restore and both maximum-CPU0 settings: Infrastructure UnitOfWork|QueryFaultObservationTests;
+PostgreSQL UnitOfWorkDatabaseTests|ConstraintTests; all RoundTrip. Actual discovery, complete
+theory names/multiplicities, total/executed/passed/result-count equality, all required counters,
+RunInfo/outcomes and actual process exits are required. Unknown exits are failures, never0.
+Use the root-reviewed INF-04-C1 codex-run-gate-u.ps1 as a reference, preserving old files;
+replace its previous-build reference with this task's real final-source build evidence.
+The earlier worker runners with unknown-exit fallbacks are not approved runner references.
+Preserve immediate drain, STOP/deadline, all-child identity-checked join BEFORE cleanup,
+exact run/PID/startticks/isolated ownership and captured leases, <=63byte names, independent
+matching-server catalog absence verification, no global pools or foreign resources. Secret
+loader remains BREWBOT_TEST_ENV_FILE=D:/Projects/brewbotappfromscratch/.env; never print secrets.
+Record available16CPUs/concurrency/actual elapsed, actual commands/exits/cleanup/limitations,
+frozen migration SHA256 and diff check. Stop ALL task writes/commands before RESULT with
+outcome/message/exact report_path/task_id/commands_stopped=true. Release own writer.lock in
+finally BEFORE the shared one-hour/poll10 wait. No commits/merge/push/next-task self-selection.

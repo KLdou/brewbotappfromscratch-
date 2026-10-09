@@ -14,7 +14,7 @@ internal sealed class QueryFaultDbContextLogger(
 
     public bool ShouldLog(EventId eventId, LogLevel logLevel)
     {
-        if (eventId == CoreEventId.QueryIterationFailed)
+        if (eventId == CoreEventId.QueryIterationFailed || eventId == CoreEventId.QueryCanceled)
         {
             return true;
         }
@@ -32,6 +32,13 @@ internal sealed class QueryFaultDbContextLogger(
                 {
                     stateTarget.RecordFailure(typeErrorData.Exception);
                 }
+            }
+        }
+        else if (eventData.EventId == CoreEventId.QueryCanceled && eventData is DbContextTypeEventData)
+        {
+            if (_stateRef.TryGetTarget(out var stateTarget) && stateTarget.HasActiveReader)
+            {
+                stateTarget.RecordFailure(null);
             }
         }
 

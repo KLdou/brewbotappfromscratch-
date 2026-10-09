@@ -254,6 +254,197 @@ public sealed class QueryFaultObservationTests
     }
 
     [Fact]
+    public async Task Active_reader_state_tracked_by_command_interceptor_callbacks_with_idempotent_closure()
+    {
+        var state = new QueryFaultState();
+        var interceptor = new QueryFaultCommandInterceptor(state);
+
+        using var command = new NpgsqlCommand();
+        using var connection = new NpgsqlConnection();
+        var commandId = Guid.NewGuid();
+
+        Assert.False(state.HasActiveReader);
+
+        // Async reader executed
+        var executedData = CreateCommandExecutedEventData(command, connection, commandId);
+        await interceptor.ReaderExecutedAsync(command, executedData, null!, CancellationToken.None);
+        Assert.True(state.HasActiveReader);
+
+        // Closing removes reader ID
+        var closingData = CreateDataReaderClosingEventData(command, commandId);
+        await interceptor.DataReaderClosingAsync(command, closingData, default);
+        Assert.False(state.HasActiveReader);
+
+        // Idempotent duplicate closing and disposing
+        interceptor.DataReaderClosing(command, closingData, default);
+        Assert.False(state.HasActiveReader);
+
+        var disposingData = CreateDataReaderDisposingEventData(command, commandId);
+        interceptor.DataReaderDisposing(command, disposingData, default);
+        Assert.False(state.HasActiveReader);
+
+        // Sync reader executed then disposed
+        interceptor.ReaderExecuted(command, executedData, null!);
+        Assert.True(state.HasActiveReader);
+
+        interceptor.DataReaderDisposing(command, disposingData, default);
+        Assert.False(state.HasActiveReader);
+    }
+
+    [Fact]
+    public void Query_canceled_only_faults_when_reader_is_active_and_composes_with_inner_logger()
+    {
+        var state = new QueryFaultState();
+        var innerLogger = new RecordingFilterLogger(acceptQueryIteration: true, acceptQueryCanceled: false);
+        var logger = new QueryFaultDbContextLogger(state, innerLogger);
+
+        // ShouldLog is true for QueryCanceled regardless of inner logger filter
+        Assert.True(logger.ShouldLog(CoreEventId.QueryCanceled, LogLevel.Information));
+
+        var genericData = CreateGenericEventData(CoreEventId.QueryCanceled);
+        var typedData = CreateDbContextTypeEventData(CoreEventId.QueryCanceled);
+
+        // 1. Without active reader, QueryCanceled does not fault state (neither generic nor typed)
+        Assert.False(state.HasActiveReader);
+        logger.Log(genericData);
+        Assert.False(state.IsFaulted);
+        logger.Log(typedData);
+        Assert.False(state.IsFaulted);
+        Assert.Empty(innerLogger.LoggedEvents);
+
+        // 2. With active reader, generic EventData CANNOT fault the state (untyped negative control)
+        var commandId = Guid.NewGuid();
+        state.ReaderOpened(commandId);
+        Assert.True(state.HasActiveReader);
+
+        logger.Log(genericData);
+        Assert.False(state.IsFaulted, "Generic untyped EventData must not fault state");
+
+        // 3. With active reader, typed DbContextTypeEventData DOES fault the state
+        logger.Log(typedData);
+        Assert.True(state.IsFaulted);
+        Assert.Null(state.FirstFailure);
+
+        // 4. Inner logger receives event when its filter allows it
+        var acceptingInnerLogger = new RecordingFilterLogger(acceptQueryIteration: true, acceptQueryCanceled: true);
+        var acceptingLogger = new QueryFaultDbContextLogger(new QueryFaultState(), acceptingInnerLogger);
+        acceptingLogger.Log(typedData);
+        Assert.Single(acceptingInnerLogger.LoggedEvents);
+        Assert.Equal(CoreEventId.QueryCanceled.Id, acceptingInnerLogger.LoggedEvents[0].EventId.Id);
+    }
+
+    [Fact]
+    public async Task Pre_cancelled_query_after_closed_earlier_reader_does_not_fault()
+    {
+        var state = new QueryFaultState();
+        var interceptor = new QueryFaultCommandInterceptor(state);
+        var logger = new QueryFaultDbContextLogger(state, innerLogger: null);
+
+        using var command = new NpgsqlCommand();
+        using var connection = new NpgsqlConnection();
+        var earlierCommandId = Guid.NewGuid();
+
+        // 1. Earlier query executes and closes cleanly
+        var earlierExecData = CreateCommandExecutedEventData(command, connection, earlierCommandId);
+        await interceptor.ReaderExecutedAsync(command, earlierExecData, null!, CancellationToken.None);
+        Assert.True(state.HasActiveReader);
+
+        var earlierCloseData = CreateDataReaderClosingEventData(command, earlierCommandId);
+        await interceptor.DataReaderClosingAsync(command, earlierCloseData, default);
+        Assert.False(state.HasActiveReader);
+        Assert.False(state.IsFaulted);
+
+        // 2. Pre-cancelled query enters and is canceled
+        var laterCommandId = Guid.NewGuid();
+        using var preCancelledCts = new CancellationTokenSource();
+        preCancelledCts.Cancel();
+
+        var laterExecutingData = CreateCommandEventData(command, connection, laterCommandId);
+        await interceptor.ReaderExecutingAsync(command, laterExecutingData, default, preCancelledCts.Token);
+
+        var laterEndData = CreateCommandEndEventData(command, connection, laterCommandId);
+        await interceptor.CommandCanceledAsync(command, laterEndData, preCancelledCts.Token);
+
+        // If EF Core also logs QueryCanceled during pre-cancelled acquisition, state has no active reader so it does not fault even with typed data
+        logger.Log(CreateDbContextTypeEventData(CoreEventId.QueryCanceled));
+
+        Assert.False(state.HasActiveReader);
+        Assert.False(state.IsFaulted);
+    }
+
+    [Fact]
+    public void Installed_observers_on_shared_options_track_active_reader_and_cancel_fault_with_isolation()
+    {
+        var builder = new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql("Host=localhost;Database=dummy;Username=test;Password=test");
+        var options = builder.Options;
+
+        using var ctx1 = new BrewBotDbContext(options);
+        using var ctx2 = new BrewBotDbContext(options);
+
+        // Force EF initialization
+        _ = ctx1.Model;
+        _ = ctx2.Model;
+
+        var opt1 = ctx1.GetService<IDbContextOptions>();
+        var opt2 = ctx2.GetService<IDbContextOptions>();
+        var coreExt1 = opt1.FindExtension<CoreOptionsExtension>()!;
+        var coreExt2 = opt2.FindExtension<CoreOptionsExtension>()!;
+
+        var interceptor1 = coreExt1.Interceptors!.OfType<QueryFaultCommandInterceptor>().Single();
+        var interceptor2 = coreExt2.Interceptors!.OfType<QueryFaultCommandInterceptor>().Single();
+        var logger1 = (QueryFaultDbContextLogger)coreExt1.DbContextLogger!;
+        var logger2 = (QueryFaultDbContextLogger)coreExt2.DbContextLogger!;
+
+        using var command = new NpgsqlCommand();
+        using var connection = new NpgsqlConnection();
+        var commandId1 = Guid.NewGuid();
+
+        // 1. Open reader on ctx1
+        interceptor1.ReaderExecuted(command, CreateCommandExecutedEventData(command, connection, commandId1), null!);
+        Assert.True(ctx1.QueryFaultState.HasActiveReader);
+        Assert.False(ctx2.QueryFaultState.HasActiveReader);
+
+        // 2. Generic untyped QueryCanceled on ctx1 does NOT fault
+        logger1.Log(CreateGenericEventData(CoreEventId.QueryCanceled));
+        Assert.False(ctx1.QueryFaultState.IsFaulted);
+        Assert.False(ctx2.QueryFaultState.IsFaulted);
+
+        // 3. Typed QueryCanceled on ctx1 DOES fault ctx1, but ctx2 remains completely unaffected
+        logger1.Log(CreateDbContextTypeEventData(CoreEventId.QueryCanceled));
+        Assert.True(ctx1.QueryFaultState.IsFaulted);
+        Assert.False(ctx2.QueryFaultState.IsFaulted);
+
+        // 4. Close reader on ctx1 with idempotent repeat disposal
+        interceptor1.DataReaderClosing(command, CreateDataReaderClosingEventData(command, commandId1), default);
+        Assert.False(ctx1.QueryFaultState.HasActiveReader);
+        interceptor1.DataReaderDisposing(command, CreateDataReaderDisposingEventData(command, commandId1), default);
+        Assert.False(ctx1.QueryFaultState.HasActiveReader);
+    }
+
+    [Fact]
+    public void Observers_with_collected_state_safely_noop()
+    {
+        var (interceptor, logger, weakState) = CreateObserversInScope();
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.False(weakState.TryGetTarget(out _));
+
+        using var command = new NpgsqlCommand();
+        using var connection = new NpgsqlConnection();
+        var commandId = Guid.NewGuid();
+
+        // Call all observer hooks with collected target; must not throw
+        interceptor.ReaderExecuted(command, CreateCommandExecutedEventData(command, connection, commandId), null!);
+        interceptor.DataReaderClosing(command, CreateDataReaderClosingEventData(command, commandId), default);
+        interceptor.DataReaderDisposing(command, CreateDataReaderDisposingEventData(command, commandId), default);
+        logger.Log(CreateGenericEventData(CoreEventId.QueryCanceled));
+    }
+
+    [Fact]
     public async Task Save_begin_commit_and_get_table_reject_observed_query_fault()
     {
         var session = new FaultedSession();
@@ -355,6 +546,63 @@ public sealed class QueryFaultObservationTests
             TimeSpan.FromMilliseconds(10),
             CommandSource.LinqQuery);
 
+    private static CommandExecutedEventData CreateCommandExecutedEventData(DbCommand command, DbConnection connection, Guid commandId) =>
+        new(
+            new TestEventDefinition(RelationalEventId.CommandExecuted),
+            static (_, _) => "Executed",
+            connection,
+            command,
+            "ExecuteReader",
+            context: null,
+            DbCommandMethod.ExecuteReader,
+            commandId,
+            Guid.NewGuid(),
+            result: null,
+            async: true,
+            logParameterValues: false,
+            DateTimeOffset.UtcNow,
+            TimeSpan.FromMilliseconds(10),
+            CommandSource.LinqQuery);
+
+    private static DataReaderClosingEventData CreateDataReaderClosingEventData(DbCommand command, Guid commandId) =>
+        new(
+            new TestEventDefinition(RelationalEventId.DataReaderClosing),
+            static (_, _) => "Closing",
+            command,
+            null!,
+            null,
+            commandId,
+            Guid.NewGuid(),
+            true,
+            0,
+            0,
+            DateTimeOffset.UtcNow);
+
+    private static DataReaderDisposingEventData CreateDataReaderDisposingEventData(DbCommand command, Guid commandId) =>
+        new(
+            new TestEventDefinition(RelationalEventId.DataReaderDisposing),
+            static (_, _) => "Disposing",
+            command,
+            null!,
+            null,
+            commandId,
+            Guid.NewGuid(),
+            0,
+            0,
+            DateTimeOffset.UtcNow,
+            TimeSpan.FromMilliseconds(10));
+
+    private static EventData CreateGenericEventData(EventId eventId) =>
+        new(
+            new TestEventDefinition(eventId),
+            static (_, _) => "Generic event");
+
+    private static DbContextTypeEventData CreateDbContextTypeEventData(EventId eventId) =>
+        new(
+            new TestEventDefinition(eventId),
+            static (_, _) => "Typed context event",
+            typeof(BrewBotDbContext));
+
     private sealed class TestCallerCommandInterceptor : DbCommandInterceptor
     {
     }
@@ -378,7 +626,7 @@ public sealed class QueryFaultObservationTests
     {
     }
 
-    private sealed class RecordingFilterLogger(bool acceptQueryIteration) : IDbContextLogger
+    private sealed class RecordingFilterLogger(bool acceptQueryIteration, bool acceptQueryCanceled = true) : IDbContextLogger
     {
         public List<EventData> LoggedEvents { get; } = [];
 
@@ -387,6 +635,11 @@ public sealed class QueryFaultObservationTests
             if (eventId == CoreEventId.QueryIterationFailed)
             {
                 return acceptQueryIteration;
+            }
+
+            if (eventId == CoreEventId.QueryCanceled)
+            {
+                return acceptQueryCanceled;
             }
 
             return true;

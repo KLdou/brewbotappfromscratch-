@@ -1,6 +1,6 @@
 # Query-fault observation — implementation contract
 
-Date: 2026-10-09. Status: minimal INF-03 runtime accepted by Codex; full Gate U 95/95 and independent targeted replay 13/13 passed. Active-handle cleanup and exact owned catalog absence verified. INF-04 late-reader/cancellation coverage remains pending. See [INF-03 acceptance](../superpowers/reports/2026-10-09-infra-03-antigravity.md#11-codex-acceptance---minimal-inf-03-runtime-scope).
+Date: 2026-10-09. Status: INF-04 accepted by Codex after correction1, independently checked Gate U110/110 and a fresh25/25 replay (10 PostgreSQL regressions and15 Infrastructure observer tests). Active-reader tracking via public command interception and context-local typed QueryCanceled observation established. See [INF-03 acceptance](../superpowers/reports/2026-10-09-infra-03-antigravity.md#11-codex-acceptance---minimal-inf-03-runtime-scope) and [INF-04 acceptance](../superpowers/reports/2026-10-09-infra-04-antigravity.md#6-codex-acceptance).
 Evidence: [INF-02 acceptance and limits](../superpowers/reports/2026-10-09-infra-02-antigravity.md#13-codex-acceptance--bounded-research-not-a-runtime-fix).
 Public interfaces and transaction phase rules remain those of the
 [scoped Unit of Work](2026-10-08-unit-of-work.md).
@@ -16,8 +16,8 @@ caller options, interceptors and logger. This must work for DI and direct constr
 including two contexts created from the same original options object. It must not mutate
 that shared original options instance or reuse another context's state.
 
-QueryIterationFailed carries a context type, not the context instance. Bind the composed
-IDbContextLogger to this context's state at attachment time; do not infer ownership from
+QueryIterationFailed and QueryCanceled carry context types, not context instances. Bind the
+composed IDbContextLogger to this context's state at attachment time; do not infer ownership from
 the payload type, ambient state or a global registry. Prefer weak references from observer
 objects to the state so retained options/loggers cannot keep a disposed scope alive.
 The context itself owns its state strongly. No new singleton observer registration.
@@ -29,17 +29,24 @@ server/src/BrewBotApp.Infrastructure/Persistence/:
 
 - QueryFaultState.cs: internal sealed class QueryFaultState; internal bool IsFaulted
   getter; internal Exception? FirstFailure getter; internal void RecordFailure(Exception?
-  failure). Record first relevant failure and an independent fault flag, so cancellation
-  can be recorded without fabricating an exception. Thread-safe, bounded and nonthrowing;
-  no DB operation, asynchronous cleanup or logging in this callback.
+  failure); internal bool HasActiveReader getter; internal void ReaderOpened(Guid commandId);
+  internal void ReaderClosed(Guid commandId). Record first relevant failure and an independent
+  fault flag, so cancellation can be recorded without fabricating an exception. Maintains a
+  lock-protected set of active reader command IDs without retaining commands, readers, contexts
+  or tokens. Thread-safe, bounded and nonthrowing; no DB operation, asynchronous cleanup or
+  logging in this callback.
 - QueryFaultCommandInterceptor.cs: internal sealed class QueryFaultCommandInterceptor
   : DbCommandInterceptor; constructor QueryFaultCommandInterceptor(QueryFaultState state).
   Hold a weak state reference. CommandFailed/Async records the supplied actual exception;
-  CommandCanceled/Async records cancellation without an invented exception.
+  CommandCanceled/Async records cancellation without an invented exception. ReaderExecuted/Async
+  registers an opened reader command ID; DataReaderClosing/Async and DataReaderDisposing
+  remove the reader command ID idempotently.
 - QueryFaultDbContextLogger.cs: internal sealed class QueryFaultDbContextLogger :
   IDbContextLogger; constructor QueryFaultDbContextLogger(QueryFaultState state,
   IDbContextLogger? innerLogger). Hold a weak state reference. Observe public typed
   QueryIterationFailed database/provider/transport failures independently of caller filters.
+  Observe public typed QueryCanceled, recording a null-exception fault ONLY while its own
+  state reports HasActiveReader.
 - BrewBotDbContext.cs: internal QueryFaultState QueryFaultState getter, a fresh per-instance
   initializer, and protected override void OnConfiguring(DbContextOptionsBuilder builder).
   Compose via public CoreOptionsExtension.DbContextLogger/WithDbContextLogger and
@@ -64,15 +71,20 @@ faulting, not claimed proof of PostgreSQL abort. No SQL health check inside call
 For QueryIterationFailed, classify DbException (including NpgsqlException),
 IOException and TimeoutException as relevant execution/transport failures. Pure client
 translation, cardinality and projection/materialization InvalidOperationException are
-not automatically database faults. Preserve the original thrown exception. Late
-QueryCanceled handling and further provider cases require INF-04 evidence; do not claim
-full cancellation/late-reader coverage from INF-03 alone.
+not automatically database faults. Preserve the original thrown exception.
 
-Logger ShouldLog returns true for the observer's required events OR the inner logger's
-own decision. On Log, record observer state, then invoke inner.Log ONLY if
-inner.ShouldLog(eventData.EventId, eventData.LogLevel) accepts it. Do not reconstruct
-messages with ToString or change caller filtering/formatting. Observer failures must not
-replace the query exception; do not change caller-logger exception semantics speculatively.
+For QueryCanceled, observe the event only during active reader enumeration (distinguishing
+in-flight reader cancellation from pre-cancelled query execution before reader opening).
+Pre-cancelled queries after earlier completed readers do not fault. Negative controls verify
+that client-side errors (untranslatable LINQ, Single cardinality, client projections) do not
+falsely claim server abort, allowing healthy transactions to commit.
+
+Logger ShouldLog returns true for the observer's required events (QueryIterationFailed,
+QueryCanceled) OR the inner logger's own decision. On Log, record observer state, then
+invoke inner.Log ONLY if inner.ShouldLog(eventData.EventId, eventData.LogLevel) accepts it.
+Do not reconstruct messages with ToString or change caller filtering/formatting. Observer
+failures must not replace the query exception; do not change caller-logger exception
+semantics speculatively.
 
 Transaction-handle disposal needs a cleanup entry path distinct from strict write entry.
 An active owned handle must be able to roll back/dispose after a query fault; preserve

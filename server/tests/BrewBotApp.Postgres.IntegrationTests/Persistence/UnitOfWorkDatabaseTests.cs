@@ -392,6 +392,479 @@ public sealed class UnitOfWorkDatabaseTests(OwnedPersistenceFixture fixture, ITe
     }
 
     [Fact]
+    public async Task Synchronous_database_query_failure_faults_the_same_unit_of_work()
+    {
+        var graph = CreateInventoryGraph();
+        await SeedInventoryGraphAsync(fixture, graph);
+
+        var txInterceptor = new CountingTransactionInterceptor();
+        var options = new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql(fixture.Lease.RuntimeDataSource)
+            .AddInterceptors(txInterceptor)
+            .Options;
+
+        await using var context = new BrewBotDbContext(options);
+        await using var unitOfWork = new EfUnitOfWork(context, TimeProvider.System);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+        var item = await context.InventoryItems.SingleAsync(row => row.Id == graph.Item.Id);
+        item.CurrentAmount = 4_000m;
+        await unitOfWork.SaveChangesAsync();
+
+        Assert.False(context.ChangeTracker.HasChanges());
+
+        decimal denominator = 0m;
+        var failure = Assert.Throws<PostgresException>(() =>
+            context.InventoryItems
+                .Where(row => row.Id == graph.Item.Id)
+                .Select(row => row.CurrentAmount / denominator)
+                .ToList());
+        Assert.Equal("22012", failure.SqlState);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transaction.CommitAsync());
+        Assert.Equal(0, txInterceptor.CommittingCalls);
+        Assert.Equal(0, txInterceptor.CommittedCalls);
+
+        await transaction.DisposeAsync();
+        Assert.True(txInterceptor.RollbackCalls >= 1);
+
+        await using var verify = fixture.CreateRuntimeContext();
+        var currentAmount = await verify.InventoryItems.AsNoTracking()
+            .Where(row => row.Id == graph.Item.Id)
+            .Select(row => row.CurrentAmount)
+            .SingleAsync();
+        Assert.Equal(4_900m, currentAmount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Late_reader_database_failure_faults_the_same_unit_of_work(bool isAsync)
+    {
+        var graph = CreateInventoryGraph();
+        await SeedInventoryGraphAsync(fixture, graph);
+
+        var id1 = Guid.NewGuid();
+        var id2 = Guid.NewGuid();
+        await using (var seed = fixture.CreateRuntimeContext())
+        {
+            seed.CanonicalIngredients.AddRange(
+                CreateCanonical(id1, $"late-db-1.{id1:N}"),
+                CreateCanonical(id2, $"late-db-2.{id2:N}"));
+            await seed.SaveChangesAsync();
+        }
+
+        var expectedFailure = new NpgsqlException("injected late reader database failure");
+        var lateInterceptor = new LateReaderFailureInterceptor(expectedFailure, targetTag: "late-db-query");
+        var txInterceptor = new CountingTransactionInterceptor();
+
+        var options = new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql(fixture.Lease.RuntimeDataSource)
+            .AddInterceptors(lateInterceptor, txInterceptor)
+            .Options;
+
+        await using var context = new BrewBotDbContext(options);
+        await using var unitOfWork = new EfUnitOfWork(context, TimeProvider.System);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+        var item = await context.InventoryItems.SingleAsync(row => row.Id == graph.Item.Id);
+        item.CurrentAmount = 4_000m;
+        await unitOfWork.SaveChangesAsync();
+
+        var query = context.CanonicalIngredients
+            .TagWith("late-db-query")
+            .Where(row => row.Id == id1 || row.Id == id2)
+            .OrderBy(row => row.CanonicalKey)
+            .Select(row => row.CanonicalKey);
+
+        if (isAsync)
+        {
+            var actual = await Assert.ThrowsAsync<NpgsqlException>(() => query.ToListAsync());
+            Assert.Same(expectedFailure, actual);
+        }
+        else
+        {
+            var actual = Assert.Throws<NpgsqlException>(() => query.ToList());
+            Assert.Same(expectedFailure, actual);
+        }
+
+        Assert.True(lateInterceptor.FirstRowReadCount >= 1);
+        Assert.True(lateInterceptor.InjectedCount >= 1);
+        if (isAsync)
+        {
+            Assert.True(lateInterceptor.InjectedAsync);
+        }
+        else
+        {
+            Assert.True(lateInterceptor.InjectedSync);
+        }
+
+        Assert.True(context.QueryFaultState.IsFaulted);
+        Assert.Same(expectedFailure, context.QueryFaultState.FirstFailure);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transaction.CommitAsync());
+        Assert.Equal(0, txInterceptor.CommittingCalls);
+        Assert.Equal(0, txInterceptor.CommittedCalls);
+
+        await transaction.DisposeAsync();
+        Assert.True(txInterceptor.RollbackCalls >= 1);
+
+        await using var verify = fixture.CreateRuntimeContext();
+        var currentAmount = await verify.InventoryItems.AsNoTracking()
+            .Where(row => row.Id == graph.Item.Id)
+            .Select(row => row.CurrentAmount)
+            .SingleAsync();
+        Assert.Equal(4_900m, currentAmount);
+    }
+
+    [Fact]
+    public async Task Database_command_cancellation_faults_the_same_unit_of_work()
+    {
+        var graph = CreateInventoryGraph();
+        await SeedInventoryGraphAsync(fixture, graph);
+
+        var txInterceptor = new CountingTransactionInterceptor();
+        var options = new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql(fixture.Lease.RuntimeDataSource)
+            .AddInterceptors(txInterceptor)
+            .Options;
+
+        await using var context = new BrewBotDbContext(options);
+        await using var unitOfWork = new EfUnitOfWork(context, TimeProvider.System);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+        var item = await context.InventoryItems.SingleAsync(row => row.Id == graph.Item.Id);
+        item.CurrentAmount = 4_000m;
+        await unitOfWork.SaveChangesAsync();
+
+        var backendPid = await ReadBackendPidAsync(context, CancellationToken.None);
+
+        using var cts = new CancellationTokenSource();
+        var sleepQueryTask = context.Database
+            .SqlQueryRaw<int>("SELECT 1 FROM pg_sleep(10)")
+            .ToListAsync(cts.Token);
+
+        Exception? observationFailure = null;
+        Exception? queryException = null;
+        try
+        {
+            var observedTargetState = false;
+            await using (var observer = await fixture.Lease.RuntimeDataSource.OpenConnectionAsync())
+            {
+                var timer = Stopwatch.StartNew();
+                while (timer.Elapsed < TimeSpan.FromSeconds(10))
+                {
+                    await using var checkCmd = new NpgsqlCommand(
+                        "SELECT wait_event, state FROM pg_stat_activity WHERE pid = @pid AND datname = @datname", observer);
+                    checkCmd.Parameters.AddWithValue("pid", backendPid);
+                    checkCmd.Parameters.AddWithValue("datname", fixture.Lease.DatabaseName);
+                    await using var reader = await checkCmd.ExecuteReaderAsync();
+                    if (await reader.ReadAsync())
+                    {
+                        var waitEvent = reader.IsDBNull(0) ? null : reader.GetString(0);
+                        var state = reader.IsDBNull(1) ? null : reader.GetString(1);
+                        if (string.Equals(waitEvent, "PgSleep", StringComparison.OrdinalIgnoreCase)
+                            && string.Equals(state, "active", StringComparison.OrdinalIgnoreCase))
+                        {
+                            observedTargetState = true;
+                            break;
+                        }
+                    }
+
+                    await Task.Delay(50);
+                }
+            }
+
+            try
+            {
+                Assert.True(observedTargetState, "Backend was not observed in active state and PgSleep before cancellation.");
+            }
+            catch (Exception ex)
+            {
+                observationFailure = ex;
+            }
+
+            cts.Cancel();
+            try
+            {
+                await sleepQueryTask;
+            }
+            catch (Exception ex)
+            {
+                queryException = ex;
+            }
+        }
+        finally
+        {
+            if (!sleepQueryTask.IsCompleted)
+            {
+                cts.Cancel();
+            }
+
+            try
+            {
+                await sleepQueryTask;
+            }
+            catch (Exception ex)
+            {
+                queryException ??= ex;
+            }
+        }
+
+        if (observationFailure != null)
+        {
+            ExceptionDispatchInfo.Capture(observationFailure).Throw();
+        }
+
+        Assert.NotNull(queryException);
+        var isCancellation = queryException is OperationCanceledException
+            || (queryException is PostgresException pe && pe.SqlState == "57014")
+            || (queryException.InnerException is PostgresException innerPe && innerPe.SqlState == "57014");
+        Assert.True(isCancellation, $"Expected cancellation, got: {queryException.GetType().Name}: {queryException.Message}");
+
+        // Assert UoW IsFaulted BEFORE the probe
+        Assert.True(context.QueryFaultState.IsFaulted);
+
+        // Prove server cancellation via 57014 in exception chain or bounded SELECT 1 on same connection asserting 25P02
+        var postgresError = FindPostgresExceptionOrNull(queryException);
+        var has57014 = postgresError?.SqlState == "57014";
+
+        var has25P02 = false;
+        try
+        {
+            await using var probeCmd = context.Database.GetDbConnection().CreateCommand();
+            probeCmd.Transaction = context.Database.CurrentTransaction?.GetDbTransaction();
+            probeCmd.CommandText = "SELECT 1";
+            probeCmd.CommandTimeout = 5;
+            await probeCmd.ExecuteScalarAsync();
+        }
+        catch (PostgresException probeEx) when (probeEx.SqlState == "25P02")
+        {
+            has25P02 = true;
+        }
+
+        Assert.True(has57014 || has25P02, "Server cancellation was not proven: neither 57014 in caught exception chain nor 25P02 on subsequent connection command was observed.");
+        output.WriteLine($"Owned backend {backendPid}: active/PgSleep observed; SQLSTATE57014={has57014}; SQLSTATE25P02={has25P02}.");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transaction.CommitAsync());
+        Assert.Equal(0, txInterceptor.CommittingCalls);
+        Assert.Equal(0, txInterceptor.CommittedCalls);
+
+        await transaction.DisposeAsync();
+        Assert.True(txInterceptor.RollbackCalls >= 1);
+
+        await using var verify = fixture.CreateRuntimeContext();
+        var currentAmount = await verify.InventoryItems.AsNoTracking()
+            .Where(row => row.Id == graph.Item.Id)
+            .Select(row => row.CurrentAmount)
+            .SingleAsync();
+        Assert.Equal(4_900m, currentAmount);
+    }
+
+    [Fact]
+    public async Task Pre_cancelled_query_does_not_fault_active_transaction()
+    {
+        var graph = CreateInventoryGraph();
+        await SeedInventoryGraphAsync(fixture, graph);
+
+        var txInterceptor = new CountingTransactionInterceptor();
+        var options = new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql(fixture.Lease.RuntimeDataSource)
+            .AddInterceptors(txInterceptor)
+            .Options;
+
+        await using var context = new BrewBotDbContext(options);
+        await using var unitOfWork = new EfUnitOfWork(context, TimeProvider.System);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+
+        // Prior successful read
+        var item = await context.InventoryItems.SingleAsync(row => row.Id == graph.Item.Id);
+        item.CurrentAmount = 4_000m;
+        await unitOfWork.SaveChangesAsync();
+
+        // Pre-cancelled query
+        using var preCancelledCts = new CancellationTokenSource();
+        preCancelledCts.Cancel();
+
+        var oce = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            context.InventoryItems
+                .Where(row => row.Id == graph.Item.Id)
+                .Select(row => row.CurrentAmount)
+                .ToListAsync(preCancelledCts.Token));
+        Assert.NotNull(oce);
+
+        Assert.False(context.QueryFaultState.IsFaulted);
+
+        // Commit with fresh token
+        await transaction.CommitAsync(CancellationToken.None);
+        Assert.Equal(1, txInterceptor.CommittingCalls);
+        Assert.Equal(1, txInterceptor.CommittedCalls);
+
+        await using var verify = fixture.CreateRuntimeContext();
+        var currentAmount = await verify.InventoryItems.AsNoTracking()
+            .Where(row => row.Id == graph.Item.Id)
+            .Select(row => row.CurrentAmount)
+            .SingleAsync();
+        Assert.Equal(4_000m, currentAmount);
+    }
+
+    public enum ClientQueryErrorMode
+    {
+        UntranslatablePredicate,
+        SingleCardinality,
+        ClientProjection
+    }
+
+    [Theory]
+    [InlineData(ClientQueryErrorMode.UntranslatablePredicate)]
+    [InlineData(ClientQueryErrorMode.SingleCardinality)]
+    [InlineData(ClientQueryErrorMode.ClientProjection)]
+    public async Task Client_query_error_does_not_claim_server_transaction_abort(ClientQueryErrorMode mode)
+    {
+        var graph = CreateInventoryGraph();
+        await SeedInventoryGraphAsync(fixture, graph);
+
+        var cmdInterceptor = new CountingCommandInterceptor();
+        var txInterceptor = new CountingTransactionInterceptor();
+        var options = new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql(fixture.Lease.RuntimeDataSource)
+            .AddInterceptors(cmdInterceptor, txInterceptor)
+            .Options;
+
+        await using var context = new BrewBotDbContext(options);
+        await using var unitOfWork = new EfUnitOfWork(context, TimeProvider.System);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+        var item = await context.InventoryItems.SingleAsync(row => row.Id == graph.Item.Id);
+        item.CurrentAmount = 4_000m;
+        await unitOfWork.SaveChangesAsync();
+
+        var baselineReaderCalls = cmdInterceptor.ReaderExecutedCalls;
+
+        switch (mode)
+        {
+            case ClientQueryErrorMode.UntranslatablePredicate:
+                Assert.Throws<InvalidOperationException>(() =>
+                    context.InventoryItems
+                        .Where(row => UntranslatablePredicate(row.Id))
+                        .Select(row => row.CurrentAmount)
+                        .ToList());
+                Assert.Equal(baselineReaderCalls, cmdInterceptor.ReaderExecutedCalls);
+                break;
+
+            case ClientQueryErrorMode.SingleCardinality:
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    context.InventoryItems
+                        .Where(row => row.Id == Guid.NewGuid())
+                        .Select(row => row.CurrentAmount)
+                        .SingleAsync());
+                Assert.True(cmdInterceptor.ReaderExecutedCalls > baselineReaderCalls);
+                break;
+
+            case ClientQueryErrorMode.ClientProjection:
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    context.InventoryItems
+                        .Where(row => row.Id == graph.Item.Id)
+                        .Select(row => ThrowingProjection(row.CurrentAmount))
+                        .ToListAsync());
+                Assert.True(cmdInterceptor.ReaderExecutedCalls > baselineReaderCalls);
+                break;
+        }
+
+        Assert.False(context.QueryFaultState.IsFaulted);
+
+        await transaction.CommitAsync(CancellationToken.None);
+        Assert.Equal(1, txInterceptor.CommittingCalls);
+        Assert.Equal(1, txInterceptor.CommittedCalls);
+
+        await using var verify = fixture.CreateRuntimeContext();
+        var currentAmount = await verify.InventoryItems.AsNoTracking()
+            .Where(row => row.Id == graph.Item.Id)
+            .Select(row => row.CurrentAmount)
+            .SingleAsync();
+        Assert.Equal(4_000m, currentAmount);
+    }
+
+    private static bool UntranslatablePredicate(Guid id) => true;
+    private static decimal ThrowingProjection(decimal value) => throw new InvalidOperationException("client projection fault");
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Late_reader_cancellation_faults_the_same_unit_of_work(bool isAsync)
+    {
+        var graph = CreateInventoryGraph();
+        await SeedInventoryGraphAsync(fixture, graph);
+
+        var id1 = Guid.NewGuid();
+        var id2 = Guid.NewGuid();
+        await using (var seed = fixture.CreateRuntimeContext())
+        {
+            seed.CanonicalIngredients.AddRange(
+                CreateCanonical(id1, $"late-cancel-1.{id1:N}"),
+                CreateCanonical(id2, $"late-cancel-2.{id2:N}"));
+            await seed.SaveChangesAsync();
+        }
+
+        using var expectedCts = new CancellationTokenSource();
+        var expectedOce = new OperationCanceledException("injected late reader cancellation", expectedCts.Token);
+        var lateInterceptor = new LateReaderFailureInterceptor(expectedOce, targetTag: "late-cancel-query");
+        var txInterceptor = new CountingTransactionInterceptor();
+
+        var options = new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql(fixture.Lease.RuntimeDataSource)
+            .AddInterceptors(lateInterceptor, txInterceptor)
+            .Options;
+
+        await using var context = new BrewBotDbContext(options);
+        await using var unitOfWork = new EfUnitOfWork(context, TimeProvider.System);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+        var item = await context.InventoryItems.SingleAsync(row => row.Id == graph.Item.Id);
+        item.CurrentAmount = 4_000m;
+        await unitOfWork.SaveChangesAsync();
+
+        var query = context.CanonicalIngredients
+            .TagWith("late-cancel-query")
+            .Where(row => row.Id == id1 || row.Id == id2)
+            .OrderBy(row => row.CanonicalKey)
+            .Select(row => row.CanonicalKey);
+
+        if (isAsync)
+        {
+            var actual = await Assert.ThrowsAsync<OperationCanceledException>(() => query.ToListAsync());
+            Assert.Same(expectedOce, actual);
+        }
+        else
+        {
+            var actual = Assert.Throws<OperationCanceledException>(() => query.ToList());
+            Assert.Same(expectedOce, actual);
+        }
+
+        Assert.True(lateInterceptor.FirstRowReadCount >= 1);
+        Assert.True(lateInterceptor.InjectedCount >= 1);
+        if (isAsync)
+        {
+            Assert.True(lateInterceptor.InjectedAsync);
+        }
+        else
+        {
+            Assert.True(lateInterceptor.InjectedSync);
+        }
+
+        Assert.True(context.QueryFaultState.IsFaulted);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transaction.CommitAsync());
+        Assert.Equal(0, txInterceptor.CommittingCalls);
+        Assert.Equal(0, txInterceptor.CommittedCalls);
+
+        await transaction.DisposeAsync();
+        Assert.True(txInterceptor.RollbackCalls >= 1);
+
+        await using var verify = fixture.CreateRuntimeContext();
+        var currentAmount = await verify.InventoryItems.AsNoTracking()
+            .Where(row => row.Id == graph.Item.Id)
+            .Select(row => row.CurrentAmount)
+            .SingleAsync();
+        Assert.Equal(4_900m, currentAmount);
+    }
+
+    [Fact]
     public async Task Intermediate_flush_is_invisible_to_an_independent_runtime_connection_until_commit()
     {
         var graph = CreateInventoryGraph();
@@ -1077,6 +1550,13 @@ public sealed class UnitOfWorkDatabaseTests(OwnedPersistenceFixture fixture, ITe
         throw new Xunit.Sdk.XunitException("The persistence exception did not retain the PostgreSQL error.");
     }
 
+    private static Npgsql.PostgresException? FindPostgresExceptionOrNull(Exception? failure)
+    {
+        for (var current = failure; current is not null; current = current.InnerException)
+            if (current is Npgsql.PostgresException postgres) return postgres;
+        return null;
+    }
+
     private static async Task AssertPermissionDeniedAsync(NpgsqlConnection connection, string sql)
     {
         var exception = await Assert.ThrowsAsync<PostgresException>(async () =>
@@ -1347,6 +1827,30 @@ internal sealed class CountingTransactionInterceptor : DbTransactionInterceptor
     {
         RollbackCalls++;
         return base.TransactionRolledBackAsync(transaction, eventData, cancellationToken);
+    }
+}
+
+internal sealed class CountingCommandInterceptor : DbCommandInterceptor
+{
+    public int ReaderExecutedCalls { get; private set; }
+
+    public override DbDataReader ReaderExecuted(
+        DbCommand command,
+        CommandExecutedEventData eventData,
+        DbDataReader result)
+    {
+        ReaderExecutedCalls++;
+        return base.ReaderExecuted(command, eventData, result);
+    }
+
+    public override ValueTask<DbDataReader> ReaderExecutedAsync(
+        DbCommand command,
+        CommandExecutedEventData eventData,
+        DbDataReader result,
+        CancellationToken cancellationToken = default)
+    {
+        ReaderExecutedCalls++;
+        return base.ReaderExecutedAsync(command, eventData, result, cancellationToken);
     }
 }
 

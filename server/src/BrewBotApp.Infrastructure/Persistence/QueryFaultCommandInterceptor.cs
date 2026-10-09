@@ -65,6 +65,11 @@ internal sealed class QueryFaultCommandInterceptor(QueryFaultState state) : DbCo
         DbDataReader result)
     {
         _preCancelledCommands.TryRemove(eventData.CommandId, out _);
+        if (_stateRef.TryGetTarget(out var stateTarget))
+        {
+            stateTarget.ReaderOpened(eventData.CommandId);
+        }
+
         return base.ReaderExecuted(command, eventData, result);
     }
 
@@ -75,7 +80,51 @@ internal sealed class QueryFaultCommandInterceptor(QueryFaultState state) : DbCo
         CancellationToken cancellationToken = default)
     {
         _preCancelledCommands.TryRemove(eventData.CommandId, out _);
+        if (_stateRef.TryGetTarget(out var stateTarget))
+        {
+            stateTarget.ReaderOpened(eventData.CommandId);
+        }
+
         return base.ReaderExecutedAsync(command, eventData, result, cancellationToken);
+    }
+
+    public override InterceptionResult DataReaderClosing(
+        DbCommand command,
+        DataReaderClosingEventData eventData,
+        InterceptionResult result)
+    {
+        if (_stateRef.TryGetTarget(out var stateTarget))
+        {
+            stateTarget.ReaderClosed(eventData.CommandId);
+        }
+
+        return base.DataReaderClosing(command, eventData, result);
+    }
+
+    public override ValueTask<InterceptionResult> DataReaderClosingAsync(
+        DbCommand command,
+        DataReaderClosingEventData eventData,
+        InterceptionResult result)
+    {
+        if (_stateRef.TryGetTarget(out var stateTarget))
+        {
+            stateTarget.ReaderClosed(eventData.CommandId);
+        }
+
+        return base.DataReaderClosingAsync(command, eventData, result);
+    }
+
+    public override InterceptionResult DataReaderDisposing(
+        DbCommand command,
+        DataReaderDisposingEventData eventData,
+        InterceptionResult result)
+    {
+        if (_stateRef.TryGetTarget(out var stateTarget))
+        {
+            stateTarget.ReaderClosed(eventData.CommandId);
+        }
+
+        return base.DataReaderDisposing(command, eventData, result);
     }
 
     public override object? ScalarExecuted(
