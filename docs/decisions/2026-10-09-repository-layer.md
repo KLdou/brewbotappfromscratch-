@@ -40,9 +40,24 @@ one bounded repository design/implementation plan with exact paths, contracts an
 Choose the first concrete repositories and shared operations from real consumers; define
 the type/mapping boundary without moving EF models into Application merely to expose generic CRUD.
 
-Acceptance must prove that Application can use the contracts without EF/Infrastructure
-dependencies, owner-scoped access is preserved, and changes prepared by multiple repositories
-commit or roll back together through Unit of Work against real PostgreSQL.
+## Testing
+
+Repository unit tests must mock IUnitOfWork and substitute any data-access/session dependency
+used through it. They must run without a database connection, PostgreSQL configuration,
+migrations or real database queries. The bounded design must make this dependency boundary
+substitutable rather than letting the repository bypass it through a concrete DbContext.
+Verify repository behavior at that boundary, including prepared changes, returned data and
+propagated failures, without duplicating the implementation in assertions.
+
+Mocks and collection-backed query stubs do not prove EF query translation, SQL constraints
+or transaction behavior; see [Microsoft's EF Core testing guidance](https://learn.microsoft.com/en-us/ef/core/testing/choosing-a-testing-strategy).
+Keep that proof in separate persistence integration tests against real PostgreSQL, including
+owner-scoped query behavior and commit/rollback across multiple repositories through Unit of Work.
+Those integration gates do not belong to the isolated repository unit-test suite and are not
+replaced by its mocked Unit of Work. Application unit tests mock repository interfaces.
+
+Acceptance must prove both the isolated unit-test boundary and Application's independence
+from EF/Infrastructure, alongside the separate persistence integration gates above.
 
 The earlier monolith design's rejection of a universal CRUD repository is refined by this
 decision: a reusable internal base implementation is planned, without requiring table-by-table
