@@ -49,15 +49,25 @@ substitutable rather than letting the repository bypass it through a concrete Db
 Verify repository behavior at that boundary, including prepared changes, returned data and
 propagated failures, without duplicating the implementation in assertions.
 
+For simple delegation, reuse the existing verified Unit of Work/persistence coverage. If
+Repository.Add only delegates to a Unit of Work insert operation already proven against
+PostgreSQL, do not add another integration test of the same chain for each repository/entity.
+Do not require a mock test for every trivial forwarding method either; unit tests should
+cover meaningful repository behavior. The bounded plan identifies the existing tests relied on,
+rather than assuming that the lower layer is covered.
+
 Mocks and collection-backed query stubs do not prove EF query translation, SQL constraints
 or transaction behavior; see [Microsoft's EF Core testing guidance](https://learn.microsoft.com/en-us/ef/core/testing/choosing-a-testing-strategy).
-Keep that proof in separate persistence integration tests against real PostgreSQL, including
-owner-scoped query behavior and commit/rollback across multiple repositories through Unit of Work.
-Those integration gates do not belong to the isolated repository unit-test suite and are not
-replaced by its mocked Unit of Work. Application unit tests mock repository interfaces.
+Reuse the lower layer's real PostgreSQL proof of constraints and commit/rollback. Add focused
+persistence integration tests only when repository changes introduce database-dependent
+behavior not covered there, such as a new EF query/projection, owner predicate or bulk operation.
+There is no blanket gate to retest commit/rollback across repositories when they merely delegate
+through the already verified shared Unit of Work. Additional integration tests remain separate
+from the isolated repository unit-test suite. Application unit tests mock repository interfaces.
 
-Acceptance must prove both the isolated unit-test boundary and Application's independence
-from EF/Infrastructure, alongside the separate persistence integration gates above.
+Acceptance verifies the isolated unit-test boundary and Application's independence from
+EF/Infrastructure, identifies the reused lower-layer evidence, and requires additional real
+PostgreSQL proof only for new database-dependent behavior. Mock coverage is not SQL proof.
 
 The earlier monolith design's rejection of a universal CRUD repository is refined by this
 decision: a reusable internal base implementation is planned, without requiring table-by-table
