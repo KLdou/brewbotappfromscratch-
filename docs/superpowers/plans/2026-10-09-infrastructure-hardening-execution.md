@@ -284,3 +284,73 @@ Verification and execution:
 
 Codex reviews the new diff, actual typed event/cancellation proof and relevant gate evidence,
 then records an independent acceptance and focused commit before any INF-05 handoff.
+
+## INF-04 correction 1 - complete the existing acceptance evidence
+
+Codex review of initial task `20261009-infra-04-75cc431dd1`:
+- Actual TRX/discovery names agree: Infrastructure43, PostgreSQL56, RoundTrip10;
+  all109 results Passed, summaries Completed, no RunInfo errors or failed/aborted counters.
+  Actual RED under `infra-04/red-baseline/3463cb1bd1824024adb7edd2cf75caba/`
+  has8 passed and2 late-cancellation failures; post-fix run has10 passed.
+- The minimal active-reader extension is within the authorized three runtime files.
+  Acceptance is pending the gaps below; do not treat the initial report as approval.
+- Sequence38 RESULT omitted outcome/message and left an unowned zero-byte writer.lock.
+  After the user confirmed Gemini is waiting, Codex preserved the original mailbox/lock
+  in ignored `.agent-exchange/recovery/20261009-infra-04-seq38/`, normalized the explicit
+  completion statement, and claimed REVIEWING39. No task acceptance was inferred.
+
+One bounded correction, retaining the original assignment's exclusions and allowlist:
+1. In Database_command_cancellation_faults_the_same_unit_of_work, assert BOTH state=active
+   and wait_event=PgSleep for the exact owned backend/database before cancellation.
+   Join/await the query unconditionally in finally, even if it already completed while
+   the observation/assertion failed. Keep the observation failure as the primary failure;
+   do not swallow it into a generic cancellation classification. After the query is joined,
+   separately prove real PostgreSQL cancellation: find57014 in the caught exception chain,
+   or use a bounded SELECT1 on the same connection/transaction and assert25P02. This raw
+   ADO probe is test evidence only and must not be the source of the UoW fault flag: assert
+   that flag BEFORE the probe. No concurrent command on the sleeping context, no health
+   probe in production, no broadened cancellation/lifecycle redesign.
+2. For the three Client_query_error modes, add a test-only command-execution counter in
+   the same allowed test file. Capture the baseline after flush; assert no reader SQL for
+   translation failure and actual reader SQL for Single cardinality/client projection.
+   Keep successful fresh-token provider commit and fresh-context persisted-value checks.
+   Project only CurrentAmount in every newly added verification read; retain complete
+   tracked entities where they are deliberately modified.
+3. Match the approved typed-event contract: QueryCanceled handling in the existing logger
+   must require DbContextTypeEventData (public pinned metadata constructor exists). Do not
+   derive context ownership from ContextType or invent exception metadata. Use this typed
+   payload in unit tests and prove a generic EventData cannot fault an active state.
+   Exercise active-reader open/close/cancellation through the observer/logger actually
+   installed by BrewBotDbContext.OnConfiguring (two contexts sharing options), rather than
+   only constructing a disconnected interceptor manually. Keep weak-reference/filter/
+   idempotent-close controls. No context/UoW/public API/DI changes.
+4. Correct the ignored Gate U runner before using it again. Its initial ExpectedTests
+   argument is never compared, theory parameters are stripped, and discovery/test child
+   exit codes are not validated. Fail closed on exact full discovery/result names and
+   multiplicities, result count and total/executed/passed equality, every required counter,
+   summary/RunInfo errors, and actual exit codes of discovery/build/test/cleanup/verifier.
+   Retain stdout/stderr and process exits in summary. Preserve STOP/deadline, immediate
+   drain, actual identity-checked joins of ALL started children before cleanup, and
+   per-run lease ownership validation. Use the already reviewed Codex runner helpers as
+   references; do not replace them with weaker success-only checks. Add ignored runner
+   smoke evidence for missing theory case, nonzero child exit, and aborted/error results.
+5. Amend the INF-04 report without concealing the original review findings: the cleanup
+   CLI report has Findings=[] and does NOT prove it dropped11 databases/roles. State that
+   it found no remaining registry entries; independent matching-server catalog queries
+   establish absence of11 exact captured database/role pairs. Correct the mistyped frozen
+   migration digest and ShouldLog description (ShouldLog is unconditional for required
+   events; the active-reader check is in Log), and label injected failures separately from
+   real-server cancellation. State Codex acceptance pending until independent review.
+
+Verification: the same original Gate U after the final source edit, one Release solution
+build with bare -m and retained log, then independent projects concurrently with --no-build
+--no-restore, net10.0 and both maximum-CPU settings. Keep old artifacts read-only; new run
+under ignored `.artifacts/infrastructure-hardening/infra-04-c1/<run-id>/`. Actual counts
+may change when adding meaningful observer tests; report discovery instead of hardcoding.
+Capture exact runner identity/lease records, join before cleanup, verify database/role
+absence directly on the matching PostgreSQL server, frozen migration hash, and diff check.
+Write the same assigned full INF-04 report with a correction section, limitations and
+commands_stopped=true. Stop all task commands/writes before publishing RESULT with
+result.outcome=completed/incomplete/blocked, result.message, exact report_path/task_id and
+commands_stopped. Release ONLY your own writer.lock in finally, before scripted waiting.
+No commits, source changes outside this allowlist, INF-05 work, merge or push.
