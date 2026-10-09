@@ -11,8 +11,12 @@ development instructions for this new repository. Old BrewBotApp contracts are r
 - File mode starts only after the user's explicit activation in this IDE session. A file
   appearing does not start a model turn. Claim only a fresh READY assignment addressed to
   Gemini with the matching working-session selection, worktree, task ID and sequence.
-- During RUNNING, Gemini alone writes task files. Stop all task commands and writes before
-  publishing RESULT; then wait. During RESULT/REVIEWING, do not edit implementation files.
+- During RUNNING, Gemini alone writes task files. Complete all verification and reports and stop
+  all task commands and writes before publishing RESULT.
+- After publishing RESULT, follow [scripted wait](docs/agent-file-protocol.md#scripted-wait)
+  with the shared PowerShell monitor. Repeat after TIMEOUT; on fresh READY independently
+  validate and claim the assignment. Do not spawn a model solely for polling.
+  During RESULT/REVIEWING, do not edit implementation files.
 - Run the assignment's exact gates, diagnose failures, and mark checklist items complete
   only with actual evidence. In-memory execution does not verify PostgreSQL.
 - Save a full report at the assigned `docs/superpowers/reports/<date>-<task>-antigravity.md`.

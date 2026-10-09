@@ -28,12 +28,19 @@
 - Antigravity uses existing IDE sessions and [the file protocol](docs/agent-file-protocol.md)
   after explicit file-mode activation. Outside file mode, provide a copyable assignment and
   wait for the user to forward completion. Do not launch agents via CLI/API/UI automation.
+- In file mode, both active IDE agents use the shared script and continuous wait procedure
+  in [the file protocol](docs/agent-file-protocol.md#scripted-wait). Do not spawn a model
+  merely to poll unchanged files. A timeout continues waiting; stopped IDE sessions
+  require supported resumption, which a file watcher alone cannot guarantee.
 - Luna uses native Codex subagent tools with an explicit `gpt-6-luna` model, `medium` reasoning
-  by default and an isolated context. Check the live tool allowlist; never silently substitute
-  a model or fall back from Antigravity to Luna. If tools/model are unavailable, ask the user.
+  by default for implementation tasks and an isolated context. Check the live tool allowlist;
+  never silently substitute a model or fall back from Antigravity to Luna. If tools/model
+  are unavailable, ask the user.
 - Assign one bounded task at a time with exact paths, contracts, exclusions, checks and report path.
 - Only the implementer edits task source while running. Codex reviews after the implementer
   confirms all writes and commands have stopped. Do not inspect partial implementation.
+- The user may explicitly authorize parallel Codex work on disjoint tooling/documents.
+  This does not transfer ownership of the implementer's task or permit reading its partial source.
 - Neither implementer commits. Codex makes a focused Conventional Commit after actual diff review
   and all task verification gates, recording its hash before the next handoff. Stage only reviewed
   files. After the user's explicit final acceptance of a feature, Codex may merge its reviewed,

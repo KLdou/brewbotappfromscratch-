@@ -22,6 +22,7 @@ worktree нового репозитория, Codex явно указывает 
 | `.agent-exchange/mailbox.json` | Текущая задача/результат, UTF-8 JSON |
 | `.agent-exchange/STOP` | Существование означает остановку |
 | `.agent-exchange/writer.lock` | Короткий exclusive lock для атомарной записи управления |
+| `.agent-exchange/watchers/*.json` | Уникальные heartbeat records monitor; не право владения исходниками |
 | `docs/superpowers/plans/` | Планы Codex |
 | `docs/superpowers/reports/` | Полные отчёты; raw evidence отдельно в ignored `.artifacts/` |
 
@@ -46,7 +47,7 @@ worktree нового репозитория, Codex явно указывает 
 | `resume_state` | Null либо предшествующая фаза при PAUSED/BLOCKED |
 | `reason` | Null либо сохранённая причина паузы/блокера |
 | `correction_round` | 0 для initial, затем 1..3 для одной семьи задачи |
-| `poll_interval_seconds` | 180; интервал чтения файлов, не запуск модели |
+| `poll_interval_seconds` | 10 для новых назначений; интервал чтения файлов, не запуск модели |
 | `updated_at_utc` | Фактическое UTC-время последней публикации, ISO 8601 |
 
 Для result: `outcome` = completed/incomplete/blocked; `commands_stopped` = true только
@@ -77,6 +78,13 @@ worktree нового репозитория, Codex явно указывает 
 При RESULT/REVIEWING Gemini не пишет реализацию; только Codex проверяет/исправляет её.
 Lock защищает публикацию mailbox, состояние определяет длительное владение исходниками.
 Во время READY Gemini ещё не имеет права редактировать до успешного claim.
+`READY → RUNNING` выполняется до первого изменения файлов задачи, а не после её выполнения.
+Перед `RUNNING → RESULT` обязательны полный отчёт и остановка всех task commands/writes.
+Неуспешные gates не запрещают RESULT: записать `incomplete/blocked`, unmet criteria и cleanup
+failures; не выдавать их за completed. Это позволяет Codex принять решение по фактам.
+Явно порученная пользователем параллельная работа Codex над отдельными tooling/documents
+не меняет владение файлами текущей задачи. До остановки Gemini не менять HEAD/live assignment
+и не запускать build/review его частичной реализации.
 
 Correction сохраняет review и прежнее evidence в отчёте/плане, очищает result, увеличивает round.
 Перед round 4 остановиться и запросить решение пользователя. Новый принятый task family
@@ -110,19 +118,69 @@ Push/publication отдельно разрешает пользователь.
 
 ## Ожидание, STOP и восстановление
 
-После передачи ждать native shell/tool средствами, читая только transport/control files.
-Целевой интервал чтения mailbox — 180 секунд; каждый блокирующий wait Codex <=60 секунд,
-а более строгий host limit имеет преимущество. Можно разбить интервал на короткие ожидания,
-проверяя STOP между ними. Не вызывать модель исключительно ради опроса неизменившегося файла.
-Давать содержательный статус не реже лимита среды; tool yields/model turns могут расходовать tokens.
+### Scripted wait
 
-Неизменившийся sequence или новое состояние для другой роли означает продолжать ждать.
-Timestamp, старый отчёт и checked boxes не являются свежим RESULT. При новом RESULT сверить
-task ID и report path, затем claim REVIEWING. Не читать частичную реализацию по таймеру.
+После публикации READY (Codex) или RESULT (Gemini) активный агент запускает общий
+[scripts/wait-agent-mailbox.ps1](../scripts/wait-agent-mailbox.ps1). Опрос выполняет обычный
+PowerShell 5.1+ process: первый сразу, последующие по умолчанию раз в **10 секунд**. Отдельный
+LLM watcher не нужен. Скрипт не вызывает модели/SQL/CLI агентов и не читает task source,
+отчёты или credentials. Он не меняет mailbox/session, не берёт writer.lock и не делает claim.
 
-Если IDE завершила turn, потеряла инструменты или требует continuation, явно сообщить,
-что наблюдение закончено, и сохранить mailbox. Файл не пробудит модель автоматически;
-пользователь должен возобновить соответствующий чат. Не обещать постоянный мониторинг.
+Примеры вызова из согласованного worktree; переменные session/task/sequence берутся из
+**собственной успешной публикации**, а не из нового чтения уже изменившегося mailbox:
+
+```powershell
+# Codex: exact task just published READY.
+powershell -NoProfile -NonInteractive -File scripts/wait-agent-mailbox.ps1 `
+    -Worktree $worktree -SessionId $sessionId -Role Codex `
+    -TaskId $taskId -AfterSequence $publishedSequence
+
+# Gemini: wait for a different task ID after its own RESULT.
+powershell -NoProfile -NonInteractive -File scripts/wait-agent-mailbox.ps1 `
+    -Worktree $worktree -SessionId $sessionId -Role Gemini `
+    -PreviousTaskId $taskId -AfterSequence $publishedSequence
+```
+
+Сохранять identity/task ожидания между TIMEOUT окнами. Начальный AfterSequence — собственная
+publication sequence; после TIMEOUT можно поднять его до возвращённого observed sequence,
+не уменьшая и не заменяя новым чтением mailbox. Скрипт проверяет session version/ID/executor/
+transport, protocol version, абсолютный worktree, монотонный sequence, task ID и роли.
+Codex получает только свежий RESULT своей задачи с valid outcome, `commands_stopped=true`
+и совпадающим report path. Gemini получает свежий READY другого task ID в той же сессии.
+Повреждённый JSON перечитывается один раз, затем ERROR; содержимое ошибки/control не печатается.
+В stdout одна JSON-запись с metadata; prompt/result message не копируются.
+
+| Exit | Event | Действие основного агента |
+| --- | --- | --- |
+| 0 | RESULT / READY | Повторно проверить свежий control под lock и claim REVIEWING / RUNNING; событие само не приёмка |
+| 2 | TIMEOUT | Немедленно повторить monitor с теми же ожиданиями; не завершать рабочий цикл |
+| 3 | STOP | Безопасно остановить свою работу и действовать по процедуре PAUSED |
+| 4 | PAUSED / BLOCKED / DONE | Сохранить состояние; не выбирать следующую задачу автоматически |
+| 1 | ERROR | Сообщить ограничение/ошибку; не сбрасывать mailbox и не переключать исполнителя |
+
+Один запуск ограничен `-TimeoutSeconds 50` (default, range 1..50). `-PollIntervalSeconds 10`
+можно явно переопределить, но пользовательский выбор сейчас 10. Legacy `poll_interval_seconds=180`
+в уже RUNNING assignment не меняет этот выбор; поле обновляется при следующей разрешённой публикации.
+Не изменять активное задание только ради интервала. Следующее событие/STOP обнаруживается на
+очередном опросе: задержка обычно до 10 секунд плюс I/O и планирование, а не «немедленно».
+
+Каждый запуск пишет atomic heartbeat только в собственный уникальный
+`.agent-exchange/watchers/<role>-<pid>-<watch-id>.json`: ожидания, PID, timestamps, observed
+state/sequence, interval/deadline, active flag и terminal event. `active=false` означает, что
+этот запуск завершён; при TIMEOUT основной агент запускает следующий. Stale heartbeat сам
+по себе не доказывает остановку исполнителя и не разрешает удалять lock или перехватывать задачу.
+
+Использовать доступный IDE shell tool с yield/session handle; возвращённый JSON доставляется
+в активный tool call основного агента. Каждый отдельный blocking host wait <=60 секунд;
+сообщать содержательный статус в пределах требований среды. Сам опрос не требует model calls,
+но tool continuation/status могут расходовать токены. Один агент не запускает перекрывающиеся
+monitor processes; после прерывания сначала сверить собственный process/session handle.
+
+Это механизм ожидания **активного** IDE turn, не daemon и не запуск завершённой модели.
+Если host завершил ход, инструменты недоступны или IDE требует continuation, явно сообщить
+остановку мониторинга и сохранить mailbox. Пробуждение после завершения требует отдельно
+поддерживаемого и проверенного механизма среды; запись файла сама его не гарантирует.
+Не завершать активный рабочий цикл только из-за TIMEOUT или передачи следующего шага.
 
 STOP не удалять без явного resume. Публикующий PAUSED/BLOCKED сохраняет предыдущую фазу
 в resume_state и reason. Если пауза/блокер уже сохранены, не затирать их повторной паузой.
@@ -155,7 +213,7 @@ review/evidence и закончить/приостановить его assignme
 Используй только .agent-exchange этого проекта, сохрани текущую задачу/статус и выбор рабочей сессии.
 При RESULT независимо прими результат и выполни gates; после полной приёмки коммит и hash.
 Затем подготовь следующий разрешённый шаг; correction только в пределах трёх раундов.
-В ожидании читай только transport/control files средствами IDE, без запуска agent CLI/API.
+В ожидании используй общий scripts/wait-agent-mailbox.ps1 по scripted-wait контракту; после TIMEOUT повторяй ожидание.
 Merge выполняй только после явной окончательной приёмки фичи пользователем по AGENTS.md.
 Не выполняй push без отдельного разрешения. Если ожидание завершилось, сообщи об этом явно.
 ```
@@ -168,7 +226,7 @@ Merge выполняй только после явной окончательн
 Используй только .agent-exchange этого проекта, сохрани текущую задачу и статус.
 При READY claim ровно назначенную задачу; при RUNNING продолжи её после сверки восстановления.
 Выполни только назначенный шаг, все gates и полный отчёт; останови все task commands/writes.
-Опубликуй короткий RESULT с абсолютным report path, затем ожидай по протоколу.
+Опубликуй короткий RESULT с абсолютным report path, затем используй scripts/wait-agent-mailbox.ps1 по scripted-wait контракту до свежего READY.
 Не коммить, не запускай agent CLI/API. Если IDE не может продолжать ожидание, сообщи явно.
 ```
 

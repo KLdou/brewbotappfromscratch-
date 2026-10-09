@@ -63,9 +63,12 @@ Codex записывает `file` только при явной активац�
 
 После выбора Antigravity используется существующая IDE-сессия Gemini. Для файлового режима
 пользователь активирует его в обоих чатах командами из [протокола](agent-file-protocol.md).
-Codex самостоятельно доставляет задания и получает результаты через локальный mailbox
-в пределах активных IDE turns. Запускать `agy`, `codex exec`, другие agent CLI, agent API,
-UI automation или фоновый launcher для пробуждения другого агента запрещено.
+Codex самостоятельно доставляет задания и получает результаты через локальный mailbox.
+Оба активных IDE-агента продолжают цикл по [единому контракту scripted wait](agent-file-protocol.md#scripted-wait):
+общий PowerShell monitor, без отдельной модели для опроса. TIMEOUT продолжает ожидание;
+новое событие возвращается в активный tool call. Пробуждение завершённой IDE-сессии требует
+отдельного поддерживаемого механизма, а не обещания в Markdown.
+Запускать `agy`, `codex exec`, другие agent CLI, agent API, UI automation или фоновый launcher для пробуждения другого агента запрещено.
 
 Без активации файлового режима Codex даёт готовый prompt для ручной пересылки и ждёт
 сообщения о завершении от пользователя. Не просматривает частичные изменения в ожидании.
@@ -116,7 +119,7 @@ Write the full report to <absolute docs/superpowers/reports/date-task-executor.m
 Include changed files, exact commands/exit codes/results, CPU/concurrency/elapsed,
 real PostgreSQL evidence when required, cleanup, unmet criteria and blockers; redact secrets.
 Stop all task commands and writes before delivering completion.
-Antigravity/file: publish RESULT under docs/agent-file-protocol.md, then wait.
+Antigravity/file: save full report (including unmet gates), stop task writes/commands, publish RESULT and follow scripted wait in docs/agent-file-protocol.md.
 Antigravity/manual or Luna/native: return short status, task ID, absolute report path
 and confirmation that all task commands and writes stopped; then wait.
 ```
@@ -130,6 +133,9 @@ and confirmation that all task commands and writes stopped; then wait.
 Пока исполнитель работает, Codex не редактирует и не читает частичную реализацию, не запускает
 параллельный build/review и не назначает следующую задачу. В файловом режиме ожидает только
 по transport/control files. Писатель меняется только после остановки всех команд/записей.
+Пользователь может явно поручить Codex параллельную работу над отдельными непересекающимися
+tooling/documents. Это не разрешает читать или менять частичную реализацию исполнителя.
+До его остановки не менять HEAD, live assignment или общий build output.
 
 Codex проверяет свежий task ID, читает полный отчёт и фактический diff, сверяет план/контракты,
 самостоятельно выполняет релевантные gates. Checked box или текст «всё прошло» не является
