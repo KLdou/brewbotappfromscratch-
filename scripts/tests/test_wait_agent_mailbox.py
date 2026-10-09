@@ -1,5 +1,6 @@
 """Real-process monitor smoke tests; stdlib only, no live mailbox or database."""
 import concurrent.futures
+from datetime import datetime
 import hashlib
 import io
 import json
@@ -43,13 +44,16 @@ class MonitorTests(unittest.TestCase):
             "report_path": self.mailbox["report_path"],
         }
 
-    def run_monitor(self, expected_exit, role="Codex", change=None, timeout=1, poll_interval=1):
+    def run_monitor(self, expected_exit, role="Codex", change=None, timeout=1, poll_interval=1,
+                    process_timeout=20):
         publish(self.control / "session.json", self.session)
         publish(self.control / "mailbox.json", self.mailbox)
         before = hashlib.sha256((self.control / "mailbox.json").read_bytes()).hexdigest()
         command = [SHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(SCRIPT),
                    "-Worktree", str(self.root), "-SessionId", "session-a", "-Role", role,
-                   "-AfterSequence", "6", "-TimeoutSeconds", str(timeout)]
+                   "-AfterSequence", "6"]
+        if timeout is not None:
+            command += ["-TimeoutSeconds", str(timeout)]
         command += ["-TaskId" if role == "Codex" else "-PreviousTaskId", "task-a"]
         if change and poll_interval is not None:
             command += ["-PollIntervalSeconds", str(poll_interval)]
@@ -74,7 +78,7 @@ class MonitorTests(unittest.TestCase):
         if producer:
             producer.start()
         try:
-            output, stderr = process.communicate(timeout=20)
+            output, stderr = process.communicate(timeout=process_timeout)
         finally:
             if process.poll() is None:
                 process.kill()
@@ -134,6 +138,36 @@ class MonitorTests(unittest.TestCase):
     def test_gemini_waits_for_new_ready_task(self):
         self.mailbox.update(sequence=9, task_id="task-b", state="READY", sender="Codex", recipient="Gemini")
         self.assertEqual("READY", self.run_monitor(0, role="Gemini")["event"])
+
+    def assert_one_hour_deadline(self):
+        heartbeat = json.loads(next((self.control / "watchers").glob("*.json")).read_text(encoding="utf-8-sig"))
+        duration = datetime.fromisoformat(heartbeat["deadline_at_utc"]) - datetime.fromisoformat(heartbeat["started_at_utc"])
+        self.assertEqual(3600, duration.total_seconds())
+
+    def test_codex_default_one_hour_returns_result_early(self):
+        self.result()
+        self.assertEqual("RESULT", self.run_monitor(0, timeout=None)["event"])
+        self.assert_one_hour_deadline()
+
+    def test_gemini_default_one_hour_returns_ready_early(self):
+        self.mailbox.update(sequence=9, task_id="task-b", state="READY", sender="Codex", recipient="Gemini")
+        self.assertEqual("READY", self.run_monitor(0, role="Gemini", timeout=None)["event"])
+        self.assert_one_hour_deadline()
+
+    def test_explicit_one_hour_can_be_stopped_early(self):
+        event = self.run_monitor(3, change=lambda: (self.control / "STOP").touch(), timeout=3600)
+        self.assertEqual("STOP", event["event"])
+        self.assert_one_hour_deadline()
+
+    def test_default_wait_survives_old_fifty_second_timeout(self):
+        def change():
+            time.sleep(51)
+            self.result()
+            publish(self.control / "mailbox.json", self.mailbox)
+        event = self.run_monitor(0, change=change, timeout=None, process_timeout=75)
+        self.assertEqual("RESULT", event["event"])
+        self.assertGreaterEqual(event["elapsed_seconds"], 51)
+        self.assert_one_hour_deadline()
 
     def test_gemini_rejects_reused_ready_task_id(self):
         self.mailbox.update(sequence=9, state="READY", sender="Codex", recipient="Gemini")

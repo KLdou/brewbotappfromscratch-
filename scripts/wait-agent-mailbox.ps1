@@ -6,7 +6,7 @@ param(
     [string]$TaskId,
     [string]$PreviousTaskId,
     [ValidateRange(1, 50)][int]$PollIntervalSeconds = 10,
-    [ValidateRange(1, 50)][int]$TimeoutSeconds = 50
+    [ValidateRange(1, 3600)][int]$TimeoutSeconds = 3600
 )
 
 $ErrorActionPreference = 'Stop'
