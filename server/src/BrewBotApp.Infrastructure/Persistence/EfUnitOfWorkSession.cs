@@ -6,6 +6,8 @@ internal sealed class EfUnitOfWorkSession(BrewBotDbContext context) : IUnitOfWor
 {
     private IDbContextTransaction? _transaction;
 
+    public bool HasQueryFault => context.QueryFaultState.IsFaulted;
+
     public IQueryable<T> GetTable<T>() where T : class => context.Set<T>();
 
     public async Task BeginAsync(CancellationToken cancellationToken)

@@ -2,6 +2,7 @@ namespace BrewBotApp.Infrastructure.Persistence;
 
 internal interface IUnitOfWorkSession : IAsyncDisposable
 {
+    bool HasQueryFault { get; }
     IQueryable<T> GetTable<T>() where T : class;
     Task BeginAsync(CancellationToken cancellationToken);
     Task FlushAsync(CancellationToken cancellationToken);

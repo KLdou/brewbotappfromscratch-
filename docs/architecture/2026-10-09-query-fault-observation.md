@@ -1,6 +1,6 @@
 # Query-fault observation — implementation contract
 
-Date: 2026-10-09. Status: Codex-selected INF-03 contract; runtime not implemented.
+Date: 2026-10-09. Status: minimal INF-03 runtime accepted by Codex; full Gate U 95/95 and independent targeted replay 13/13 passed. Active-handle cleanup and exact owned catalog absence verified. INF-04 late-reader/cancellation coverage remains pending. See [INF-03 acceptance](../superpowers/reports/2026-10-09-infra-03-antigravity.md#11-codex-acceptance---minimal-inf-03-runtime-scope).
 Evidence: [INF-02 acceptance and limits](../superpowers/reports/2026-10-09-infra-02-antigravity.md#13-codex-acceptance--bounded-research-not-a-runtime-fix).
 Public interfaces and transaction phase rules remain those of the
 [scoped Unit of Work](2026-10-08-unit-of-work.md).

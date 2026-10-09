@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Metadata.Conventions;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
@@ -16,12 +17,26 @@ namespace BrewBotApp.Infrastructure.Persistence;
 public sealed class BrewBotDbContext(DbContextOptions<BrewBotDbContext> options, TimeProvider? timeProvider = null) : DbContext(options)
 {
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
+    internal QueryFaultState QueryFaultState { get; } = new();
+
     public DbSet<AppUserRow> AppUsers => Set<AppUserRow>();
     public DbSet<CanonicalIngredientRow> CanonicalIngredients => Set<CanonicalIngredientRow>();
     public DbSet<BrewPlanRow> BrewPlans => Set<BrewPlanRow>();
     public DbSet<BrewPlanRevisionRow> BrewPlanRevisions => Set<BrewPlanRevisionRow>();
     public DbSet<BrewSessionRow> BrewSessions => Set<BrewSessionRow>();
     public DbSet<InventoryItemRow> InventoryItems => Set<InventoryItemRow>();
+
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+    {
+        base.OnConfiguring(optionsBuilder);
+        optionsBuilder.AddInterceptors(new QueryFaultCommandInterceptor(QueryFaultState));
+
+        var coreExt = optionsBuilder.Options.FindExtension<CoreOptionsExtension>() ?? new CoreOptionsExtension();
+        var previousLogger = coreExt.DbContextLogger;
+        var composingLogger = new QueryFaultDbContextLogger(QueryFaultState, previousLogger);
+        var updatedExt = coreExt.WithDbContextLogger(composingLogger);
+        ((IDbContextOptionsBuilderInfrastructure)optionsBuilder).AddOrUpdateExtension(updatedExt);
+    }
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {

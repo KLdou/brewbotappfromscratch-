@@ -46,6 +46,7 @@ public sealed class UnitOfWorkQueryTests
 
     private sealed class FaultingSession : IUnitOfWorkSession
     {
+        public bool HasQueryFault => false;
         public IQueryable<T> GetTable<T>() where T : class => Array.Empty<T>().AsQueryable();
         public Task BeginAsync(CancellationToken cancellationToken) => Task.CompletedTask;
         public Task FlushAsync(CancellationToken cancellationToken) => Task.FromException(new IOException("flush failure"));

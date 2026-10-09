@@ -195,7 +195,7 @@ public sealed class EfUnitOfWork : IUnitOfWork
     {
         CheckAccess(callbackInternal);
         EnsureActive(transaction);
-        if (_poisoned)
+        if (_poisoned || _session.HasQueryFault)
             throw new InvalidOperationException("The Unit of Work has failed and cannot commit.");
 
         try
@@ -210,6 +210,9 @@ public sealed class EfUnitOfWork : IUnitOfWork
                 await RollbackTransactionPreservingAsync(transaction, failure, poison: true);
             throw;
         }
+
+        if (_poisoned || _session.HasQueryFault)
+            throw new InvalidOperationException("The Unit of Work has failed and cannot commit.");
 
         using var commitTimeout = new CancellationTokenSource(CommitTimeout, _timeProvider);
         try
@@ -248,7 +251,7 @@ public sealed class EfUnitOfWork : IUnitOfWork
 
     private async Task DisposeTransactionAsync(TransactionHandle transaction)
     {
-        EnterOperation();
+        EnterCleanupOperation();
         try
         {
             EnsureActive(transaction);
@@ -257,6 +260,17 @@ public sealed class EfUnitOfWork : IUnitOfWork
         finally
         {
             ExitOperation();
+        }
+    }
+
+    private void EnterCleanupOperation()
+    {
+        lock (_gate)
+        {
+            if (_disposed) throw new ObjectDisposedException(nameof(EfUnitOfWork));
+            if (_busy || _callbackActive)
+                throw new InvalidOperationException("The Unit of Work is already in use.");
+            _busy = true;
         }
     }
 
@@ -378,7 +392,7 @@ public sealed class EfUnitOfWork : IUnitOfWork
     private void ThrowIfUnavailable()
     {
         if (_disposed) throw new ObjectDisposedException(nameof(EfUnitOfWork));
-        if (_poisoned) throw new InvalidOperationException("The Unit of Work has failed and cannot be reused.");
+        if (_poisoned || _session.HasQueryFault) throw new InvalidOperationException("The Unit of Work has failed and cannot be reused.");
     }
 
     private static void AttachCleanupFailure(Exception primaryFailure, Exception cleanupFailure)

@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using BrewBotApp.Application.Persistence;
@@ -9,6 +10,7 @@ using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
 using BrewBotApp.TestSupport.Fixtures;
 using BrewBotApp.TestSupport.Postgres;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -249,6 +251,144 @@ public sealed class UnitOfWorkDatabaseTests(OwnedPersistenceFixture fixture, ITe
 
         await using var verify = fixture.CreateRuntimeContext();
         Assert.Equal(4_900m, (await verify.InventoryItems.AsNoTracking().SingleAsync(row => row.Id == graph.Item.Id)).CurrentAmount);
+    }
+
+    [Fact]
+    public async Task Caught_server_query_failure_after_flush_cannot_report_successful_commit()
+    {
+        var graph = CreateInventoryGraph();
+        await SeedInventoryGraphAsync(fixture, graph);
+
+        var txInterceptor = new CountingTransactionInterceptor();
+        var options = new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql(fixture.Lease.RuntimeDataSource)
+            .AddInterceptors(txInterceptor)
+            .Options;
+
+        await using var context = new BrewBotDbContext(options);
+        await using var unitOfWork = new EfUnitOfWork(context, TimeProvider.System);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+        var item = await context.InventoryItems.SingleAsync(row => row.Id == graph.Item.Id);
+        item.CurrentAmount = 4_000m;
+        await unitOfWork.SaveChangesAsync();
+
+        Assert.False(context.ChangeTracker.HasChanges());
+
+        decimal denominator = 0m;
+        var failure = await Assert.ThrowsAsync<PostgresException>(() =>
+            context.InventoryItems
+                .Where(row => row.Id == graph.Item.Id)
+                .Select(row => row.CurrentAmount / denominator)
+                .ToListAsync());
+        Assert.Equal("22012", failure.SqlState);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transaction.CommitAsync());
+        Assert.Equal(0, txInterceptor.CommittingCalls);
+        Assert.Equal(0, txInterceptor.CommittedCalls);
+
+        await transaction.DisposeAsync();
+        Assert.True(txInterceptor.RollbackCalls >= 1);
+
+        await using var verify = fixture.CreateRuntimeContext();
+        Assert.Equal(4_900m, (await verify.InventoryItems.AsNoTracking().SingleAsync(row => row.Id == graph.Item.Id)).CurrentAmount);
+    }
+
+    [Fact]
+    public async Task Query_fault_is_isolated_between_scopes()
+    {
+        var graph = CreateInventoryGraph();
+        await SeedInventoryGraphAsync(fixture, graph);
+
+        var firstId = Guid.NewGuid();
+        var secondId = Guid.NewGuid();
+
+        await using (var contextA = fixture.CreateRuntimeContext())
+        await using (var uowA = new EfUnitOfWork(contextA, TimeProvider.System))
+        {
+            var txA = await uowA.BeginTransactionAsync();
+            contextA.CanonicalIngredients.Add(CreateCanonical(firstId, $"scope-a.{firstId:N}"));
+            await uowA.SaveChangesAsync();
+
+            decimal denominator = 0m;
+            var failure = await Assert.ThrowsAsync<PostgresException>(() =>
+                contextA.InventoryItems
+                    .Where(row => row.Id == graph.Item.Id)
+                    .Select(row => row.CurrentAmount / denominator)
+                    .ToListAsync());
+            Assert.Equal("22012", failure.SqlState);
+
+            Assert.Throws<InvalidOperationException>(() => uowA.GetTable<CanonicalIngredientRow>());
+            await Assert.ThrowsAsync<InvalidOperationException>(() => uowA.SaveChangesAsync());
+            await Assert.ThrowsAsync<InvalidOperationException>(() => txA.CommitAsync());
+
+            await txA.DisposeAsync();
+        }
+
+        await using (var contextB = fixture.CreateRuntimeContext())
+        await using (var uowB = new EfUnitOfWork(contextB, TimeProvider.System))
+        {
+            var txB = await uowB.BeginTransactionAsync();
+            contextB.CanonicalIngredients.Add(CreateCanonical(secondId, $"scope-b.{secondId:N}"));
+            await uowB.SaveChangesAsync();
+            await txB.CommitAsync();
+            await txB.DisposeAsync();
+        }
+
+        await using var verify = fixture.CreateRuntimeContext();
+        Assert.False(await verify.CanonicalIngredients.AsNoTracking().AnyAsync(row => row.Id == firstId));
+        Assert.True(await verify.CanonicalIngredients.AsNoTracking().AnyAsync(row => row.Id == secondId));
+    }
+
+    [Fact]
+    public async Task Disposing_active_handle_after_observed_query_fault_rolls_back_without_masking_failure()
+    {
+        var graph = CreateInventoryGraph();
+        await SeedInventoryGraphAsync(fixture, graph);
+        await using var context = fixture.CreateRuntimeContext();
+        await using var unitOfWork = new EfUnitOfWork(context, TimeProvider.System);
+
+        IUnitOfWorkTransaction? transaction = null;
+        PostgresException? expectedException = null;
+        var emergingException = await Assert.ThrowsAsync<PostgresException>(async () =>
+        {
+            await using (transaction = await unitOfWork.BeginTransactionAsync())
+            {
+                var item = await context.InventoryItems.SingleAsync(row => row.Id == graph.Item.Id);
+                item.CurrentAmount = 4_000m;
+                await unitOfWork.SaveChangesAsync();
+
+                decimal denominator = 0m;
+                var queryTask = context.InventoryItems
+                    .Where(row => row.Id == graph.Item.Id)
+                    .Select(row => row.CurrentAmount / denominator)
+                    .ToListAsync();
+
+                try
+                {
+                    await queryTask;
+                }
+                catch (PostgresException ex)
+                {
+                    expectedException = ex;
+                    ExceptionDispatchInfo.Capture(ex).Throw();
+                }
+            }
+        });
+
+        Assert.NotNull(expectedException);
+        Assert.Same(expectedException, emergingException);
+        Assert.Equal("22012", emergingException.SqlState);
+
+        // Repeat disposal is idempotent
+        Assert.NotNull(transaction);
+        await transaction.DisposeAsync();
+
+        await using var verify = fixture.CreateRuntimeContext();
+        var currentAmount = await verify.InventoryItems.AsNoTracking()
+            .Where(row => row.Id == graph.Item.Id)
+            .Select(row => row.CurrentAmount)
+            .SingleAsync();
+        Assert.Equal(4_900m, currentAmount);
     }
 
     [Fact]
@@ -1108,6 +1248,7 @@ internal sealed class PostgresWorkerGroup
 
 internal sealed class CommitResponseLossSession(IUnitOfWorkSession inner) : IUnitOfWorkSession
 {
+    public bool HasQueryFault => inner.HasQueryFault;
     public IQueryable<T> GetTable<T>() where T : class => inner.GetTable<T>();
 
     public Task BeginAsync(CancellationToken cancellationToken) => inner.BeginAsync(cancellationToken);
@@ -1126,6 +1267,7 @@ internal sealed class CommitResponseLossSession(IUnitOfWorkSession inner) : IUni
 
 internal sealed class CleanupFaultSession(IUnitOfWorkSession inner) : IUnitOfWorkSession
 {
+    public bool HasQueryFault => inner.HasQueryFault;
     public IQueryable<T> GetTable<T>() where T : class => inner.GetTable<T>();
 
     public Task BeginAsync(CancellationToken cancellationToken) => inner.BeginAsync(cancellationToken);
@@ -1149,6 +1291,7 @@ internal sealed class CleanupFaultSession(IUnitOfWorkSession inner) : IUnitOfWor
 
 internal sealed class ConfirmedCommitDisposeFaultSession(IUnitOfWorkSession inner) : IUnitOfWorkSession
 {
+    public bool HasQueryFault => inner.HasQueryFault;
     public IQueryable<T> GetTable<T>() where T : class => inner.GetTable<T>();
 
     public Task BeginAsync(CancellationToken cancellationToken) => inner.BeginAsync(cancellationToken);
@@ -1161,6 +1304,49 @@ internal sealed class ConfirmedCommitDisposeFaultSession(IUnitOfWorkSession inne
     {
         await inner.DisposeAsync();
         throw new IOException("Injected failure after confirmed PostgreSQL commit and session disposal.");
+    }
+}
+
+internal sealed class CountingTransactionInterceptor : DbTransactionInterceptor
+{
+    public int CommittingCalls { get; private set; }
+    public int CommittedCalls { get; private set; }
+    public int RollbackCalls { get; private set; }
+
+    public override InterceptionResult TransactionCommitting(DbTransaction transaction, TransactionEventData eventData, InterceptionResult result)
+    {
+        CommittingCalls++;
+        return base.TransactionCommitting(transaction, eventData, result);
+    }
+
+    public override ValueTask<InterceptionResult> TransactionCommittingAsync(DbTransaction transaction, TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
+    {
+        CommittingCalls++;
+        return base.TransactionCommittingAsync(transaction, eventData, result, cancellationToken);
+    }
+
+    public override void TransactionCommitted(DbTransaction transaction, TransactionEndEventData eventData)
+    {
+        CommittedCalls++;
+        base.TransactionCommitted(transaction, eventData);
+    }
+
+    public override Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default)
+    {
+        CommittedCalls++;
+        return base.TransactionCommittedAsync(transaction, eventData, cancellationToken);
+    }
+
+    public override void TransactionRolledBack(DbTransaction transaction, TransactionEndEventData eventData)
+    {
+        RollbackCalls++;
+        base.TransactionRolledBack(transaction, eventData);
+    }
+
+    public override Task TransactionRolledBackAsync(DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default)
+    {
+        RollbackCalls++;
+        return base.TransactionRolledBackAsync(transaction, eventData, cancellationToken);
     }
 }
 

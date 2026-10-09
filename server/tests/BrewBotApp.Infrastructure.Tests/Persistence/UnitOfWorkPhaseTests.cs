@@ -434,6 +434,7 @@ public sealed class UnitOfWorkPhaseTests
 
     private sealed class RecordingSession : IUnitOfWorkSession
     {
+        public bool HasQueryFault { get; set; }
         public IQueryable<T> GetTable<T>() where T : class => Array.Empty<T>().AsQueryable();
 
         public List<string> Events { get; } = [];

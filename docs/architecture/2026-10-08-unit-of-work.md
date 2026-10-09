@@ -53,10 +53,13 @@ of Work, so the same tracked state cannot be saved later. Disposing the dependen
 with a forgotten active transaction also attempts rollback.
 
 A persistence failure invalidates further writes. In particular, catching a failed save does not
-make it safe to commit the transaction. Cancellation before commit begins rolls back. Once the
-provider commit call starts, an error is reported as `CommitOutcomeUnknownException`; callers must
-not retry or compensate automatically because PostgreSQL may have committed before the response
-was lost.
+make it safe to commit the transaction. Similarly, an observed server query or transport failure
+invalidates the Unit of Work: catching a query error does not allow subsequent saves or commits,
+and `CommitAsync()` rejects the faulted state before provider COMMIT. An active transaction handle
+can still be rolled back and disposed cleanly without masking escaping errors. Cancellation before
+commit begins rolls back. Once the provider commit call starts, an error is reported as
+`CommitOutcomeUnknownException`; callers must not retry or compensate automatically because
+PostgreSQL may have committed before the response was lost.
 
 Transaction rollback and disposal each have bounded cleanup time. Implicit asynchronous disposal
 does not throw cleanup errors over an exception already leaving the caller's `await using` body;
