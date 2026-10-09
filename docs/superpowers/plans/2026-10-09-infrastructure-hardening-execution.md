@@ -42,7 +42,7 @@
 | INF-01 | Живое воспроизведение false-success commit | Только ignored probe + полный report; production source без изменений; owned PostgreSQL proof и cleanup | baseline | Принят после correction 1 и independent replay Codex; actual SQL/cleanup proof в отчёте |
 | INF-02 | Проверенный способ наблюдения query faults | Только ignored prototypes + report по Task 1 observation checkpoint; early/late/sync/async/cancellation/client controls, точные доступные EF hooks | INF-01 | Принят после correction 2 и independent replay; ограничения в разделе 13 отчёта |
 | INF-03 | Минимальный query-fault guard и безопасный disposal | Task 1 runtime allowlist и named regressions: false commit, isolation, active poisoned handle cleanup; gate U | INF-02 и решение Codex по точным internal signatures | Accepted by Codex: Gate U95/95; independent replay13/13; exact catalog absence and runner failure cases verified. Report section11. |
-| INF-04 | Доказательства позднего чтения и отмены | Task 1 named late-reader/server-cancel/sync/negative-control tests; исправления только выявленных пробелов observer, gate U | INF-03 | Ожидает |
+| INF-04 | Доказательства позднего чтения и отмены | Task 1 named late-reader/server-cancel/sync/negative-control tests; исправления только выявленных пробелов observer, gate U | INF-03 | Exact bounded assignment prepared below; follows accepted INF-03. |
 | INF-05 | Nonthrowing diagnostics | Task 2 helper + три regressions + локальная Trace collection isolation; gate U | INF-04 | Ожидает |
 | INF-06 | Cleanup ownership prototype | Task 3 proof-only: ignored delayed-task/provider prototype + report; 5s bounds и DI ownership, без runtime edits | INF-05 | Ожидает |
 | INF-07 | Исправление cleanup ownership | Task 3 exact reviewed internal contract + deterministic/unit and owned-provider proof; gate U | INF-06 и доказанное решение Codex | Ожидает |
@@ -172,3 +172,115 @@ record hash, then prepare the exact internal-signature decision and separate INF
   report and INF-02 brief prepared for focused commit/hash before next READY; production remains unchanged.
 
 При завершении Codex turn наблюдение за mailbox прекращается; файлы сохраняют задание, но не гарантируют постоянный мониторинг или автоматическое пробуждение IDE. После старта Gemini пользователь может возобновить Codex для приёмки. Никакого merge/push до соответствующей авторизации.
+
+
+## INF-04 - exact bounded implementation assignment
+
+Prerequisite: INF-03 accepted runtime commit5eef6dc569f2eabe32fd7fb10c03efc30e3e519d;
+report section11 records the full95-test gate, independent13-test replay and cleanup.
+This task completes the named Task1 regressions and only evidenced observer gaps.
+No arbitrary cancellation races, provider teardown feature, cleanup lifecycle redesign,
+new public API, schema/model/dependency changes or later task families are authorized.
+
+Tracked source allowlist:
+- server/src/BrewBotApp.Infrastructure/Persistence/QueryFaultState.cs
+- server/src/BrewBotApp.Infrastructure/Persistence/QueryFaultCommandInterceptor.cs
+- server/src/BrewBotApp.Infrastructure/Persistence/QueryFaultDbContextLogger.cs
+Existing UoW/context/session files are read-only: report a required change there as a blocker.
+Tests:
+- server/tests/BrewBotApp.Postgres.IntegrationTests/Persistence/UnitOfWorkDatabaseTests.cs
+- new server/tests/BrewBotApp.Postgres.IntegrationTests/Persistence/LateReaderFailureInterceptor.cs
+- server/tests/BrewBotApp.Infrastructure.Tests/Persistence/QueryFaultObservationTests.cs
+Docs: UoW guide, query-fault architecture note, and the new executor report
+docs/superpowers/reports/2026-10-09-infra-04-antigravity.md.
+Plan/checklists, other source/tests/reports, user-owned review and old artifacts are read-only.
+Ignored evidence belongs under .artifacts/infrastructure-hardening/infra-04/<run-id>/.
+
+Required cases and assertions:
+1. Synchronous_database_query_failure_faults_the_same_unit_of_work: real SQL22012
+   using synchronous LINQ materialization after successful flush and clean tracker.
+   Catch the original PostgresException, reject same-UoW commit before provider COMMIT,
+   dispose handle and read the original amount through a fresh context.
+2. Late_reader_database_failure_faults_the_same_unit_of_work: cover sync and async
+   enumeration. A test-only tag-targeted interceptor wraps an actual PostgreSQL reader,
+   permits successful creation and first real row, then throws an exact supplied
+   NpgsqlException from the next Read/ReadAsync. Assert first-row/read/injection evidence,
+   exact caught exception identity, independently observed same-context fault, no provider
+   COMMIT and fresh-read rollback. The injector MUST NOT mark QueryFaultState or invoke
+   production observer callbacks itself. Label injected late failure separately from
+   the real-server22012 proof; do not claim a physical socket failure.
+3. Database_command_cancellation_faults_the_same_unit_of_work: start an EF SQL query
+   with pg_sleep on the exact active/flushed context. Capture its owned backend PID and
+   use a separate connection to prove pg_stat_activity reports that backend in the owned
+   database actively waiting in PgSleep before cancelling the query token. Await/join the
+   query in finally even if observation/assertion fails; never issue another command on
+   that context concurrently. Preserve the query cancellation; distinguish observed
+   server57014/transaction25P02 proof from conservative UoW fault classification. Verify
+   commit rejection/no COMMIT and original amount in a fresh context after cleanup.
+   Reuse PostgresWorkerGroup where appropriate to avoid stranding query tasks.
+4. Pre_cancelled_query_does_not_fault_active_transaction: after prior successful reads
+   and a successful flush, execute a query with an already-cancelled token, catch OCE,
+   then commit using a fresh/uncancelled token. The UoW remains healthy; fresh context
+   sees the flushed amount. This proves completed earlier readers do not cause a false
+   fault for later pre-cancellation.
+5. Client_query_error_does_not_claim_server_transaction_abort: separate controls for
+   untranslatable predicate, Single cardinality and allowed top-level client projection
+   throwing InvalidOperationException after SQL. Verify command-execution/no-execution
+   evidence as appropriate, no query fault or unknown-COMMIT classification, successful
+   commit of previously flushed data, fresh persisted value. Known-field reads use Select.
+6. Late_reader_cancellation_faults_the_same_unit_of_work: deterministic test-only
+   OperationCanceledException after actual reader creation and first row, with sync/async
+   variants where supported. Assert exact thrown reference and original query cancellation
+   survives; same UoW cannot commit its prior flush; cleanup/fresh rollback works. This
+   is injected late cancellation, not proof of real PostgreSQL transaction abort.
+
+RED/checkpoint and exact conditional runtime fix:
+- Run new affected tests on INF-03 runtime first, retaining actual outcomes. Cases already
+  satisfied need no artificial RED. The late QueryCanceled path is expected to reveal
+  the current logger gap; retain its failing assertion before any production edit.
+- Pinned public metadata has been checked: CoreEventId.QueryCanceled reports context TYPE,
+  without the failed query exception. DbCommandInterceptor has DataReaderClosing/Async
+  (DataReaderClosingEventData) and DataReaderDisposing (DataReaderDisposingEventData);
+  these payloads carry CommandId. No inferred Exception property or global listener.
+- If and only if deterministic late cancellation reveals the gap, permit this minimal
+  context-local extension to the existing three observer files: QueryFaultState stores
+  a lock-protected HashSet<Guid> of currently active reader CommandIds, exposes internal
+  HasActiveReader getter and ReaderOpened(Guid)/ReaderClosed(Guid) methods. Do not retain
+  readers, commands, contexts or tokens in that set. ReaderExecuted/Async records an open
+  reader; DataReaderClosing/Async and DataReaderDisposing remove its ID idempotently.
+  QueryFaultDbContextLogger also observes typed QueryCanceled and records a null-exception
+  fault ONLY while its own state has an active reader. This distinguishes cancellation
+  during reader iteration from pre-cancelled query acquisition, including contexts with
+  earlier completed reads. Preserve weak state references and caller ShouldLog filtering.
+- Prove actual public callback ordering with the real-reader/injected test. If closing
+  occurs before QueryCanceled or typed data cannot establish this bounded distinction,
+  stop with evidence/incomplete report for Codex design review instead of inventing a
+  production reader/IQueryable wrapper or silently broadening the contract.
+- Infrastructure tests must exercise the new active-reader state through real installed
+  callbacks, reader-close idempotence, QueryCanceled filter composition, pre-cancel after
+  closed reader, and continued weak-reference behavior. Existing cases must remain valid.
+
+Verification and execution:
+- Read .artifacts/infrastructure-hardening/infra-03-c2/codex-run-targeted-c2.ps1 and
+  codex-smoke.ps1 as runner-lifecycle references (preserve them). Worker older runners
+  were not sufficient in failure paths. Retain a new ignored Gate U runner, track/drain
+  children immediately, STOP/deadline, join every child before independent finally
+  cleanup; withhold cleanup if a test child cannot be stopped. No cleanup while queries
+  are alive, no global pool clearing/foreign databases/processes.
+- Existing loader BREWBOT_TEST_ENV_FILE=D:/Projects/brewbotappfromscratch/.env; no secrets
+  in outputs. New run GUID, exact runner PID/startticks, isolated ownership directory,
+  capture owned lease records before disposal; names <=63UTF8bytes; direct catalog
+  absence verification for each exact database/role against matching server after join.
+- After final source edit build solution Release once with bare -m, preserve build log.
+  Run exact Gate U concurrently, Release/net10.0 --no-build --no-restore:
+  Infrastructure filter FullyQualifiedName~UnitOfWork|FullyQualifiedName~QueryFaultObservationTests;
+  PostgreSQL filter FullyQualifiedName~UnitOfWorkDatabaseTests|FullyQualifiedName~ConstraintTests;
+  all RoundTrip. Use RunConfiguration.MaxCpuCount=0 xUnit.MaxParallelThreads=0; preserve
+  collection locks. Record available16CPUs, exact discovery/results per project, process
+  exits, TRX outcome/counters/RunInfo, actual elapsed and migration hash unchanged.
+- Fail closed on zero/missing/aborted/failed runs or cleanup/catalog gaps. Do not claim
+  expected test counts as actual. All task commands/writes stopped before RESULT with
+  matching full report. No commit/merge/push, no next-task self-selection.
+
+Codex reviews the new diff, actual typed event/cancellation proof and relevant gate evidence,
+then records an independent acceptance and focused commit before any INF-05 handoff.
