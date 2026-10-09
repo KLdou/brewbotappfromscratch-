@@ -12,18 +12,55 @@
 ## Roles and handoff
 
 - Codex owns architecture, design documents, plans, task selection, independent acceptance
-  and commits. Luna is the requested implementation model (`gpt-6-luna`).
+  and commits. Antigravity/Gemini is the preferred external implementer; Luna (`gpt-6-luna`)
+  is the alternative internal Codex implementer. Codex may make trivial fixes directly.
+- At the start of each working session (a new chat or a new working period after a break), ask:
+  "В этой сессии работаем с Antigravity (рекомендуется) или Luna внутри Codex?" Wait for the
+  answer before assigning implementation. Another session's choice or silence is not consent.
+- Persist the explicit choice and working-session ID in ignored `.agent-exchange/session.json`.
+  Reuse it during that continuous session, including context compaction and task corrections;
+  do not ask before every task or reset the choice at midnight. Ask again if limits are exhausted,
+  the executor is unavailable or the user changes the choice; never silently switch executors.
+  Changing the executor requires the user's decision and a stopped/reconciled previous task.
+- Follow [the collaboration policy](docs/agent-collaboration.md) for session selection, both
+  transports, assignment/report templates and acceptance. This policy supersedes older
+  Luna-only routing statements; it does not approve drafts or expand implementation scope.
+- Antigravity uses existing IDE sessions and [the file protocol](docs/agent-file-protocol.md)
+  after explicit file-mode activation. Outside file mode, provide a copyable assignment and
+  wait for the user to forward completion. Do not launch agents via CLI/API/UI automation.
+- Luna uses native Codex subagent tools with an explicit `gpt-6-luna` model, `medium` reasoning
+  by default and an isolated context. Check the live tool allowlist; never silently substitute
+  a model or fall back from Antigravity to Luna. If tools/model are unavailable, ask the user.
 - Assign one bounded task at a time with exact paths, contracts, exclusions, checks and report path.
 - Only the implementer edits task source while running. Codex reviews after the implementer
   confirms all writes and commands have stopped. Do not inspect partial implementation.
-- Luna does not commit. Codex makes a focused Conventional Commit only after actual diff review
-  and the task's verification gates. Do not push, publish or change remotes without authorization.
+- Neither implementer commits. Codex makes a focused Conventional Commit after actual diff review
+  and all task verification gates, recording its hash before the next handoff. Stage only reviewed
+  files. After the user's explicit final acceptance of a feature, Codex may merge its reviewed,
+  verified changes into the primary branch without asking for separate merge permission.
+  The primary branch currently is `main` (the user's "master"). Implementation approval,
+  passing checks and Codex acceptance alone are not the user's final acceptance. Do not include
+  unaccepted work in that merge. Push, publication and remote changes still require authorization.
+- Full implementer reports go to `docs/superpowers/reports/<date>-<task>-<executor>.md`, where
+  executor is `antigravity` or `luna`. Keep raw logs/TRX/temporary evidence in ignored `.artifacts/`.
+  A report must identify the assignment, changed files, exact commands/results, limitations,
+  cleanup and confirmation that writes/commands have stopped. Never claim a gate from checkboxes.
+- Codex prepares the next authorized task after acceptance. Limit each task family to three
+  correction rounds; then ask the user. Honor stop requests and `.agent-exchange/STOP`.
 - Keep temporary evidence under ignored `.artifacts/` or `.superpowers/`, never a root `worker/`.
 
 ## Architecture
 
 - Preserve Domain, Application, Infrastructure and API boundaries; the API and AI adapters
   call Application commands and queries.
+- Prefer explicit EF projections (`Select`) and eager loading (`Include`/`ThenInclude`) for
+  known data requirements, ideally in one database query. Avoid implicit navigation lazy loading
+  and N+1 queries; do not enable lazy-loading proxies by default. Use split queries or separate
+  loads only for a justified query-shape/performance reason, rather than loading every relation.
+- When the required property set is known, project only those properties before materialization;
+  do not fetch a complete entity merely to read a few fields. Loading complete entities is
+  acceptable when passing them to another class, method or handler whose required fields are
+  not known at the call site.
 - AI does not receive arbitrary SQL/table CRUD tools. PostgreSQL stores domain facts; RAG stores
   global document knowledge. Domain writes must work independently of an LLM.
 - Separate RecipeVersion, BrewPlan and BrewSession actual data. Optimistic concurrency versions
@@ -65,25 +102,20 @@
 
 - Use the maximum available logical processors/cores for tests and other tasks that support
   parallel execution, including builds, analysis and independent verification. Prefer each
-  tool's automatic/all-processors setting; do not introduce fixed worker caps or inherit serial
-  settings. Preserve required dependency ordering, collection locks and resource ownership.
-  An inherently sequential tool does not need duplicate work to simulate parallelism; a lower
-  concurrency setting requires a diagnosed conflict and a recorded reason.
+  tool's automatic/all-processors setting; do not introduce fixed worker caps. Preserve
+  dependency ordering, collection locks and resource ownership. Do not duplicate inherently
+  sequential work to simulate parallelism; lower concurrency needs a diagnosed reason.
 - New behavioral tests follow the new specification and its examples/invariants. Reuse calculation
   fixtures only after their semantics have been checked. No legacy test-count target applies here.
 - Record the actual available logical processor count, concurrency settings and elapsed time.
-- Select tests for each commit, ticket or implementation step from the changed code and its
-  affected dependencies. Record the selected scope and why it is sufficient. API-only or
-  AI-adapter-only changes do not require PostgreSQL integration tests unless they change a
-  persistence contract or a workflow whose database behavior is affected.
-- Run targeted tests first. Expand to other projects or the full suite only for shared contract,
-  schema/migration, dependency/configuration changes or a concrete unresolved regression risk;
-  record the reason for expansion. Test-only fixes rerun the affected tests and their shared
-  fixture/helper coverage. Documentation-only changes use relevant document/generator checks.
-  Do not rerun unchanged passing suites solely for review, a checkpoint or commit ceremony.
-- After the final source edit, build the affected projects and their dependencies once with bare
-  `-m`; use a solution build when the change spans the solution. Run the selected independent
-  test projects concurrently against the same configuration/framework with `--no-build`.
+- Select tests for each commit, ticket or step from the changed code and affected dependencies.
+  API-only or AI-adapter-only changes do not require PostgreSQL integration unless a persistence
+  contract or database workflow is affected. Run targeted tests first; broaden only for shared
+  contracts, schema/migrations, dependencies/configuration or a concrete unresolved regression.
+  Record selection and rationale. Documentation-only work uses relevant document/generator checks;
+  do not rerun unchanged passing suites solely for review, a checkpoint or a commit ceremony.
+- After the final source edit, build the new solution once with bare `-m`. Run independent test
+  projects concurrently against the same configuration/framework with `--no-build`.
 - For VSTest/xUnit use `-- RunConfiguration.MaxCpuCount=0 xUnit.MaxParallelThreads=0`.
   Preserve collection locks. A smaller limit requires a diagnosed conflict; do not inherit the
   old project's serial API exception automatically.

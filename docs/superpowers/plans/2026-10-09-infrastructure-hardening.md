@@ -12,7 +12,7 @@
 
 Дополнение после внешнего ревью: [проверка замечаний Antigravity](../reports/2026-10-09-antigravity-review-assessment.md). Добавлены Task 6 и Application-boundary checkpoint; замечания про linked commit token и HasChanges fast path не приняты.
 
-Статус: **план для рассмотрения; исправления не реализованы и не проверены**. База аудита: `07487dbcd5a27f0cf49549a71d273a90bdd6c397`, ветка `feat/full-persistence`, worktree `D:/Projects/brewbotappfromscratch/.worktrees/full-persistence`. Подготовка плана не означает окончательную приёмку предыдущих фич или разрешение merge.
+Статус: **пользователь поручил выполнение через Antigravity/file; исправления ещё не реализованы и не проверены**. Для handoff использовать [очередь из 13 небольших заданий](2026-10-09-infrastructure-hardening-execution.md), а этот документ — как контракт семей задач. База аудита: `07487dbcd5a27f0cf49549a71d273a90bdd6c397`, ветка `feat/full-persistence`, worktree `D:/Projects/brewbotappfromscratch/.worktrees/full-persistence`. Разрешение на выполнение не означает окончательную приёмку предыдущих фич или разрешение merge.
 
 ## Global Constraints
 
@@ -207,7 +207,7 @@ This is a command template, not a sequential full-suite runner: replace `<task>`
 - [x] Query observation and cleanup ownership have bounded evidence checkpoints before choosing new internal interfaces; the runtime cleanup task cannot be handed off with an unproven stop/join strategy.
 - [x] Antigravity additions are separated into one conditional DI configuration task and one pre-Application architecture checkpoint; disputed recommendations do not silently change accepted semantics.
 - [x] Review Focus cases map to named regression tests; static reasoning is distinguished from pending real PostgreSQL proof.
-- [ ] User reviews the plan; choose the executor for the new working session before any implementation handoff.
-- [ ] First implementation assignment: only Task 1's RED reproduction and observation checkpoint. Stop/report for Codex review before production correction; do not begin the other tasks.
+- [x] User authorized plan execution through Antigravity/file and requested small independently reviewable steps.
+- [ ] First assignment: only INF-01 real reproduction from the small-step execution plan; no production correction or other tasks until Codex acceptance and the next READY.
 
-Сегодняшняя граница — сохранённый план и проверенные итоги аудита. Ни одна implementation checkbox не выполнена; новые build/test/DB gates не заявляются.
+Прежняя граница «только план» снята явным поручением пользователя выполнить его через файловый обмен. При подготовке handoff ни одна implementation checkbox не выполнена; новые build/test/DB gates не заявляются.

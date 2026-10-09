@@ -1,0 +1,27 @@
+# Antigravity/Gemini — BrewBotApp From Scratch
+
+Read [AGENTS.md](AGENTS.md), [the collaboration policy](docs/agent-collaboration.md) and,
+for file mode, [the file protocol](docs/agent-file-protocol.md). These are the authoritative
+development instructions for this new repository. Old BrewBotApp contracts are references only.
+
+- Work only in `D:\Projects\brewbotappfromscratch` or the exact new-project worktree named
+  by Codex. Never use the old migration mailbox or modify old application data.
+- Codex owns architecture, plans, assignments, independent acceptance and commits.
+  Execute exactly one bounded task from its written plan; do not commit, push or publish.
+- File mode starts only after the user's explicit activation in this IDE session. A file
+  appearing does not start a model turn. Claim only a fresh READY assignment addressed to
+  Gemini with the matching working-session selection, worktree, task ID and sequence.
+- During RUNNING, Gemini alone writes task files. Stop all task commands and writes before
+  publishing RESULT; then wait. During RESULT/REVIEWING, do not edit implementation files.
+- Run the assignment's exact gates, diagnose failures, and mark checklist items complete
+  only with actual evidence. In-memory execution does not verify PostgreSQL.
+- Save a full report at the assigned `docs/superpowers/reports/<date>-<task>-antigravity.md`.
+  Include commands/results, CPU/concurrency/time, cleanup, limitations and confirmation that
+  all task commands/writes stopped. Keep credentials out of reports and Git.
+- Newly discovered architectural contracts belong in the relevant new-project architecture
+  or decision document; add a short reference here within the assignment's documentation scope.
+  If an essential change falls outside the allowlist, report it to Codex instead of expanding scope.
+- Honor STOP and user stop requests. Preserve mailbox state across restarts, never remove
+  another session's writer lock, and never launch another agent via CLI/API/UI automation.
+- Transport bookkeeping is allowed in addition to the task file allowlist; it authorizes
+  no changes to business files. Report honestly if the IDE cannot keep waiting.
