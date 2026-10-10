@@ -48,6 +48,10 @@ public sealed class UnitOfWorkQueryTests
     {
         public bool HasQueryFault => false;
         public IQueryable<T> GetTable<T>() where T : class => Array.Empty<T>().AsQueryable();
+        public void Add<T>(T entity) where T : class => throw new NotSupportedException();
+        public void AddRange<T>(IReadOnlyCollection<T> entities) where T : class => throw new NotSupportedException();
+        public void Remove<T>(T entity) where T : class => throw new NotSupportedException();
+        public void RemoveRange<T>(IReadOnlyCollection<T> entities) where T : class => throw new NotSupportedException();
         public Task BeginAsync(CancellationToken cancellationToken) => Task.CompletedTask;
         public Task FlushAsync(CancellationToken cancellationToken) => Task.FromException(new IOException("flush failure"));
         public Task CommitAsync(CancellationToken cancellationToken) => Task.CompletedTask;

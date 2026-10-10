@@ -10,6 +10,14 @@ internal sealed class EfUnitOfWorkSession(BrewBotDbContext context) : IUnitOfWor
 
     public IQueryable<T> GetTable<T>() where T : class => context.Set<T>();
 
+    public void Add<T>(T entity) where T : class => context.Set<T>().Add(entity);
+
+    public void AddRange<T>(IReadOnlyCollection<T> entities) where T : class => context.Set<T>().AddRange(entities);
+
+    public void Remove<T>(T entity) where T : class => context.Set<T>().Remove(entity);
+
+    public void RemoveRange<T>(IReadOnlyCollection<T> entities) where T : class => context.Set<T>().RemoveRange(entities);
+
     public async Task BeginAsync(CancellationToken cancellationToken)
     {
         _transaction = await context.Database.BeginTransactionAsync(cancellationToken);

@@ -1730,6 +1730,10 @@ internal sealed class CommitResponseLossSession(IUnitOfWorkSession inner) : IUni
 {
     public bool HasQueryFault => inner.HasQueryFault;
     public IQueryable<T> GetTable<T>() where T : class => inner.GetTable<T>();
+    public void Add<T>(T entity) where T : class => inner.Add(entity);
+    public void AddRange<T>(IReadOnlyCollection<T> entities) where T : class => inner.AddRange(entities);
+    public void Remove<T>(T entity) where T : class => inner.Remove(entity);
+    public void RemoveRange<T>(IReadOnlyCollection<T> entities) where T : class => inner.RemoveRange(entities);
 
     public Task BeginAsync(CancellationToken cancellationToken) => inner.BeginAsync(cancellationToken);
     public Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
@@ -1749,6 +1753,10 @@ internal sealed class CleanupFaultSession(IUnitOfWorkSession inner) : IUnitOfWor
 {
     public bool HasQueryFault => inner.HasQueryFault;
     public IQueryable<T> GetTable<T>() where T : class => inner.GetTable<T>();
+    public void Add<T>(T entity) where T : class => inner.Add(entity);
+    public void AddRange<T>(IReadOnlyCollection<T> entities) where T : class => inner.AddRange(entities);
+    public void Remove<T>(T entity) where T : class => inner.Remove(entity);
+    public void RemoveRange<T>(IReadOnlyCollection<T> entities) where T : class => inner.RemoveRange(entities);
 
     public Task BeginAsync(CancellationToken cancellationToken) => inner.BeginAsync(cancellationToken);
     public Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
@@ -1773,6 +1781,10 @@ internal sealed class ConfirmedCommitDisposeFaultSession(IUnitOfWorkSession inne
 {
     public bool HasQueryFault => inner.HasQueryFault;
     public IQueryable<T> GetTable<T>() where T : class => inner.GetTable<T>();
+    public void Add<T>(T entity) where T : class => inner.Add(entity);
+    public void AddRange<T>(IReadOnlyCollection<T> entities) where T : class => inner.AddRange(entities);
+    public void Remove<T>(T entity) where T : class => inner.Remove(entity);
+    public void RemoveRange<T>(IReadOnlyCollection<T> entities) where T : class => inner.RemoveRange(entities);
 
     public Task BeginAsync(CancellationToken cancellationToken) => inner.BeginAsync(cancellationToken);
     public Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);

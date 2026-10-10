@@ -39,6 +39,76 @@ public sealed class EfUnitOfWork : IUnitOfWork
         }
     }
 
+    public void Add<T>(T entity) where T : class
+    {
+        EnterOperation();
+        try
+        {
+            ArgumentNullException.ThrowIfNull(entity);
+            _session.Add(entity);
+        }
+        finally
+        {
+            ExitOperation();
+        }
+    }
+
+    public void AddRange<T>(IEnumerable<T> entities) where T : class
+    {
+        EnterOperation();
+        try
+        {
+            ArgumentNullException.ThrowIfNull(entities);
+            var materialized = MaterializeAndValidateRange(entities);
+            _session.AddRange(materialized);
+        }
+        finally
+        {
+            ExitOperation();
+        }
+    }
+
+    public void Remove<T>(T entity) where T : class
+    {
+        EnterOperation();
+        try
+        {
+            ArgumentNullException.ThrowIfNull(entity);
+            _session.Remove(entity);
+        }
+        finally
+        {
+            ExitOperation();
+        }
+    }
+
+    public void RemoveRange<T>(IEnumerable<T> entities) where T : class
+    {
+        EnterOperation();
+        try
+        {
+            ArgumentNullException.ThrowIfNull(entities);
+            var materialized = MaterializeAndValidateRange(entities);
+            _session.RemoveRange(materialized);
+        }
+        finally
+        {
+            ExitOperation();
+        }
+    }
+
+    private static List<T> MaterializeAndValidateRange<T>(IEnumerable<T> entities) where T : class
+    {
+        var list = new List<T>();
+        foreach (var item in entities)
+        {
+            ArgumentNullException.ThrowIfNull(item);
+            list.Add(item);
+        }
+
+        return list;
+    }
+
     public async Task SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         EnterOperation();

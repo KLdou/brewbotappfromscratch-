@@ -655,6 +655,10 @@ public sealed class QueryFaultObservationTests
     {
         public bool HasQueryFault => true;
         public IQueryable<T> GetTable<T>() where T : class => Array.Empty<T>().AsQueryable();
+        public void Add<T>(T entity) where T : class => throw new NotSupportedException();
+        public void AddRange<T>(IReadOnlyCollection<T> entities) where T : class => throw new NotSupportedException();
+        public void Remove<T>(T entity) where T : class => throw new NotSupportedException();
+        public void RemoveRange<T>(IReadOnlyCollection<T> entities) where T : class => throw new NotSupportedException();
         public Task BeginAsync(CancellationToken cancellationToken) => Task.CompletedTask;
         public Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
         public Task CommitAsync(CancellationToken cancellationToken) => Task.CompletedTask;
@@ -671,6 +675,10 @@ public sealed class QueryFaultObservationTests
         public int DisposeTransactionCalls { get; private set; }
 
         public IQueryable<T> GetTable<T>() where T : class => Array.Empty<T>().AsQueryable();
+        public void Add<T>(T entity) where T : class => throw new NotSupportedException();
+        public void AddRange<T>(IReadOnlyCollection<T> entities) where T : class => throw new NotSupportedException();
+        public void Remove<T>(T entity) where T : class => throw new NotSupportedException();
+        public void RemoveRange<T>(IReadOnlyCollection<T> entities) where T : class => throw new NotSupportedException();
         public Task BeginAsync(CancellationToken cancellationToken) => Task.CompletedTask;
         public Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
