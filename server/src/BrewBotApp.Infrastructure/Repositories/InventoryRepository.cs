@@ -1,5 +1,5 @@
 using BrewBotApp.Application.Inventory;
-using BrewBotApp.Infrastructure.Persistence;
+using BrewBotApp.Application.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 
 namespace BrewBotApp.Infrastructure.Repositories;
@@ -9,14 +9,11 @@ public sealed class InventoryRepository : IInventoryRepository
     private readonly IRepository<InventoryItemRow> _itemRepository;
     private readonly IRepository<InventoryReservationRow> _reservationRepository;
 
-    public InventoryRepository(
-        IRepository<InventoryItemRow> itemRepository,
-        IRepository<InventoryReservationRow> reservationRepository)
+    public InventoryRepository(IUnitOfWork unitOfWork)
     {
-        ArgumentNullException.ThrowIfNull(itemRepository);
-        ArgumentNullException.ThrowIfNull(reservationRepository);
-        _itemRepository = itemRepository;
-        _reservationRepository = reservationRepository;
+        ArgumentNullException.ThrowIfNull(unitOfWork);
+        _itemRepository = unitOfWork.GetRepository<InventoryItemRow>();
+        _reservationRepository = unitOfWork.GetRepository<InventoryReservationRow>();
     }
 
     public async Task<IReadOnlyList<InventoryPackageSummary>> ListPackagesAsync(

@@ -182,9 +182,13 @@ public sealed class RepositoryDatabaseTests(OwnedPersistenceFixture fixture)
         services.AddBrewBotPersistence(connection.ConnectionString);
         // Reuse the fixture-owned data source; its public connection string omits the password.
         services.AddDbContext<BrewBotDbContext>(options => options.UseNpgsql(fixture.Lease.RuntimeDataSource));
-        await using var provider = services.BuildServiceProvider();
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateScopes = true,
+            ValidateOnBuild = true
+        });
 
-        var runPrefix = $"rep02.di.{Guid.NewGuid():N}";
+        var runPrefix = $"rep04.di.{Guid.NewGuid():N}";
         var ingredientId = Guid.NewGuid();
         var userId = Guid.NewGuid();
 
@@ -202,8 +206,14 @@ public sealed class RepositoryDatabaseTests(OwnedPersistenceFixture fixture)
             Assert.Same(userRepo, scope.ServiceProvider.GetRequiredService<IRepository<AppUserRow>>());
             Assert.Same(uow, scope.ServiceProvider.GetRequiredService<IUnitOfWork>());
 
-            ingredientRepo.Add(ingredient);
-            userRepo.Add(user);
+            // Assert GetRepository matches direct scoped DI resolution and repeated calls agree
+            Assert.Same(ingredientRepo, uow.GetRepository<CanonicalIngredientRow>());
+            Assert.Same(userRepo, uow.GetRepository<AppUserRow>());
+            Assert.Same(uow.GetRepository<CanonicalIngredientRow>(), uow.GetRepository<CanonicalIngredientRow>());
+
+            // Query and register via repositories obtained from GetRepository
+            uow.GetRepository<CanonicalIngredientRow>().Add(ingredient);
+            uow.GetRepository<AppUserRow>().Add(user);
 
             // Fresh context sees neither before SaveChanges
             await using (var beforeSave = fixture.CreateRuntimeContext())
@@ -221,6 +231,79 @@ public sealed class RepositoryDatabaseTests(OwnedPersistenceFixture fixture)
         {
             Assert.True(await afterSave.CanonicalIngredients.AnyAsync(x => x.Id == ingredientId));
             Assert.True(await afterSave.AppUsers.AnyAsync(x => x.Id == userId));
+        }
+
+        // Assert different scopes differ
+        await using (var scope1 = provider.CreateAsyncScope())
+        await using (var scope2 = provider.CreateAsyncScope())
+        {
+            var uow1 = scope1.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var uow2 = scope2.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            Assert.NotSame(uow1, uow2);
+
+            var repo1 = uow1.GetRepository<CanonicalIngredientRow>();
+            var repo2 = uow2.GetRepository<CanonicalIngredientRow>();
+            Assert.NotSame(repo1, repo2);
+        }
+    }
+
+    [Fact]
+    public async Task Explicit_UoW_transaction_with_GetRepository_commits_both_or_rolls_back_when_not_committed()
+    {
+        var services = new ServiceCollection();
+        services.AddBrewBotPersistence("Host=localhost;Database=fake;Username=fake;Password=fake");
+        services.AddDbContext<BrewBotDbContext>(options => options.UseNpgsql(fixture.Lease.RuntimeDataSource));
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateScopes = true,
+            ValidateOnBuild = true
+        });
+
+        var prefix = $"rep04.tx.{Guid.NewGuid():N}";
+        var rbIngId = Guid.NewGuid();
+        var rbUserId = Guid.NewGuid();
+        var cmIngId = Guid.NewGuid();
+        var cmUserId = Guid.NewGuid();
+
+        var rbIngredient = CreateIngredient(rbIngId, $"{prefix}.rb.ing", "Rollback Ingredient");
+        var rbUser = CreateUser(rbUserId, "Rollback User");
+        var cmIngredient = CreateIngredient(cmIngId, $"{prefix}.cm.ing", "Commit Ingredient");
+        var cmUser = CreateUser(cmUserId, "Commit User");
+
+        // 1. Transaction without commit rolls back both registrations
+        await using (var scope = provider.CreateAsyncScope())
+        {
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await using var tx = await uow.BeginTransactionAsync();
+
+            uow.GetRepository<CanonicalIngredientRow>().Add(rbIngredient);
+            uow.GetRepository<AppUserRow>().Add(rbUser);
+            await uow.SaveChangesAsync();
+            // Dispose tx without calling CommitAsync()
+        }
+
+        await using (var checkRb = fixture.CreateRuntimeContext())
+        {
+            Assert.False(await checkRb.CanonicalIngredients.AnyAsync(x => x.Id == rbIngId));
+            Assert.False(await checkRb.AppUsers.AnyAsync(x => x.Id == rbUserId));
+        }
+
+        // 2. Transaction with CommitAsync persists both registrations
+        await using (var scope = provider.CreateAsyncScope())
+        {
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await using var tx = await uow.BeginTransactionAsync();
+
+            uow.GetRepository<CanonicalIngredientRow>().Add(cmIngredient);
+            uow.GetRepository<AppUserRow>().Add(cmUser);
+            await uow.SaveChangesAsync();
+            await tx.CommitAsync();
+        }
+
+        await using (var checkCm = fixture.CreateRuntimeContext())
+        {
+            Assert.True(await checkCm.CanonicalIngredients.AnyAsync(x => x.Id == cmIngId));
+            Assert.True(await checkCm.AppUsers.AnyAsync(x => x.Id == cmUserId));
         }
     }
 }

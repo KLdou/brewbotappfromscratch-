@@ -2,6 +2,8 @@ namespace BrewBotApp.Application.Persistence;
 
 public interface IUnitOfWork : IAsyncDisposable
 {
+    IRepository<T> GetRepository<T>() where T : class;
+
     IQueryable<T> GetTable<T>() where T : class;
 
     void Add<T>(T entity) where T : class;

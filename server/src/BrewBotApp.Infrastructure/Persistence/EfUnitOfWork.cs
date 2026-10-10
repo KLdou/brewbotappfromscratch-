@@ -1,5 +1,6 @@
 using System.Runtime.ExceptionServices;
 using BrewBotApp.Application.Persistence;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace BrewBotApp.Infrastructure.Persistence;
 
@@ -9,6 +10,7 @@ public sealed class EfUnitOfWork : IUnitOfWork
     private static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(5);
     private readonly IUnitOfWorkSession _session;
     private readonly TimeProvider _timeProvider;
+    private readonly IServiceProvider? _serviceProvider;
     private readonly object _gate = new();
     private TransactionHandle? _activeTransaction;
     private bool _busy;
@@ -17,15 +19,43 @@ public sealed class EfUnitOfWork : IUnitOfWork
     private bool _callbackActive;
     private bool _callbackUsed;
 
-    public EfUnitOfWork(BrewBotDbContext context, TimeProvider timeProvider)
-        : this(new EfUnitOfWorkSession(context), timeProvider)
+    public EfUnitOfWork(BrewBotDbContext context, TimeProvider timeProvider, IServiceProvider serviceProvider)
+        : this(new EfUnitOfWorkSession(context ?? throw new ArgumentNullException(nameof(context))), timeProvider, serviceProvider)
+    {
+        ArgumentNullException.ThrowIfNull(serviceProvider);
+    }
+
+    internal EfUnitOfWork(BrewBotDbContext context, TimeProvider timeProvider)
+        : this(new EfUnitOfWorkSession(context ?? throw new ArgumentNullException(nameof(context))), timeProvider, serviceProvider: null)
     {
     }
 
     internal EfUnitOfWork(IUnitOfWorkSession session, TimeProvider timeProvider)
+        : this(session, timeProvider, serviceProvider: null)
     {
+    }
+
+    internal EfUnitOfWork(IUnitOfWorkSession session, TimeProvider timeProvider, IServiceProvider? serviceProvider)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(timeProvider);
         _session = session;
         _timeProvider = timeProvider;
+        _serviceProvider = serviceProvider;
+    }
+
+    public IRepository<T> GetRepository<T>() where T : class
+    {
+        lock (_gate)
+        {
+            ThrowIfUnavailable();
+            if (_busy || _callbackActive)
+                throw new InvalidOperationException("The Unit of Work cannot provide a repository while an operation is active.");
+            if (_serviceProvider is null)
+                throw new InvalidOperationException("GetRepository requires an injected IServiceProvider (not available in legacy constructor).");
+
+            return _serviceProvider.GetRequiredService<IRepository<T>>();
+        }
     }
 
     public IQueryable<T> GetTable<T>() where T : class

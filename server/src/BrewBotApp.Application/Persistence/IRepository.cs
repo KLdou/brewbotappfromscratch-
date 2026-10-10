@@ -1,6 +1,6 @@
 using System.Linq.Expressions;
 
-namespace BrewBotApp.Infrastructure.Persistence;
+namespace BrewBotApp.Application.Persistence;
 
 public interface IRepository<T> where T : class
 {

@@ -18,9 +18,15 @@ public sealed class InventoryRepositoryTests
 
     public InventoryRepositoryTests()
     {
-        _itemRepository = new Repository<InventoryItemRow>(_uow);
-        _reservationRepository = new Repository<InventoryReservationRow>(_uow);
-        _repository = new InventoryRepository(_itemRepository, _reservationRepository);
+        _itemRepository = (Repository<InventoryItemRow>)_uow.GetRepository<InventoryItemRow>();
+        _reservationRepository = (Repository<InventoryReservationRow>)_uow.GetRepository<InventoryReservationRow>();
+        _repository = new InventoryRepository(_uow);
+    }
+
+    [Fact]
+    public void Constructor_NullUnitOfWork_ThrowsArgumentNullException()
+    {
+        Assert.Throws<ArgumentNullException>(() => new InventoryRepository(null!));
     }
 
     private static InventoryItemRow CreateItem(
@@ -112,12 +118,6 @@ public sealed class InventoryRepositoryTests
         };
     }
 
-    [Fact]
-    public void Constructor_NullArguments_ThrowsArgumentNullException()
-    {
-        Assert.Throws<ArgumentNullException>(() => new InventoryRepository(null!, _reservationRepository));
-        Assert.Throws<ArgumentNullException>(() => new InventoryRepository(_itemRepository, null!));
-    }
 
     [Fact]
     public async Task ListPackagesAsync_InvalidArguments_ThrowsExpectedExceptions()

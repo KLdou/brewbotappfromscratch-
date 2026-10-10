@@ -359,6 +359,16 @@ resolved from current DI scope. No new repository operations, package fields or 
   and record retention. RESULT fields: outcome, message, exact report_path,
   commands_stopped=true. No commit/merge. Wait for the next task per file protocol.
 
+### REP-04-C1 acceptance corrections
+
+Initial REP-04 source/evidence review found no factory/transaction defect, but uncovered
+public legacy constructor, test provider/scope ownership leaks, duplicate null test and
+missing busy-only coverage. See `../reports/2026-10-10-rep-04-review-codex.md`.
+One bounded correction follows: keep production behavior fixed, internalize the legacy
+constructor and remove its now-unnecessary constructor-selection attribute; dispose test
+owners, remove the duplicate, add a finally-joined busy-only test, correct original fact
+count. Fresh full affected REP-04 gate is required. No new feature or schema work.
+
 ## Gemini startup message
 
 ```text

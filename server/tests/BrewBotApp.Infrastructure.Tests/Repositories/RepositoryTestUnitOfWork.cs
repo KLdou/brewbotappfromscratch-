@@ -1,10 +1,12 @@
 using BrewBotApp.Application.Persistence;
+using BrewBotApp.Infrastructure.Persistence;
 
 namespace BrewBotApp.Infrastructure.Tests.Repositories;
 
 public sealed class RepositoryTestUnitOfWork : IUnitOfWork
 {
     private readonly Dictionary<Type, object> _tables = new();
+    private readonly Dictionary<Type, object> _repositories = new();
     private readonly List<object> _added = new();
     private readonly List<object> _removed = new();
 
@@ -13,6 +15,24 @@ public sealed class RepositoryTestUnitOfWork : IUnitOfWork
     public int SaveChangesCallCount { get; private set; }
     public int BeginTransactionCallCount { get; private set; }
     public int DisposeCallCount { get; private set; }
+
+    public IRepository<T> GetRepository<T>() where T : class
+    {
+        if (_repositories.TryGetValue(typeof(T), out object? repo) && repo is IRepository<T> typed)
+        {
+            return typed;
+        }
+
+        var created = new Repository<T>(this);
+        _repositories[typeof(T)] = created;
+        return created;
+    }
+
+    public void RegisterRepository<T>(IRepository<T> repository) where T : class
+    {
+        ArgumentNullException.ThrowIfNull(repository);
+        _repositories[typeof(T)] = repository;
+    }
 
     public void RegisterTable<T>(IEnumerable<T> data) where T : class
     {

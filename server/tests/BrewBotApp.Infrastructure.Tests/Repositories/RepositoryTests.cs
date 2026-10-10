@@ -1,3 +1,4 @@
+using BrewBotApp.Application.Persistence;
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using Xunit;

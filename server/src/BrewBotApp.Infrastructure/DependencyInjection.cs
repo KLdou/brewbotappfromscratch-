@@ -14,11 +14,7 @@ public static class DependencyInjection
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         services.AddSingleton(TimeProvider.System);
         services.AddDbContext<BrewBotDbContext>(options => options.UseNpgsql(connectionString));
-        services.AddScoped<EfUnitOfWorkSession>(provider =>
-            new EfUnitOfWorkSession(provider.GetRequiredService<BrewBotDbContext>()));
-        services.AddScoped<IUnitOfWork>(provider => new EfUnitOfWork(
-            provider.GetRequiredService<EfUnitOfWorkSession>(),
-            provider.GetRequiredService<TimeProvider>()));
+        services.AddScoped<IUnitOfWork, EfUnitOfWork>();
         services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
         services.AddScoped<IInventoryRepository, InventoryRepository>();
         return services;

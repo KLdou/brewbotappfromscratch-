@@ -95,14 +95,17 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
         return new BrewBotDbContext(options);
     }
 
-    private static (Repository<InventoryItemRow> itemRepo, Repository<InventoryReservationRow> resRepo, InventoryRepository inventoryRepo)
-        CreateRepositories(BrewBotDbContext context)
+    private static ServiceProvider CreateRepositoryProvider(BrewBotDbContext context)
     {
-        var uow = new EfUnitOfWork(context, TimeProvider.System);
-        var itemRepo = new Repository<InventoryItemRow>(uow);
-        var resRepo = new Repository<InventoryReservationRow>(uow);
-        var inventoryRepo = new InventoryRepository(itemRepo, resRepo);
-        return (itemRepo, resRepo, inventoryRepo);
+        var services = new ServiceCollection();
+        services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
+        services.AddScoped<IUnitOfWork>(sp => new EfUnitOfWork(context, TimeProvider.System, sp));
+        services.AddScoped<IInventoryRepository, InventoryRepository>();
+        return services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateScopes = true,
+            ValidateOnBuild = true
+        });
     }
 
     [Fact]
@@ -166,7 +169,9 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
         // 2. Query with interceptor
         var interceptor = new CommandCounterInterceptor();
         await using var context = CreateContextWithInterceptor(interceptor);
-        var (_, _, repository) = CreateRepositories(context);
+        await using var provider = CreateRepositoryProvider(context);
+        await using var scope = provider.CreateAsyncScope();
+        var repository = scope.ServiceProvider.GetRequiredService<IInventoryRepository>();
 
         interceptor.Reset();
 
@@ -243,7 +248,9 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
 
         var interceptor = new CommandCounterInterceptor();
         await using var context = CreateContextWithInterceptor(interceptor);
-        var (_, _, repository) = CreateRepositories(context);
+        await using var provider = CreateRepositoryProvider(context);
+        await using var scope = provider.CreateAsyncScope();
+        var repository = scope.ServiceProvider.GetRequiredService<IInventoryRepository>();
 
         interceptor.Reset();
 
@@ -381,7 +388,9 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
 
         var interceptor = new CommandCounterInterceptor();
         await using var context = CreateContextWithInterceptor(interceptor);
-        var (_, _, repository) = CreateRepositories(context);
+        await using var provider = CreateRepositoryProvider(context);
+        await using var scope = provider.CreateAsyncScope();
+        var repository = scope.ServiceProvider.GetRequiredService<IInventoryRepository>();
 
         interceptor.Reset();
 
@@ -451,7 +460,11 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
         var services = new ServiceCollection();
         services.AddBrewBotPersistence(connection.ConnectionString);
         services.AddDbContext<BrewBotDbContext>(options => options.UseNpgsql(fixture.Lease.RuntimeDataSource));
-        await using var provider = services.BuildServiceProvider();
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateScopes = true,
+            ValidateOnBuild = true
+        });
 
         var graph = UnitOfWorkDatabaseTests.CreateInventoryGraph();
         await UnitOfWorkDatabaseTests.SeedInventoryGraphAsync(fixture, graph);
@@ -468,6 +481,10 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
             Assert.Same(itemRepo, scope.ServiceProvider.GetRequiredService<IRepository<InventoryItemRow>>());
             Assert.Same(resRepo, scope.ServiceProvider.GetRequiredService<IRepository<InventoryReservationRow>>());
             Assert.Same(uow, scope.ServiceProvider.GetRequiredService<IUnitOfWork>());
+
+            // Assert GetRepository on UoW returns the identical scoped repository instances
+            Assert.Same(itemRepo, uow.GetRepository<InventoryItemRow>());
+            Assert.Same(resRepo, uow.GetRepository<InventoryReservationRow>());
 
             // Execute query through resolved repository
             var packages = await inventoryRepo.ListPackagesAsync(graph.User.Id, new InventoryPackageFilter());
