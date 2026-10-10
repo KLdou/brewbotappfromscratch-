@@ -26,6 +26,15 @@ without registration, HTTP API or domain workflows. The
 [full persistence design](../superpowers/specs/2026-10-07-full-persistence-design.md)
 supersedes the earlier two-table implementation scope.
 
+The user approved a [repository layer as the next step](../decisions/2026-10-09-repository-layer.md)
+after Database/Unit of Work completion and acceptance, before Application business workflows.
+Application owns repository interfaces and its input/result contracts; Infrastructure owns
+the shared base implementation, specialized repositories, EF models and mapping. Specialized
+operations encapsulate database-access complexity; business rules stay in Application/Domain.
+Repositories share the Unit of Work's scoped context/transaction and do not save or commit
+independently. This schedules a separate bounded design/task, without expanding the existing
+persistence assignment or declaring it accepted.
+
 EF persistence models are plain DTO/POCO classes in Infrastructure with explicit FK navigations;
 Domain types remain separate. Application owns the operation through IUnitOfWork, implemented
 over one scoped DbContext/transaction. All trusted user identifiers (including Telegram IDs and
