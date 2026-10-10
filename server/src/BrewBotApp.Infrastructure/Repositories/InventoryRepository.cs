@@ -1,19 +1,62 @@
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
+using Microsoft.EntityFrameworkCore;
 
 namespace BrewBotApp.Infrastructure.Repositories;
 
 public sealed class InventoryRepository : IInventoryRepository
 {
+    private readonly IUnitOfWork _unitOfWork;
     private readonly IRepository<InventoryItemRow> _itemRepository;
     private readonly IRepository<InventoryReservationRow> _reservationRepository;
 
     public InventoryRepository(IUnitOfWork unitOfWork)
     {
         ArgumentNullException.ThrowIfNull(unitOfWork);
+        _unitOfWork = unitOfWork;
         _itemRepository = unitOfWork.GetRepository<InventoryItemRow>();
         _reservationRepository = unitOfWork.GetRepository<InventoryReservationRow>();
+    }
+
+    public async Task<IReadOnlyList<InventoryIngredientBalance>> ListIngredientBalancesAsync(
+        Guid ownerId, InventoryBalanceFilter filter, CancellationToken cancellationToken = default)
+    {
+        if (ownerId == Guid.Empty)
+            throw new ArgumentException("Owner ID cannot be empty.", nameof(ownerId));
+        ArgumentNullException.ThrowIfNull(filter);
+
+        var query = _unitOfWork.GetTable<InventoryItemRow>()
+            .Where(x => x.UserId == ownerId
+                && (filter.IncludeArchived || x.ArchivedAt == null)
+                && (filter.IncludeEmpty || x.CurrentAmount > 0));
+        if (filter.CanonicalIngredientId.HasValue)
+            query = query.Where(x => x.CanonicalIngredientId == filter.CanonicalIngredientId.Value);
+        if (filter.IngredientKind is not null)
+            query = query.Where(x => (x.CanonicalIngredientId.HasValue
+                    ? x.CanonicalIngredient!.Kind
+                    : x.IngredientKind) == filter.IngredientKind);
+
+        return await query
+            .GroupBy(x => new
+            {
+                x.CanonicalIngredientId,
+                InventoryItemId = x.CanonicalIngredientId == null ? x.Id : (Guid?)null,
+                Name = x.CanonicalIngredientId.HasValue ? x.CanonicalIngredient!.Name : x.OriginalName,
+                IngredientKind = x.CanonicalIngredientId.HasValue
+                    ? x.CanonicalIngredient!.Kind
+                    : x.IngredientKind,
+                x.InitialUnit
+            })
+            .Select(group => new InventoryIngredientBalance(
+                group.Key.CanonicalIngredientId,
+                group.Key.InventoryItemId,
+                group.Key.Name,
+                group.Key.IngredientKind,
+                group.Key.InitialUnit,
+                group.Sum(x => x.CurrentAmount),
+                group.LongCount()))
+            .ToListAsync(cancellationToken);
     }
 
     public async Task<IReadOnlyList<InventoryPackageSummary>> ListPackagesAsync(

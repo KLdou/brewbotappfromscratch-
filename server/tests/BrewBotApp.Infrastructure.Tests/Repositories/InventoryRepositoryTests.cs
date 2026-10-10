@@ -472,3 +472,89 @@ public sealed class InventoryRepositoryTests
         Assert.Equal(idOlder, page2[0].Id);
     }
 }
+
+public sealed class InventoryBalanceRepositoryTests
+{
+    [Fact]
+    public async Task ListIngredientBalancesAsync_groups_mapped_stock_and_keeps_unmapped_packages_separate()
+    {
+        var unitOfWork = new RepositoryTestUnitOfWork();
+        var owner = Guid.NewGuid();
+        var foreign = Guid.NewGuid();
+        var canonicalId = Guid.NewGuid();
+        var canonical = new CanonicalIngredientRow
+        {
+            Id = canonicalId,
+            Kind = "Malt",
+            Name = "Pilsner",
+            CanonicalKey = "pilsner",
+            Aliases = [],
+            DefaultStockMode = "Tracked"
+        };
+        unitOfWork.RegisterTable(new[]
+        {
+            CreateBalanceItem(Guid.NewGuid(), owner, "Local one", 100m, canonicalId, canonical, "Adjunct"),
+            CreateBalanceItem(Guid.NewGuid(), owner, "Local two", 200m, canonicalId, canonical, "Adjunct"),
+            CreateBalanceItem(Guid.NewGuid(), owner, "Mystery", 25m, null, null, "Other"),
+            CreateBalanceItem(Guid.NewGuid(), owner, "Mystery", 30m, null, null, "Other"),
+            CreateBalanceItem(Guid.NewGuid(), foreign, "Foreign", 900m, canonicalId, canonical, "Malt")
+        });
+        var repository = new InventoryRepository(unitOfWork);
+
+        var results = await repository.ListIngredientBalancesAsync(owner, new InventoryBalanceFilter("Malt"));
+
+        var mapped = Assert.Single(results);
+        Assert.Equal(canonicalId, mapped.CanonicalIngredientId);
+        Assert.Null(mapped.InventoryItemId);
+        Assert.Equal("Pilsner", mapped.Name);
+        Assert.Equal("Malt", mapped.IngredientKind);
+        Assert.Equal(300m, mapped.Amount);
+        Assert.Equal(2L, mapped.PackageCount);
+        Assert.Equal(0, unitOfWork.SaveChangesCallCount);
+    }
+
+    [Fact]
+    public async Task ListIngredientBalancesAsync_filters_archive_and_empty_and_preserves_units()
+    {
+        var unitOfWork = new RepositoryTestUnitOfWork();
+        var owner = Guid.NewGuid();
+        var active = CreateBalanceItem(Guid.NewGuid(), owner, "Yeast", 10m, null, null, "Yeast");
+        var ml = CreateBalanceItem(Guid.NewGuid(), owner, "Yeast", 20m, null, null, "Yeast", "ml");
+        var empty = CreateBalanceItem(Guid.NewGuid(), owner, "Yeast", 0m, null, null, "Yeast", "each");
+        var archived = CreateBalanceItem(Guid.NewGuid(), owner, "Yeast", 5m, null, null, "Yeast", archivedAt: DateTimeOffset.UtcNow);
+        unitOfWork.RegisterTable([active, ml, empty, archived]);
+        var repository = new InventoryRepository(unitOfWork);
+
+        var current = await repository.ListIngredientBalancesAsync(owner, new InventoryBalanceFilter("Yeast"));
+        var all = await repository.ListIngredientBalancesAsync(owner,
+            new InventoryBalanceFilter("Yeast", IncludeArchived: true, IncludeEmpty: true));
+
+        Assert.Equal(2, current.Count);
+        Assert.Contains(current, x => x.Unit == "g" && x.Amount == 10m);
+        Assert.Contains(current, x => x.Unit == "ml" && x.Amount == 20m);
+        Assert.Equal(4, all.Count);
+        Assert.Contains(all, x => x.Unit == "each" && x.Amount == 0m);
+        Assert.Equal(2, all.Count(x => x.Unit == "g"));
+        Assert.Contains(all, x => x.Unit == "g" && x.Amount == 5m);
+    }
+
+    private static InventoryItemRow CreateBalanceItem(Guid id, Guid ownerId, string name, decimal amount,
+        Guid? canonicalId, CanonicalIngredientRow? canonical, string? kind, string unit = "g",
+        DateTimeOffset? archivedAt = null) => new()
+    {
+        Id = id,
+        UserId = ownerId,
+        CanonicalIngredientId = canonicalId,
+        CanonicalIngredient = canonical,
+        OriginalName = name,
+        InitialAmount = amount,
+        InitialUnit = unit,
+        CurrentAmount = amount,
+        IngredientKind = kind,
+        PackageState = "Sealed",
+        CreatedAt = DateTimeOffset.UtcNow,
+        UpdatedAt = DateTimeOffset.UtcNow,
+        ArchivedAt = archivedAt,
+        ConcurrencyVersion = 1
+    };
+}

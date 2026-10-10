@@ -1,4 +1,6 @@
 using BrewBotApp.Application.Inventory;
+using BrewBotApp.Application.Inventory.Queries;
+using BrewBotApp.Application.Canonical;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Repositories;
@@ -9,6 +11,13 @@ namespace BrewBotApp.Infrastructure;
 
 public static class DependencyInjection
 {
+    public static IServiceCollection AddBrewBotApplication(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.AddScoped<IInventoryQueries, InventoryQueries>();
+        return services;
+    }
+
     public static IServiceCollection AddBrewBotPersistence(this IServiceCollection services, string connectionString)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
@@ -17,6 +26,7 @@ public static class DependencyInjection
         services.AddScoped<IUnitOfWork, EfUnitOfWork>();
         services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
         services.AddScoped<IInventoryRepository, InventoryRepository>();
+        services.AddScoped<ICanonicalHierarchyRepository, CanonicalHierarchyRepository>();
         return services;
     }
 }

@@ -1,6 +1,6 @@
 # Первый Application-срез: остатки common и detailed
 
-Дата: 2026-10-10. Статус: **дизайн одобрен пользователем; реализация разрешена**.
+Дата: 2026-10-10. Статус: **реализован и проверен Codex; окончательная пользовательская приёмка ожидается**.
 Пользователь согласовал запросы остатков, два представления и группировку common
 по верхней родительской группе внутри типа. Common применяется только к запросу
 всего склада; вопрос об одном типе или ингредиенте получает detailed.
@@ -281,9 +281,10 @@ CPU, commands/exits/counts/elapsed, ownership evidence, cleanup и retained item
 Основание: [официальная документация EF Core](https://learn.microsoft.com/en-us/ef/core/querying/complex-query-operators#groupby).
 Перевод конкретных запросов на pinned Npgsql доказывается PostgreSQL tests.
 
-После пользовательского ревью документа Codex готовит bounded plan с exact paths,
-gates/report и передаёт одну задачу Luna gpt-6-luna/medium/fork_turns=none.
-Codex независимо принимает и коммитит; merge в main требует окончательной
-пользовательской приёмки фичи. Будущие расчётные сценарии переиспользуют typed
+По одобренному пользователем плану задача APP-INV-01 реализована Luna
+gpt-6-luna/medium/fork_turns=none и независимо проверена Codex:
+[приёмка](../reports/2026-10-10-application-inventory-queries-codex.md).
+Merge в main требует окончательной пользовательской приёмки фичи.
+Будущие расчётные сценарии переиспользуют typed
 repositories/проекции по известной потребности, без внутреннего HTTP и обязательной
 цепочки экранных GET.

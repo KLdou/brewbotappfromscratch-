@@ -2,6 +2,11 @@ namespace BrewBotApp.Application.Inventory;
 
 public interface IInventoryRepository
 {
+    Task<IReadOnlyList<InventoryIngredientBalance>> ListIngredientBalancesAsync(
+        Guid ownerId,
+        InventoryBalanceFilter filter,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<InventoryPackageSummary>> ListPackagesAsync(
         Guid ownerId,
         InventoryPackageFilter filter,
