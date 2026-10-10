@@ -2,7 +2,9 @@
 
 Дата: 2026-10-10. Статус: **письменный дизайн для пользовательского ревью**.
 Пользователь согласовал запросы остатков, два представления и группировку common
-по верхней родительской группе внутри типа. Точные контракты ниже предложены Codex;
+по верхней родительской группе внутри типа. Common применяется только к запросу
+всего склада; вопрос об одном типе или ингредиенте получает detailed.
+Точные контракты ниже предложены Codex;
 реализация не назначена. Исполнитель текущей сессии — Luna/native.
 
 ## Основания
@@ -27,6 +29,21 @@ Worktree: `D:/Projects/brewbotappfromscratch/.worktrees/application-inventory`.
 Приложение без HTTP и LLM отвечает на запросы количества хмеля, солода, дрожжей
 и полного списка ингредиентов. Отсутствие фильтра типа включает все типы,
 включая записи с неизвестным типом; отдельных handlers для каждого типа не требуется.
+
+Выбор представления определяется областью и явно запрошенной детализацией:
+
+| Просьба | Представление | Область |
+| --- | --- | --- |
+| «Перечисли все ингредиенты», «Что у меня есть на складе?» | common | Все типы |
+| «Сколько у меня хмеля?» | detailed | Hop |
+| «Сколько солода?» | detailed | Malt |
+| «Сколько дрожжей?» | detailed | Yeast |
+| «Сколько Magnum?» | detailed | Явно выбранный CanonicalIngredientId |
+| «Покажи весь склад подробно» | detailed | Все типы |
+
+Common не используется для ограниченного типа или конкретного ингредиента.
+Это проверяется контрактом Application, а не только инструкцией агенту.
+Явная просьба о полном подробном списке по-прежнему допускает detailed.
 
 **common** показывает остатки по верхним узлам фактической иерархии внутри типов.
 Примеры: базовый/карамельный солод, горький/ароматный/горько-ароматный хмель.
@@ -89,11 +106,20 @@ ICanonicalHierarchyRepository и IApplicationActorContext.
 - GetCommonAsync возвращает Task<QueryResult<InventorySummaryPage<InventoryCommonBalance>>>.
 - GetDetailedAsync возвращает Task<QueryResult<InventorySummaryPage<InventoryIngredientBalance>>>.
 
-InventorySummaryQuery: string? IngredientKind=null, bool IncludeArchived=false,
-bool IncludeEmpty=false, int Offset=0, int Limit=50. Допустимые Kind: Malt, Hop,
+InventorySummaryQuery: string? IngredientKind=null, Guid? CanonicalIngredientId=null,
+bool IncludeArchived=false, bool IncludeEmpty=false, int Offset=0, int Limit=50.
+Допустимые Kind: Malt, Hop,
 Yeast, WaterAddition, Adjunct, FiningOrProcessingAid, Other. Null отключает фильтр;
 пустая, пробельная или неизвестная строка ошибочна. Offset >= 0, Limit 1..200.
-Поиск по имени/алиасу не включён в этот срез.
+CanonicalIngredientId допускает null, но не Guid.Empty. При двух фильтрах они
+комбинируются через AND; отсутствие stock даёт пустую страницу без проверки
+существования чужих упаковок. Имя/алиас сначала должно быть разрешено в ID;
+неоднозначное имя требует выбора, а не автоматического объединения.
+Сам поиск по имени/алиасу не включён в этот срез.
+
+GetCommonAsync принимает только query без IngredientKind и CanonicalIngredientId.
+Ненулевой предметный фильтр даёт InvalidRequest с соответствующим Field до
+обращения к репозиторию. GetDetailedAsync поддерживает оба фильтра или их отсутствие.
 
 InventorySummaryPage<T>: IReadOnlyList<T> Items, InventorySummaryQuery Query,
 int TotalRows, bool HasMore. TotalRows — число строк этого представления после
@@ -130,7 +156,9 @@ QueryResult<T> содержит либо ненулевое Value, либо Quer
 исключают противоречие. QueryError: QueryFailureKind Kind, string? Field.
 Kinds: AuthenticationRequired, PermissionDenied, InvalidRequest, InvalidData.
 Field — имя неверного параметра, для повреждённой цепочки — CanonicalHierarchy.
-Первый входной дефект выбирается в порядке query, IngredientKind, Offset, Limit.
+Первый входной дефект выбирается в порядке query, IngredientKind,
+CanonicalIngredientId, Offset, Limit. Ограничение области common проверяется
+при валидации соответствующего поля.
 Ошибки репозитория и OperationCanceledException распространяются без подмены
 пустым ответом. HTTP-коды и тексты сообщений определяет внешний адаптер.
 
@@ -141,7 +169,8 @@ Persistence повторно ограничивает каждый stock query �
 
 Расширить IInventoryRepository методом ListIngredientBalancesAsync(ownerId,
 InventoryBalanceFilter filter, CancellationToken). Результат — IReadOnlyList
-InventoryIngredientBalance. Filter содержит Kind, IncludeArchived, IncludeEmpty,
+InventoryIngredientBalance. Filter содержит IngredientKind, CanonicalIngredientId,
+IncludeArchived, IncludeEmpty,
 без пагинации. Один SQL выполняет owner/filter, скалярный GroupBy,
 Sum(CurrentAmount), LongCount и Select до materialization.
 Возвращаются все компактные строки агрегатов выбранного склада, не EF entities
@@ -182,6 +211,10 @@ handwritten repository/actor fakes и существующие pinned xUnit/VSTe
 суммы, единицы, полная агрегация до пагинации, произвольная глубина, leaf-as-root,
 unmapped/unknown Kind, неактивные предки, повреждённые используемые цепочки,
 отсутствие частичного успеха и отсутствие запроса hierarchy в detailed.
+Отдельные примеры закрепляют таблицу выбора режима: один тип или ингредиент —
+detailed, общий список — common, явно полный подробный список — detailed.
+Прямой вызов common с фильтром отклоняется без repository calls; фильтры detailed
+по типу и Canonical ID передаются в persistence и комбинируются через AND.
 
 Пример: Pilsner 1000+500 g и Pale Ale 200 g под Base Malt, Caramel 300 g под
 другой группой. Detailed: 1500/200/300 g. Common: Base Malt 1700 g в трёх
