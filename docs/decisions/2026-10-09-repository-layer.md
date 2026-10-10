@@ -1,6 +1,8 @@
 # Repository layer after Database and Unit of Work — 2026-10-09
 
-Status: user-approved architectural direction and delivery order; implementation is not assigned.
+Status: user-approved architectural direction and delivery order. On 2026-10-10
+the user approved `Repository<T>` plus inventory as the first implementation scope,
+with Gemini as implementer under the linked bounded plan.
 
 Authority: [fresh-start decisions](2026-10-07-fresh-start.md),
 [system design](../architecture/2026-10-07-system-design.md),
@@ -72,3 +74,22 @@ PostgreSQL proof only for new database-dependent behavior. Mock coverage is not 
 The earlier monolith design's rejection of a universal CRUD repository is refined by this
 decision: a reusable internal base implementation is planned, without requiring table-by-table
 public CRUD contracts. Existing persistence assignments are not expanded by this decision.
+
+## First bounded implementation — 2026-10-10
+
+The Unit of Work was accepted and integrated into `main` at `209f335` before this
+assignment. The user selected the name `Repository<T>` without a `Base` prefix and
+approved shared infrastructure plus inventory as the first slice.
+
+Implementation uses `D:\Projects\brewbotappfromscratch\.worktrees\repositories`,
+branch `feat/repositories`, following the
+[concrete design](../superpowers/specs/2026-10-10-repository-design.md) and
+[three-step plan](../superpowers/plans/2026-10-10-repository-layer.md).
+The earlier restriction on beginning implementation has therefore been satisfied.
+Only one step is assigned at a time, with independent acceptance and a focused commit
+before the next handoff. Repository feature integration still requires the user's
+final acceptance.
+
+Inventory initially exposes owner-filtered package and reservation reads. Stock
+mutation workflows and audit decisions remain future Application work; generic
+change registration shares the accepted Unit of Work and does not save independently.
