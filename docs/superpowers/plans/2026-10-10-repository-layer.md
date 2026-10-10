@@ -6,7 +6,7 @@
 
 **Goal:** Add the shared `Repository<T>` and owner-scoped inventory reads, all using the existing scoped Unit of Work.
 
-**Architecture:** Application owns inventory interfaces/DTOs. Infrastructure composes a shared generic repository over IUnitOfWork; only Unit of Work saves/commits. Add four change-registration methods without changing existing transaction semantics.
+**Architecture:** Application owns inventory interfaces/DTOs. Infrastructure composes a shared generic repository over IUnitOfWork; only Unit of Work saves/commits. Add change registration and a same-scope GetRepository<T>() factory without changing existing transaction semantics.
 
 **Tech Stack:** .NET SDK 10.0.401 / net10.0, EF Core 10.0.12, Npgsql/provider 10.0.3, xUnit 2.9.3; existing dependencies only.
 
@@ -17,7 +17,7 @@
 - Worktree `D:/Projects/brewbotappfromscratch/.worktrees/repositories`; branch `feat/repositories`.
 - Base `209f3359c9188895be0414c025303c0cfdeff093`. User approved implementation and Gemini; final acceptance/merge is separate.
 - Name the reusable class `Repository<T>`, not RepositoryBase, BaseRepository or a Specification wrapper.
-- Behavioral dependencies use interfaces. Repository<T> implements Infrastructure IRepository<T>; InventoryRepository receives injected IRepository<T> instances and implements Application IInventoryRepository. DTOs/EF rows need no interfaces.
+- Behavioral dependencies use interfaces. Repository<T> implements Application.Persistence IRepository<T> after REP-04; InventoryRepository receives injected IUnitOfWork and implements Application IInventoryRepository. Historical REP-02/03 instructions describe their accepted intermediate state; REP-04 supersedes construction only. DTOs/EF rows need no interfaces.
 - Read AGENTS.md, GEMINI.md, docs/agent-collaboration.md, docs/agent-file-protocol.md, the spec and referenced decisions before implementation.
 - Only the exact task in the fresh READY mailbox is authorized. One task at a time. No edits to main/old worktree, dependencies, models, mapping configurations, migrations, API/agent/UI or accepted UoW cleanup/commit behavior.
 - No repository save/commit, raw SQL CRUD tools, lazy loading, separate contexts, global pool clearing or fallback database.
@@ -289,6 +289,75 @@ Assert.All(reservations, x => Assert.Equal(canonicalId, x.CanonicalIngredientId)
 - [ ] **5. Final review handoff.** Report all evidence, cleanup and limitations;
   publish stopped RESULT. Codex independently reviews and commits, then presents
   the completed feature to the user. User final acceptance precedes any main merge.
+
+## Task REP-04: Scoped UoW repository access and constructor DI
+
+**Authorization:** User requested GetRepository<T>(), explicitly selected model T ->
+IRepository<T>, and requested constructor DI wherever practical. Gemini stays selected.
+REP-01/02/03 are accepted commits; do not reimplement their behavior.
+
+**Files allowed:**
+- Move `server/src/BrewBotApp.Infrastructure/Persistence/IRepository.cs` to
+  `server/src/BrewBotApp.Application/Persistence/IRepository.cs`; change namespace only.
+- Modify `server/src/BrewBotApp.Application/Persistence/IUnitOfWork.cs`.
+- Modify `server/src/BrewBotApp.Infrastructure/Persistence/EfUnitOfWork.cs`
+  (constructors, provider field and GetRepository only), `Persistence/Repository.cs`
+  (contract namespace only), `DependencyInjection.cs` (automatic scoped wiring),
+  `Repositories/InventoryRepository.cs` (constructor/using only).
+- Modify `server/tests/BrewBotApp.Infrastructure.Tests/Repositories/RepositoryTestUnitOfWork.cs`,
+  `RepositoryTests.cs`, `InventoryRepositoryTests.cs` and existing Persistence UoW test files
+  only as required by interface/constructor changes or focused GetRepository lifecycle tests.
+- Create `server/tests/BrewBotApp.Infrastructure.Tests/Persistence/GetRepositoryTests.cs`
+  if separate tests improve clarity; reuse existing session fakes without refactoring them.
+- Modify `server/tests/BrewBotApp.Postgres.IntegrationTests/Repositories/RepositoryDatabaseTests.cs`,
+  `InventoryRepositoryDatabaseTests.cs` for new DI factory/namespace/constructor usage.
+  Existing UoW tests may receive mechanical compilation fixes only; no fixture redesign.
+- Report `docs/superpowers/reports/2026-10-10-rep-04-antigravity.md`.
+- Ignored task-specific runners/logs under `.artifacts/repositories/<task-id>/`.
+  Do not edit tracked plan/spec/AGENTS; Codex already records the design/rule.
+
+**Consumes:** accepted IUnitOfWork, Repository<T>, IInventoryRepository and owned PostgreSQL
+fixture. **Produces:** `IRepository<T> IUnitOfWork.GetRepository<T>() where T : class`,
+resolved from current DI scope. No new repository operations, package fields or schema.
+
+- [ ] **1. Add focused tests first.** Prove GetRepository returns the same instance as
+  registered scoped IRepository<T>; repeated calls agree and different scopes differ.
+  Query and register via two model repositories; one UoW SaveChanges persists both.
+  An explicit UoW transaction rolls both back when not committed and commits both
+  when CommitAsync is called. Reuse/extend the existing real-Postgres repository DI test
+  and accepted registration tests rather than duplicating a large fixture.
+  Prove disposed/poisoned/query-faulted/busy/callback-active resolution rejects before
+  provider access, using existing fakes where practical. Missing repository registration
+  throws the standard DI error; no fallback construction. Keep null validation sensible.
+- [ ] **2. Move the BCL contract and implement the small factory.** Follow spec section 7.
+  Keep IRepository methods unchanged. Public production constructor accepts context,
+  TimeProvider, IServiceProvider; old two-argument test seams become internal. GetRepository
+  has the GetTable lifecycle guard, then GetRequiredService<IRepository<T>> on the injected
+  current-scope provider. Legacy internal test constructors without a provider must throw
+  a clear InvalidOperationException if GetRepository is called. No nested service provider,
+  scopes, context, manual repository new, own cache, new dependency or resolver framework.
+- [ ] **3. Wire constructors automatically.** Register IUnitOfWork -> EfUnitOfWork via
+  AddScoped<TService,TImplementation>(); keep IRepository<> -> Repository<> and inventory
+  scoped. Remove unused session DI registration. InventoryRepository accepts IUnitOfWork,
+  validates it and obtains both generic dependencies via GetRepository<T>(); retain all
+  accepted projections and read contracts. Adapt test mocks to the new generic member.
+  Test-only construction/fakes may use new; production services resolve through DI.
+- [ ] **4. Verify public DI and SQL behavior.** Use the proven public RuntimeDataSource
+  DbContext-options override in PostgreSQL DI tests; do not reflect Npgsql.Settings or
+  extract passwords. Prefer ValidateScopes/ValidateOnBuild in test providers. Keep SQL
+  one-SELECT/no-write/no-tracking, owner isolation and tied-page assertions from REP-03.
+- [ ] **5. Final affected gate.** Build the solution once after the final source edit with
+  Release bare -m. Run complete Infrastructure.Tests concurrently with PostgreSQL filter:
+  `FullyQualifiedName~UnitOfWorkDatabaseTests|FullyQualifiedName~UnitOfWorkRegistrationDatabaseTests|FullyQualifiedName~RepositoryDatabaseTests|FullyQualifiedName~InventoryRepositoryDatabaseTests`.
+  Discover exact names first; real PostgreSQL only, max CPU settings zero, retain locks.
+  Use the common ownership, joined-child, exact-TRX, cleanup and catalog-verification
+  procedure above. Do not run RoundTrip or killed-worker harness: unchanged here.
+  Reuse/adapt the REP-03 runner and validate with `.artifacts/repositories/validate_gate.py`.
+- [ ] **6. Handoff after stopped commands/writes.** Report exact changes, commands/results,
+  elapsed time/concurrency, limitations and cleanup truthfully. Do not retry deletion of
+  older artifacts that automatic approval review already rejected; keep those ignored
+  and record retention. RESULT fields: outcome, message, exact report_path,
+  commands_stopped=true. No commit/merge. Wait for the next task per file protocol.
 
 ## Gemini startup message
 

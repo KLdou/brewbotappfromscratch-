@@ -24,14 +24,16 @@ The old `full-persistence` worktree is historical evidence, not an implementatio
 
 ## 1. Boundaries
 
-`Repository<T>` implements the mockable `IRepository<T>` Infrastructure interface.
-Its `T` can be a mapped EF
-row, for example `InventoryItemRow`. Application does not reference Infrastructure,
-EF, these row types, or a generic CRUD contract over them. Application owns
-`IInventoryRepository` and the inventory input/result records.
+`Repository<T>` implements the mockable `IRepository<T>` contract in
+Application.Persistence (moved there in REP-04 to allow IUnitOfWork.GetRepository<T>).
+Its `T` can be a mapped EF row, for example `InventoryItemRow`. Application does
+not reference Infrastructure, EF or concrete EF row types. Its generic contract
+uses only BCL types. Application business consumers use `IInventoryRepository`
+and the inventory input/result records.
 
-`InventoryRepository` composes injected `IRepository<InventoryItemRow>` and
-`IRepository<InventoryReservationRow>`; inheritance is unnecessary. All instances
+`InventoryRepository` receives `IUnitOfWork` through its constructor and obtains
+its two generic repositories via GetRepository<InventoryItemRow>() and
+GetRepository<InventoryReservationRow>(); inheritance is unnecessary. All instances
 receive the same scoped `IUnitOfWork`. Repositories do not construct/dispose a
 DbContext, start/commit transactions, flush, or save. They do not own the UoW lifetime.
 
@@ -74,7 +76,8 @@ normal persistence boundaries.
 
 ## 3. Generic Repository<T> contract
 
-Namespace: `BrewBotApp.Infrastructure.Persistence`. A public interface implemented
+Namespace: `BrewBotApp.Application.Persistence` for IRepository<T>; the sealed
+implementation remains `BrewBotApp.Infrastructure.Persistence`. A public interface implemented
 by sealed `Repository<T>` with a constructor accepting `IUnitOfWork`. Register
 `services.AddScoped(typeof(IRepository<>), typeof(Repository<>))` in the existing
 persistence DI extension; consumers resolve the interface. No second UoW or
@@ -229,3 +232,36 @@ cleanup limitation remains unresolved and is not expanded or claimed fixed here.
   query aggregation executes in the database.
 - [EF testing strategy](https://learn.microsoft.com/en-us/ef/core/testing/choosing-a-testing-strategy):
   mocks do not establish provider query semantics.
+
+
+## 7. User-directed GetRepository<T> and constructor DI (REP-04)
+
+The user explicitly chose entity type T: `unitOfWork.GetRepository<InventoryItemRow>()`
+returns `IRepository<InventoryItemRow>`. Add this synchronous method to Application's
+IUnitOfWork and move the existing BCL-only IRepository<T> there without changing its
+operations. Do not leak EF rows or IServiceProvider into Application contracts.
+
+EfUnitOfWork resolves `IRepository<T>` from the current scope's injected IServiceProvider.
+Scoped open-generic registration supplies identity/caching: repeated GetRepository and
+normal DI resolution give the same instance within one scope; different scopes differ.
+Do not manually construct repositories, create providers/scopes or own a repository cache.
+The provider is not owned/disposed by UoW. Repository<T>'s constructor still receives the
+same scoped IUnitOfWork; deferred resolution avoids a constructor dependency cycle.
+
+Guard GetRepository under the existing gate exactly like GetTable: reject disposed,
+poisoned/query-faulted, busy or callback-active UoW before resolving a service. Allow it
+inside an idle explicit transaction. Preserve all save/transaction/callback behavior.
+
+Use one public production constructor `(BrewBotDbContext, TimeProvider, IServiceProvider)`
+and automatic `AddScoped<IUnitOfWork, EfUnitOfWork>()` registration. Keep the existing
+context/time and session/time construction seams internal for existing persistence tests;
+these legacy seams do not supply DI and GetRepository must fail clearly if used on them.
+An internal provider-aware test overload may reuse initialization for lifecycle tests.
+Wrapping the supplied context in the existing private session adapter is allowed;
+remove unused session registrations rather than introducing another factory framework.
+No public production constructor may silently create a second provider/context.
+
+InventoryRepository receives IUnitOfWork in its constructor and uses its generic access
+method. Other business classes receive typed interfaces in constructors. Register
+behavioral dependencies in composition roots; keep service location contained to this
+Infrastructure factory boundary. DTOs/EF rows and private helpers need no DI ceremony.

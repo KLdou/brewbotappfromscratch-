@@ -149,6 +149,13 @@
   handlers and external adapters, and depend on those interfaces so implementations can
   be mocked. DTOs/EF persistence rows do not need interfaces. Static utilities and private
   implementation helpers need no artificial interface when they are not dependencies.
+- Prefer constructor Dependency Injection for behavioral dependencies. Register dependencies
+  in the composition root so the container resolves them automatically. Keep IUnitOfWork,
+  DbContext and repositories scoped to one request/operation; never create a nested provider
+  or a separate context to obtain a repository. Limit IServiceProvider resolution to the
+  Infrastructure implementation of the explicitly requested GetRepository<T>() boundary;
+  business classes receive typed interfaces through constructors. DTOs/EF rows and private
+  implementation objects may still be constructed normally.
 - Pin the SDK and dependencies when the first executable slice is planned. .NET SDK 10.0.401
   is installed at project creation; no SDK configuration has yet been committed.
 - Use four-space C# indentation, file-scoped namespaces and one main responsibility per file.
