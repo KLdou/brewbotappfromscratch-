@@ -8,6 +8,11 @@
 - User instructions override repository documents. The system design is a draft until reviewed.
 - The old project's migrations, canonical contracts, feature flags and completion plans are
   historical references, not requirements to reproduce old behavior.
+- Use Context7 MCP first for library, framework, SDK and tool documentation questions.
+  Resolve the library ID before querying documentation, and check examples against the
+  versions pinned in this repository. Repository contracts remain authoritative for project
+  behavior. If Context7 is unavailable or lacks relevant coverage, state that limitation and
+  use official primary documentation as a fallback; never claim an unperformed lookup.
 
 ## Roles and handoff
 

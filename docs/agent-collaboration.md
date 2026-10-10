@@ -101,6 +101,20 @@ native interrupt и проверяет остановку исполнителя
 вслепую. Сначала сверить доступные сведения native tools и доказательства остановки прежней
 сессии. При неоднозначности спросить пользователя. Оба транспорта сохраняют одинаковые gates.
 
+## Документация библиотек и инструментов
+
+По решению пользователя от 2026-10-10 Codex, Antigravity и Luna сначала используют
+Context7 MCP, когда требуется документация библиотек, framework, SDK или инструментов.
+Сначала выполнить resolve library ID, затем query documentation; сопоставить найденный
+пример с закреплённой в репозитории версией. Ссылки на существенные основания сохранять
+в дизайне/отчёте. Контракты проекта и пользовательские решения Context7 не заменяет.
+
+Проверять фактически доступные MCP tools каждого исполнителя: наличие Context7 у Codex
+не доказывает его наличие у Antigravity или Luna. Если Context7 недоступен или не покрывает
+вопрос, явно указать это ограничение и использовать официальную первичную документацию.
+Не утверждать использование Context7 без реального вызова; доступная документация не
+заменяет сборку, behavioral tests и проверку реального PostgreSQL.
+
 ## План и шаблон назначения
 
 До существенной реализации Codex пишет подробный план/checklist в целевом worktree.
@@ -111,6 +125,7 @@ native interrupt и проверяет остановку исполнителя
 Open the worktree at <absolute new-project worktree path>.
 Execute only <task ID / step> from <absolute current plan path>.
 Read AGENTS.md and follow <exact authoritative new-project specs/contracts>.
+For library/framework/SDK/tool documentation questions, use Context7 MCP first; resolve the library ID, query docs and check the pinned version. State unavailability or missing coverage before using official primary documentation as fallback.
 Change only <allowlist>; do not change <exclusions>. Do not commit, push or publish.
 Run <exact verification commands>, diagnose and fix failures without weakening gates.
 Mark only verified checklist items - [x] with evidence; identify unverified criteria.
