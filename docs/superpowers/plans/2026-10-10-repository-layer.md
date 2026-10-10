@@ -17,6 +17,7 @@
 - Worktree `D:/Projects/brewbotappfromscratch/.worktrees/repositories`; branch `feat/repositories`.
 - Base `209f3359c9188895be0414c025303c0cfdeff093`. User approved implementation and Gemini; final acceptance/merge is separate.
 - Name the reusable class `Repository<T>`, not RepositoryBase, BaseRepository or a Specification wrapper.
+- Behavioral dependencies use interfaces. Repository<T> implements Infrastructure IRepository<T>; InventoryRepository receives injected IRepository<T> instances and implements Application IInventoryRepository. DTOs/EF rows need no interfaces.
 - Read AGENTS.md, GEMINI.md, docs/agent-collaboration.md, docs/agent-file-protocol.md, the spec and referenced decisions before implementation.
 - Only the exact task in the fresh READY mailbox is authorized. One task at a time. No edits to main/old worktree, dependencies, models, mapping configurations, migrations, API/agent/UI or accepted UoW cleanup/commit behavior.
 - No repository save/commit, raw SQL CRUD tools, lazy loading, separate contexts, global pool clearing or fallback database.
@@ -180,6 +181,7 @@ Assert.True(await after.CanonicalIngredients.AnyAsync(x => x.Id == row.Id));
 
 **Files allowed:**
 - Create `server/src/BrewBotApp.Infrastructure/Persistence/Repository.cs`.
+- Create `server/src/BrewBotApp.Infrastructure/Persistence/IRepository.cs`.
 - Modify `server/src/BrewBotApp.Infrastructure/DependencyInjection.cs` (scoped open-generic registration only).
 - Create `server/tests/BrewBotApp.Infrastructure.Tests/Repositories/RepositoryTests.cs`.
 - Create `server/tests/BrewBotApp.Infrastructure.Tests/Repositories/RepositoryTestUnitOfWork.cs`.
@@ -213,7 +215,7 @@ Assert.Equal(expectedIds, actual.Select(x => x.Id));
   methods. Mutators simply delegate. No extra public CRUD interface in Application.
 
 ```csharp
-services.AddScoped(typeof(Repository<>));
+services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
 // List body after argument validation:
 return await orderBy(unitOfWork.GetTable<T>().AsNoTracking().Where(predicate))
     .Skip(offset).Take(limit).Select(selector).ToListAsync(cancellationToken);
@@ -226,6 +228,8 @@ return await orderBy(unitOfWork.GetTable<T>().AsNoTracking().Where(predicate))
   repositories and IUnitOfWork in one DI scope, register objects through both,
   and verify one UoW save sees both. Reuse REP-01 registration/rollback tests;
   do not duplicate integration tests for every forwarding method/entity.
+  Resolve IRepository<T>, use only the fixture's owned runtime role, and verify
+  repeat resolution within the scope returns the same interface instance.
 - [ ] **4. Final build and affected gate.** Complete Infrastructure.Tests and
   `$postgresFilter = 'FullyQualifiedName~RepositoryDatabaseTests'` concurrently.
 - [ ] **5. Full report and stopped RESULT.** Codex accepts/commits before REP-03.
@@ -262,7 +266,7 @@ Assert.Contains(reservations, x => x.InventoryItemId is null);
 Assert.All(reservations, x => Assert.Equal(canonicalId, x.CanonicalIngredientId));
 ```
 
-- [ ] **2. Implement projections using composed Repository<T> instances.**
+- [ ] **2. Implement projections using composed, injected IRepository<T> instances.**
   Use expression selectors, nullable left-navigation CanonicalName and explicit
   owner/archive/status/filter conditions. Map all exact fields from the spec;
   do not load EF rows then map in memory. Details projects a nested Summary and

@@ -24,13 +24,14 @@ The old `full-persistence` worktree is historical evidence, not an implementatio
 
 ## 1. Boundaries
 
-`Repository<T>` is a reusable Infrastructure class. Its `T` can be a mapped EF
+`Repository<T>` implements the mockable `IRepository<T>` Infrastructure interface.
+Its `T` can be a mapped EF
 row, for example `InventoryItemRow`. Application does not reference Infrastructure,
 EF, these row types, or a generic CRUD contract over them. Application owns
 `IInventoryRepository` and the inventory input/result records.
 
-`InventoryRepository` composes `Repository<InventoryItemRow>` and
-`Repository<InventoryReservationRow>`; inheritance is unnecessary. All instances
+`InventoryRepository` composes injected `IRepository<InventoryItemRow>` and
+`IRepository<InventoryReservationRow>`; inheritance is unnecessary. All instances
 receive the same scoped `IUnitOfWork`. Repositories do not construct/dispose a
 DbContext, start/commit transactions, flush, or save. They do not own the UoW lifetime.
 
@@ -73,14 +74,16 @@ normal persistence boundaries.
 
 ## 3. Generic Repository<T> contract
 
-Namespace: `BrewBotApp.Infrastructure.Persistence`. A public sealed class with a
-constructor accepting `IUnitOfWork`; register it as scoped open generic in the
-existing persistence DI extension. No second UoW or session abstraction is added.
+Namespace: `BrewBotApp.Infrastructure.Persistence`. A public interface implemented
+by sealed `Repository<T>` with a constructor accepting `IUnitOfWork`. Register
+`services.AddScoped(typeof(IRepository<>), typeof(Repository<>))` in the existing
+persistence DI extension; consumers resolve the interface. No second UoW or
+session abstraction is added. The user requested mockable behavioral interfaces
+while REP-02 was running; this requirement applies before its acceptance.
 
 ```csharp
-public sealed class Repository<T> where T : class
+public interface IRepository<T> where T : class
 {
-    public Repository(IUnitOfWork unitOfWork);
     public Task<TResult?> FindAsync<TResult>(
         Expression<Func<T, bool>> predicate,
         Expression<Func<T, TResult>> selector,
@@ -103,7 +106,7 @@ public sealed class Repository<T> where T : class
 }
 ```
 
-This block describes declarations, not a compilable method-body implementation.
+The interface above defines the public operations implemented by `Repository<T>`.
 Find returns the first projected match or null. List orders the filtered query,
 applies Skip/Take and projects before materialization. The caller supplies a
 stable total ordering; inventory adds Id as its tie-breaker. Null predicates,
