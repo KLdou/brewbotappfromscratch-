@@ -21,14 +21,30 @@ public sealed class PersistenceBehaviorTests
         var falseId = Guid.NewGuid();
         await using (var context = new BrewBotDbContext(options))
         {
-            context.CanonicalIngredients.Add(NewIngredient(unsetId, "default.unset", "Unset default"));
-            context.CanonicalIngredients.Add(NewIngredient(falseId, "default.false", "Explicit false", isActive: false));
+            context.CanonicalIngredients.Add(
+                NewIngredient(unsetId, "default.unset", "Unset default")
+            );
+            context.CanonicalIngredients.Add(
+                NewIngredient(falseId, "default.false", "Explicit false", isActive: false)
+            );
             await context.SaveChangesAsync();
         }
 
         await using var read = new BrewBotDbContext(options);
-        Assert.True(await read.CanonicalIngredients.AsNoTracking().Where(row => row.Id == unsetId).Select(row => row.IsActive).SingleAsync());
-        Assert.False(await read.CanonicalIngredients.AsNoTracking().Where(row => row.Id == falseId).Select(row => row.IsActive).SingleAsync());
+        Assert.True(
+            await read
+                .CanonicalIngredients.AsNoTracking()
+                .Where(row => row.Id == unsetId)
+                .Select(row => row.IsActive)
+                .SingleAsync()
+        );
+        Assert.False(
+            await read
+                .CanonicalIngredients.AsNoTracking()
+                .Where(row => row.Id == falseId)
+                .Select(row => row.IsActive)
+                .SingleAsync()
+        );
     }
 
     [Fact]
@@ -43,16 +59,25 @@ public sealed class PersistenceBehaviorTests
         var id = Guid.NewGuid();
         await using (var insert = new BrewBotDbContext(options))
         {
-            insert.CanonicalIngredients.Add(NewIngredient(id, "clock.update", "Before clock update"));
+            insert.CanonicalIngredients.Add(
+                NewIngredient(id, "clock.update", "Before clock update")
+            );
             await insert.SaveChangesAsync();
         }
 
-        var timeProvider = new FixedTimeProvider(new DateTimeOffset(2040, 2, 3, 4, 5, 6, TimeSpan.Zero));
-        var constructor = typeof(BrewBotDbContext).GetConstructor([typeof(DbContextOptions<BrewBotDbContext>), typeof(TimeProvider)]);
+        var timeProvider = new FixedTimeProvider(
+            new DateTimeOffset(2040, 2, 3, 4, 5, 6, TimeSpan.Zero)
+        );
+        var constructor = typeof(BrewBotDbContext).GetConstructor([
+            typeof(DbContextOptions<BrewBotDbContext>),
+            typeof(TimeProvider),
+        ]);
         Assert.NotNull(constructor);
         await using (var update = (BrewBotDbContext)constructor.Invoke([options, timeProvider]))
         {
-            var row = await update.CanonicalIngredients.SingleAsync(candidate => candidate.Id == id);
+            var row = await update.CanonicalIngredients.SingleAsync(candidate =>
+                candidate.Id == id
+            );
             var createdAt = row.CreatedAt;
             var originalVersion = row.ConcurrencyVersion;
             row.Name = "After clock update";
@@ -60,15 +85,25 @@ public sealed class PersistenceBehaviorTests
             Assert.Equal(timeProvider.GetUtcNow(), row.UpdatedAt);
             Assert.Equal(createdAt, row.CreatedAt);
             Assert.Equal(originalVersion + 1, row.ConcurrencyVersion);
-            Assert.Equal(originalVersion, update.Entry(row).Property(candidate => candidate.ConcurrencyVersion).OriginalValue);
+            Assert.Equal(
+                originalVersion,
+                update.Entry(row).Property(candidate => candidate.ConcurrencyVersion).OriginalValue
+            );
         }
 
         await using var verify = new BrewBotDbContext(options);
-        var stored = await verify.CanonicalIngredients.AsNoTracking().SingleAsync(candidate => candidate.Id == id);
+        var stored = await verify
+            .CanonicalIngredients.AsNoTracking()
+            .SingleAsync(candidate => candidate.Id == id);
         Assert.Equal(timeProvider.GetUtcNow(), stored.UpdatedAt);
     }
 
-    private static CanonicalIngredientRow NewIngredient(Guid id, string key, string name, bool? isActive = null)
+    private static CanonicalIngredientRow NewIngredient(
+        Guid id,
+        string key,
+        string name,
+        bool? isActive = null
+    )
     {
         var row = new CanonicalIngredientRow
         {
@@ -77,9 +112,13 @@ public sealed class PersistenceBehaviorTests
             Kind = "Malt",
             Name = name,
             Aliases = [],
-            DefaultStockMode = "Tracked"
+            DefaultStockMode = "Tracked",
         };
-        if (isActive.HasValue) row.IsActive = isActive.Value;
+        if (isActive.HasValue)
+        {
+            row.IsActive = isActive.Value;
+        }
+
         return row;
     }
 
@@ -87,27 +126,53 @@ public sealed class PersistenceBehaviorTests
     {
         var runId = Environment.GetEnvironmentVariable("BREWBOT_TEST_RUN_ID");
         if (!Guid.TryParseExact(runId, "N", out _))
-            throw new InvalidOperationException("BREWBOT_TEST_RUN_ID must be set by the owned-database runner.");
+        {
+            throw new InvalidOperationException(
+                "BREWBOT_TEST_RUN_ID must be set by the owned-database runner."
+            );
+        }
+
         return runId!;
     }
 
-    private static DbContextOptions<BrewBotDbContext> CreateOptions(Npgsql.NpgsqlDataSource dataSource) =>
+    private static DbContextOptions<BrewBotDbContext> CreateOptions(
+        Npgsql.NpgsqlDataSource dataSource
+    ) =>
         new DbContextOptionsBuilder<BrewBotDbContext>()
-            .UseNpgsql(dataSource, npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", "public"))
+            .UseNpgsql(
+                dataSource,
+                npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", "public")
+            )
             .Options;
 
-    private static async Task MigrateUnderMaintenanceGateAsync(OwnedDatabaseLease lease, DbContextOptions<BrewBotDbContext> options)
+    private static async Task MigrateUnderMaintenanceGateAsync(
+        OwnedDatabaseLease lease,
+        DbContextOptions<BrewBotDbContext> options
+    )
     {
-        await using var maintenanceGate = await OwnedDatabaseMaintenanceGate.AcquireAsync(lease.ServerIdentity);
+        await using var maintenanceGate = await OwnedDatabaseMaintenanceGate.AcquireAsync(
+            lease.ServerIdentity
+        );
         var maintenanceTimer = Stopwatch.StartNew();
         try
         {
             await MigrateAsync(options);
-            OwnedDatabaseDiagnostics.Record("schema_test_maintenance", "migration", "succeeded", maintenanceTimer.Elapsed);
+            OwnedDatabaseDiagnostics.Record(
+                "schema_test_maintenance",
+                "migration",
+                "succeeded",
+                maintenanceTimer.Elapsed
+            );
         }
         catch (Exception exception)
         {
-            OwnedDatabaseDiagnostics.Record("schema_test_maintenance", "migration", "failed", maintenanceTimer.Elapsed, exception);
+            OwnedDatabaseDiagnostics.Record(
+                "schema_test_maintenance",
+                "migration",
+                "failed",
+                maintenanceTimer.Elapsed,
+                exception
+            );
             throw;
         }
     }

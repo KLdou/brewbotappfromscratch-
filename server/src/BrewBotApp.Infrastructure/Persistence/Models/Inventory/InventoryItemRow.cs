@@ -1,13 +1,13 @@
 using System.Text.Json;
-using NpgsqlTypes;
-using BrewBotApp.Infrastructure.Persistence.Models.Identity;
-using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
-using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
-using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Communication;
-using BrewBotApp.Infrastructure.Persistence.Models.Stores;
+using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
+using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
+using BrewBotApp.Infrastructure.Persistence.Models.Identity;
 using BrewBotApp.Infrastructure.Persistence.Models.KnowledgeSharing;
+using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
+using BrewBotApp.Infrastructure.Persistence.Models.Stores;
+using NpgsqlTypes;
 
 namespace BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 
@@ -47,15 +47,22 @@ public sealed class InventoryItemRow
     public DateTimeOffset UpdatedAt { get; set; }
     public long ConcurrencyVersion { get; set; }
     public DateTimeOffset? ArchivedAt { get; set; }
-    public ICollection<OperationStockLineRow> OperationStockLineItems { get; set; } = new List<OperationStockLineRow>();
-    public ICollection<BrewPlanIngredientRow> BrewPlanIngredientItems { get; set; } = new List<BrewPlanIngredientRow>();
+    public ICollection<OperationStockLineRow> OperationStockLineItems { get; set; } =
+        new List<OperationStockLineRow>();
+    public ICollection<BrewPlanIngredientRow> BrewPlanIngredientItems { get; set; } =
+        new List<BrewPlanIngredientRow>();
     public AppUserRow AppUser { get; set; } = null!;
     public CanonicalIngredientRow? CanonicalIngredient { get; set; }
     public ShoppingListItemRow? ShoppingListItem { get; set; }
     public InventoryValuationRow? InventoryValuation { get; set; }
-    public ICollection<InventoryValuationRow> InventoryValuationItems { get; set; } = new List<InventoryValuationRow>();
-    public ICollection<InventoryTransactionRow> InventoryTransactionItems { get; set; } = new List<InventoryTransactionRow>();
-    public ICollection<InventoryReservationRow> InventoryReservationItems { get; set; } = new List<InventoryReservationRow>();
-    public ICollection<InventoryMappingEventRow> InventoryMappingEventItems { get; set; } = new List<InventoryMappingEventRow>();
-    public ICollection<BrewIngredientUsageRow> BrewIngredientUsageItems { get; set; } = new List<BrewIngredientUsageRow>();
+    public ICollection<InventoryValuationRow> InventoryValuationItems { get; set; } =
+        new List<InventoryValuationRow>();
+    public ICollection<InventoryTransactionRow> InventoryTransactionItems { get; set; } =
+        new List<InventoryTransactionRow>();
+    public ICollection<InventoryReservationRow> InventoryReservationItems { get; set; } =
+        new List<InventoryReservationRow>();
+    public ICollection<InventoryMappingEventRow> InventoryMappingEventItems { get; set; } =
+        new List<InventoryMappingEventRow>();
+    public ICollection<BrewIngredientUsageRow> BrewIngredientUsageItems { get; set; } =
+        new List<BrewIngredientUsageRow>();
 }

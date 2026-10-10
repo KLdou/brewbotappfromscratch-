@@ -19,4 +19,5 @@ public sealed record InventoryPackageDetails(
     DateOnly? MilledOn,
     string? StorageLocation,
     string? Notes,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt
+);

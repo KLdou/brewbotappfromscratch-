@@ -14,4 +14,5 @@ public sealed record InventoryPackageSummary(
     DateOnly? BestBefore,
     DateTimeOffset CreatedAt,
     DateTimeOffset? ArchivedAt,
-    long ConcurrencyVersion);
+    long ConcurrencyVersion
+);

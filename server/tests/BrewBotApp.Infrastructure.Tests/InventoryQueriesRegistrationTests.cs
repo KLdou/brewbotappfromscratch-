@@ -18,7 +18,9 @@ public sealed class InventoryQueriesRegistrationTests
 
         using var provider = services.BuildServiceProvider();
 
-        Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IInventoryQueries>());
+        Assert.Throws<InvalidOperationException>(() =>
+            provider.GetRequiredService<IInventoryQueries>()
+        );
     }
 
     [Fact]
@@ -47,14 +49,40 @@ public sealed class InventoryQueriesRegistrationTests
         var aMalt = await queryA.GetDetailedAsync(new(IngredientKind: "Malt"));
         var bHop = await queryB.GetDetailedAsync(new(IngredientKind: "Hop"));
 
-        Assert.All(new[] { aHop, aMalt }, result => Assert.Equal(ownerA.ToString("N"), Assert.Single(result.Value!.Items).Name));
-        Assert.All(new[] { bMalt, bHop }, result => Assert.Equal(ownerB.ToString("N"), Assert.Single(result.Value!.Items).Name));
-        Assert.Collection(((ScopeInventoryRepository)repositoryA).Calls,
-            call => { Assert.Equal(ownerA, call.Owner); Assert.Equal("Hop", call.Filter.IngredientKind); },
-            call => { Assert.Equal(ownerA, call.Owner); Assert.Equal("Malt", call.Filter.IngredientKind); });
-        Assert.Collection(((ScopeInventoryRepository)repositoryB).Calls,
-            call => { Assert.Equal(ownerB, call.Owner); Assert.Equal("Malt", call.Filter.IngredientKind); },
-            call => { Assert.Equal(ownerB, call.Owner); Assert.Equal("Hop", call.Filter.IngredientKind); });
+        Assert.All(
+            new[] { aHop, aMalt },
+            result => Assert.Equal(ownerA.ToString("N"), Assert.Single(result.Value!.Items).Name)
+        );
+        Assert.All(
+            new[] { bMalt, bHop },
+            result => Assert.Equal(ownerB.ToString("N"), Assert.Single(result.Value!.Items).Name)
+        );
+        Assert.Collection(
+            ((ScopeInventoryRepository)repositoryA).Calls,
+            call =>
+            {
+                Assert.Equal(ownerA, call.Owner);
+                Assert.Equal("Hop", call.Filter.IngredientKind);
+            },
+            call =>
+            {
+                Assert.Equal(ownerA, call.Owner);
+                Assert.Equal("Malt", call.Filter.IngredientKind);
+            }
+        );
+        Assert.Collection(
+            ((ScopeInventoryRepository)repositoryB).Calls,
+            call =>
+            {
+                Assert.Equal(ownerB, call.Owner);
+                Assert.Equal("Malt", call.Filter.IngredientKind);
+            },
+            call =>
+            {
+                Assert.Equal(ownerB, call.Owner);
+                Assert.Equal("Hop", call.Filter.IngredientKind);
+            }
+        );
     }
 
     private static ServiceProvider CreateHost()
@@ -69,35 +97,65 @@ public sealed class InventoryQueriesRegistrationTests
     private sealed class ImmutableActor(Guid userId) : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
-        public bool HasPermission(ApplicationPermission permission) => permission == ApplicationPermission.InventoryRead;
+
+        public bool HasPermission(ApplicationPermission permission) =>
+            permission == ApplicationPermission.InventoryRead;
     }
 
     private class ScopeInventoryRepository : IInventoryRepository
     {
         public List<(Guid Owner, InventoryBalanceFilter Filter)> Calls { get; } = [];
-        public Task<IReadOnlyList<InventoryIngredientBalance>> ListIngredientBalancesAsync(
-            Guid ownerId, InventoryBalanceFilter filter, CancellationToken cancellationToken = default) =>
-            Read(ownerId, filter);
 
-        private Task<IReadOnlyList<InventoryIngredientBalance>> Read(Guid ownerId, InventoryBalanceFilter filter)
+        public Task<IReadOnlyList<InventoryIngredientBalance>> ListIngredientBalancesAsync(
+            Guid ownerId,
+            InventoryBalanceFilter filter,
+            CancellationToken cancellationToken = default
+        ) => Read(ownerId, filter);
+
+        private Task<IReadOnlyList<InventoryIngredientBalance>> Read(
+            Guid ownerId,
+            InventoryBalanceFilter filter
+        )
         {
             Calls.Add((ownerId, filter));
-            return Task.FromResult<IReadOnlyList<InventoryIngredientBalance>>(
-                [new(null, Guid.NewGuid(), ownerId.ToString("N"), filter.IngredientKind, "each", 1m, 1)]);
+            return Task.FromResult<IReadOnlyList<InventoryIngredientBalance>>([
+                new(
+                    null,
+                    Guid.NewGuid(),
+                    ownerId.ToString("N"),
+                    filter.IngredientKind,
+                    "each",
+                    1m,
+                    1
+                ),
+            ]);
         }
 
-        public Task<IReadOnlyList<InventoryPackageSummary>> ListPackagesAsync(Guid ownerId,
-            InventoryPackageFilter filter, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<InventoryPackageDetails?> GetPackageAsync(Guid ownerId, Guid packageId, bool includeArchived = false,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<IReadOnlyList<InventoryReservationSnapshot>> ListActiveReservationsAsync(Guid ownerId,
-            InventoryReservationFilter filter, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<IReadOnlyList<InventoryPackageSummary>> ListPackagesAsync(
+            Guid ownerId,
+            InventoryPackageFilter filter,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+
+        public Task<InventoryPackageDetails?> GetPackageAsync(
+            Guid ownerId,
+            Guid packageId,
+            bool includeArchived = false,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<InventoryReservationSnapshot>> ListActiveReservationsAsync(
+            Guid ownerId,
+            InventoryReservationFilter filter,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
     }
 
     private sealed class EmptyHierarchyRepository : ICanonicalHierarchyRepository
     {
         public Task<IReadOnlyList<CanonicalHierarchyNode>> ListNodesAsync(
-            IReadOnlyCollection<string> ingredientKinds, CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<CanonicalHierarchyNode>>([]);
+            IReadOnlyCollection<string> ingredientKinds,
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult<IReadOnlyList<CanonicalHierarchyNode>>([]);
     }
 }

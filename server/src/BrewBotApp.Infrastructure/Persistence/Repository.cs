@@ -4,25 +4,29 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BrewBotApp.Infrastructure.Persistence;
 
-public sealed class Repository<T> : IRepository<T> where T : class
+public sealed class Repository<T> : IRepository<T>
+    where T : class
 {
-    private readonly IUnitOfWork _unitOfWork;
+    private readonly IUnitOfWork unitOfWork;
 
     public Repository(IUnitOfWork unitOfWork)
     {
         ArgumentNullException.ThrowIfNull(unitOfWork);
-        _unitOfWork = unitOfWork;
+        this.unitOfWork = unitOfWork;
     }
 
     public async Task<TResult?> FindAsync<TResult>(
         Expression<Func<T, bool>> predicate,
         Expression<Func<T, TResult>> selector,
-        CancellationToken cancellationToken = default) where TResult : class
+        CancellationToken cancellationToken = default
+    )
+        where TResult : class
     {
         ArgumentNullException.ThrowIfNull(predicate);
         ArgumentNullException.ThrowIfNull(selector);
 
-        return await _unitOfWork.GetTable<T>()
+        return await this
+            .unitOfWork.GetTable<T>()
             .AsNoTracking()
             .Where(predicate)
             .Select(selector)
@@ -33,46 +37,57 @@ public sealed class Repository<T> : IRepository<T> where T : class
         Expression<Func<T, bool>> predicate,
         Expression<Func<T, TResult>> selector,
         Func<IQueryable<T>, IOrderedQueryable<T>> orderBy,
-        int offset, int limit, CancellationToken cancellationToken = default)
+        int offset,
+        int limit,
+        CancellationToken cancellationToken = default
+    )
     {
         ArgumentNullException.ThrowIfNull(predicate);
         ArgumentNullException.ThrowIfNull(selector);
         ArgumentNullException.ThrowIfNull(orderBy);
         if (offset < 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(offset), offset, "Offset must be nonnegative.");
+            throw new ArgumentOutOfRangeException(
+                nameof(offset),
+                offset,
+                "Offset must be nonnegative."
+            );
         }
         if (limit < 1 || limit > 200)
         {
-            throw new ArgumentOutOfRangeException(nameof(limit), limit, "Limit must be between 1 and 200.");
+            throw new ArgumentOutOfRangeException(
+                nameof(limit),
+                limit,
+                "Limit must be between 1 and 200."
+            );
         }
 
-        var query = orderBy(_unitOfWork.GetTable<T>().AsNoTracking().Where(predicate));
-        return await query
-            .Skip(offset)
-            .Take(limit)
-            .Select(selector)
-            .ToListAsync(cancellationToken);
+        var query = orderBy(this.unitOfWork.GetTable<T>().AsNoTracking().Where(predicate));
+        return await query.Skip(offset).Take(limit).Select(selector).ToListAsync(cancellationToken);
     }
 
     public async Task<bool> AnyAsync(
         Expression<Func<T, bool>> predicate,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         ArgumentNullException.ThrowIfNull(predicate);
 
-        return await _unitOfWork.GetTable<T>()
+        return await this
+            .unitOfWork.GetTable<T>()
             .AsNoTracking()
             .AnyAsync(predicate, cancellationToken);
     }
 
     public async Task<int> CountAsync(
         Expression<Func<T, bool>> predicate,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         ArgumentNullException.ThrowIfNull(predicate);
 
-        return await _unitOfWork.GetTable<T>()
+        return await this
+            .unitOfWork.GetTable<T>()
             .AsNoTracking()
             .CountAsync(predicate, cancellationToken);
     }
@@ -83,35 +98,37 @@ public sealed class Repository<T> : IRepository<T> where T : class
     /// </summary>
     public async Task<T?> GetForUpdateAsync(
         Expression<Func<T, bool>> predicate,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         ArgumentNullException.ThrowIfNull(predicate);
 
-        return await _unitOfWork.GetTable<T>()
+        return await this
+            .unitOfWork.GetTable<T>()
             .SingleOrDefaultAsync(predicate, cancellationToken);
     }
 
     public void Add(T entity)
     {
         ArgumentNullException.ThrowIfNull(entity);
-        _unitOfWork.Add(entity);
+        this.unitOfWork.Add(entity);
     }
 
     public void AddRange(IEnumerable<T> entities)
     {
         ArgumentNullException.ThrowIfNull(entities);
-        _unitOfWork.AddRange(entities);
+        this.unitOfWork.AddRange(entities);
     }
 
     public void Remove(T entity)
     {
         ArgumentNullException.ThrowIfNull(entity);
-        _unitOfWork.Remove(entity);
+        this.unitOfWork.Remove(entity);
     }
 
     public void RemoveRange(IEnumerable<T> entities)
     {
         ArgumentNullException.ThrowIfNull(entities);
-        _unitOfWork.RemoveRange(entities);
+        this.unitOfWork.RemoveRange(entities);
     }
 }

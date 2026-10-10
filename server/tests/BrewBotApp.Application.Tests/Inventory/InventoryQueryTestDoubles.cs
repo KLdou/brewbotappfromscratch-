@@ -24,32 +24,54 @@ internal sealed class ActorFake(Guid userId, bool inventoryRead) : IApplicationA
     }
 }
 
-internal sealed class InventoryRepositoryFake(IReadOnlyList<InventoryIngredientBalance> balances) : IInventoryRepository
+internal sealed class InventoryRepositoryFake(IReadOnlyList<InventoryIngredientBalance> balances)
+    : IInventoryRepository
 {
-    public List<(Guid OwnerId, InventoryBalanceFilter Filter, CancellationToken Token)> Calls { get; } = [];
+    public List<(
+        Guid OwnerId,
+        InventoryBalanceFilter Filter,
+        CancellationToken Token
+    )> Calls { get; } = [];
     public Exception? Failure { get; set; }
 
     public Task<IReadOnlyList<InventoryIngredientBalance>> ListIngredientBalancesAsync(
-        Guid ownerId, InventoryBalanceFilter filter, CancellationToken cancellationToken = default)
+        Guid ownerId,
+        InventoryBalanceFilter filter,
+        CancellationToken cancellationToken = default
+    )
     {
         Calls.Add((ownerId, filter, cancellationToken));
         if (Failure is not null)
+        {
             return Task.FromException<IReadOnlyList<InventoryIngredientBalance>>(Failure);
+        }
+
         return Task.FromResult(balances);
     }
 
-    public Task<IReadOnlyList<InventoryPackageSummary>> ListPackagesAsync(Guid ownerId, InventoryPackageFilter filter,
-        CancellationToken cancellationToken = default) => Unsupported<IReadOnlyList<InventoryPackageSummary>>();
+    public Task<IReadOnlyList<InventoryPackageSummary>> ListPackagesAsync(
+        Guid ownerId,
+        InventoryPackageFilter filter,
+        CancellationToken cancellationToken = default
+    ) => Unsupported<IReadOnlyList<InventoryPackageSummary>>();
 
-    public Task<InventoryPackageDetails?> GetPackageAsync(Guid ownerId, Guid packageId, bool includeArchived = false,
-        CancellationToken cancellationToken = default) => Unsupported<InventoryPackageDetails?>();
+    public Task<InventoryPackageDetails?> GetPackageAsync(
+        Guid ownerId,
+        Guid packageId,
+        bool includeArchived = false,
+        CancellationToken cancellationToken = default
+    ) => Unsupported<InventoryPackageDetails?>();
 
-    public Task<IReadOnlyList<InventoryReservationSnapshot>> ListActiveReservationsAsync(Guid ownerId,
-        InventoryReservationFilter filter, CancellationToken cancellationToken = default) =>
-        Unsupported<IReadOnlyList<InventoryReservationSnapshot>>();
+    public Task<IReadOnlyList<InventoryReservationSnapshot>> ListActiveReservationsAsync(
+        Guid ownerId,
+        InventoryReservationFilter filter,
+        CancellationToken cancellationToken = default
+    ) => Unsupported<IReadOnlyList<InventoryReservationSnapshot>>();
 
     private static Task<T> Unsupported<T>() =>
-        Task.FromException<T>(new NotSupportedException("This query fake supports aggregate reads only."));
+        Task.FromException<T>(
+            new NotSupportedException("This query fake supports aggregate reads only.")
+        );
 }
 
 internal sealed class CanonicalHierarchyRepositoryFake(IReadOnlyList<CanonicalHierarchyNode> nodes)
@@ -59,11 +81,16 @@ internal sealed class CanonicalHierarchyRepositoryFake(IReadOnlyList<CanonicalHi
     public Exception? Failure { get; set; }
 
     public Task<IReadOnlyList<CanonicalHierarchyNode>> ListNodesAsync(
-        IReadOnlyCollection<string> ingredientKinds, CancellationToken cancellationToken = default)
+        IReadOnlyCollection<string> ingredientKinds,
+        CancellationToken cancellationToken = default
+    )
     {
         Calls.Add((ingredientKinds, cancellationToken));
         if (Failure is not null)
+        {
             return Task.FromException<IReadOnlyList<CanonicalHierarchyNode>>(Failure);
+        }
+
         return Task.FromResult(nodes);
     }
 }

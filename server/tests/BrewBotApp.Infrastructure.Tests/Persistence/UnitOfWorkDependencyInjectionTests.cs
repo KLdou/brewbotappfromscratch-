@@ -11,7 +11,9 @@ public sealed class UnitOfWorkDependencyInjectionTests
     public async Task Consumers_share_unit_of_work_and_context_within_scope_but_not_across_scopes()
     {
         var services = new ServiceCollection();
-        services.AddBrewBotPersistence("Host=localhost;Database=brewbot_di_identity;Username=test;Password=test");
+        services.AddBrewBotPersistence(
+            "Host=localhost;Database=brewbot_di_identity;Username=test;Password=test"
+        );
         services.AddScoped<FirstConsumer>();
         services.AddScoped<SecondConsumer>();
         await using var provider = services.BuildServiceProvider(validateScopes: true);

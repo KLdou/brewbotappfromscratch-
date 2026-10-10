@@ -6,11 +6,17 @@ using Npgsql;
 
 namespace BrewBotApp.TestSupport.Schema;
 
-public sealed record PostgresCatalogSnapshot(string ServerVersion, string Database, string User, JsonDocument Structure, string StructuralSha256);
+public sealed record PostgresCatalogSnapshot(
+    string ServerVersion,
+    string Database,
+    string User,
+    JsonDocument Structure,
+    string StructuralSha256
+);
 
 public static class PostgresCatalogExporter
 {
-    private const string ExportSql = """
+    private const string exportSql = """
         SELECT jsonb_build_object(
             'tables', coalesce((
                 SELECT jsonb_agg(jsonb_build_object(
@@ -88,10 +94,17 @@ public static class PostgresCatalogExporter
         )::text;
         """;
 
-    public static async Task<PostgresCatalogSnapshot> ExportAsync(NpgsqlDataSource dataSource, string schema, CancellationToken cancellationToken = default)
+    public static async Task<PostgresCatalogSnapshot> ExportAsync(
+        NpgsqlDataSource dataSource,
+        string schema,
+        CancellationToken cancellationToken = default
+    )
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        await using var info = new NpgsqlCommand("SELECT current_setting('server_version'), current_database(), current_user", connection);
+        await using var info = new NpgsqlCommand(
+            "SELECT current_setting('server_version'), current_database(), current_user",
+            connection
+        );
         await using var infoReader = await info.ExecuteReaderAsync(cancellationToken);
         await infoReader.ReadAsync(cancellationToken);
         var serverVersion = infoReader.GetString(0);
@@ -99,13 +112,20 @@ public static class PostgresCatalogExporter
         var user = infoReader.GetString(2);
         await infoReader.CloseAsync();
 
-        await using var command = new NpgsqlCommand(ExportSql, connection);
+        await using var command = new NpgsqlCommand(exportSql, connection);
         command.Parameters.AddWithValue("schema", schema);
-        var raw = (string?)await command.ExecuteScalarAsync(cancellationToken)
-            ?? throw new InvalidOperationException($"PostgreSQL catalog export returned no document for schema '{schema}'.");
+        var raw =
+            (string?)await command.ExecuteScalarAsync(cancellationToken)
+            ?? throw new InvalidOperationException(
+                $"PostgreSQL catalog export returned no document for schema '{schema}'."
+            );
         var normalized = NormalizeSchema(raw, schema);
         var structure = JsonDocument.Parse(normalized);
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(structure.RootElement.GetRawText()))).ToLowerInvariant();
+        var hash = Convert
+            .ToHexString(
+                SHA256.HashData(Encoding.UTF8.GetBytes(structure.RootElement.GetRawText()))
+            )
+            .ToLowerInvariant();
         return new PostgresCatalogSnapshot(serverVersion, database, user, structure, hash);
     }
 

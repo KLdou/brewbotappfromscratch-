@@ -5,9 +5,17 @@ namespace BrewBotApp.TestSupport.Fixtures;
 
 public sealed class DictionaryGraph
 {
-    private DictionaryGraph(CanonicalIngredientRow parent, CanonicalIngredientRow child, IngredientTagRow tag,
-        CanonicalIngredientTagRow tagMap, BeerStyleRow style, IngredientReferenceRow reference,
-        CalculationPolicyRow policy, KnowledgeDocumentRow document, KnowledgeDocumentVersionRow documentVersion)
+    private DictionaryGraph(
+        CanonicalIngredientRow parent,
+        CanonicalIngredientRow child,
+        IngredientTagRow tag,
+        CanonicalIngredientTagRow tagMap,
+        BeerStyleRow style,
+        IngredientReferenceRow reference,
+        CalculationPolicyRow policy,
+        KnowledgeDocumentRow document,
+        KnowledgeDocumentVersionRow documentVersion
+    )
     {
         Parent = parent;
         Child = child;
@@ -48,7 +56,7 @@ public sealed class DictionaryGraph
             DefaultStockMode = "Tracked",
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var child = new CanonicalIngredientRow
         {
@@ -62,7 +70,7 @@ public sealed class DictionaryGraph
             DefaultStockMode = "Tracked",
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var tag = new IngredientTagRow
         {
@@ -72,13 +80,13 @@ public sealed class DictionaryGraph
             Category = "Malt",
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var tagMap = new CanonicalIngredientTagRow
         {
             CanonicalIngredientId = childId,
             TagId = tagId,
-            CreatedAt = now
+            CreatedAt = now,
         };
         var style = new BeerStyleRow
         {
@@ -90,7 +98,7 @@ public sealed class DictionaryGraph
             Name = "Round Trip Pale Ale",
             OgBrixMin = 10.000001m,
             OgBrixMax = 14m,
-            CreatedAt = now
+            CreatedAt = now,
         };
         var document = new KnowledgeDocumentRow
         {
@@ -101,7 +109,7 @@ public sealed class DictionaryGraph
             IsActive = true,
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var documentVersion = new KnowledgeDocumentVersionRow
         {
@@ -112,7 +120,7 @@ public sealed class DictionaryGraph
             Title = "Dictionary source v1",
             ContentText = "canonical Pilsner malt facts",
             VerifiedAt = now,
-            CreatedAt = now
+            CreatedAt = now,
         };
         var reference = new IngredientReferenceRow
         {
@@ -127,7 +135,7 @@ public sealed class DictionaryGraph
             SourceDocumentVersionId = versionId,
             SourceLocator = "page-4",
             EffectiveFrom = now,
-            CreatedAt = now
+            CreatedAt = now,
         };
         var policy = new CalculationPolicyRow
         {
@@ -139,9 +147,19 @@ public sealed class DictionaryGraph
             MaltAbsorptionMlPerG = 0.8m,
             SourceDocumentVersionId = versionId,
             Description = "A typed policy sourced from a versioned document",
-            CreatedAt = now
+            CreatedAt = now,
         };
 
-        return new DictionaryGraph(parent, child, tag, tagMap, style, reference, policy, document, documentVersion);
+        return new DictionaryGraph(
+            parent,
+            child,
+            tag,
+            tagMap,
+            style,
+            reference,
+            policy,
+            document,
+            documentVersion
+        );
     }
 }

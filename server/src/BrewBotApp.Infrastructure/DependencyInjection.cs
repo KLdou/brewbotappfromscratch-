@@ -1,6 +1,6 @@
+using BrewBotApp.Application.Canonical;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Queries;
-using BrewBotApp.Application.Canonical;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Repositories;
@@ -18,7 +18,10 @@ public static class DependencyInjection
         return services;
     }
 
-    public static IServiceCollection AddBrewBotPersistence(this IServiceCollection services, string connectionString)
+    public static IServiceCollection AddBrewBotPersistence(
+        this IServiceCollection services,
+        string connectionString
+    )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         services.AddSingleton(TimeProvider.System);

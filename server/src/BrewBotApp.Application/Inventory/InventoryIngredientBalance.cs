@@ -7,4 +7,5 @@ public sealed record InventoryIngredientBalance(
     string? IngredientKind,
     string Unit,
     decimal Amount,
-    long PackageCount);
+    long PackageCount
+);

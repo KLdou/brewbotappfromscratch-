@@ -1,13 +1,13 @@
 using System.Text.Json;
-using NpgsqlTypes;
-using BrewBotApp.Infrastructure.Persistence.Models.Identity;
-using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
-using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
-using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Communication;
-using BrewBotApp.Infrastructure.Persistence.Models.Stores;
+using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
+using BrewBotApp.Infrastructure.Persistence.Models.Identity;
+using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using BrewBotApp.Infrastructure.Persistence.Models.KnowledgeSharing;
+using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
+using BrewBotApp.Infrastructure.Persistence.Models.Stores;
+using NpgsqlTypes;
 
 namespace BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
 
@@ -31,5 +31,6 @@ public sealed class WaterProfileRow
     public DateTimeOffset? ArchivedAt { get; set; }
     public AppUserRow AppUser { get; set; } = null!;
     public KnowledgeDocumentVersionRow? KnowledgeDocumentVersion { get; set; }
-    public ICollection<BrewPlanWaterRow> BrewPlanWaterItems { get; set; } = new List<BrewPlanWaterRow>();
+    public ICollection<BrewPlanWaterRow> BrewPlanWaterItems { get; set; } =
+        new List<BrewPlanWaterRow>();
 }

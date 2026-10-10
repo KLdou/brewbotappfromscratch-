@@ -5,16 +5,29 @@ namespace BrewBotApp.TestSupport.Fixtures;
 
 public sealed class BrewingGraph
 {
-    private BrewingGraph(InventoryGraph inventoryGraph, BrewSessionRow session, BrewSessionStepRow sessionStep,
-        BrewIngredientUsageRow usage, BrewUsageRevisionRow usageRevision, UsageLedgerAllocationRow allocation,
+    private BrewingGraph(
+        InventoryGraph inventoryGraph,
+        BrewSessionRow session,
+        BrewSessionStepRow sessionStep,
+        BrewIngredientUsageRow usage,
+        BrewUsageRevisionRow usageRevision,
+        UsageLedgerAllocationRow allocation,
         BrewIngredientUsageRow unknownStockUsage,
-        BrewMeasurementRow measurement, BrewMeasurementRow originalExtractMeasurement,
-        MeasurementRevisionRow measurementRevision, MeasurementRevisionRow originalExtractRevision,
-        MeasurementCorrectionRow correction, BrewMeasurementSelectionRow selection,
-        BrewCalculationRow planCalculation, BrewCalculationRow actualCalculation,
-        CalculationUsageInputRow usageInput, CalculationMeasurementInputRow measurementInput,
-        BrewEventRow brewEvent, BrewEquipmentUseRow equipmentUse, PackagingEntryRow packaging,
-        OperationStockLineRow operationUsageLine)
+        BrewMeasurementRow measurement,
+        BrewMeasurementRow originalExtractMeasurement,
+        MeasurementRevisionRow measurementRevision,
+        MeasurementRevisionRow originalExtractRevision,
+        MeasurementCorrectionRow correction,
+        BrewMeasurementSelectionRow selection,
+        BrewCalculationRow planCalculation,
+        BrewCalculationRow actualCalculation,
+        CalculationUsageInputRow usageInput,
+        CalculationMeasurementInputRow measurementInput,
+        BrewEventRow brewEvent,
+        BrewEquipmentUseRow equipmentUse,
+        PackagingEntryRow packaging,
+        OperationStockLineRow operationUsageLine
+    )
     {
         InventoryGraph = inventoryGraph;
         Session = session;
@@ -87,7 +100,7 @@ public sealed class BrewingGraph
             CreatedAt = now,
             UpdatedAt = now,
             ConcurrencyVersion = 1,
-            PlanRevisionId = plan.Revision.Id
+            PlanRevisionId = plan.Revision.Id,
         };
         var sessionStep = new BrewSessionStepRow
         {
@@ -107,7 +120,7 @@ public sealed class BrewingGraph
             CreatedAt = now,
             UpdatedAt = now,
             ConcurrencyVersion = 1,
-            PlanRevisionId = plan.Revision.Id
+            PlanRevisionId = plan.Revision.Id,
         };
         var usage = new BrewIngredientUsageRow
         {
@@ -122,7 +135,7 @@ public sealed class BrewingGraph
             CreatedAt = now,
             UpdatedAt = now,
             ConcurrencyVersion = 1,
-            PlanRevisionId = plan.Revision.Id
+            PlanRevisionId = plan.Revision.Id,
         };
         var unknownStockUsage = new BrewIngredientUsageRow
         {
@@ -137,7 +150,7 @@ public sealed class BrewingGraph
             CreatedAt = now,
             UpdatedAt = now,
             ConcurrencyVersion = 1,
-            PlanRevisionId = plan.Revision.Id
+            PlanRevisionId = plan.Revision.Id,
         };
         var usageRevision = new BrewUsageRevisionRow
         {
@@ -161,7 +174,7 @@ public sealed class BrewingGraph
             ValuationId = inventory.Valuation.Id,
             OccurredAt = now.AddMinutes(45),
             IsVoid = false,
-            CreatedAt = now
+            CreatedAt = now,
         };
         var allocation = new UsageLedgerAllocationRow
         {
@@ -174,7 +187,7 @@ public sealed class BrewingGraph
             LineNumber = 1,
             ConsumedDelta = -100m,
             Kind = "StockEffect",
-            CreatedAt = now
+            CreatedAt = now,
         };
         var measurement = new BrewMeasurementRow
         {
@@ -184,7 +197,7 @@ public sealed class BrewingGraph
             Kind = "Density",
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var originalExtractMeasurement = new BrewMeasurementRow
         {
@@ -194,7 +207,7 @@ public sealed class BrewingGraph
             Kind = "Density",
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var measurementRevision = new MeasurementRevisionRow
         {
@@ -218,7 +231,7 @@ public sealed class BrewingGraph
             CalibrationTemperatureC = 20m,
             WortCorrectionFactor = 1.04m,
             IsVoid = false,
-            CreatedAt = now
+            CreatedAt = now,
         };
         var originalExtractRevision = new MeasurementRevisionRow
         {
@@ -238,7 +251,7 @@ public sealed class BrewingGraph
             TimePrecision = "Instant",
             FermentationContext = "BeforeAlcohol",
             IsVoid = false,
-            CreatedAt = now
+            CreatedAt = now,
         };
         var correction = new MeasurementCorrectionRow
         {
@@ -253,7 +266,7 @@ public sealed class BrewingGraph
             CorrectedUnit = "SG",
             OriginalExtractBrix = 12.5m,
             State = "Calculated",
-            CreatedAt = now
+            CreatedAt = now,
         };
         var selection = new BrewMeasurementSelectionRow
         {
@@ -265,7 +278,7 @@ public sealed class BrewingGraph
             OperationId = inventory.Operation.Id,
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var planCalculation = new BrewCalculationRow
         {
@@ -279,7 +292,7 @@ public sealed class BrewingGraph
             EfficiencySource = "Unknown",
             MissingInputCodes = ["plan-efficiency-unknown"],
             CreatedAt = now,
-            PlanRevisionId = plan.Revision.Id
+            PlanRevisionId = plan.Revision.Id,
         };
         var actualCalculation = new BrewCalculationRow
         {
@@ -299,7 +312,7 @@ public sealed class BrewingGraph
             OgBrix = 12.5m,
             MissingInputCodes = [],
             CreatedAt = now,
-            PlanRevisionId = plan.Revision.Id
+            PlanRevisionId = plan.Revision.Id,
         };
         var usageInput = new CalculationUsageInputRow
         {
@@ -315,7 +328,7 @@ public sealed class BrewingGraph
             EffectiveAlphaAcidPercent = null,
             EffectiveAlphaAcidPercentSource = "Unknown",
             EffectiveColorEbc = 5.2m,
-            EffectiveColorEbcSource = "Reference"
+            EffectiveColorEbcSource = "Reference",
         };
         var measurementInput = new CalculationMeasurementInputRow
         {
@@ -325,7 +338,7 @@ public sealed class BrewingGraph
             BrewSessionId = sessionId,
             MeasurementRevisionId = measurementRevisionId,
             CorrectionId = correction.Id,
-            CreatedAt = now
+            CreatedAt = now,
         };
         var brewEvent = new BrewEventRow
         {
@@ -339,7 +352,7 @@ public sealed class BrewingGraph
             StepId = sessionStep.Id,
             UsageId = usageId,
             MeasurementId = measurementId,
-            CreatedAt = now
+            CreatedAt = now,
         };
         var equipmentUse = new BrewEquipmentUseRow
         {
@@ -356,7 +369,7 @@ public sealed class BrewingGraph
             CreatedAt = now,
             UpdatedAt = now,
             ConcurrencyVersion = 1,
-            PlanRevisionId = plan.Revision.Id
+            PlanRevisionId = plan.Revision.Id,
         };
         var packaging = new PackagingEntryRow
         {
@@ -368,7 +381,7 @@ public sealed class BrewingGraph
             NominalVolumeMl = 500m,
             PackagedOn = new DateOnly(2026, 10, 15),
             OperationId = inventory.Operation.Id,
-            CreatedAt = now
+            CreatedAt = now,
         };
         var operationUsageLine = new OperationStockLineRow
         {
@@ -381,12 +394,31 @@ public sealed class BrewingGraph
             ExistingUsageId = usageId,
             RequestedActualAmount = 100m,
             IngredientKind = "Malt",
-            CreatedAt = now
+            CreatedAt = now,
         };
 
-        return new BrewingGraph(inventory, session, sessionStep, usage, usageRevision, allocation, unknownStockUsage,
-            measurement, originalExtractMeasurement, measurementRevision, originalExtractRevision,
-            correction, selection, planCalculation, actualCalculation, usageInput, measurementInput,
-            brewEvent, equipmentUse, packaging, operationUsageLine);
+        return new BrewingGraph(
+            inventory,
+            session,
+            sessionStep,
+            usage,
+            usageRevision,
+            allocation,
+            unknownStockUsage,
+            measurement,
+            originalExtractMeasurement,
+            measurementRevision,
+            originalExtractRevision,
+            correction,
+            selection,
+            planCalculation,
+            actualCalculation,
+            usageInput,
+            measurementInput,
+            brewEvent,
+            equipmentUse,
+            packaging,
+            operationUsageLine
+        );
     }
 }

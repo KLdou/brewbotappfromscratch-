@@ -6,7 +6,11 @@ internal static class PersistenceDiagnostics
 {
     internal static void ReportCleanupFailure(string operation, Exception failure)
     {
-        if (failure is null) return;
+        if (failure is null)
+        {
+            return;
+        }
+
         try
         {
             var op = string.IsNullOrWhiteSpace(operation) ? "cleanup" : operation.Trim();

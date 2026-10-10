@@ -5,8 +5,15 @@ namespace BrewBotApp.TestSupport.Fixtures;
 
 public sealed class StoreShoppingGraph
 {
-    private StoreShoppingGraph(AppUserRow user, StoreRow store, StoreOfferRow offer,
-        StoreOfferHistoryRow history, StoreDeliveryRuleRow delivery, ShoppingListRow list, ShoppingListItemRow item)
+    private StoreShoppingGraph(
+        AppUserRow user,
+        StoreRow store,
+        StoreOfferRow offer,
+        StoreOfferHistoryRow history,
+        StoreDeliveryRuleRow delivery,
+        ShoppingListRow list,
+        ShoppingListItemRow item
+    )
     {
         User = user;
         Store = store;
@@ -32,7 +39,14 @@ public sealed class StoreShoppingGraph
         var offerId = Guid.NewGuid();
         var listId = Guid.NewGuid();
         var now = new DateTimeOffset(2026, 10, 8, 12, 0, 0, TimeSpan.Zero);
-        var user = new AppUserRow { Id = userId, DisplayName = "Store fixture", CreatedAt = now, UpdatedAt = now, ConcurrencyVersion = 1 };
+        var user = new AppUserRow
+        {
+            Id = userId,
+            DisplayName = "Store fixture",
+            CreatedAt = now,
+            UpdatedAt = now,
+            ConcurrencyVersion = 1,
+        };
         var store = new StoreRow
         {
             Id = storeId,
@@ -43,7 +57,7 @@ public sealed class StoreShoppingGraph
             Region = "Minsk",
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var offer = new StoreOfferRow
         {
@@ -63,7 +77,7 @@ public sealed class StoreShoppingGraph
             LastSeenAt = now,
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var history = new StoreOfferHistoryRow
         {
@@ -74,7 +88,7 @@ public sealed class StoreShoppingGraph
             CurrentPrice = 4.25m,
             Currency = "EUR",
             InStock = false,
-            CreatedAt = now
+            CreatedAt = now,
         };
         var delivery = new StoreDeliveryRuleRow
         {
@@ -87,7 +101,7 @@ public sealed class StoreShoppingGraph
             IsActive = false,
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var list = new ShoppingListRow
         {
@@ -97,7 +111,7 @@ public sealed class StoreShoppingGraph
             Notes = "Keep unknown commercial identity",
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var item = new ShoppingListItemRow
         {
@@ -112,7 +126,7 @@ public sealed class StoreShoppingGraph
             Status = "Planned",
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
 
         return new StoreShoppingGraph(user, store, offer, history, delivery, list, item);

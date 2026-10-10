@@ -5,4 +5,5 @@ public sealed record InventoryPackageFilter(
     string? IngredientKind = null,
     bool IncludeArchived = false,
     int Offset = 0,
-    int Limit = 50);
+    int Limit = 50
+);

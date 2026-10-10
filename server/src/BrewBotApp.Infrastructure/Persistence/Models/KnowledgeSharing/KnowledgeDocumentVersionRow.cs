@@ -1,13 +1,13 @@
 using System.Text.Json;
-using NpgsqlTypes;
-using BrewBotApp.Infrastructure.Persistence.Models.Identity;
-using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
-using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
-using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
-using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Communication;
+using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
+using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
+using BrewBotApp.Infrastructure.Persistence.Models.Identity;
+using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
+using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
 using BrewBotApp.Infrastructure.Persistence.Models.Stores;
+using NpgsqlTypes;
 
 namespace BrewBotApp.Infrastructure.Persistence.Models.KnowledgeSharing;
 
@@ -26,11 +26,17 @@ public sealed class KnowledgeDocumentVersionRow
     public DateTimeOffset? VerifiedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public ICollection<BeerStyleRow> BeerStyleItems { get; set; } = new List<BeerStyleRow>();
-    public ICollection<IngredientReferenceRow> IngredientReferenceItems { get; set; } = new List<IngredientReferenceRow>();
-    public ICollection<CalculationPolicyRow> CalculationPolicyItems { get; set; } = new List<CalculationPolicyRow>();
-    public ICollection<WaterProfileRow> WaterProfileItems { get; set; } = new List<WaterProfileRow>();
-    public ICollection<KnowledgeDocumentRow> KnowledgeDocumentItems { get; set; } = new List<KnowledgeDocumentRow>();
+    public ICollection<IngredientReferenceRow> IngredientReferenceItems { get; set; } =
+        new List<IngredientReferenceRow>();
+    public ICollection<CalculationPolicyRow> CalculationPolicyItems { get; set; } =
+        new List<CalculationPolicyRow>();
+    public ICollection<WaterProfileRow> WaterProfileItems { get; set; } =
+        new List<WaterProfileRow>();
+    public ICollection<KnowledgeDocumentRow> KnowledgeDocumentItems { get; set; } =
+        new List<KnowledgeDocumentRow>();
     public KnowledgeDocumentRow KnowledgeDocument { get; set; } = null!;
-    public ICollection<KnowledgeChunkRow> KnowledgeChunkItems { get; set; } = new List<KnowledgeChunkRow>();
-    public ICollection<AnswerSourceRow> AnswerSourceItems { get; set; } = new List<AnswerSourceRow>();
+    public ICollection<KnowledgeChunkRow> KnowledgeChunkItems { get; set; } =
+        new List<KnowledgeChunkRow>();
+    public ICollection<AnswerSourceRow> AnswerSourceItems { get; set; } =
+        new List<AnswerSourceRow>();
 }

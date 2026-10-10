@@ -7,11 +7,13 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations;
 /// <summary>Frozen physical schema declarations, generated from the reviewed source catalog.</summary>
 public partial class InitialFullSchema : Migration
 {
-    public const string PhysicalDdlSha256 = "d879f344513ef50a4de2ca9abf6f1931be53a9985d6ee66a35f4647a09018a5a";
+    public const string PhysicalDdlSha256 =
+        "d879f344513ef50a4de2ca9abf6f1931be53a9985d6ee66a35f4647a09018a5a";
 
     protected override void Up(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.Sql(""""
+        migrationBuilder.Sql(
+            """"
 CREATE SCHEMA "brew";
 CREATE TABLE "brew"."app_user" (
     "id" uuid NOT NULL,
@@ -2515,12 +2517,14 @@ CREATE INDEX "ix_brew_plan_revision_ref_beer_style_id" ON "brew"."brew_plan_revi
 CREATE INDEX "ix_brew_plan_revision_ref_calculation_policy_id" ON "brew"."brew_plan_revision" USING btree ("calculation_policy_id");
 CREATE INDEX "ix_brew_plan_revision_ref_user_id_operation_id" ON "brew"."brew_plan_revision" USING btree ("user_id", "operation_id");
 CREATE INDEX "ix_brew_plan_revision_ref_user_id_brew_plan_id_sou_d0bf51e45611" ON "brew"."brew_plan_revision" USING btree ("user_id", "brew_plan_id", "source_recipe_version_id");
-"""");
+""""
+        );
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.Sql(""""
+        migrationBuilder.Sql(
+            """"
 ALTER TABLE "brew"."user_identity" DROP CONSTRAINT "fk_user_identity_user_id";
 ALTER TABLE "brew"."telegram_access" DROP CONSTRAINT "fk_telegram_access_changed_by_user_id";
 ALTER TABLE "brew"."api_session" DROP CONSTRAINT "fk_api_session_user_id";
@@ -2830,6 +2834,7 @@ DROP TABLE "brew"."telegram_access";
 DROP TABLE "brew"."user_identity";
 DROP TABLE "brew"."app_user";
 DROP SCHEMA "brew";
-"""");
+""""
+        );
     }
 }

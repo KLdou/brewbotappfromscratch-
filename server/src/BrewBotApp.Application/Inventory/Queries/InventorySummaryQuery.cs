@@ -6,4 +6,5 @@ public sealed record InventorySummaryQuery(
     bool IncludeArchived = false,
     bool IncludeEmpty = false,
     int Offset = 0,
-    int Limit = 50);
+    int Limit = 50
+);

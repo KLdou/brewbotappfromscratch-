@@ -6,9 +6,17 @@ namespace BrewBotApp.TestSupport.Fixtures;
 
 public sealed class CommunicationGraph
 {
-    private CommunicationGraph(AppUserRow user, UserIdentityRow identity, TelegramInboxRow inbox,
-        ConversationRow conversation, ConversationMessageRow message, ToolExecutionRow tool,
-        NotificationRow notification, NotificationDeliveryRow delivery, NotificationDeliveryItemRow deliveryItem)
+    private CommunicationGraph(
+        AppUserRow user,
+        UserIdentityRow identity,
+        TelegramInboxRow inbox,
+        ConversationRow conversation,
+        ConversationMessageRow message,
+        ToolExecutionRow tool,
+        NotificationRow notification,
+        NotificationDeliveryRow delivery,
+        NotificationDeliveryItemRow deliveryItem
+    )
     {
         User = user;
         Identity = identity;
@@ -41,7 +49,14 @@ public sealed class CommunicationGraph
         var deliveryId = Guid.NewGuid();
         var notificationId = Guid.NewGuid();
         var now = new DateTimeOffset(2026, 10, 8, 12, 0, 0, TimeSpan.Zero);
-        var user = new AppUserRow { Id = userId, DisplayName = "Communication fixture", CreatedAt = now, UpdatedAt = now, ConcurrencyVersion = 1 };
+        var user = new AppUserRow
+        {
+            Id = userId,
+            DisplayName = "Communication fixture",
+            CreatedAt = now,
+            UpdatedAt = now,
+            ConcurrencyVersion = 1,
+        };
         var identity = new UserIdentityRow
         {
             Id = identityId,
@@ -51,7 +66,7 @@ public sealed class CommunicationGraph
             TelegramChatId = 1_234_567_890,
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var inbox = new TelegramInboxRow
         {
@@ -62,11 +77,13 @@ public sealed class CommunicationGraph
             VerifiedUserId = userId,
             ChatId = 1_234_567_890,
             Status = "Processed",
-            RawUpdate = JsonDocument.Parse("{\"update_id\":8000001,\"message\":{\"text\":\"hello\"}}"),
+            RawUpdate = JsonDocument.Parse(
+                "{\"update_id\":8000001,\"message\":{\"text\":\"hello\"}}"
+            ),
             Attempts = 1,
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var conversation = new ConversationRow
         {
@@ -78,7 +95,7 @@ public sealed class CommunicationGraph
             SummaryAsOf = now,
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var message = new ConversationMessageRow
         {
@@ -92,7 +109,7 @@ public sealed class CommunicationGraph
             BotKey = "test-bot",
             ChatId = 1_234_567_890,
             TelegramMessageId = 8_000_002,
-            CreatedAt = now
+            CreatedAt = now,
         };
         var tool = new ToolExecutionRow
         {
@@ -109,7 +126,7 @@ public sealed class CommunicationGraph
             ExpiresAt = now.AddDays(1),
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var notification = new NotificationRow
         {
@@ -122,7 +139,7 @@ public sealed class CommunicationGraph
             Status = "Pending",
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var delivery = new NotificationDeliveryRow
         {
@@ -136,7 +153,7 @@ public sealed class CommunicationGraph
             NotBefore = now.AddMinutes(5),
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var deliveryItem = new NotificationDeliveryItemRow
         {
@@ -145,9 +162,19 @@ public sealed class CommunicationGraph
             DeliveryId = deliveryId,
             NotificationId = notificationId,
             Position = 0,
-            CreatedAt = now
+            CreatedAt = now,
         };
 
-        return new CommunicationGraph(user, identity, inbox, conversation, message, tool, notification, delivery, deliveryItem);
+        return new CommunicationGraph(
+            user,
+            identity,
+            inbox,
+            conversation,
+            message,
+            tool,
+            notification,
+            delivery,
+            deliveryItem
+        );
     }
 }

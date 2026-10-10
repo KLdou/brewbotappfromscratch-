@@ -16,7 +16,10 @@ public sealed class BrewBotDbContextUpdateTests
             .Options;
         var clockNow = new DateTimeOffset(2040, 2, 3, 4, 5, 6, TimeSpan.Zero);
         var clock = new FixedTimeProvider(clockNow);
-        var constructor = typeof(BrewBotDbContext).GetConstructor([typeof(DbContextOptions<BrewBotDbContext>), typeof(TimeProvider)]);
+        var constructor = typeof(BrewBotDbContext).GetConstructor([
+            typeof(DbContextOptions<BrewBotDbContext>),
+            typeof(TimeProvider),
+        ]);
         Assert.NotNull(constructor);
 
         using var context = (BrewBotDbContext)constructor.Invoke([options, clock]);
@@ -32,7 +35,7 @@ public sealed class BrewBotDbContextUpdateTests
             CreatedAt = createdAt,
             UpdatedAt = createdAt,
             ConcurrencyVersion = 7,
-            DefaultStockMode = "Tracked"
+            DefaultStockMode = "Tracked",
         };
         context.Attach(row);
         context.Entry(row).Property(entity => entity.Name).IsModified = true;
@@ -53,11 +56,11 @@ public sealed class BrewBotDbContextUpdateTests
 
     private sealed class StopBeforeDatabaseInterceptor : SaveChangesInterceptor
     {
-        public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result) =>
-            throw new StopBeforeDatabaseException();
+        public override InterceptionResult<int> SavingChanges(
+            DbContextEventData eventData,
+            InterceptionResult<int> result
+        ) => throw new StopBeforeDatabaseException();
     }
 
-    private sealed class StopBeforeDatabaseException : Exception
-    {
-    }
+    private sealed class StopBeforeDatabaseException : Exception { }
 }

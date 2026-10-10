@@ -5,5 +5,5 @@ public enum QueryFailureKind
     AuthenticationRequired,
     PermissionDenied,
     InvalidRequest,
-    InvalidData
+    InvalidData,
 }

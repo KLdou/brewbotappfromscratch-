@@ -25,8 +25,9 @@ public sealed class QueryFaultObservationTests
             .UseNpgsql("Host=localhost;Database=dummy;Username=test;Password=test")
             .AddInterceptors(callerInterceptor);
 
-        var callerExt = (builder.Options.FindExtension<CoreOptionsExtension>() ?? new CoreOptionsExtension())
-            .WithDbContextLogger(callerLogger);
+        var callerExt = (
+            builder.Options.FindExtension<CoreOptionsExtension>() ?? new CoreOptionsExtension()
+        ).WithDbContextLogger(callerLogger);
         ((IDbContextOptionsBuilderInfrastructure)builder).AddOrUpdateExtension(callerExt);
         var options = builder.Options;
 
@@ -81,15 +82,18 @@ public sealed class QueryFaultObservationTests
         {
             builder.UseNpgsql("Host=localhost;Database=dummy;Username=test;Password=test");
             builder.AddInterceptors(callerInterceptor);
-            var callerExt = (builder.Options.FindExtension<CoreOptionsExtension>() ?? new CoreOptionsExtension())
-                .WithDbContextLogger(callerLogger);
+            var callerExt = (
+                builder.Options.FindExtension<CoreOptionsExtension>() ?? new CoreOptionsExtension()
+            ).WithDbContextLogger(callerLogger);
             ((IDbContextOptionsBuilderInfrastructure)builder).AddOrUpdateExtension(callerExt);
         });
-        services.AddScoped<EfUnitOfWorkSession>(provider =>
-            new EfUnitOfWorkSession(provider.GetRequiredService<BrewBotDbContext>()));
+        services.AddScoped<EfUnitOfWorkSession>(provider => new EfUnitOfWorkSession(
+            provider.GetRequiredService<BrewBotDbContext>()
+        ));
         services.AddScoped<IUnitOfWork>(provider => new EfUnitOfWork(
             provider.GetRequiredService<EfUnitOfWorkSession>(),
-            provider.GetRequiredService<TimeProvider>()));
+            provider.GetRequiredService<TimeProvider>()
+        ));
 
         await using var provider = services.BuildServiceProvider(validateScopes: true);
 
@@ -184,14 +188,20 @@ public sealed class QueryFaultObservationTests
         var logger = new QueryFaultDbContextLogger(state, innerLogger: null);
 
         var clientException = new InvalidOperationException("LINQ translation error");
-        var clientEventData = CreateTypeErrorEventData(CoreEventId.QueryIterationFailed, clientException);
+        var clientEventData = CreateTypeErrorEventData(
+            CoreEventId.QueryIterationFailed,
+            clientException
+        );
 
         logger.Log(clientEventData);
         Assert.False(state.IsFaulted);
         Assert.Null(state.FirstFailure);
 
         var timeoutException = new TimeoutException("Database connection timeout");
-        var timeoutEventData = CreateTypeErrorEventData(CoreEventId.QueryIterationFailed, timeoutException);
+        var timeoutEventData = CreateTypeErrorEventData(
+            CoreEventId.QueryIterationFailed,
+            timeoutException
+        );
 
         logger.Log(timeoutEventData);
         Assert.True(state.IsFaulted);
@@ -213,7 +223,11 @@ public sealed class QueryFaultObservationTests
         preCancelledCts.Cancel();
 
         await interceptor.ReaderExecutingAsync(command, eventData, default, preCancelledCts.Token);
-        await interceptor.CommandCanceledAsync(command, CreateCommandEndEventData(command, connection, commandId), preCancelledCts.Token);
+        await interceptor.CommandCanceledAsync(
+            command,
+            CreateCommandEndEventData(command, connection, commandId),
+            preCancelledCts.Token
+        );
 
         Assert.False(state.IsFaulted);
     }
@@ -232,7 +246,11 @@ public sealed class QueryFaultObservationTests
         using var activeCts = new CancellationTokenSource();
 
         await interceptor.ReaderExecutingAsync(command, eventData, default, activeCts.Token);
-        await interceptor.CommandCanceledAsync(command, CreateCommandEndEventData(command, connection, commandId), activeCts.Token);
+        await interceptor.CommandCanceledAsync(
+            command,
+            CreateCommandEndEventData(command, connection, commandId),
+            activeCts.Token
+        );
 
         Assert.True(state.IsFaulted);
         Assert.Null(state.FirstFailure);
@@ -295,7 +313,10 @@ public sealed class QueryFaultObservationTests
     public void Query_canceled_only_faults_when_reader_is_active_and_composes_with_inner_logger()
     {
         var state = new QueryFaultState();
-        var innerLogger = new RecordingFilterLogger(acceptQueryIteration: true, acceptQueryCanceled: false);
+        var innerLogger = new RecordingFilterLogger(
+            acceptQueryIteration: true,
+            acceptQueryCanceled: false
+        );
         var logger = new QueryFaultDbContextLogger(state, innerLogger);
 
         // ShouldLog is true for QueryCanceled regardless of inner logger filter
@@ -326,8 +347,14 @@ public sealed class QueryFaultObservationTests
         Assert.Null(state.FirstFailure);
 
         // 4. Inner logger receives event when its filter allows it
-        var acceptingInnerLogger = new RecordingFilterLogger(acceptQueryIteration: true, acceptQueryCanceled: true);
-        var acceptingLogger = new QueryFaultDbContextLogger(new QueryFaultState(), acceptingInnerLogger);
+        var acceptingInnerLogger = new RecordingFilterLogger(
+            acceptQueryIteration: true,
+            acceptQueryCanceled: true
+        );
+        var acceptingLogger = new QueryFaultDbContextLogger(
+            new QueryFaultState(),
+            acceptingInnerLogger
+        );
         acceptingLogger.Log(typedData);
         Assert.Single(acceptingInnerLogger.LoggedEvents);
         Assert.Equal(CoreEventId.QueryCanceled.Id, acceptingInnerLogger.LoggedEvents[0].EventId.Id);
@@ -346,7 +373,12 @@ public sealed class QueryFaultObservationTests
 
         // 1. Earlier query executes and closes cleanly
         var earlierExecData = CreateCommandExecutedEventData(command, connection, earlierCommandId);
-        await interceptor.ReaderExecutedAsync(command, earlierExecData, null!, CancellationToken.None);
+        await interceptor.ReaderExecutedAsync(
+            command,
+            earlierExecData,
+            null!,
+            CancellationToken.None
+        );
         Assert.True(state.HasActiveReader);
 
         var earlierCloseData = CreateDataReaderClosingEventData(command, earlierCommandId);
@@ -360,7 +392,12 @@ public sealed class QueryFaultObservationTests
         preCancelledCts.Cancel();
 
         var laterExecutingData = CreateCommandEventData(command, connection, laterCommandId);
-        await interceptor.ReaderExecutingAsync(command, laterExecutingData, default, preCancelledCts.Token);
+        await interceptor.ReaderExecutingAsync(
+            command,
+            laterExecutingData,
+            default,
+            preCancelledCts.Token
+        );
 
         var laterEndData = CreateCommandEndEventData(command, connection, laterCommandId);
         await interceptor.CommandCanceledAsync(command, laterEndData, preCancelledCts.Token);
@@ -375,8 +412,9 @@ public sealed class QueryFaultObservationTests
     [Fact]
     public void Installed_observers_on_shared_options_track_active_reader_and_cancel_fault_with_isolation()
     {
-        var builder = new DbContextOptionsBuilder<BrewBotDbContext>()
-            .UseNpgsql("Host=localhost;Database=dummy;Username=test;Password=test");
+        var builder = new DbContextOptionsBuilder<BrewBotDbContext>().UseNpgsql(
+            "Host=localhost;Database=dummy;Username=test;Password=test"
+        );
         var options = builder.Options;
 
         using var ctx1 = new BrewBotDbContext(options);
@@ -401,7 +439,11 @@ public sealed class QueryFaultObservationTests
         var commandId1 = Guid.NewGuid();
 
         // 1. Open reader on ctx1
-        interceptor1.ReaderExecuted(command, CreateCommandExecutedEventData(command, connection, commandId1), null!);
+        interceptor1.ReaderExecuted(
+            command,
+            CreateCommandExecutedEventData(command, connection, commandId1),
+            null!
+        );
         Assert.True(ctx1.QueryFaultState.HasActiveReader);
         Assert.False(ctx2.QueryFaultState.HasActiveReader);
 
@@ -416,9 +458,17 @@ public sealed class QueryFaultObservationTests
         Assert.False(ctx2.QueryFaultState.IsFaulted);
 
         // 4. Close reader on ctx1 with idempotent repeat disposal
-        interceptor1.DataReaderClosing(command, CreateDataReaderClosingEventData(command, commandId1), default);
+        interceptor1.DataReaderClosing(
+            command,
+            CreateDataReaderClosingEventData(command, commandId1),
+            default
+        );
         Assert.False(ctx1.QueryFaultState.HasActiveReader);
-        interceptor1.DataReaderDisposing(command, CreateDataReaderDisposingEventData(command, commandId1), default);
+        interceptor1.DataReaderDisposing(
+            command,
+            CreateDataReaderDisposingEventData(command, commandId1),
+            default
+        );
         Assert.False(ctx1.QueryFaultState.HasActiveReader);
     }
 
@@ -438,9 +488,21 @@ public sealed class QueryFaultObservationTests
         var commandId = Guid.NewGuid();
 
         // Call all observer hooks with collected target; must not throw
-        interceptor.ReaderExecuted(command, CreateCommandExecutedEventData(command, connection, commandId), null!);
-        interceptor.DataReaderClosing(command, CreateDataReaderClosingEventData(command, commandId), default);
-        interceptor.DataReaderDisposing(command, CreateDataReaderDisposingEventData(command, commandId), default);
+        interceptor.ReaderExecuted(
+            command,
+            CreateCommandExecutedEventData(command, connection, commandId),
+            null!
+        );
+        interceptor.DataReaderClosing(
+            command,
+            CreateDataReaderClosingEventData(command, commandId),
+            default
+        );
+        interceptor.DataReaderDisposing(
+            command,
+            CreateDataReaderDisposingEventData(command, commandId),
+            default
+        );
         logger.Log(CreateGenericEventData(CoreEventId.QueryCanceled));
     }
 
@@ -450,9 +512,13 @@ public sealed class QueryFaultObservationTests
         var session = new FaultedSession();
         await using var unitOfWork = new EfUnitOfWork(session, TimeProvider.System);
 
-        Assert.Throws<InvalidOperationException>(() => unitOfWork.GetTable<CanonicalIngredientRow>());
+        Assert.Throws<InvalidOperationException>(() =>
+            unitOfWork.GetTable<CanonicalIngredientRow>()
+        );
         await Assert.ThrowsAsync<InvalidOperationException>(() => unitOfWork.SaveChangesAsync());
-        await Assert.ThrowsAsync<InvalidOperationException>(() => unitOfWork.BeginTransactionAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            unitOfWork.BeginTransactionAsync()
+        );
     }
 
     [Fact]
@@ -464,7 +530,9 @@ public sealed class QueryFaultObservationTests
         var transaction = await unitOfWork.BeginTransactionAsync();
         session.HasQueryFault = true;
 
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => transaction.CommitAsync());
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            transaction.CommitAsync()
+        );
         Assert.Equal("The Unit of Work has failed and cannot be reused.", ex.Message);
         Assert.Equal(0, session.ProviderCommitCalls);
 
@@ -479,7 +547,11 @@ public sealed class QueryFaultObservationTests
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static (QueryFaultCommandInterceptor, QueryFaultDbContextLogger, WeakReference<QueryFaultState>) CreateObserversInScope()
+    private static (
+        QueryFaultCommandInterceptor,
+        QueryFaultDbContextLogger,
+        WeakReference<QueryFaultState>
+    ) CreateObserversInScope()
     {
         var state = new QueryFaultState();
         var interceptor = new QueryFaultCommandInterceptor(state);
@@ -488,14 +560,22 @@ public sealed class QueryFaultObservationTests
         return (interceptor, logger, weakRef);
     }
 
-    private static DbContextTypeErrorEventData CreateTypeErrorEventData(EventId eventId, Exception exception) =>
+    private static DbContextTypeErrorEventData CreateTypeErrorEventData(
+        EventId eventId,
+        Exception exception
+    ) =>
         new(
             new TestEventDefinition(eventId),
             static (_, _) => "Test query error",
             typeof(BrewBotDbContext),
-            exception);
+            exception
+        );
 
-    private static CommandEventData CreateCommandEventData(DbCommand command, DbConnection connection, Guid commandId) =>
+    private static CommandEventData CreateCommandEventData(
+        DbCommand command,
+        DbConnection connection,
+        Guid commandId
+    ) =>
         new(
             new TestEventDefinition(RelationalEventId.CommandExecuting),
             static (_, _) => "Executing",
@@ -509,9 +589,14 @@ public sealed class QueryFaultObservationTests
             async: true,
             logParameterValues: false,
             DateTimeOffset.UtcNow,
-            CommandSource.LinqQuery);
+            CommandSource.LinqQuery
+        );
 
-    private static CommandEndEventData CreateCommandEndEventData(DbCommand command, DbConnection connection, Guid commandId) =>
+    private static CommandEndEventData CreateCommandEndEventData(
+        DbCommand command,
+        DbConnection connection,
+        Guid commandId
+    ) =>
         new(
             new TestEventDefinition(RelationalEventId.CommandCanceled),
             static (_, _) => "Canceled",
@@ -526,7 +611,8 @@ public sealed class QueryFaultObservationTests
             logParameterValues: false,
             DateTimeOffset.UtcNow,
             TimeSpan.FromMilliseconds(10),
-            CommandSource.LinqQuery);
+            CommandSource.LinqQuery
+        );
 
     private static CommandErrorEventData CreateCommandErrorEventData(Exception exception) =>
         new(
@@ -544,9 +630,14 @@ public sealed class QueryFaultObservationTests
             logParameterValues: false,
             DateTimeOffset.UtcNow,
             TimeSpan.FromMilliseconds(10),
-            CommandSource.LinqQuery);
+            CommandSource.LinqQuery
+        );
 
-    private static CommandExecutedEventData CreateCommandExecutedEventData(DbCommand command, DbConnection connection, Guid commandId) =>
+    private static CommandExecutedEventData CreateCommandExecutedEventData(
+        DbCommand command,
+        DbConnection connection,
+        Guid commandId
+    ) =>
         new(
             new TestEventDefinition(RelationalEventId.CommandExecuted),
             static (_, _) => "Executed",
@@ -562,9 +653,13 @@ public sealed class QueryFaultObservationTests
             logParameterValues: false,
             DateTimeOffset.UtcNow,
             TimeSpan.FromMilliseconds(10),
-            CommandSource.LinqQuery);
+            CommandSource.LinqQuery
+        );
 
-    private static DataReaderClosingEventData CreateDataReaderClosingEventData(DbCommand command, Guid commandId) =>
+    private static DataReaderClosingEventData CreateDataReaderClosingEventData(
+        DbCommand command,
+        Guid commandId
+    ) =>
         new(
             new TestEventDefinition(RelationalEventId.DataReaderClosing),
             static (_, _) => "Closing",
@@ -576,9 +671,13 @@ public sealed class QueryFaultObservationTests
             true,
             0,
             0,
-            DateTimeOffset.UtcNow);
+            DateTimeOffset.UtcNow
+        );
 
-    private static DataReaderDisposingEventData CreateDataReaderDisposingEventData(DbCommand command, Guid commandId) =>
+    private static DataReaderDisposingEventData CreateDataReaderDisposingEventData(
+        DbCommand command,
+        Guid commandId
+    ) =>
         new(
             new TestEventDefinition(RelationalEventId.DataReaderDisposing),
             static (_, _) => "Disposing",
@@ -590,43 +689,42 @@ public sealed class QueryFaultObservationTests
             0,
             0,
             DateTimeOffset.UtcNow,
-            TimeSpan.FromMilliseconds(10));
+            TimeSpan.FromMilliseconds(10)
+        );
 
     private static EventData CreateGenericEventData(EventId eventId) =>
-        new(
-            new TestEventDefinition(eventId),
-            static (_, _) => "Generic event");
+        new(new TestEventDefinition(eventId), static (_, _) => "Generic event");
 
     private static DbContextTypeEventData CreateDbContextTypeEventData(EventId eventId) =>
         new(
             new TestEventDefinition(eventId),
             static (_, _) => "Typed context event",
-            typeof(BrewBotDbContext));
+            typeof(BrewBotDbContext)
+        );
 
-    private sealed class TestCallerCommandInterceptor : DbCommandInterceptor
-    {
-    }
+    private sealed class TestCallerCommandInterceptor : DbCommandInterceptor { }
 
     private sealed class TestLoggingOptions : ILoggingOptions
     {
         public void Initialize(IDbContextOptions options) { }
+
         public void Validate(IDbContextOptions options) { }
+
         public bool IsSensitiveDataLoggingEnabled => false;
         public bool IsSensitiveDataLoggingWarned { get; set; }
         public bool DetailedErrorsEnabled => false;
         public WarningsConfiguration WarningsConfiguration => new();
+
         public bool ShouldWarnForStringEnumValueInJson(Type enumType) => false;
     }
 
-    private sealed class TestEventDefinition(EventId eventId) : EventDefinitionBase(
-        new TestLoggingOptions(),
-        eventId,
-        LogLevel.Error,
-        "TestEvent")
-    {
-    }
+    private sealed class TestEventDefinition(EventId eventId)
+        : EventDefinitionBase(new TestLoggingOptions(), eventId, LogLevel.Error, "TestEvent") { }
 
-    private sealed class RecordingFilterLogger(bool acceptQueryIteration, bool acceptQueryCanceled = true) : IDbContextLogger
+    private sealed class RecordingFilterLogger(
+        bool acceptQueryIteration,
+        bool acceptQueryCanceled = true
+    ) : IDbContextLogger
     {
         public List<EventData> LoggedEvents { get; } = [];
 
@@ -654,16 +752,33 @@ public sealed class QueryFaultObservationTests
     private sealed class FaultedSession : IUnitOfWorkSession
     {
         public bool HasQueryFault => true;
-        public IQueryable<T> GetTable<T>() where T : class => Array.Empty<T>().AsQueryable();
-        public void Add<T>(T entity) where T : class => throw new NotSupportedException();
-        public void AddRange<T>(IReadOnlyCollection<T> entities) where T : class => throw new NotSupportedException();
-        public void Remove<T>(T entity) where T : class => throw new NotSupportedException();
-        public void RemoveRange<T>(IReadOnlyCollection<T> entities) where T : class => throw new NotSupportedException();
+
+        public IQueryable<T> GetTable<T>()
+            where T : class => Array.Empty<T>().AsQueryable();
+
+        public void Add<T>(T entity)
+            where T : class => throw new NotSupportedException();
+
+        public void AddRange<T>(IReadOnlyCollection<T> entities)
+            where T : class => throw new NotSupportedException();
+
+        public void Remove<T>(T entity)
+            where T : class => throw new NotSupportedException();
+
+        public void RemoveRange<T>(IReadOnlyCollection<T> entities)
+            where T : class => throw new NotSupportedException();
+
         public Task BeginAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
         public Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
         public Task CommitAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
         public Task RollbackAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task DisposeTransactionAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task DisposeTransactionAsync(CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
@@ -674,12 +789,23 @@ public sealed class QueryFaultObservationTests
         public int RollbackCalls { get; private set; }
         public int DisposeTransactionCalls { get; private set; }
 
-        public IQueryable<T> GetTable<T>() where T : class => Array.Empty<T>().AsQueryable();
-        public void Add<T>(T entity) where T : class => throw new NotSupportedException();
-        public void AddRange<T>(IReadOnlyCollection<T> entities) where T : class => throw new NotSupportedException();
-        public void Remove<T>(T entity) where T : class => throw new NotSupportedException();
-        public void RemoveRange<T>(IReadOnlyCollection<T> entities) where T : class => throw new NotSupportedException();
+        public IQueryable<T> GetTable<T>()
+            where T : class => Array.Empty<T>().AsQueryable();
+
+        public void Add<T>(T entity)
+            where T : class => throw new NotSupportedException();
+
+        public void AddRange<T>(IReadOnlyCollection<T> entities)
+            where T : class => throw new NotSupportedException();
+
+        public void Remove<T>(T entity)
+            where T : class => throw new NotSupportedException();
+
+        public void RemoveRange<T>(IReadOnlyCollection<T> entities)
+            where T : class => throw new NotSupportedException();
+
         public Task BeginAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
         public Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
         public Task CommitAsync(CancellationToken cancellationToken)

@@ -4,8 +4,13 @@ namespace BrewBotApp.TestSupport.Fixtures;
 
 public sealed class IdentityGraph
 {
-    private IdentityGraph(AppUserRow user, UserIdentityRow identity, TelegramAccessRow[] telegramAccess,
-        ApiSessionRow apiSession, UserSettingsRow settings)
+    private IdentityGraph(
+        AppUserRow user,
+        UserIdentityRow identity,
+        TelegramAccessRow[] telegramAccess,
+        ApiSessionRow apiSession,
+        UserSettingsRow settings
+    )
     {
         User = user;
         Identity = identity;
@@ -31,7 +36,7 @@ public sealed class IdentityGraph
             IsAdmin = false,
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var identity = new UserIdentityRow
         {
@@ -42,7 +47,7 @@ public sealed class IdentityGraph
             TelegramChatId = 7_345_678_901,
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var telegramAccess = new[]
         {
@@ -51,7 +56,7 @@ public sealed class IdentityGraph
                 Id = Guid.NewGuid(),
                 TelegramUserId = 7_345_678_901,
                 ChangedByUserId = userId,
-                Note = "fixture default allowed"
+                Note = "fixture default allowed",
             },
             new TelegramAccessRow
             {
@@ -59,8 +64,8 @@ public sealed class IdentityGraph
                 TelegramUserId = 7_345_678_902,
                 Allowed = false,
                 ChangedByUserId = userId,
-                Note = "fixture explicitly denied"
-            }
+                Note = "fixture explicitly denied",
+            },
         };
         var apiSession = new ApiSessionRow
         {
@@ -71,7 +76,7 @@ public sealed class IdentityGraph
             ExpiresAt = now.AddHours(1),
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var settings = new UserSettingsRow
         {
@@ -85,7 +90,7 @@ public sealed class IdentityGraph
             RepeatSeconds = 300,
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
 
         return new IdentityGraph(user, identity, telegramAccess, apiSession, settings);

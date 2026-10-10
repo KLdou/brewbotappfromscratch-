@@ -164,6 +164,19 @@
 - Pin the SDK and dependencies when the first executable slice is planned. .NET SDK 10.0.401
   is installed at project creation; no SDK configuration has yet been committed.
 - Use four-space C# indentation, file-scoped namespaces and one main responsibility per file.
+- Keep braces on every control-flow body, qualify instance field references with `this`, and name
+  private fields in lower camelCase without an underscore prefix. Static private fields use lower
+  camelCase and a valid type qualifier where needed. `.editorconfig` defines IDE0011, IDE0009 and
+  IDE1006; `scripts/check-code-style.ps1` checks all three. IDE0009 requires this command check
+  even with `EnforceCodeStyleInBuild`. Leave public contracts, locals, parameters and primary
+  constructor parameters unchanged to satisfy field naming.
+- The pinned local CSharpier tool in `.config/dotnet-tools.json` is the formatting authority.
+  Write code compatible with its standard rules. After edits and before the final build or commit,
+  run `dotnet tool restore`, `dotnet format style server/BrewBotApp.slnx --diagnostics IDE0011
+  IDE0009 IDE1006 --no-restore`, `dotnet csharpier format .`, then
+  `scripts/check-code-style.ps1`. CSharpier keeps file-scoped namespaces and the single
+  responsibility architecture rules above. Rename noncompliant private fields semantically;
+  IDE1006 does not support solution-wide Fix All.
 - Use nullable reference types and deterministic decimal persistence. Do not hide calculation
   inputs in generic JSON.
 - Generate OpenAPI client types when a Web client is introduced. Do not copy old generated schemas.

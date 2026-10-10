@@ -15,14 +15,10 @@ public static class TestAsyncQuery
 internal class TestAsyncEnumerable<T> : EnumerableQuery<T>, IAsyncEnumerable<T>, IQueryable<T>
 {
     public TestAsyncEnumerable(IEnumerable<T> enumerable)
-        : base(enumerable)
-    {
-    }
+        : base(enumerable) { }
 
     public TestAsyncEnumerable(Expression expression)
-        : base(expression)
-    {
-    }
+        : base(expression) { }
 
     IQueryProvider IQueryable.Provider => new TestAsyncQueryProvider<T>(this);
 
@@ -34,45 +30,48 @@ internal class TestAsyncEnumerable<T> : EnumerableQuery<T>, IAsyncEnumerable<T>,
 
 internal class TestAsyncEnumerator<T> : IAsyncEnumerator<T>
 {
-    private readonly IEnumerator<T> _inner;
-    private readonly CancellationToken _cancellationToken;
+    private readonly IEnumerator<T> inner;
+    private readonly CancellationToken cancellationToken;
 
     public TestAsyncEnumerator(IEnumerator<T> inner, CancellationToken cancellationToken)
     {
-        _inner = inner;
-        _cancellationToken = cancellationToken;
+        this.inner = inner;
+        this.cancellationToken = cancellationToken;
     }
 
-    public T Current => _inner.Current;
+    public T Current => this.inner.Current;
 
     public ValueTask<bool> MoveNextAsync()
     {
-        _cancellationToken.ThrowIfCancellationRequested();
-        return ValueTask.FromResult(_inner.MoveNext());
+        this.cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(this.inner.MoveNext());
     }
 
     public ValueTask DisposeAsync()
     {
-        _inner.Dispose();
+        this.inner.Dispose();
         return ValueTask.CompletedTask;
     }
 }
 
 internal class TestAsyncQueryProvider<TEntity> : IAsyncQueryProvider
 {
-    private readonly IQueryProvider _inner;
+    private readonly IQueryProvider inner;
 
     public TestAsyncQueryProvider(IQueryProvider inner)
     {
-        _inner = inner;
+        this.inner = inner;
     }
 
     public IQueryable CreateQuery(Expression expression)
     {
-        Type elementType = expression.Type.GetGenericArguments().FirstOrDefault() ?? typeof(TEntity);
-        return (IQueryable)Activator.CreateInstance(
-            typeof(TestAsyncEnumerable<>).MakeGenericType(elementType),
-            expression)!;
+        Type elementType =
+            expression.Type.GetGenericArguments().FirstOrDefault() ?? typeof(TEntity);
+        return (IQueryable)
+            Activator.CreateInstance(
+                typeof(TestAsyncEnumerable<>).MakeGenericType(elementType),
+                expression
+            )!;
     }
 
     public IQueryable<TElement> CreateQuery<TElement>(Expression expression)
@@ -82,15 +81,18 @@ internal class TestAsyncQueryProvider<TEntity> : IAsyncQueryProvider
 
     public object? Execute(Expression expression)
     {
-        return _inner.Execute(expression);
+        return this.inner.Execute(expression);
     }
 
     public TResult Execute<TResult>(Expression expression)
     {
-        return _inner.Execute<TResult>(expression);
+        return this.inner.Execute<TResult>(expression);
     }
 
-    public TResult ExecuteAsync<TResult>(Expression expression, CancellationToken cancellationToken = default)
+    public TResult ExecuteAsync<TResult>(
+        Expression expression,
+        CancellationToken cancellationToken = default
+    )
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -104,15 +106,19 @@ internal class TestAsyncQueryProvider<TEntity> : IAsyncQueryProvider
                     .GetMethods()
                     .First(m => m.Name == nameof(IQueryProvider.Execute) && m.IsGenericMethod)
                     .MakeGenericMethod(innerType)
-                    .Invoke(_inner, [expression]);
+                    .Invoke(this.inner, [expression]);
 
-                return (TResult)typeof(Task).GetMethod(nameof(Task.FromResult))!
-                    .MakeGenericMethod(innerType)
-                    .Invoke(null, [result])!;
+                return (TResult)
+                    typeof(Task)
+                        .GetMethod(nameof(Task.FromResult))!
+                        .MakeGenericMethod(innerType)
+                        .Invoke(null, [result])!;
             }
             catch (System.Reflection.TargetInvocationException ex) when (ex.InnerException != null)
             {
-                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+                System
+                    .Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerException)
+                    .Throw();
                 throw;
             }
         }

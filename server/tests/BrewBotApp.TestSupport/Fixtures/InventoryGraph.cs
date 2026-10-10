@@ -8,12 +8,22 @@ namespace BrewBotApp.TestSupport.Fixtures;
 
 public sealed class InventoryGraph
 {
-    private InventoryGraph(RecipePlanGraph planGraph, CanonicalIngredientRow canonical,
-        BrewPlanIngredientRow planIngredient, InventoryItemRow item, InventoryValuationRow valuation,
-        InventoryTransactionRow transaction, InventoryReservationRow reservation,
-        ReservationEventRow reservationEvent, InventoryMappingEventRow mapping,
-        IngredientStockPolicyRow stockPolicy, OperationStockLineRow operationLine,
-        OperationPlanImpactRow planImpact, DomainAuditRow audit, OperationExpectationRow expectation)
+    private InventoryGraph(
+        RecipePlanGraph planGraph,
+        CanonicalIngredientRow canonical,
+        BrewPlanIngredientRow planIngredient,
+        InventoryItemRow item,
+        InventoryValuationRow valuation,
+        InventoryTransactionRow transaction,
+        InventoryReservationRow reservation,
+        ReservationEventRow reservationEvent,
+        InventoryMappingEventRow mapping,
+        IngredientStockPolicyRow stockPolicy,
+        OperationStockLineRow operationLine,
+        OperationPlanImpactRow planImpact,
+        DomainAuditRow audit,
+        OperationExpectationRow expectation
+    )
     {
         PlanGraph = planGraph;
         Canonical = canonical;
@@ -72,7 +82,7 @@ public sealed class InventoryGraph
             DefaultStockMode = "Tracked",
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var planIngredient = new BrewPlanIngredientRow
         {
@@ -91,7 +101,7 @@ public sealed class InventoryGraph
             Position = 0,
             Stage = "Mash",
             CreatedAt = now,
-            PlanRevisionId = planRevisionId
+            PlanRevisionId = planRevisionId,
         };
         var item = new InventoryItemRow
         {
@@ -116,7 +126,7 @@ public sealed class InventoryGraph
             Notes = "Measured remaining stock",
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var valuation = new InventoryValuationRow
         {
@@ -129,7 +139,7 @@ public sealed class InventoryGraph
             BasisUnit = "g",
             Source = "Purchase receipt",
             OperationId = operationId,
-            CreatedAt = now
+            CreatedAt = now,
         };
         var transaction = new InventoryTransactionRow
         {
@@ -142,7 +152,7 @@ public sealed class InventoryGraph
             AmountDelta = 5_000m,
             OccurredAt = now.AddDays(-30),
             Reason = "Purchased one five kilogram sack",
-            CreatedAt = now
+            CreatedAt = now,
         };
         var reservation = new InventoryReservationRow
         {
@@ -161,7 +171,7 @@ public sealed class InventoryGraph
             CreatedAt = now,
             UpdatedAt = now,
             ConcurrencyVersion = 1,
-            PlanRevisionId = planRevisionId
+            PlanRevisionId = planRevisionId,
         };
         var reservationEvent = new ReservationEventRow
         {
@@ -172,7 +182,7 @@ public sealed class InventoryGraph
             ReservedDelta = 500m,
             FulfilledDelta = 100m,
             Reason = "Initial reservation",
-            CreatedAt = now
+            CreatedAt = now,
         };
         var mapping = new InventoryMappingEventRow
         {
@@ -182,7 +192,7 @@ public sealed class InventoryGraph
             OldCanonicalId = canonicalId,
             NewCanonicalId = canonicalId,
             OperationId = operationId,
-            CreatedAt = now
+            CreatedAt = now,
         };
         var stockPolicy = new IngredientStockPolicyRow
         {
@@ -192,7 +202,7 @@ public sealed class InventoryGraph
             Mode = "Tracked",
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var operationLine = new OperationStockLineRow
         {
@@ -209,7 +219,7 @@ public sealed class InventoryGraph
             Form = "Whole",
             CropYear = 2026,
             GrainState = "Whole",
-            CreatedAt = now
+            CreatedAt = now,
         };
         var planImpact = new OperationPlanImpactRow
         {
@@ -219,7 +229,7 @@ public sealed class InventoryGraph
             ReservationId = reservationId,
             ReservedReduction = 10m,
             ResultingDeficit = 25.5m,
-            CreatedAt = now
+            CreatedAt = now,
         };
         var audit = new DomainAuditRow
         {
@@ -230,7 +240,7 @@ public sealed class InventoryGraph
             EntityId = itemId,
             Action = "PurchaseRecorded",
             Details = JsonDocument.Parse("{\"amount\":5000,\"unit\":\"g\"}"),
-            CreatedAt = now
+            CreatedAt = now,
         };
         var expectation = new OperationExpectationRow
         {
@@ -240,10 +250,24 @@ public sealed class InventoryGraph
             EntityKind = "InventoryItem",
             EntityId = itemId,
             ExpectedVersion = 1,
-            CreatedAt = now
+            CreatedAt = now,
         };
 
-        return new InventoryGraph(planGraph, canonical, planIngredient, item, valuation, transaction,
-            reservation, reservationEvent, mapping, stockPolicy, operationLine, planImpact, audit, expectation);
+        return new InventoryGraph(
+            planGraph,
+            canonical,
+            planIngredient,
+            item,
+            valuation,
+            transaction,
+            reservation,
+            reservationEvent,
+            mapping,
+            stockPolicy,
+            operationLine,
+            planImpact,
+            audit,
+            expectation
+        );
     }
 }

@@ -23,14 +23,15 @@ public sealed class CanonicalHierarchyRepositoryTests
         Assert.Equal("Inactive parent", node.Name);
     }
 
-    private static CanonicalIngredientRow Node(string kind, string name, bool active = true) => new()
-    {
-        Id = Guid.NewGuid(),
-        Kind = kind,
-        Name = name,
-        CanonicalKey = Guid.NewGuid().ToString("N"),
-        Aliases = [],
-        DefaultStockMode = "Tracked",
-        IsActive = active
-    };
+    private static CanonicalIngredientRow Node(string kind, string name, bool active = true) =>
+        new()
+        {
+            Id = Guid.NewGuid(),
+            Kind = kind,
+            Name = name,
+            CanonicalKey = Guid.NewGuid().ToString("N"),
+            Aliases = [],
+            DefaultStockMode = "Tracked",
+            IsActive = active,
+        };
 }

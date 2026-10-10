@@ -5,21 +5,25 @@ public interface IInventoryRepository
     Task<IReadOnlyList<InventoryIngredientBalance>> ListIngredientBalancesAsync(
         Guid ownerId,
         InventoryBalanceFilter filter,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default
+    );
 
     Task<IReadOnlyList<InventoryPackageSummary>> ListPackagesAsync(
         Guid ownerId,
         InventoryPackageFilter filter,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default
+    );
 
     Task<InventoryPackageDetails?> GetPackageAsync(
         Guid ownerId,
         Guid packageId,
         bool includeArchived = false,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default
+    );
 
     Task<IReadOnlyList<InventoryReservationSnapshot>> ListActiveReservationsAsync(
         Guid ownerId,
         InventoryReservationFilter filter,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default
+    );
 }

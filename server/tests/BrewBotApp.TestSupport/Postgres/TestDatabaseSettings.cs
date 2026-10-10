@@ -4,31 +4,48 @@ namespace BrewBotApp.TestSupport.Postgres;
 
 public sealed class TestDatabaseSettings
 {
-    private readonly string _adminConnectionString;
-    private readonly string _redactedDescription;
+    private readonly string adminConnectionString;
+    private readonly string redactedDescription;
 
     private TestDatabaseSettings(string adminConnectionString, string redactedDescription)
     {
-        _adminConnectionString = adminConnectionString;
-        _redactedDescription = redactedDescription;
+        this.adminConnectionString = adminConnectionString;
+        this.redactedDescription = redactedDescription;
     }
 
-    internal string AdminConnectionString => _adminConnectionString;
-    public string RedactedDescription => _redactedDescription;
+    internal string AdminConnectionString => this.adminConnectionString;
+    public string RedactedDescription => this.redactedDescription;
 
-    public override string ToString() => $"PostgreSQL test settings ({_redactedDescription})";
+    public override string ToString() => $"PostgreSQL test settings ({this.redactedDescription})";
 
     public static TestDatabaseSettings Load(string? envFilePath = null)
     {
-        var processConnection = Environment.GetEnvironmentVariable("BREWBOT_TEST_ADMIN_CONNECTION", EnvironmentVariableTarget.Process);
-        var userConnection = Environment.GetEnvironmentVariable("BREWBOT_TEST_ADMIN_CONNECTION", EnvironmentVariableTarget.User);
-        var selectedEnvFile = envFilePath
-            ?? Environment.GetEnvironmentVariable("BREWBOT_TEST_ENV_FILE", EnvironmentVariableTarget.Process)
-            ?? Environment.GetEnvironmentVariable("BREWBOT_TEST_ENV_FILE", EnvironmentVariableTarget.User);
+        var processConnection = Environment.GetEnvironmentVariable(
+            "BREWBOT_TEST_ADMIN_CONNECTION",
+            EnvironmentVariableTarget.Process
+        );
+        var userConnection = Environment.GetEnvironmentVariable(
+            "BREWBOT_TEST_ADMIN_CONNECTION",
+            EnvironmentVariableTarget.User
+        );
+        var selectedEnvFile =
+            envFilePath
+            ?? Environment.GetEnvironmentVariable(
+                "BREWBOT_TEST_ENV_FILE",
+                EnvironmentVariableTarget.Process
+            )
+            ?? Environment.GetEnvironmentVariable(
+                "BREWBOT_TEST_ENV_FILE",
+                EnvironmentVariableTarget.User
+            );
         return FromSources(processConnection, userConnection, selectedEnvFile);
     }
 
-    internal static TestDatabaseSettings FromSources(string? processValue, string? userValue, string? envFilePath)
+    internal static TestDatabaseSettings FromSources(
+        string? processValue,
+        string? userValue,
+        string? envFilePath
+    )
     {
         var connectionString = FirstNonBlank(processValue, userValue);
         if (connectionString is null && !string.IsNullOrWhiteSpace(envFilePath))
@@ -39,12 +56,15 @@ public sealed class TestDatabaseSettings
         if (string.IsNullOrWhiteSpace(connectionString))
         {
             throw new InvalidOperationException(
-                "PostgreSQL integration configuration is required. Set BREWBOT_TEST_ADMIN_CONNECTION or provide -EnvFile.");
+                "PostgreSQL integration configuration is required. Set BREWBOT_TEST_ADMIN_CONNECTION or provide -EnvFile."
+            );
         }
 
         if (ContainsPlaceholder(connectionString))
         {
-            throw new InvalidOperationException("PostgreSQL integration configuration contains a placeholder value.");
+            throw new InvalidOperationException(
+                "PostgreSQL integration configuration contains a placeholder value."
+            );
         }
 
         NpgsqlConnectionStringBuilder builder;
@@ -59,7 +79,9 @@ public sealed class TestDatabaseSettings
 
         if (string.IsNullOrWhiteSpace(builder.Host) || string.IsNullOrWhiteSpace(builder.Username))
         {
-            throw new InvalidOperationException("BREWBOT_TEST_ADMIN_CONNECTION must specify a host and username.");
+            throw new InvalidOperationException(
+                "BREWBOT_TEST_ADMIN_CONNECTION must specify a host and username."
+            );
         }
 
         // All administrative work is directed to PostgreSQL's maintenance database. The
@@ -88,7 +110,9 @@ public sealed class TestDatabaseSettings
         }
         catch (Exception)
         {
-            throw new InvalidOperationException("The configured environment file could not be read.");
+            throw new InvalidOperationException(
+                "The configured environment file could not be read."
+            );
         }
 
         string? value = null;
@@ -101,14 +125,23 @@ public sealed class TestDatabaseSettings
             }
 
             var separator = line.IndexOf('=');
-            if (separator < 0 || !string.Equals(line[..separator].Trim(), "BREWBOT_TEST_ADMIN_CONNECTION", StringComparison.Ordinal))
+            if (
+                separator < 0
+                || !string.Equals(
+                    line[..separator].Trim(),
+                    "BREWBOT_TEST_ADMIN_CONNECTION",
+                    StringComparison.Ordinal
+                )
+            )
             {
                 continue;
             }
 
             if (value is not null)
             {
-                throw new InvalidOperationException("The environment file contains duplicate PostgreSQL setting assignments.");
+                throw new InvalidOperationException(
+                    "The environment file contains duplicate PostgreSQL setting assignments."
+                );
             }
 
             value = line[(separator + 1)..].Trim();
@@ -117,7 +150,9 @@ public sealed class TestDatabaseSettings
                 var quote = value[0];
                 if (value.Length < 2 || value[^1] != quote)
                 {
-                    throw new InvalidOperationException("The environment file contains a malformed PostgreSQL setting assignment.");
+                    throw new InvalidOperationException(
+                        "The environment file contains a malformed PostgreSQL setting assignment."
+                    );
                 }
 
                 value = value[1..^1];

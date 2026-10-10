@@ -1,7 +1,7 @@
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Identity;
-using BrewBotApp.TestSupport.Fixtures;
 using BrewBotApp.RoundTrip.IntegrationTests.Postgres;
+using BrewBotApp.TestSupport.Fixtures;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -19,15 +19,17 @@ public sealed class IdentityRoundTripTests
         {
             await database.AssertRuntimeIdentityAsync(context);
             var unitOfWork = new EfUnitOfWork(context, TimeProvider.System);
-            await unitOfWork.ExecuteAsync<object?>((_, cancellationToken) =>
-            {
-                context.AppUsers.Add(graph.User);
-                context.Set<UserIdentityRow>().Add(graph.Identity);
-                context.Set<TelegramAccessRow>().AddRange(graph.TelegramAccess);
-                context.Set<ApiSessionRow>().Add(graph.ApiSession);
-                context.Set<UserSettingsRow>().Add(graph.Settings);
-                return Task.FromResult<object?>(null);
-            });
+            await unitOfWork.ExecuteAsync<object?>(
+                (_, cancellationToken) =>
+                {
+                    context.AppUsers.Add(graph.User);
+                    context.Set<UserIdentityRow>().Add(graph.Identity);
+                    context.Set<TelegramAccessRow>().AddRange(graph.TelegramAccess);
+                    context.Set<ApiSessionRow>().Add(graph.ApiSession);
+                    context.Set<UserSettingsRow>().Add(graph.Settings);
+                    return Task.FromResult<object?>(null);
+                }
+            );
         }
 
         var updateTime = new DateTimeOffset(2039, 3, 4, 5, 6, 7, TimeSpan.Zero);
@@ -47,17 +49,33 @@ public sealed class IdentityRoundTripTests
 
         await using var read = database.CreateContext();
         await database.AssertRuntimeIdentityAsync(read);
-        Assert.Equal("roundtrip-telegram-user", (await read.Set<UserIdentityRow>()
-            .AsNoTracking().SingleAsync(row => row.Id == graph.Identity.Id)).ExternalUserId);
+        Assert.Equal(
+            "roundtrip-telegram-user",
+            (
+                await read.Set<UserIdentityRow>()
+                    .AsNoTracking()
+                    .SingleAsync(row => row.Id == graph.Identity.Id)
+            ).ExternalUserId
+        );
         var accessRows = await read.Set<TelegramAccessRow>()
-            .AsNoTracking().Where(row => row.ChangedByUserId == graph.User.Id).OrderBy(row => row.TelegramUserId).ToListAsync();
+            .AsNoTracking()
+            .Where(row => row.ChangedByUserId == graph.User.Id)
+            .OrderBy(row => row.TelegramUserId)
+            .ToListAsync();
         Assert.Equal(2, accessRows.Count);
         Assert.True(accessRows[0].Allowed);
         Assert.False(accessRows[1].Allowed);
-        Assert.Equal(graph.ApiSession.TokenDigest, (await read.Set<ApiSessionRow>()
-            .AsNoTracking().SingleAsync(row => row.Id == graph.ApiSession.Id)).TokenDigest);
+        Assert.Equal(
+            graph.ApiSession.TokenDigest,
+            (
+                await read.Set<ApiSessionRow>()
+                    .AsNoTracking()
+                    .SingleAsync(row => row.Id == graph.ApiSession.Id)
+            ).TokenDigest
+        );
         var settings = await read.Set<UserSettingsRow>()
-            .AsNoTracking().SingleAsync(row => row.Id == graph.Settings.Id);
+            .AsNoTracking()
+            .SingleAsync(row => row.Id == graph.Settings.Id);
         Assert.Equal("Europe/Minsk", settings.TimeZone);
         Assert.True(settings.RemindersEnabled);
         Assert.Null(settings.DensityMethod);

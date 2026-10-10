@@ -1,16 +1,27 @@
-using BrewBotApp.Infrastructure.Persistence.Models.Identity;
 using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
+using BrewBotApp.Infrastructure.Persistence.Models.Identity;
 using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
 
 namespace BrewBotApp.TestSupport.Fixtures;
 
 public sealed class RecipePlanGraph
 {
-    private RecipePlanGraph(AppUserRow user, DomainOperationRow operation, RecipeRow recipe,
-        RecipeVersionRow recipeVersion, RecipeIngredientRow recipeIngredient, RecipeStepRow recipeStep,
-        BrewPlanRow plan, BrewPlanRevisionRow revision, BrewPlanIngredientRow planIngredient,
-        BrewPlanStepRow planStep, EquipmentRow equipment, BrewPlanEquipmentRow planEquipment,
-        BrewPlanWaterRow planWater, BrewPlanWaterAdditionRow waterAddition)
+    private RecipePlanGraph(
+        AppUserRow user,
+        DomainOperationRow operation,
+        RecipeRow recipe,
+        RecipeVersionRow recipeVersion,
+        RecipeIngredientRow recipeIngredient,
+        RecipeStepRow recipeStep,
+        BrewPlanRow plan,
+        BrewPlanRevisionRow revision,
+        BrewPlanIngredientRow planIngredient,
+        BrewPlanStepRow planStep,
+        EquipmentRow equipment,
+        BrewPlanEquipmentRow planEquipment,
+        BrewPlanWaterRow planWater,
+        BrewPlanWaterAdditionRow waterAddition
+    )
     {
         User = user;
         Operation = operation;
@@ -63,7 +74,7 @@ public sealed class RecipePlanGraph
             DisplayName = "Recipe plan fixture",
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var operation = new DomainOperationRow
         {
@@ -76,7 +87,7 @@ public sealed class RecipePlanGraph
             CommittedAt = now,
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var recipe = new RecipeRow
         {
@@ -87,7 +98,7 @@ public sealed class RecipePlanGraph
             Visibility = "Private",
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var recipeVersion = new RecipeVersionRow
         {
@@ -102,7 +113,7 @@ public sealed class RecipePlanGraph
             SourceKind = "Manual",
             ProposalOperationId = operationId,
             AcceptedAt = now,
-            CreatedAt = now
+            CreatedAt = now,
         };
         var recipeIngredient = new RecipeIngredientRow
         {
@@ -115,7 +126,7 @@ public sealed class RecipePlanGraph
             IngredientKind = "Malt",
             Position = 0,
             Stage = "Mash",
-            CreatedAt = now
+            CreatedAt = now,
         };
         var recipeStep = new RecipeStepRow
         {
@@ -130,7 +141,7 @@ public sealed class RecipePlanGraph
             DurationSeconds = 3_600,
             TemperatureMinC = 65m,
             TemperatureMaxC = 66m,
-            CreatedAt = now
+            CreatedAt = now,
         };
         var plan = new BrewPlanRow
         {
@@ -148,7 +159,7 @@ public sealed class RecipePlanGraph
             ConcurrencyVersion = 1,
             CurrentRevisionId = revisionId,
             FrozenRevisionId = null,
-            FrozenAt = null
+            FrozenAt = null,
         };
         var revision = new BrewPlanRevisionRow
         {
@@ -162,7 +173,7 @@ public sealed class RecipePlanGraph
             TargetVolumeBasis = "IntoFermenter",
             TargetOgBrix = 12.500001m,
             OperationId = operationId,
-            CreatedAt = now
+            CreatedAt = now,
         };
         var planIngredient = new BrewPlanIngredientRow
         {
@@ -180,7 +191,7 @@ public sealed class RecipePlanGraph
             Position = 0,
             Stage = "Mash",
             CreatedAt = now,
-            PlanRevisionId = revisionId
+            PlanRevisionId = revisionId,
         };
         var planStep = new BrewPlanStepRow
         {
@@ -198,7 +209,7 @@ public sealed class RecipePlanGraph
             TemperatureMinC = 65m,
             TemperatureMaxC = 66m,
             CreatedAt = now,
-            PlanRevisionId = revisionId
+            PlanRevisionId = revisionId,
         };
         var equipment = new EquipmentRow
         {
@@ -210,7 +221,7 @@ public sealed class RecipePlanGraph
             CapacityMl = 40_000m,
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var planEquipment = new BrewPlanEquipmentRow
         {
@@ -222,7 +233,7 @@ public sealed class RecipePlanGraph
             NameSnapshot = "Plan kettle, frozen choice",
             CapacityMl = 40_000m,
             CreatedAt = now,
-            PlanRevisionId = revisionId
+            PlanRevisionId = revisionId,
         };
         var planWater = new BrewPlanWaterRow
         {
@@ -235,7 +246,7 @@ public sealed class RecipePlanGraph
             SourceCaPpm = null,
             TreatmentState = "UnknownSource",
             CreatedAt = now,
-            PlanRevisionId = revisionId
+            PlanRevisionId = revisionId,
         };
         var waterAddition = new BrewPlanWaterAdditionRow
         {
@@ -245,10 +256,24 @@ public sealed class RecipePlanGraph
             WaterGroupId = planWaterId,
             IngredientId = planIngredientId,
             CreatedAt = now,
-            PlanRevisionId = revisionId
+            PlanRevisionId = revisionId,
         };
 
-        return new RecipePlanGraph(user, operation, recipe, recipeVersion, recipeIngredient, recipeStep,
-            plan, revision, planIngredient, planStep, equipment, planEquipment, planWater, waterAddition);
+        return new RecipePlanGraph(
+            user,
+            operation,
+            recipe,
+            recipeVersion,
+            recipeIngredient,
+            recipeStep,
+            plan,
+            revision,
+            planIngredient,
+            planStep,
+            equipment,
+            planEquipment,
+            planWater,
+            waterAddition
+        );
     }
 }

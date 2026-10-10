@@ -4,56 +4,64 @@ namespace BrewBotApp.Infrastructure.Persistence;
 
 internal sealed class EfUnitOfWorkSession(BrewBotDbContext context) : IUnitOfWorkSession
 {
-    private IDbContextTransaction? _transaction;
+    private IDbContextTransaction? transaction;
 
     public bool HasQueryFault => context.QueryFaultState.IsFaulted;
 
-    public IQueryable<T> GetTable<T>() where T : class => context.Set<T>();
+    public IQueryable<T> GetTable<T>()
+        where T : class => context.Set<T>();
 
-    public void Add<T>(T entity) where T : class => context.Set<T>().Add(entity);
+    public void Add<T>(T entity)
+        where T : class => context.Set<T>().Add(entity);
 
-    public void AddRange<T>(IReadOnlyCollection<T> entities) where T : class => context.Set<T>().AddRange(entities);
+    public void AddRange<T>(IReadOnlyCollection<T> entities)
+        where T : class => context.Set<T>().AddRange(entities);
 
-    public void Remove<T>(T entity) where T : class => context.Set<T>().Remove(entity);
+    public void Remove<T>(T entity)
+        where T : class => context.Set<T>().Remove(entity);
 
-    public void RemoveRange<T>(IReadOnlyCollection<T> entities) where T : class => context.Set<T>().RemoveRange(entities);
+    public void RemoveRange<T>(IReadOnlyCollection<T> entities)
+        where T : class => context.Set<T>().RemoveRange(entities);
 
     public async Task BeginAsync(CancellationToken cancellationToken)
     {
-        _transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+        this.transaction = await context.Database.BeginTransactionAsync(cancellationToken);
     }
 
-    public Task FlushAsync(CancellationToken cancellationToken) => context.SaveChangesAsync(cancellationToken);
+    public Task FlushAsync(CancellationToken cancellationToken) =>
+        context.SaveChangesAsync(cancellationToken);
 
     public async Task CommitAsync(CancellationToken cancellationToken)
     {
-        if (_transaction is null)
+        if (this.transaction is null)
         {
             throw new InvalidOperationException("A transaction has not started.");
         }
 
-        await _transaction.CommitAsync(cancellationToken);
+        await this.transaction.CommitAsync(cancellationToken);
     }
 
     public async Task RollbackAsync(CancellationToken cancellationToken)
     {
-        if (_transaction is not null)
+        if (this.transaction is not null)
         {
-            await _transaction.RollbackAsync(cancellationToken);
+            await this.transaction.RollbackAsync(cancellationToken);
         }
     }
 
     public async Task DisposeTransactionAsync(CancellationToken cancellationToken)
     {
-        var transaction = _transaction;
-        _transaction = null;
+        var transaction = this.transaction;
+        this.transaction = null;
         if (transaction is not null)
+        {
             await transaction.DisposeAsync().AsTask().WaitAsync(cancellationToken);
+        }
     }
 
     public async ValueTask DisposeAsync()
     {
-        if (_transaction is not null)
+        if (this.transaction is not null)
         {
             await DisposeTransactionAsync(CancellationToken.None);
         }

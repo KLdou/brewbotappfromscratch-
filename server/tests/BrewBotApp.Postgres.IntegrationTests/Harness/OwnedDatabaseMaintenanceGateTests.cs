@@ -14,16 +14,30 @@ public sealed class OwnedDatabaseMaintenanceGateTests
         var process = StartGateHolder(serverIdentity);
         try
         {
-            var ready = await process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30));
+            var ready = await process
+                .StandardOutput.ReadLineAsync()
+                .WaitAsync(TimeSpan.FromSeconds(30));
             Assert.Equal("gate-held", ready);
             Assert.True(File.Exists(gatePath));
 
-            await Assert.ThrowsAnyAsync<TimeoutException>(() => OwnedDatabaseMaintenanceGate.AcquireForTestAsync(
-                serverIdentity, TimeSpan.FromMilliseconds(400), TimeSpan.FromMilliseconds(50), CancellationToken.None));
+            await Assert.ThrowsAnyAsync<TimeoutException>(() =>
+                OwnedDatabaseMaintenanceGate.AcquireForTestAsync(
+                    serverIdentity,
+                    TimeSpan.FromMilliseconds(400),
+                    TimeSpan.FromMilliseconds(50),
+                    CancellationToken.None
+                )
+            );
             using (var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(250)))
             {
-                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => OwnedDatabaseMaintenanceGate.AcquireForTestAsync(
-                    serverIdentity, TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(50), cancellation.Token));
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                    OwnedDatabaseMaintenanceGate.AcquireForTestAsync(
+                        serverIdentity,
+                        TimeSpan.FromSeconds(10),
+                        TimeSpan.FromMilliseconds(50),
+                        cancellation.Token
+                    )
+                );
             }
 
             Assert.False(process.HasExited);
@@ -32,7 +46,11 @@ public sealed class OwnedDatabaseMaintenanceGateTests
             await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
 
             await using var acquired = await OwnedDatabaseMaintenanceGate.AcquireForTestAsync(
-                serverIdentity, TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(50), CancellationToken.None);
+                serverIdentity,
+                TimeSpan.FromSeconds(5),
+                TimeSpan.FromMilliseconds(50),
+                CancellationToken.None
+            );
             Assert.True(File.Exists(gatePath));
         }
         finally
@@ -57,8 +75,8 @@ public sealed class OwnedDatabaseMaintenanceGateTests
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,
-                CreateNoWindow = true
-            }
+                CreateNoWindow = true,
+            },
         };
         process.StartInfo.ArgumentList.Add(typeof(OwnedDatabaseLease).Assembly.Location);
         process.StartInfo.ArgumentList.Add("hold-maintenance-gate");

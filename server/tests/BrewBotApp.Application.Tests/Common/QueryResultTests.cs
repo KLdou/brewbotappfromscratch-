@@ -1,5 +1,5 @@
-using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.Application.Common.Identity;
+using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.Application.Inventory.Queries;
 
 namespace BrewBotApp.Application.Tests.Common;
@@ -17,7 +17,9 @@ public sealed class QueryResultTests
     {
         Assert.Throws<ArgumentNullException>(() => QueryResult<object>.Failure(null!));
 
-        var result = QueryResult<object>.Failure(new QueryError(QueryFailureKind.InvalidRequest, "query"));
+        var result = QueryResult<object>.Failure(
+            new QueryError(QueryFailureKind.InvalidRequest, "query")
+        );
 
         Assert.False(result.IsSuccess);
         Assert.Null(result.Value);
@@ -27,9 +29,15 @@ public sealed class QueryResultTests
     [Fact]
     public void Query_dto_has_no_writable_owner_or_permission_and_actor_identity_is_read_only()
     {
-        Assert.DoesNotContain(typeof(InventorySummaryQuery).GetProperties(), property =>
-            property.Name.Contains("UserId", StringComparison.Ordinal)
-                || property.Name.Contains("Permission", StringComparison.Ordinal));
-        Assert.All(typeof(IApplicationActorContext).GetProperties(), property => Assert.Null(property.SetMethod));
+        Assert.DoesNotContain(
+            typeof(InventorySummaryQuery).GetProperties(),
+            property =>
+                property.Name.Contains("UserId", StringComparison.Ordinal)
+                || property.Name.Contains("Permission", StringComparison.Ordinal)
+        );
+        Assert.All(
+            typeof(IApplicationActorContext).GetProperties(),
+            property => Assert.Null(property.SetMethod)
+        );
     }
 }

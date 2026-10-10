@@ -17,12 +17,14 @@ public sealed class InventoryQueriesTests
         var pale = Guid.NewGuid();
         var stock = new InventoryRepositoryFake([
             new(leaf, null, "Pilsner variety", "Malt", "g", 1500m, 2),
-            new(pale, null, "Pale Ale", "Malt", "g", 200m, 1)]);
+            new(pale, null, "Pale Ale", "Malt", "g", 200m, 1),
+        ]);
         var hierarchy = new CanonicalHierarchyRepositoryFake([
             new(root, null, "Malt", "Base Malt"),
             new(middle, root, "Malt", "Pilsner"),
             new(leaf, middle, "Malt", "Pilsner variety"),
-            new(pale, root, "Malt", "Pale Ale")]);
+            new(pale, root, "Malt", "Pale Ale"),
+        ]);
         var sut = new InventoryQueries(stock, hierarchy, new ActorFake(owner, true));
 
         var result = await sut.GetCommonAsync(new(Limit: 1));
@@ -49,27 +51,46 @@ public sealed class InventoryQueriesTests
             new(null, packageOne, "Mystery", "OddKind", "g", 100m, 1),
             new(null, packageTwo, "Mystery", "OddKind", "g", 200m, 1),
             new(null, Guid.NewGuid(), "Yeast", "Yeast", "ml", 5m, 1),
-            new(null, Guid.NewGuid(), "Yeast", "Yeast", "each", 2m, 1)]);
-        var sut = new InventoryQueries(stock, new CanonicalHierarchyRepositoryFake([]), new ActorFake(owner, true));
+            new(null, Guid.NewGuid(), "Yeast", "Yeast", "each", 2m, 1),
+        ]);
+        var sut = new InventoryQueries(
+            stock,
+            new CanonicalHierarchyRepositoryFake([]),
+            new ActorFake(owner, true)
+        );
 
         var result = await sut.GetDetailedAsync(new(IncludeArchived: true, IncludeEmpty: true));
 
         Assert.True(result.IsSuccess);
         Assert.Equal(5, result.Value!.TotalRows);
-        Assert.Equal(new[] { "each", "ml" }, result.Value.Items.Where(x => x.IngredientKind == "Yeast")
-            .Select(x => x.Unit).Order(StringComparer.Ordinal).ToArray());
+        Assert.Equal(
+            new[] { "each", "ml" },
+            result
+                .Value.Items.Where(x => x.IngredientKind == "Yeast")
+                .Select(x => x.Unit)
+                .Order(StringComparer.Ordinal)
+                .ToArray()
+        );
         Assert.Equal(2, result.Value.Items.Count(x => x.Name == "Mystery"));
         Assert.All(stock.Calls, call => Assert.Equal(owner, call.OwnerId));
-        Assert.Equal((true, true), (Assert.Single(stock.Calls).Filter.IncludeArchived,
-            Assert.Single(stock.Calls).Filter.IncludeEmpty));
+        Assert.Equal(
+            (true, true),
+            (
+                Assert.Single(stock.Calls).Filter.IncludeArchived,
+                Assert.Single(stock.Calls).Filter.IncludeEmpty
+            )
+        );
     }
 
     [Fact]
     public async Task Common_rejects_subject_filters_before_repository_calls()
     {
         var stock = new InventoryRepositoryFake([]);
-        var sut = new InventoryQueries(stock, new CanonicalHierarchyRepositoryFake([]),
-            new ActorFake(Guid.NewGuid(), true));
+        var sut = new InventoryQueries(
+            stock,
+            new CanonicalHierarchyRepositoryFake([]),
+            new ActorFake(Guid.NewGuid(), true)
+        );
 
         var byKind = await sut.GetCommonAsync(new(IngredientKind: "Hop"));
         var byIngredient = await sut.GetCommonAsync(new(CanonicalIngredientId: Guid.NewGuid()));
@@ -83,15 +104,24 @@ public sealed class InventoryQueriesTests
     public async Task Detailed_rejects_invalid_request_and_empty_actor_without_repository_calls()
     {
         var stock = new InventoryRepositoryFake([]);
-        var sut = new InventoryQueries(stock, new CanonicalHierarchyRepositoryFake([]),
-            new ActorFake(Guid.NewGuid(), true));
+        var sut = new InventoryQueries(
+            stock,
+            new CanonicalHierarchyRepositoryFake([]),
+            new ActorFake(Guid.NewGuid(), true)
+        );
 
         var invalid = await sut.GetDetailedAsync(new(IngredientKind: " malt ", Offset: -1));
-        var noActor = await new InventoryQueries(stock, new CanonicalHierarchyRepositoryFake([]),
-            new ActorFake(Guid.Empty, true)).GetDetailedAsync(new());
+        var noActor = await new InventoryQueries(
+            stock,
+            new CanonicalHierarchyRepositoryFake([]),
+            new ActorFake(Guid.Empty, true)
+        ).GetDetailedAsync(new());
 
         Assert.Equal("IngredientKind", invalid.Error!.Field);
-        Assert.Equal(BrewBotApp.Application.Common.Queries.QueryFailureKind.AuthenticationRequired, noActor.Error!.Kind);
+        Assert.Equal(
+            BrewBotApp.Application.Common.Queries.QueryFailureKind.AuthenticationRequired,
+            noActor.Error!.Kind
+        );
         Assert.Empty(stock.Calls);
     }
 
@@ -99,8 +129,11 @@ public sealed class InventoryQueriesTests
     public async Task Detailed_reports_first_invalid_field_in_contract_order()
     {
         var stock = new InventoryRepositoryFake([]);
-        var sut = new InventoryQueries(stock, new CanonicalHierarchyRepositoryFake([]),
-            new ActorFake(Guid.NewGuid(), true));
+        var sut = new InventoryQueries(
+            stock,
+            new CanonicalHierarchyRepositoryFake([]),
+            new ActorFake(Guid.NewGuid(), true)
+        );
 
         var nullQuery = await sut.GetDetailedAsync(null!);
         var invalidLimit = await sut.GetDetailedAsync(new(Limit: 201));
@@ -116,14 +149,23 @@ public sealed class InventoryQueriesTests
     [InlineData("")]
     [InlineData("   ")]
     [InlineData("Unknown")]
-    public async Task Detailed_rejects_empty_whitespace_and_unknown_kinds_as_invalid_requests(string kind)
+    public async Task Detailed_rejects_empty_whitespace_and_unknown_kinds_as_invalid_requests(
+        string kind
+    )
     {
         var stock = new InventoryRepositoryFake([]);
-        var sut = new InventoryQueries(stock, new CanonicalHierarchyRepositoryFake([]), new ActorFake(Guid.NewGuid(), true));
+        var sut = new InventoryQueries(
+            stock,
+            new CanonicalHierarchyRepositoryFake([]),
+            new ActorFake(Guid.NewGuid(), true)
+        );
 
         var result = await sut.GetDetailedAsync(new(IngredientKind: kind));
 
-        Assert.Equal(BrewBotApp.Application.Common.Queries.QueryFailureKind.InvalidRequest, result.Error!.Kind);
+        Assert.Equal(
+            BrewBotApp.Application.Common.Queries.QueryFailureKind.InvalidRequest,
+            result.Error!.Kind
+        );
         Assert.Equal("IngredientKind", result.Error.Field);
         Assert.Empty(stock.Calls);
     }
@@ -132,10 +174,16 @@ public sealed class InventoryQueriesTests
     public async Task Detailed_rejects_zero_limit_as_invalid_request()
     {
         var stock = new InventoryRepositoryFake([]);
-        var result = await new InventoryQueries(stock, new CanonicalHierarchyRepositoryFake([]),
-            new ActorFake(Guid.NewGuid(), true)).GetDetailedAsync(new(Limit: 0));
+        var result = await new InventoryQueries(
+            stock,
+            new CanonicalHierarchyRepositoryFake([]),
+            new ActorFake(Guid.NewGuid(), true)
+        ).GetDetailedAsync(new(Limit: 0));
 
-        Assert.Equal(BrewBotApp.Application.Common.Queries.QueryFailureKind.InvalidRequest, result.Error!.Kind);
+        Assert.Equal(
+            BrewBotApp.Application.Common.Queries.QueryFailureKind.InvalidRequest,
+            result.Error!.Kind
+        );
         Assert.Equal("Limit", result.Error.Field);
         Assert.Empty(stock.Calls);
     }
@@ -151,8 +199,11 @@ public sealed class InventoryQueriesTests
     public async Task Detailed_accepts_and_forwards_each_supported_kind(string kind)
     {
         var stock = new InventoryRepositoryFake([]);
-        var result = await new InventoryQueries(stock, new CanonicalHierarchyRepositoryFake([]),
-            new ActorFake(Guid.NewGuid(), true)).GetDetailedAsync(new(IngredientKind: kind));
+        var result = await new InventoryQueries(
+            stock,
+            new CanonicalHierarchyRepositoryFake([]),
+            new ActorFake(Guid.NewGuid(), true)
+        ).GetDetailedAsync(new(IngredientKind: kind));
 
         Assert.True(result.IsSuccess);
         Assert.Equal(kind, Assert.Single(stock.Calls).Filter.IngredientKind);
@@ -163,7 +214,11 @@ public sealed class InventoryQueriesTests
     {
         var actor = new ActorFake(Guid.NewGuid(), true);
         var hierarchy = new CanonicalHierarchyRepositoryFake([]);
-        var result = await new InventoryQueries(new InventoryRepositoryFake([]), hierarchy, actor).GetDetailedAsync(new());
+        var result = await new InventoryQueries(
+            new InventoryRepositoryFake([]),
+            hierarchy,
+            actor
+        ).GetDetailedAsync(new());
 
         Assert.True(result.IsSuccess);
         Assert.Equal(1, actor.UserIdReadCount);
@@ -177,7 +232,8 @@ public sealed class InventoryQueriesTests
         var missingParent = Guid.NewGuid();
         var stock = new InventoryRepositoryFake([new(leaf, null, "Leaf", "Malt", "g", 10m, 1)]);
         var hierarchy = new CanonicalHierarchyRepositoryFake([
-            new(leaf, missingParent, "Malt", "Leaf")]);
+            new(leaf, missingParent, "Malt", "Leaf"),
+        ]);
         var sut = new InventoryQueries(stock, hierarchy, new ActorFake(Guid.NewGuid(), true));
 
         var result = await sut.GetCommonAsync(new());
@@ -192,19 +248,32 @@ public sealed class InventoryQueriesTests
     {
         var stock = new InventoryRepositoryFake([]);
         var deniedActor = new ActorFake(Guid.NewGuid(), false);
-        var denied = await new InventoryQueries(stock, new CanonicalHierarchyRepositoryFake([]), deniedActor)
-            .GetDetailedAsync(new());
+        var denied = await new InventoryQueries(
+            stock,
+            new CanonicalHierarchyRepositoryFake([]),
+            deniedActor
+        ).GetDetailedAsync(new());
 
         using var source = new CancellationTokenSource();
         source.Cancel();
         var canceledActor = new ActorFake(Guid.NewGuid(), true);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            new InventoryQueries(stock, new CanonicalHierarchyRepositoryFake([]), canceledActor)
-                .GetDetailedAsync(new(), source.Token));
-        var invalidId = await new InventoryQueries(stock, new CanonicalHierarchyRepositoryFake([]),
-            new ActorFake(Guid.NewGuid(), true)).GetDetailedAsync(new(CanonicalIngredientId: Guid.Empty));
+            new InventoryQueries(
+                stock,
+                new CanonicalHierarchyRepositoryFake([]),
+                canceledActor
+            ).GetDetailedAsync(new(), source.Token)
+        );
+        var invalidId = await new InventoryQueries(
+            stock,
+            new CanonicalHierarchyRepositoryFake([]),
+            new ActorFake(Guid.NewGuid(), true)
+        ).GetDetailedAsync(new(CanonicalIngredientId: Guid.Empty));
 
-        Assert.Equal(BrewBotApp.Application.Common.Queries.QueryFailureKind.PermissionDenied, denied.Error!.Kind);
+        Assert.Equal(
+            BrewBotApp.Application.Common.Queries.QueryFailureKind.PermissionDenied,
+            denied.Error!.Kind
+        );
         Assert.Equal(1, deniedActor.UserIdReadCount);
         Assert.Equal(0, canceledActor.UserIdReadCount);
         Assert.Equal("CanonicalIngredientId", invalidId.Error!.Field);
@@ -216,14 +285,19 @@ public sealed class InventoryQueriesTests
     {
         using var source = new CancellationTokenSource();
         var stock = new InventoryRepositoryFake([]);
-        var sut = new InventoryQueries(stock, new CanonicalHierarchyRepositoryFake([]),
-            new ActorFake(Guid.NewGuid(), true));
+        var sut = new InventoryQueries(
+            stock,
+            new CanonicalHierarchyRepositoryFake([]),
+            new ActorFake(Guid.NewGuid(), true)
+        );
         var result = await sut.GetDetailedAsync(new(), source.Token);
         Assert.Equal(source.Token, Assert.Single(stock.Calls).Token);
 
         var failure = new InvalidOperationException("repository failure");
         stock.Failure = failure;
-        var actual = await Assert.ThrowsAsync<InvalidOperationException>(() => sut.GetDetailedAsync(new()));
+        var actual = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            sut.GetDetailedAsync(new())
+        );
         Assert.Same(failure, actual);
     }
 
@@ -233,9 +307,11 @@ public sealed class InventoryQueriesTests
         var stock = new InventoryRepositoryFake([
             new(null, Guid.NewGuid(), "A", "UnknownKind", "g", 4m, 1),
             new(null, Guid.NewGuid(), "B", "UnknownKind", "g", 7m, 2),
-            new(null, Guid.NewGuid(), "C", null, "ml", 3m, 1)]);
+            new(null, Guid.NewGuid(), "C", null, "ml", 3m, 1),
+        ]);
         var hierarchy = new CanonicalHierarchyRepositoryFake([
-            new(Guid.NewGuid(), Guid.NewGuid(), "Malt", "unused broken link")]);
+            new(Guid.NewGuid(), Guid.NewGuid(), "Malt", "unused broken link"),
+        ]);
         var sut = new InventoryQueries(stock, hierarchy, new ActorFake(Guid.NewGuid(), true));
 
         var result = await sut.GetCommonAsync(new());
@@ -261,16 +337,23 @@ public sealed class InventoryQueriesTests
         var stock = new InventoryRepositoryFake([new(leaf, null, "Leaf", "Malt", "g", 1m, 1)]);
         using var source = new CancellationTokenSource();
         var failure = new InvalidOperationException("hierarchy failure");
-        var hierarchy = new CanonicalHierarchyRepositoryFake([new(leaf, null, "Malt", "Leaf")]) { Failure = failure };
+        var hierarchy = new CanonicalHierarchyRepositoryFake([new(leaf, null, "Malt", "Leaf")])
+        {
+            Failure = failure,
+        };
         var sut = new InventoryQueries(stock, hierarchy, new ActorFake(Guid.NewGuid(), true));
 
-        var actual = await Assert.ThrowsAsync<InvalidOperationException>(() => sut.GetCommonAsync(new(), source.Token));
+        var actual = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            sut.GetCommonAsync(new(), source.Token)
+        );
         Assert.Same(failure, actual);
         Assert.Equal(source.Token, Assert.Single(hierarchy.Calls).Token);
 
         var canceled = new OperationCanceledException(source.Token);
         hierarchy.Failure = canceled;
-        var actualCanceled = await Assert.ThrowsAsync<OperationCanceledException>(() => sut.GetCommonAsync(new(), source.Token));
+        var actualCanceled = await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            sut.GetCommonAsync(new(), source.Token)
+        );
         Assert.Same(canceled, actualCanceled);
     }
 
@@ -282,10 +365,12 @@ public sealed class InventoryQueriesTests
         var stock = new InventoryRepositoryFake([
             new(firstRoot, null, "First leaf", "Malt", "g", 10m, 1),
             new(firstRoot, null, "First leaf", "Malt", "g", 20m, 2),
-            new(secondRoot, null, "Second leaf", "Malt", "g", 99m, 1)]);
+            new(secondRoot, null, "Second leaf", "Malt", "g", 99m, 1),
+        ]);
         var hierarchy = new CanonicalHierarchyRepositoryFake([
             new(firstRoot, null, "Malt", "A group"),
-            new(secondRoot, null, "Malt", "B group")]);
+            new(secondRoot, null, "Malt", "B group"),
+        ]);
         var sut = new InventoryQueries(stock, hierarchy, new ActorFake(Guid.NewGuid(), true));
 
         var first = await sut.GetCommonAsync(new(Limit: 1));
@@ -310,7 +395,8 @@ public sealed class InventoryQueriesTests
         var hierarchy = new CanonicalHierarchyRepositoryFake([
             new(leaf, null, "Malt", "Leaf"),
             new(otherA, otherB, "Malt", "Unused A"),
-            new(otherB, otherA, "Malt", "Unused B")]);
+            new(otherB, otherA, "Malt", "Unused B"),
+        ]);
         var sut = new InventoryQueries(stock, hierarchy, new ActorFake(Guid.NewGuid(), true));
 
         var result = await sut.GetCommonAsync(new());
@@ -331,7 +417,8 @@ public sealed class InventoryQueriesTests
         var parent = Guid.NewGuid();
         var stock = new InventoryRepositoryFake([
             new(valid, null, "Valid", "Malt", "g", 5m, 1),
-            new(leaf, null, "Broken", "Malt", "g", 10m, 1)]);
+            new(leaf, null, "Broken", "Malt", "g", 10m, 1),
+        ]);
         var nodes = new List<CanonicalHierarchyNode> { new(valid, null, "Malt", "Valid") };
         if (corruption == "cycle")
         {
@@ -347,8 +434,11 @@ public sealed class InventoryQueriesTests
             nodes.Add(new(leaf, parent, "Malt", "Broken"));
             nodes.Add(new(parent, null, "Hop", "Wrong kind"));
         }
-        var sut = new InventoryQueries(stock, new CanonicalHierarchyRepositoryFake(nodes),
-            new ActorFake(Guid.NewGuid(), true));
+        var sut = new InventoryQueries(
+            stock,
+            new CanonicalHierarchyRepositoryFake(nodes),
+            new ActorFake(Guid.NewGuid(), true)
+        );
 
         var result = await sut.GetCommonAsync(new());
 
@@ -362,8 +452,11 @@ public sealed class InventoryQueriesTests
     {
         var canonical = Guid.NewGuid();
         var stock = new InventoryRepositoryFake([]);
-        var sut = new InventoryQueries(stock, new CanonicalHierarchyRepositoryFake([]),
-            new ActorFake(Guid.NewGuid(), true));
+        var sut = new InventoryQueries(
+            stock,
+            new CanonicalHierarchyRepositoryFake([]),
+            new ActorFake(Guid.NewGuid(), true)
+        );
 
         var result = await sut.GetDetailedAsync(new("Hop", canonical));
 
@@ -379,18 +472,27 @@ public sealed class InventoryQueriesTests
     {
         var emptyStock = new InventoryRepositoryFake([]);
         var emptyHierarchy = new CanonicalHierarchyRepositoryFake([]);
-        var emptyResult = await new InventoryQueries(emptyStock, emptyHierarchy,
-            new ActorFake(Guid.NewGuid(), true)).GetCommonAsync(new());
+        var emptyResult = await new InventoryQueries(
+            emptyStock,
+            emptyHierarchy,
+            new ActorFake(Guid.NewGuid(), true)
+        ).GetCommonAsync(new());
         Assert.Empty(emptyResult.Value!.Items);
         Assert.Empty(emptyHierarchy.Calls);
 
         var canonical = Guid.NewGuid();
         var unitStock = new InventoryRepositoryFake([
             new(canonical, null, "Yeast", "Yeast", "g", 4m, 1),
-            new(canonical, null, "Yeast", "Yeast", "ml", 6m, 1)]);
-        var hierarchy = new CanonicalHierarchyRepositoryFake([new(canonical, null, "Yeast", "Yeast")]);
-        var result = await new InventoryQueries(unitStock, hierarchy,
-            new ActorFake(Guid.NewGuid(), true)).GetCommonAsync(new());
+            new(canonical, null, "Yeast", "Yeast", "ml", 6m, 1),
+        ]);
+        var hierarchy = new CanonicalHierarchyRepositoryFake([
+            new(canonical, null, "Yeast", "Yeast"),
+        ]);
+        var result = await new InventoryQueries(
+            unitStock,
+            hierarchy,
+            new ActorFake(Guid.NewGuid(), true)
+        ).GetCommonAsync(new());
 
         Assert.Equal(new[] { "g", "ml" }, result.Value!.Items.Select(x => x.Unit).ToArray());
         Assert.Equal(new[] { 4m, 6m }, result.Value.Items.Select(x => x.Amount).ToArray());
@@ -404,8 +506,13 @@ public sealed class InventoryQueriesTests
         var owner = Guid.NewGuid();
         var stock = new InventoryRepositoryFake([
             new(null, secondId, "Same", "Other", "g", 2m, 1),
-            new(null, firstId, "Same", "Other", "g", 1m, 1)]);
-        var sut = new InventoryQueries(stock, new CanonicalHierarchyRepositoryFake([]), new ActorFake(owner, true));
+            new(null, firstId, "Same", "Other", "g", 1m, 1),
+        ]);
+        var sut = new InventoryQueries(
+            stock,
+            new CanonicalHierarchyRepositoryFake([]),
+            new ActorFake(owner, true)
+        );
 
         var pageOne = await sut.GetDetailedAsync(new(Limit: 1));
         var pageTwo = await sut.GetDetailedAsync(new(Offset: 1, Limit: 1));

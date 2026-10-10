@@ -7,46 +7,63 @@ namespace BrewBotApp.Infrastructure.Repositories;
 
 public sealed class InventoryRepository : IInventoryRepository
 {
-    private readonly IUnitOfWork _unitOfWork;
-    private readonly IRepository<InventoryItemRow> _itemRepository;
-    private readonly IRepository<InventoryReservationRow> _reservationRepository;
+    private readonly IUnitOfWork unitOfWork;
+    private readonly IRepository<InventoryItemRow> itemRepository;
+    private readonly IRepository<InventoryReservationRow> reservationRepository;
 
     public InventoryRepository(IUnitOfWork unitOfWork)
     {
         ArgumentNullException.ThrowIfNull(unitOfWork);
-        _unitOfWork = unitOfWork;
-        _itemRepository = unitOfWork.GetRepository<InventoryItemRow>();
-        _reservationRepository = unitOfWork.GetRepository<InventoryReservationRow>();
+        this.unitOfWork = unitOfWork;
+        this.itemRepository = unitOfWork.GetRepository<InventoryItemRow>();
+        this.reservationRepository = unitOfWork.GetRepository<InventoryReservationRow>();
     }
 
     public async Task<IReadOnlyList<InventoryIngredientBalance>> ListIngredientBalancesAsync(
-        Guid ownerId, InventoryBalanceFilter filter, CancellationToken cancellationToken = default)
+        Guid ownerId,
+        InventoryBalanceFilter filter,
+        CancellationToken cancellationToken = default
+    )
     {
         if (ownerId == Guid.Empty)
+        {
             throw new ArgumentException("Owner ID cannot be empty.", nameof(ownerId));
+        }
+
         ArgumentNullException.ThrowIfNull(filter);
 
-        var query = _unitOfWork.GetTable<InventoryItemRow>()
-            .Where(x => x.UserId == ownerId
+        var query = this
+            .unitOfWork.GetTable<InventoryItemRow>()
+            .Where(x =>
+                x.UserId == ownerId
                 && (filter.IncludeArchived || x.ArchivedAt == null)
-                && (filter.IncludeEmpty || x.CurrentAmount > 0));
+                && (filter.IncludeEmpty || x.CurrentAmount > 0)
+            );
         if (filter.CanonicalIngredientId.HasValue)
+        {
             query = query.Where(x => x.CanonicalIngredientId == filter.CanonicalIngredientId.Value);
+        }
+
         if (filter.IngredientKind is not null)
-            query = query.Where(x => (x.CanonicalIngredientId.HasValue
-                    ? x.CanonicalIngredient!.Kind
-                    : x.IngredientKind) == filter.IngredientKind);
+        {
+            query = query.Where(x =>
+                (x.CanonicalIngredientId.HasValue ? x.CanonicalIngredient!.Kind : x.IngredientKind)
+                == filter.IngredientKind
+            );
+        }
 
         return await query
             .GroupBy(x => new
             {
                 x.CanonicalIngredientId,
                 InventoryItemId = x.CanonicalIngredientId == null ? x.Id : (Guid?)null,
-                Name = x.CanonicalIngredientId.HasValue ? x.CanonicalIngredient!.Name : x.OriginalName,
+                Name = x.CanonicalIngredientId.HasValue
+                    ? x.CanonicalIngredient!.Name
+                    : x.OriginalName,
                 IngredientKind = x.CanonicalIngredientId.HasValue
                     ? x.CanonicalIngredient!.Kind
                     : x.IngredientKind,
-                x.InitialUnit
+                x.InitialUnit,
             })
             .Select(group => new InventoryIngredientBalance(
                 group.Key.CanonicalIngredientId,
@@ -55,13 +72,16 @@ public sealed class InventoryRepository : IInventoryRepository
                 group.Key.IngredientKind,
                 group.Key.InitialUnit,
                 group.Sum(x => x.CurrentAmount),
-                group.LongCount()))
+                group.LongCount()
+            ))
             .ToListAsync(cancellationToken);
     }
 
     public async Task<IReadOnlyList<InventoryPackageSummary>> ListPackagesAsync(
-        Guid ownerId, InventoryPackageFilter filter,
-        CancellationToken cancellationToken = default)
+        Guid ownerId,
+        InventoryPackageFilter filter,
+        CancellationToken cancellationToken = default
+    )
     {
         if (ownerId == Guid.Empty)
         {
@@ -69,10 +89,14 @@ public sealed class InventoryRepository : IInventoryRepository
         }
         ArgumentNullException.ThrowIfNull(filter);
 
-        return await _itemRepository.ListAsync(
-            x => x.UserId == ownerId
+        return await this.itemRepository.ListAsync(
+            x =>
+                x.UserId == ownerId
                 && (filter.IncludeArchived || x.ArchivedAt == null)
-                && (!filter.CanonicalIngredientId.HasValue || x.CanonicalIngredientId == filter.CanonicalIngredientId.Value)
+                && (
+                    !filter.CanonicalIngredientId.HasValue
+                    || x.CanonicalIngredientId == filter.CanonicalIngredientId.Value
+                )
                 && (filter.IngredientKind == null || x.IngredientKind == filter.IngredientKind),
             x => new InventoryPackageSummary(
                 x.Id,
@@ -88,16 +112,21 @@ public sealed class InventoryRepository : IInventoryRepository
                 x.BestBefore,
                 x.CreatedAt,
                 x.ArchivedAt,
-                x.ConcurrencyVersion),
+                x.ConcurrencyVersion
+            ),
             q => q.OrderByDescending(x => x.CreatedAt).ThenBy(x => x.Id),
             filter.Offset,
             filter.Limit,
-            cancellationToken);
+            cancellationToken
+        );
     }
 
     public async Task<InventoryPackageDetails?> GetPackageAsync(
-        Guid ownerId, Guid packageId, bool includeArchived = false,
-        CancellationToken cancellationToken = default)
+        Guid ownerId,
+        Guid packageId,
+        bool includeArchived = false,
+        CancellationToken cancellationToken = default
+    )
     {
         if (ownerId == Guid.Empty)
         {
@@ -108,8 +137,9 @@ public sealed class InventoryRepository : IInventoryRepository
             throw new ArgumentException("Package ID cannot be empty.", nameof(packageId));
         }
 
-        return await _itemRepository.FindAsync(
-            x => x.UserId == ownerId
+        return await this.itemRepository.FindAsync(
+            x =>
+                x.UserId == ownerId
                 && x.Id == packageId
                 && (includeArchived || x.ArchivedAt == null),
             x => new InventoryPackageDetails(
@@ -127,7 +157,8 @@ public sealed class InventoryRepository : IInventoryRepository
                     x.BestBefore,
                     x.CreatedAt,
                     x.ArchivedAt,
-                    x.ConcurrencyVersion),
+                    x.ConcurrencyVersion
+                ),
                 x.InitialAmount,
                 x.ManufacturerName,
                 x.CountryOfOrigin,
@@ -145,13 +176,17 @@ public sealed class InventoryRepository : IInventoryRepository
                 x.MilledOn,
                 x.StorageLocation,
                 x.Notes,
-                x.UpdatedAt),
-            cancellationToken);
+                x.UpdatedAt
+            ),
+            cancellationToken
+        );
     }
 
     public async Task<IReadOnlyList<InventoryReservationSnapshot>> ListActiveReservationsAsync(
-        Guid ownerId, InventoryReservationFilter filter,
-        CancellationToken cancellationToken = default)
+        Guid ownerId,
+        InventoryReservationFilter filter,
+        CancellationToken cancellationToken = default
+    )
     {
         if (ownerId == Guid.Empty)
         {
@@ -159,11 +194,18 @@ public sealed class InventoryRepository : IInventoryRepository
         }
         ArgumentNullException.ThrowIfNull(filter);
 
-        return await _reservationRepository.ListAsync(
-            x => x.UserId == ownerId
+        return await this.reservationRepository.ListAsync(
+            x =>
+                x.UserId == ownerId
                 && x.Status == "Active"
-                && (!filter.InventoryItemId.HasValue || x.InventoryItemId == filter.InventoryItemId.Value)
-                && (!filter.CanonicalIngredientId.HasValue || x.CanonicalIngredientId == filter.CanonicalIngredientId.Value),
+                && (
+                    !filter.InventoryItemId.HasValue
+                    || x.InventoryItemId == filter.InventoryItemId.Value
+                )
+                && (
+                    !filter.CanonicalIngredientId.HasValue
+                    || x.CanonicalIngredientId == filter.CanonicalIngredientId.Value
+                ),
             x => new InventoryReservationSnapshot(
                 x.Id,
                 x.BrewPlanId,
@@ -176,10 +218,12 @@ public sealed class InventoryRepository : IInventoryRepository
                 x.ReservedAmount,
                 x.ExpiresAt,
                 x.CreatedAt,
-                x.ConcurrencyVersion),
+                x.ConcurrencyVersion
+            ),
             q => q.OrderByDescending(x => x.CreatedAt).ThenBy(x => x.Id),
             filter.Offset,
             filter.Limit,
-            cancellationToken);
+            cancellationToken
+        );
     }
 }

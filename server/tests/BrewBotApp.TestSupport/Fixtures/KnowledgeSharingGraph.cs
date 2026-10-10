@@ -1,16 +1,25 @@
-using BrewBotApp.Infrastructure.Persistence.Models.Identity;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Communication;
+using BrewBotApp.Infrastructure.Persistence.Models.Identity;
 using BrewBotApp.Infrastructure.Persistence.Models.KnowledgeSharing;
 
 namespace BrewBotApp.TestSupport.Fixtures;
 
 public sealed class KnowledgeSharingGraph
 {
-    private KnowledgeSharingGraph(AppUserRow user, KnowledgeDocumentRow document,
-        KnowledgeDocumentVersionRow version, KnowledgeChunkRow chunk, AssetRow asset,
-        RecipePlanGraph recipePlan, CommunicationGraph communication, BrewSessionRow session,
-        AnswerSourceRow answerSource, RecipeShareRow recipeShare, BrewSessionShareRow sessionShare)
+    private KnowledgeSharingGraph(
+        AppUserRow user,
+        KnowledgeDocumentRow document,
+        KnowledgeDocumentVersionRow version,
+        KnowledgeChunkRow chunk,
+        AssetRow asset,
+        RecipePlanGraph recipePlan,
+        CommunicationGraph communication,
+        BrewSessionRow session,
+        AnswerSourceRow answerSource,
+        RecipeShareRow recipeShare,
+        BrewSessionShareRow sessionShare
+    )
     {
         User = user;
         Document = document;
@@ -45,7 +54,14 @@ public sealed class KnowledgeSharingGraph
         var now = new DateTimeOffset(2026, 10, 8, 12, 0, 0, TimeSpan.Zero);
         var recipePlan = RecipePlanGraph.Create();
         var communication = CommunicationGraph.Create();
-        var user = new AppUserRow { Id = userId, DisplayName = "Knowledge fixture", CreatedAt = now, UpdatedAt = now, ConcurrencyVersion = 1 };
+        var user = new AppUserRow
+        {
+            Id = userId,
+            DisplayName = "Knowledge fixture",
+            CreatedAt = now,
+            UpdatedAt = now,
+            ConcurrencyVersion = 1,
+        };
         var document = new KnowledgeDocumentRow
         {
             Id = documentId,
@@ -55,7 +71,7 @@ public sealed class KnowledgeSharingGraph
             IsActive = true,
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var version = new KnowledgeDocumentVersionRow
         {
@@ -68,7 +84,7 @@ public sealed class KnowledgeSharingGraph
             Url = "https://example.invalid/water",
             ContentText = "Pilsner malt needs measured water chemistry.",
             VerifiedAt = now,
-            CreatedAt = now
+            CreatedAt = now,
         };
         var chunk = new KnowledgeChunkRow
         {
@@ -78,7 +94,7 @@ public sealed class KnowledgeSharingGraph
             Text = "Pilsner malt needs measured water chemistry.",
             Locator = "section 4",
             ContentHash = new string('d', 64),
-            CreatedAt = now
+            CreatedAt = now,
         };
         var asset = new AssetRow
         {
@@ -91,7 +107,7 @@ public sealed class KnowledgeSharingGraph
             ContentHash = new string('e', 64),
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var session = new BrewSessionRow
         {
@@ -106,7 +122,7 @@ public sealed class KnowledgeSharingGraph
             RemindersEnabled = true,
             CreatedAt = now.AddDays(-1),
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var answerSource = new AnswerSourceRow
         {
@@ -121,7 +137,7 @@ public sealed class KnowledgeSharingGraph
             ClaimLabel = "water chemistry",
             RetrievalScore = 0.987654m,
             ExpiresAt = now.AddDays(1),
-            CreatedAt = now
+            CreatedAt = now,
         };
         var recipeShare = new RecipeShareRow
         {
@@ -133,7 +149,7 @@ public sealed class KnowledgeSharingGraph
             ExpiresAt = now.AddDays(30),
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var sessionShare = new BrewSessionShareRow
         {
@@ -144,10 +160,21 @@ public sealed class KnowledgeSharingGraph
             ExpiresAt = now.AddDays(30),
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
 
-        return new KnowledgeSharingGraph(user, document, version, chunk, asset,
-            recipePlan, communication, session, answerSource, recipeShare, sessionShare);
+        return new KnowledgeSharingGraph(
+            user,
+            document,
+            version,
+            chunk,
+            asset,
+            recipePlan,
+            communication,
+            session,
+            answerSource,
+            recipeShare,
+            sessionShare
+        );
     }
 }

@@ -7,4 +7,5 @@ public sealed record InventoryCommonBalance(
     string Unit,
     decimal Amount,
     long PackageCount,
-    bool IsUnmapped);
+    bool IsUnmapped
+);

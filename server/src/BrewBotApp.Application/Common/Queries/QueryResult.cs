@@ -1,6 +1,7 @@
 namespace BrewBotApp.Application.Common.Queries;
 
-public sealed class QueryResult<T> where T : class
+public sealed class QueryResult<T>
+    where T : class
 {
     private QueryResult(T value)
     {

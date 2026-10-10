@@ -5,44 +5,53 @@ namespace BrewBotApp.Infrastructure.Tests.Repositories;
 
 public sealed class RepositoryTestUnitOfWork : IUnitOfWork
 {
-    private readonly Dictionary<Type, object> _tables = new();
-    private readonly Dictionary<Type, object> _repositories = new();
-    private readonly List<object> _added = new();
-    private readonly List<object> _removed = new();
+    private readonly Dictionary<Type, object> tables = new();
+    private readonly Dictionary<Type, object> repositories = new();
+    private readonly List<object> added = new();
+    private readonly List<object> removed = new();
 
-    public IReadOnlyList<object> AddedEntities => _added;
-    public IReadOnlyList<object> RemovedEntities => _removed;
+    public IReadOnlyList<object> AddedEntities => this.added;
+    public IReadOnlyList<object> RemovedEntities => this.removed;
     public int SaveChangesCallCount { get; private set; }
     public int BeginTransactionCallCount { get; private set; }
     public int DisposeCallCount { get; private set; }
 
-    public IRepository<T> GetRepository<T>() where T : class
+    public IRepository<T> GetRepository<T>()
+        where T : class
     {
-        if (_repositories.TryGetValue(typeof(T), out object? repo) && repo is IRepository<T> typed)
+        if (
+            this.repositories.TryGetValue(typeof(T), out object? repo)
+            && repo is IRepository<T> typed
+        )
         {
             return typed;
         }
 
         var created = new Repository<T>(this);
-        _repositories[typeof(T)] = created;
+        this.repositories[typeof(T)] = created;
         return created;
     }
 
-    public void RegisterRepository<T>(IRepository<T> repository) where T : class
+    public void RegisterRepository<T>(IRepository<T> repository)
+        where T : class
     {
         ArgumentNullException.ThrowIfNull(repository);
-        _repositories[typeof(T)] = repository;
+        this.repositories[typeof(T)] = repository;
     }
 
-    public void RegisterTable<T>(IEnumerable<T> data) where T : class
+    public void RegisterTable<T>(IEnumerable<T> data)
+        where T : class
     {
         ArgumentNullException.ThrowIfNull(data);
-        _tables[typeof(T)] = data.ToList();
+        this.tables[typeof(T)] = data.ToList();
     }
 
-    public IQueryable<T> GetTable<T>() where T : class
+    public IQueryable<T> GetTable<T>()
+        where T : class
     {
-        if (_tables.TryGetValue(typeof(T), out object? list) && list is IEnumerable<T> typedList)
+        if (
+            this.tables.TryGetValue(typeof(T), out object? list) && list is IEnumerable<T> typedList
+        )
         {
             return typedList.AsTestAsyncQueryable();
         }
@@ -50,28 +59,32 @@ public sealed class RepositoryTestUnitOfWork : IUnitOfWork
         return Enumerable.Empty<T>().AsTestAsyncQueryable();
     }
 
-    public void Add<T>(T entity) where T : class
+    public void Add<T>(T entity)
+        where T : class
     {
         ArgumentNullException.ThrowIfNull(entity);
-        _added.Add(entity);
+        this.added.Add(entity);
     }
 
-    public void AddRange<T>(IEnumerable<T> entities) where T : class
+    public void AddRange<T>(IEnumerable<T> entities)
+        where T : class
     {
         ArgumentNullException.ThrowIfNull(entities);
-        _added.AddRange(entities);
+        this.added.AddRange(entities);
     }
 
-    public void Remove<T>(T entity) where T : class
+    public void Remove<T>(T entity)
+        where T : class
     {
         ArgumentNullException.ThrowIfNull(entity);
-        _removed.Add(entity);
+        this.removed.Add(entity);
     }
 
-    public void RemoveRange<T>(IEnumerable<T> entities) where T : class
+    public void RemoveRange<T>(IEnumerable<T> entities)
+        where T : class
     {
         ArgumentNullException.ThrowIfNull(entities);
-        _removed.AddRange(entities);
+        this.removed.AddRange(entities);
     }
 
     public Task SaveChangesAsync(CancellationToken cancellationToken = default)
@@ -82,12 +95,15 @@ public sealed class RepositoryTestUnitOfWork : IUnitOfWork
 
     public Task<T> ExecuteAsync<T>(
         Func<IUnitOfWorkScope, CancellationToken, Task<T>> action,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         throw new NotSupportedException();
     }
 
-    public Task<IUnitOfWorkTransaction> BeginTransactionAsync(CancellationToken cancellationToken = default)
+    public Task<IUnitOfWorkTransaction> BeginTransactionAsync(
+        CancellationToken cancellationToken = default
+    )
     {
         BeginTransactionCallCount++;
         return Task.FromResult<IUnitOfWorkTransaction>(new DummyTransaction());
@@ -101,8 +117,12 @@ public sealed class RepositoryTestUnitOfWork : IUnitOfWork
 
     private sealed class DummyTransaction : IUnitOfWorkTransaction
     {
-        public Task CommitAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task RollbackAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task CommitAsync(CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task RollbackAsync(CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

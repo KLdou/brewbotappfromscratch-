@@ -1,7 +1,3 @@
-using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Metadata;
-using Microsoft.EntityFrameworkCore.Metadata.Conventions;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Communication;
 using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
@@ -11,12 +7,19 @@ using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using BrewBotApp.Infrastructure.Persistence.Models.KnowledgeSharing;
 using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
 using BrewBotApp.Infrastructure.Persistence.Models.Stores;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
 
 namespace BrewBotApp.Infrastructure.Persistence;
 
-public sealed class BrewBotDbContext(DbContextOptions<BrewBotDbContext> options, TimeProvider? timeProvider = null) : DbContext(options)
+public sealed class BrewBotDbContext(
+    DbContextOptions<BrewBotDbContext> options,
+    TimeProvider? timeProvider = null
+) : DbContext(options)
 {
-    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
+    private readonly TimeProvider timeProvider = timeProvider ?? TimeProvider.System;
     internal QueryFaultState QueryFaultState { get; } = new();
 
     public DbSet<AppUserRow> AppUsers => Set<AppUserRow>();
@@ -31,7 +34,9 @@ public sealed class BrewBotDbContext(DbContextOptions<BrewBotDbContext> options,
         base.OnConfiguring(optionsBuilder);
         optionsBuilder.AddInterceptors(new QueryFaultCommandInterceptor(QueryFaultState));
 
-        var coreExt = optionsBuilder.Options.FindExtension<CoreOptionsExtension>() ?? new CoreOptionsExtension();
+        var coreExt =
+            optionsBuilder.Options.FindExtension<CoreOptionsExtension>()
+            ?? new CoreOptionsExtension();
         var previousLogger = coreExt.DbContextLogger;
         var composingLogger = new QueryFaultDbContextLogger(QueryFaultState, previousLogger);
         var updatedExt = coreExt.WithDbContextLogger(composingLogger);
@@ -52,8 +57,15 @@ public sealed class BrewBotDbContext(DbContextOptions<BrewBotDbContext> options,
         // declares the exact index set, so generated mappings own all index declarations.
         foreach (var entity in modelBuilder.Model.GetEntityTypes())
         {
-            foreach (var index in entity.GetIndexes().Where(index => index.GetDatabaseName() is null
-                || index.GetDatabaseName()!.StartsWith("IX_", StringComparison.Ordinal)).ToArray())
+            foreach (
+                var index in entity
+                    .GetIndexes()
+                    .Where(index =>
+                        index.GetDatabaseName() is null
+                        || index.GetDatabaseName()!.StartsWith("IX_", StringComparison.Ordinal)
+                    )
+                    .ToArray()
+            )
             {
                 entity.RemoveIndex(index);
             }
@@ -66,7 +78,10 @@ public sealed class BrewBotDbContext(DbContextOptions<BrewBotDbContext> options,
         return base.SaveChanges(acceptAllChangesOnSuccess);
     }
 
-    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    public override Task<int> SaveChangesAsync(
+        bool acceptAllChangesOnSuccess,
+        CancellationToken cancellationToken = default
+    )
     {
         AdvanceConcurrencyVersions();
         return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
@@ -74,7 +89,9 @@ public sealed class BrewBotDbContext(DbContextOptions<BrewBotDbContext> options,
 
     private void AdvanceConcurrencyVersions()
     {
-        foreach (var entry in ChangeTracker.Entries().Where(entry => entry.State == EntityState.Modified))
+        foreach (
+            var entry in ChangeTracker.Entries().Where(entry => entry.State == EntityState.Modified)
+        )
         {
             var version = entry.Metadata.FindProperty("ConcurrencyVersion");
             if (version is null)
@@ -83,11 +100,15 @@ public sealed class BrewBotDbContext(DbContextOptions<BrewBotDbContext> options,
             }
 
             var property = entry.Property("ConcurrencyVersion");
-            property.CurrentValue = Convert.ToInt64(property.OriginalValue, System.Globalization.CultureInfo.InvariantCulture) + 1;
+            property.CurrentValue =
+                Convert.ToInt64(
+                    property.OriginalValue,
+                    System.Globalization.CultureInfo.InvariantCulture
+                ) + 1;
             var updatedAt = entry.Metadata.FindProperty("UpdatedAt");
             if (updatedAt is not null)
             {
-                entry.Property(updatedAt.Name).CurrentValue = _timeProvider.GetUtcNow();
+                entry.Property(updatedAt.Name).CurrentValue = this.timeProvider.GetUtcNow();
             }
         }
     }

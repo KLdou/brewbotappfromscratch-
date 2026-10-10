@@ -7,10 +7,14 @@ public sealed class BrewBotDbContextFactory : IDesignTimeDbContextFactory<BrewBo
 {
     public BrewBotDbContext CreateDbContext(string[] args)
     {
-        var connectionString = Environment.GetEnvironmentVariable("BREWBOT_DESIGN_CONNECTION")
+        var connectionString =
+            Environment.GetEnvironmentVariable("BREWBOT_DESIGN_CONNECTION")
             ?? "Host=localhost;Database=design_only;Username=design_only;Password=design_only";
         var options = new DbContextOptionsBuilder<BrewBotDbContext>()
-            .UseNpgsql(connectionString, npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", "public"))
+            .UseNpgsql(
+                connectionString,
+                npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", "public")
+            )
             .Options;
         return new BrewBotDbContext(options);
     }

@@ -7,10 +7,11 @@ namespace BrewBotApp.Infrastructure.Persistence;
 
 internal sealed class QueryFaultDbContextLogger(
     QueryFaultState state,
-    IDbContextLogger? innerLogger) : IDbContextLogger
+    IDbContextLogger? innerLogger
+) : IDbContextLogger
 {
-    private readonly WeakReference<QueryFaultState> _stateRef = new(state);
-    private readonly IDbContextLogger? _innerLogger = innerLogger;
+    private readonly WeakReference<QueryFaultState> stateRef = new(state);
+    private readonly IDbContextLogger? innerLogger = innerLogger;
 
     public bool ShouldLog(EventId eventId, LogLevel logLevel)
     {
@@ -19,32 +20,41 @@ internal sealed class QueryFaultDbContextLogger(
             return true;
         }
 
-        return _innerLogger?.ShouldLog(eventId, logLevel) ?? false;
+        return this.innerLogger?.ShouldLog(eventId, logLevel) ?? false;
     }
 
     public void Log(EventData eventData)
     {
-        if (eventData.EventId == CoreEventId.QueryIterationFailed && eventData is DbContextTypeErrorEventData typeErrorData)
+        if (
+            eventData.EventId == CoreEventId.QueryIterationFailed
+            && eventData is DbContextTypeErrorEventData typeErrorData
+        )
         {
             if (IsRelevantFailure(typeErrorData.Exception))
             {
-                if (_stateRef.TryGetTarget(out var stateTarget))
+                if (this.stateRef.TryGetTarget(out var stateTarget))
                 {
                     stateTarget.RecordFailure(typeErrorData.Exception);
                 }
             }
         }
-        else if (eventData.EventId == CoreEventId.QueryCanceled && eventData is DbContextTypeEventData)
+        else if (
+            eventData.EventId == CoreEventId.QueryCanceled
+            && eventData is DbContextTypeEventData
+        )
         {
-            if (_stateRef.TryGetTarget(out var stateTarget) && stateTarget.HasActiveReader)
+            if (this.stateRef.TryGetTarget(out var stateTarget) && stateTarget.HasActiveReader)
             {
                 stateTarget.RecordFailure(null);
             }
         }
 
-        if (_innerLogger is not null && _innerLogger.ShouldLog(eventData.EventId, eventData.LogLevel))
+        if (
+            this.innerLogger is not null
+            && this.innerLogger.ShouldLog(eventData.EventId, eventData.LogLevel)
+        )
         {
-            _innerLogger.Log(eventData);
+            this.innerLogger.Log(eventData);
         }
     }
 
@@ -55,6 +65,8 @@ internal sealed class QueryFaultDbContextLogger(
             return false;
         }
 
-        return exception is DbException || exception is IOException || exception is TimeoutException;
+        return exception is DbException
+            || exception is IOException
+            || exception is TimeoutException;
     }
 }

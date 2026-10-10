@@ -9,7 +9,11 @@ namespace BrewBotApp.Postgres.IntegrationTests.Persistence;
 public sealed class UnitOfWorkRegistrationDatabaseTests(OwnedPersistenceFixture fixture)
     : IClassFixture<OwnedPersistenceFixture>
 {
-    private static CanonicalIngredientRow CreateCanonical(Guid id, string key, string name = "Registration proof")
+    private static CanonicalIngredientRow CreateCanonical(
+        Guid id,
+        string key,
+        string name = "Registration proof"
+    )
     {
         var now = DateTimeOffset.UtcNow;
         return new CanonicalIngredientRow
@@ -21,16 +25,22 @@ public sealed class UnitOfWorkRegistrationDatabaseTests(OwnedPersistenceFixture 
             Aliases = [],
             DefaultStockMode = "Tracked",
             CreatedAt = now,
-            UpdatedAt = now
+            UpdatedAt = now,
         };
     }
 
-    private static void CollaboratorRegisterSingle(IUnitOfWork unitOfWork, CanonicalIngredientRow row)
+    private static void CollaboratorRegisterSingle(
+        IUnitOfWork unitOfWork,
+        CanonicalIngredientRow row
+    )
     {
         unitOfWork.Add(row);
     }
 
-    private static void CollaboratorRegisterMultiple(IUnitOfWork unitOfWork, IEnumerable<CanonicalIngredientRow> rows)
+    private static void CollaboratorRegisterMultiple(
+        IUnitOfWork unitOfWork,
+        IEnumerable<CanonicalIngredientRow> rows
+    )
     {
         unitOfWork.AddRange(rows);
     }
@@ -40,7 +50,10 @@ public sealed class UnitOfWorkRegistrationDatabaseTests(OwnedPersistenceFixture 
         unitOfWork.Remove(row);
     }
 
-    private static void CollaboratorRemoveMultiple(IUnitOfWork unitOfWork, IEnumerable<CanonicalIngredientRow> rows)
+    private static void CollaboratorRemoveMultiple(
+        IUnitOfWork unitOfWork,
+        IEnumerable<CanonicalIngredientRow> rows
+    )
     {
         unitOfWork.RemoveRange(rows);
     }
@@ -68,7 +81,9 @@ public sealed class UnitOfWorkRegistrationDatabaseTests(OwnedPersistenceFixture 
         // A fresh context sees zero rows before SaveChanges.
         await using (var beforeSave = fixture.CreateRuntimeContext())
         {
-            var countBefore = await beforeSave.CanonicalIngredients.CountAsync(x => ids.Contains(x.Id));
+            var countBefore = await beforeSave.CanonicalIngredients.CountAsync(x =>
+                ids.Contains(x.Id)
+            );
             Assert.Equal(0, countBefore);
         }
 
@@ -78,7 +93,9 @@ public sealed class UnitOfWorkRegistrationDatabaseTests(OwnedPersistenceFixture 
         // A fresh context sees all three rows after SaveChanges.
         await using (var afterSave = fixture.CreateRuntimeContext())
         {
-            var countAfter = await afterSave.CanonicalIngredients.CountAsync(x => ids.Contains(x.Id));
+            var countAfter = await afterSave.CanonicalIngredients.CountAsync(x =>
+                ids.Contains(x.Id)
+            );
             Assert.Equal(3, countAfter);
         }
 
@@ -89,7 +106,9 @@ public sealed class UnitOfWorkRegistrationDatabaseTests(OwnedPersistenceFixture 
         // Fresh context still sees three rows until the next save.
         await using (var beforeRemoveSave = fixture.CreateRuntimeContext())
         {
-            var countBeforeRemoveSave = await beforeRemoveSave.CanonicalIngredients.CountAsync(x => ids.Contains(x.Id));
+            var countBeforeRemoveSave = await beforeRemoveSave.CanonicalIngredients.CountAsync(x =>
+                ids.Contains(x.Id)
+            );
             Assert.Equal(3, countBeforeRemoveSave);
         }
 
@@ -99,7 +118,9 @@ public sealed class UnitOfWorkRegistrationDatabaseTests(OwnedPersistenceFixture 
         // Fresh context sees zero rows after save.
         await using (var afterRemoveSave = fixture.CreateRuntimeContext())
         {
-            var countAfterRemoveSave = await afterRemoveSave.CanonicalIngredients.CountAsync(x => ids.Contains(x.Id));
+            var countAfterRemoveSave = await afterRemoveSave.CanonicalIngredients.CountAsync(x =>
+                ids.Contains(x.Id)
+            );
             Assert.Equal(0, countAfterRemoveSave);
         }
     }
@@ -121,7 +142,11 @@ public sealed class UnitOfWorkRegistrationDatabaseTests(OwnedPersistenceFixture 
 
         var uncommittedNewId = Guid.NewGuid();
         var uncommittedNewKey = $"{prefix}.uncommitted-new";
-        var uncommittedNewRow = CreateCanonical(uncommittedNewId, uncommittedNewKey, "Uncommitted New");
+        var uncommittedNewRow = CreateCanonical(
+            uncommittedNewId,
+            uncommittedNewKey,
+            "Uncommitted New"
+        );
 
         // Part 1: stage remove + add inside an uncommitted transaction, flush, dispose without commit.
         await using (var uncommittedContext = fixture.CreateRuntimeContext())
@@ -129,7 +154,9 @@ public sealed class UnitOfWorkRegistrationDatabaseTests(OwnedPersistenceFixture 
         {
             await using (var tx = await uncommittedUow.BeginTransactionAsync())
             {
-                var existing = await uncommittedUow.GetTable<CanonicalIngredientRow>().SingleAsync(x => x.Id == originalId);
+                var existing = await uncommittedUow
+                    .GetTable<CanonicalIngredientRow>()
+                    .SingleAsync(x => x.Id == originalId);
                 uncommittedUow.Remove(existing);
                 uncommittedUow.Add(uncommittedNewRow);
 
@@ -142,11 +169,21 @@ public sealed class UnitOfWorkRegistrationDatabaseTests(OwnedPersistenceFixture 
         // Verify: original row survives, uncommitted new row is absent.
         await using (var verifyRollback = fixture.CreateRuntimeContext())
         {
-            var originalSurvives = await verifyRollback.CanonicalIngredients.AnyAsync(x => x.Id == originalId);
-            var uncommittedAbsent = await verifyRollback.CanonicalIngredients.AnyAsync(x => x.Id == uncommittedNewId);
+            var originalSurvives = await verifyRollback.CanonicalIngredients.AnyAsync(x =>
+                x.Id == originalId
+            );
+            var uncommittedAbsent = await verifyRollback.CanonicalIngredients.AnyAsync(x =>
+                x.Id == uncommittedNewId
+            );
 
-            Assert.True(originalSurvives, "Original row must survive uncommitted transaction rollback.");
-            Assert.False(uncommittedAbsent, "New row flushed in uncommitted transaction must not be present.");
+            Assert.True(
+                originalSurvives,
+                "Original row must survive uncommitted transaction rollback."
+            );
+            Assert.False(
+                uncommittedAbsent,
+                "New row flushed in uncommitted transaction must not be present."
+            );
         }
 
         var committedNewId = Guid.NewGuid();
@@ -159,7 +196,9 @@ public sealed class UnitOfWorkRegistrationDatabaseTests(OwnedPersistenceFixture 
         {
             await using (var tx = await committedUow.BeginTransactionAsync())
             {
-                var existing = await committedUow.GetTable<CanonicalIngredientRow>().SingleAsync(x => x.Id == originalId);
+                var existing = await committedUow
+                    .GetTable<CanonicalIngredientRow>()
+                    .SingleAsync(x => x.Id == originalId);
                 committedUow.Remove(existing);
                 committedUow.Add(committedNewRow);
 
@@ -171,10 +210,17 @@ public sealed class UnitOfWorkRegistrationDatabaseTests(OwnedPersistenceFixture 
         // Verify: original row is removed, committed new row is present.
         await using (var verifyCommit = fixture.CreateRuntimeContext())
         {
-            var originalRemoved = !await verifyCommit.CanonicalIngredients.AnyAsync(x => x.Id == originalId);
-            var committedPresent = await verifyCommit.CanonicalIngredients.AnyAsync(x => x.Id == committedNewId);
+            var originalRemoved = !await verifyCommit.CanonicalIngredients.AnyAsync(x =>
+                x.Id == originalId
+            );
+            var committedPresent = await verifyCommit.CanonicalIngredients.AnyAsync(x =>
+                x.Id == committedNewId
+            );
 
-            Assert.True(originalRemoved, "Original row must be removed after committed transaction.");
+            Assert.True(
+                originalRemoved,
+                "Original row must be removed after committed transaction."
+            );
             Assert.True(committedPresent, "Committed new row must be present in PostgreSQL.");
         }
     }

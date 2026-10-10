@@ -18,15 +18,23 @@ public sealed class UnitOfWorkQueryTests
 
         var query = unitOfWork.GetTable<CanonicalIngredientRow>();
 
-        Assert.Same(((IQueryable<CanonicalIngredientRow>)context.Set<CanonicalIngredientRow>()).Provider, query.Provider);
-        Assert.Same(((IQueryable<CanonicalIngredientRow>)context.Set<CanonicalIngredientRow>()).Expression, query.Expression);
+        Assert.Same(
+            ((IQueryable<CanonicalIngredientRow>)context.Set<CanonicalIngredientRow>()).Provider,
+            query.Provider
+        );
+        Assert.Same(
+            ((IQueryable<CanonicalIngredientRow>)context.Set<CanonicalIngredientRow>()).Expression,
+            query.Expression
+        );
     }
 
     [Fact]
     public async Task Query_acquisition_after_disposal_is_rejected()
     {
         var options = new DbContextOptionsBuilder<BrewBotDbContext>()
-            .UseNpgsql("Host=localhost;Database=brewbot_query_lifecycle;Username=test;Password=test")
+            .UseNpgsql(
+                "Host=localhost;Database=brewbot_query_lifecycle;Username=test;Password=test"
+            )
             .Options;
         await using var context = new BrewBotDbContext(options);
         await using var unitOfWork = new EfUnitOfWork(context, TimeProvider.System);
@@ -41,22 +49,42 @@ public sealed class UnitOfWorkQueryTests
         await using var unitOfWork = new EfUnitOfWork(new FaultingSession(), TimeProvider.System);
         await Assert.ThrowsAsync<IOException>(() => unitOfWork.SaveChangesAsync());
 
-        Assert.Throws<InvalidOperationException>(() => unitOfWork.GetTable<CanonicalIngredientRow>());
+        Assert.Throws<InvalidOperationException>(() =>
+            unitOfWork.GetTable<CanonicalIngredientRow>()
+        );
     }
 
     private sealed class FaultingSession : IUnitOfWorkSession
     {
         public bool HasQueryFault => false;
-        public IQueryable<T> GetTable<T>() where T : class => Array.Empty<T>().AsQueryable();
-        public void Add<T>(T entity) where T : class => throw new NotSupportedException();
-        public void AddRange<T>(IReadOnlyCollection<T> entities) where T : class => throw new NotSupportedException();
-        public void Remove<T>(T entity) where T : class => throw new NotSupportedException();
-        public void RemoveRange<T>(IReadOnlyCollection<T> entities) where T : class => throw new NotSupportedException();
+
+        public IQueryable<T> GetTable<T>()
+            where T : class => Array.Empty<T>().AsQueryable();
+
+        public void Add<T>(T entity)
+            where T : class => throw new NotSupportedException();
+
+        public void AddRange<T>(IReadOnlyCollection<T> entities)
+            where T : class => throw new NotSupportedException();
+
+        public void Remove<T>(T entity)
+            where T : class => throw new NotSupportedException();
+
+        public void RemoveRange<T>(IReadOnlyCollection<T> entities)
+            where T : class => throw new NotSupportedException();
+
         public Task BeginAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task FlushAsync(CancellationToken cancellationToken) => Task.FromException(new IOException("flush failure"));
+
+        public Task FlushAsync(CancellationToken cancellationToken) =>
+            Task.FromException(new IOException("flush failure"));
+
         public Task CommitAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
         public Task RollbackAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task DisposeTransactionAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task DisposeTransactionAsync(CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

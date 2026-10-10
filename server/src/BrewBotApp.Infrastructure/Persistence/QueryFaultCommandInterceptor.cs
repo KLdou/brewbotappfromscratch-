@@ -6,13 +6,14 @@ namespace BrewBotApp.Infrastructure.Persistence;
 
 internal sealed class QueryFaultCommandInterceptor(QueryFaultState state) : DbCommandInterceptor
 {
-    private readonly WeakReference<QueryFaultState> _stateRef = new(state);
-    private readonly ConcurrentDictionary<Guid, bool> _preCancelledCommands = new();
+    private readonly WeakReference<QueryFaultState> stateRef = new(state);
+    private readonly ConcurrentDictionary<Guid, bool> preCancelledCommands = new();
 
     public override InterceptionResult<DbDataReader> ReaderExecuting(
         DbCommand command,
         CommandEventData eventData,
-        InterceptionResult<DbDataReader> result)
+        InterceptionResult<DbDataReader> result
+    )
     {
         return base.ReaderExecuting(command, eventData, result);
     }
@@ -21,11 +22,12 @@ internal sealed class QueryFaultCommandInterceptor(QueryFaultState state) : DbCo
         DbCommand command,
         CommandEventData eventData,
         InterceptionResult<DbDataReader> result,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         if (cancellationToken.IsCancellationRequested)
         {
-            _preCancelledCommands[eventData.CommandId] = true;
+            this.preCancelledCommands[eventData.CommandId] = true;
         }
 
         return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
@@ -35,11 +37,12 @@ internal sealed class QueryFaultCommandInterceptor(QueryFaultState state) : DbCo
         DbCommand command,
         CommandEventData eventData,
         InterceptionResult<object> result,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         if (cancellationToken.IsCancellationRequested)
         {
-            _preCancelledCommands[eventData.CommandId] = true;
+            this.preCancelledCommands[eventData.CommandId] = true;
         }
 
         return base.ScalarExecutingAsync(command, eventData, result, cancellationToken);
@@ -49,11 +52,12 @@ internal sealed class QueryFaultCommandInterceptor(QueryFaultState state) : DbCo
         DbCommand command,
         CommandEventData eventData,
         InterceptionResult<int> result,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         if (cancellationToken.IsCancellationRequested)
         {
-            _preCancelledCommands[eventData.CommandId] = true;
+            this.preCancelledCommands[eventData.CommandId] = true;
         }
 
         return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
@@ -62,10 +66,11 @@ internal sealed class QueryFaultCommandInterceptor(QueryFaultState state) : DbCo
     public override DbDataReader ReaderExecuted(
         DbCommand command,
         CommandExecutedEventData eventData,
-        DbDataReader result)
+        DbDataReader result
+    )
     {
-        _preCancelledCommands.TryRemove(eventData.CommandId, out _);
-        if (_stateRef.TryGetTarget(out var stateTarget))
+        this.preCancelledCommands.TryRemove(eventData.CommandId, out _);
+        if (this.stateRef.TryGetTarget(out var stateTarget))
         {
             stateTarget.ReaderOpened(eventData.CommandId);
         }
@@ -77,10 +82,11 @@ internal sealed class QueryFaultCommandInterceptor(QueryFaultState state) : DbCo
         DbCommand command,
         CommandExecutedEventData eventData,
         DbDataReader result,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
-        _preCancelledCommands.TryRemove(eventData.CommandId, out _);
-        if (_stateRef.TryGetTarget(out var stateTarget))
+        this.preCancelledCommands.TryRemove(eventData.CommandId, out _);
+        if (this.stateRef.TryGetTarget(out var stateTarget))
         {
             stateTarget.ReaderOpened(eventData.CommandId);
         }
@@ -91,9 +97,10 @@ internal sealed class QueryFaultCommandInterceptor(QueryFaultState state) : DbCo
     public override InterceptionResult DataReaderClosing(
         DbCommand command,
         DataReaderClosingEventData eventData,
-        InterceptionResult result)
+        InterceptionResult result
+    )
     {
-        if (_stateRef.TryGetTarget(out var stateTarget))
+        if (this.stateRef.TryGetTarget(out var stateTarget))
         {
             stateTarget.ReaderClosed(eventData.CommandId);
         }
@@ -104,9 +111,10 @@ internal sealed class QueryFaultCommandInterceptor(QueryFaultState state) : DbCo
     public override ValueTask<InterceptionResult> DataReaderClosingAsync(
         DbCommand command,
         DataReaderClosingEventData eventData,
-        InterceptionResult result)
+        InterceptionResult result
+    )
     {
-        if (_stateRef.TryGetTarget(out var stateTarget))
+        if (this.stateRef.TryGetTarget(out var stateTarget))
         {
             stateTarget.ReaderClosed(eventData.CommandId);
         }
@@ -117,9 +125,10 @@ internal sealed class QueryFaultCommandInterceptor(QueryFaultState state) : DbCo
     public override InterceptionResult DataReaderDisposing(
         DbCommand command,
         DataReaderDisposingEventData eventData,
-        InterceptionResult result)
+        InterceptionResult result
+    )
     {
-        if (_stateRef.TryGetTarget(out var stateTarget))
+        if (this.stateRef.TryGetTarget(out var stateTarget))
         {
             stateTarget.ReaderClosed(eventData.CommandId);
         }
@@ -130,9 +139,10 @@ internal sealed class QueryFaultCommandInterceptor(QueryFaultState state) : DbCo
     public override object? ScalarExecuted(
         DbCommand command,
         CommandExecutedEventData eventData,
-        object? result)
+        object? result
+    )
     {
-        _preCancelledCommands.TryRemove(eventData.CommandId, out _);
+        this.preCancelledCommands.TryRemove(eventData.CommandId, out _);
         return base.ScalarExecuted(command, eventData, result);
     }
 
@@ -140,18 +150,20 @@ internal sealed class QueryFaultCommandInterceptor(QueryFaultState state) : DbCo
         DbCommand command,
         CommandExecutedEventData eventData,
         object? result,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
-        _preCancelledCommands.TryRemove(eventData.CommandId, out _);
+        this.preCancelledCommands.TryRemove(eventData.CommandId, out _);
         return base.ScalarExecutedAsync(command, eventData, result, cancellationToken);
     }
 
     public override int NonQueryExecuted(
         DbCommand command,
         CommandExecutedEventData eventData,
-        int result)
+        int result
+    )
     {
-        _preCancelledCommands.TryRemove(eventData.CommandId, out _);
+        this.preCancelledCommands.TryRemove(eventData.CommandId, out _);
         return base.NonQueryExecuted(command, eventData, result);
     }
 
@@ -159,17 +171,16 @@ internal sealed class QueryFaultCommandInterceptor(QueryFaultState state) : DbCo
         DbCommand command,
         CommandExecutedEventData eventData,
         int result,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
-        _preCancelledCommands.TryRemove(eventData.CommandId, out _);
+        this.preCancelledCommands.TryRemove(eventData.CommandId, out _);
         return base.NonQueryExecutedAsync(command, eventData, result, cancellationToken);
     }
 
-    public override void CommandFailed(
-        DbCommand command,
-        CommandErrorEventData eventData)
+    public override void CommandFailed(DbCommand command, CommandErrorEventData eventData)
     {
-        _preCancelledCommands.TryRemove(eventData.CommandId, out _);
+        this.preCancelledCommands.TryRemove(eventData.CommandId, out _);
         RecordFault(eventData.Exception);
         base.CommandFailed(command, eventData);
     }
@@ -177,18 +188,18 @@ internal sealed class QueryFaultCommandInterceptor(QueryFaultState state) : DbCo
     public override Task CommandFailedAsync(
         DbCommand command,
         CommandErrorEventData eventData,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
-        _preCancelledCommands.TryRemove(eventData.CommandId, out _);
+        this.preCancelledCommands.TryRemove(eventData.CommandId, out _);
         RecordFault(eventData.Exception);
         return base.CommandFailedAsync(command, eventData, cancellationToken);
     }
 
-    public override void CommandCanceled(
-        DbCommand command,
-        CommandEndEventData eventData)
+    public override void CommandCanceled(DbCommand command, CommandEndEventData eventData)
     {
-        var wasPreCancelled = _preCancelledCommands.TryRemove(eventData.CommandId, out var pre) && pre;
+        var wasPreCancelled =
+            this.preCancelledCommands.TryRemove(eventData.CommandId, out var pre) && pre;
         if (!wasPreCancelled)
         {
             RecordFault(null);
@@ -200,9 +211,11 @@ internal sealed class QueryFaultCommandInterceptor(QueryFaultState state) : DbCo
     public override Task CommandCanceledAsync(
         DbCommand command,
         CommandEndEventData eventData,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
-        var wasPreCancelled = _preCancelledCommands.TryRemove(eventData.CommandId, out var pre) && pre;
+        var wasPreCancelled =
+            this.preCancelledCommands.TryRemove(eventData.CommandId, out var pre) && pre;
         if (!wasPreCancelled)
         {
             RecordFault(null);
@@ -213,7 +226,7 @@ internal sealed class QueryFaultCommandInterceptor(QueryFaultState state) : DbCo
 
     private void RecordFault(Exception? failure)
     {
-        if (_stateRef.TryGetTarget(out var stateTarget))
+        if (this.stateRef.TryGetTarget(out var stateTarget))
         {
             stateTarget.RecordFailure(failure);
         }

@@ -28,18 +28,26 @@ public sealed record OwnedDatabaseRecord(
     int RunnerProcessId,
     long RunnerProcessStartUtcTicks,
     DateTimeOffset CreatedAtUtc,
-    string Stage);
+    string Stage
+);
 
-public sealed record OwnedDatabaseRegistryEntry(string SourcePath, OwnedDatabaseRecord? Record, string? ErrorCode);
+public sealed record OwnedDatabaseRegistryEntry(
+    string SourcePath,
+    OwnedDatabaseRecord? Record,
+    string? ErrorCode
+);
 
 public static class OwnedDatabaseRegistry
 {
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions jsonOptions = new() { WriteIndented = true };
 
     public static string RegistryDirectory { get; } = GetRegistryDirectory();
 
-    public static string GetRecordPath(string runnerRunId, string leaseId, string? directory = null) =>
-        Path.Combine(directory ?? RegistryDirectory, $"{runnerRunId}-{leaseId}.json");
+    public static string GetRecordPath(
+        string runnerRunId,
+        string leaseId,
+        string? directory = null
+    ) => Path.Combine(directory ?? RegistryDirectory, $"{runnerRunId}-{leaseId}.json");
 
     public static string GetLockPath(string leaseId, string? directory = null) =>
         Path.Combine(directory ?? RegistryDirectory, $"{leaseId}.lock");
@@ -48,22 +56,27 @@ public static class OwnedDatabaseRegistry
     {
         var targetDirectory = directory ?? RegistryDirectory;
         Directory.CreateDirectory(targetDirectory);
-        return new FileStream(GetLockPath(leaseId, targetDirectory), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        return new FileStream(
+            GetLockPath(leaseId, targetDirectory),
+            FileMode.OpenOrCreate,
+            FileAccess.ReadWrite,
+            FileShare.None
+        );
     }
 
-    public static void ReleaseExclusiveLock(FileStream stream, string leaseId, string? directory = null)
+    public static void ReleaseExclusiveLock(
+        FileStream stream,
+        string leaseId,
+        string? directory = null
+    )
     {
         stream.Dispose();
         try
         {
             File.Delete(GetLockPath(leaseId, directory));
         }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     public static void Save(OwnedDatabaseRecord record, string? directory = null)
@@ -74,9 +87,18 @@ public static class OwnedDatabaseRegistry
         var tempPath = path + $".{Guid.NewGuid():N}.tmp";
         try
         {
-            using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+            using (
+                var stream = new FileStream(
+                    tempPath,
+                    FileMode.CreateNew,
+                    FileAccess.Write,
+                    FileShare.None,
+                    4096,
+                    FileOptions.WriteThrough
+                )
+            )
             {
-                JsonSerializer.Serialize(stream, record, JsonOptions);
+                JsonSerializer.Serialize(stream, record, jsonOptions);
                 stream.Flush(flushToDisk: true);
             }
 
@@ -106,7 +128,14 @@ public static class OwnedDatabaseRegistry
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            return [new OwnedDatabaseRegistryEntry(registryDirectory, null, "RegistryDirectoryUnreadable")];
+            return
+            [
+                new OwnedDatabaseRegistryEntry(
+                    registryDirectory,
+                    null,
+                    "RegistryDirectoryUnreadable"
+                ),
+            ];
         }
 
         var entries = new List<OwnedDatabaseRegistryEntry>(paths.Length);
@@ -116,15 +145,18 @@ public static class OwnedDatabaseRegistry
             {
                 using var stream = File.OpenRead(path);
                 var record = JsonSerializer.Deserialize<OwnedDatabaseRecord>(stream);
-                entries.Add(record is null
-                    ? new OwnedDatabaseRegistryEntry(path, null, "RegistryJsonNull")
-                    : new OwnedDatabaseRegistryEntry(path, record, null));
+                entries.Add(
+                    record is null
+                        ? new OwnedDatabaseRegistryEntry(path, null, "RegistryJsonNull")
+                        : new OwnedDatabaseRegistryEntry(path, record, null)
+                );
             }
             catch (JsonException)
             {
                 entries.Add(new OwnedDatabaseRegistryEntry(path, null, "RegistryInvalidJson"));
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            catch (Exception exception)
+                when (exception is IOException or UnauthorizedAccessException)
             {
                 entries.Add(new OwnedDatabaseRegistryEntry(path, null, "RegistryEntryUnreadable"));
             }
@@ -138,7 +170,9 @@ public static class OwnedDatabaseRegistry
         var entries = ReadEntries();
         if (entries.Any(entry => entry.ErrorCode is not null))
         {
-            throw new InvalidOperationException("The owned PostgreSQL registry contains unreadable evidence.");
+            throw new InvalidOperationException(
+                "The owned PostgreSQL registry contains unreadable evidence."
+            );
         }
 
         return entries.Select(entry => entry.Record!).ToArray();
@@ -155,7 +189,10 @@ public static class OwnedDatabaseRegistry
 
     private static string GetRegistryDirectory()
     {
-        var configured = Environment.GetEnvironmentVariable("BREWBOT_TEST_OWNERSHIP_DIR", EnvironmentVariableTarget.Process);
+        var configured = Environment.GetEnvironmentVariable(
+            "BREWBOT_TEST_OWNERSHIP_DIR",
+            EnvironmentVariableTarget.Process
+        );
         if (!string.IsNullOrWhiteSpace(configured))
         {
             return Path.GetFullPath(configured);
@@ -164,14 +201,18 @@ public static class OwnedDatabaseRegistry
         var current = new DirectoryInfo(Environment.CurrentDirectory);
         while (current is not null)
         {
-            if (Directory.Exists(Path.Combine(current.FullName, "scripts"))
-                && Directory.Exists(Path.Combine(current.FullName, "server")))
+            if (
+                Directory.Exists(Path.Combine(current.FullName, "scripts"))
+                && Directory.Exists(Path.Combine(current.FullName, "server"))
+            )
             {
                 return Path.Combine(current.FullName, ".artifacts", "owned-test-databases");
             }
             current = current.Parent;
         }
 
-        throw new InvalidOperationException("The project-local owned PostgreSQL registry directory could not be located.");
+        throw new InvalidOperationException(
+            "The project-local owned PostgreSQL registry directory could not be located."
+        );
     }
 }

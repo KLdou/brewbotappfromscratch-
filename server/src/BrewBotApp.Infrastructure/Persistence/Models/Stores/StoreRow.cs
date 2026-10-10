@@ -1,13 +1,13 @@
 using System.Text.Json;
-using NpgsqlTypes;
-using BrewBotApp.Infrastructure.Persistence.Models.Identity;
-using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
-using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
-using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
-using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Communication;
+using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
+using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
+using BrewBotApp.Infrastructure.Persistence.Models.Identity;
+using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using BrewBotApp.Infrastructure.Persistence.Models.KnowledgeSharing;
+using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
+using NpgsqlTypes;
 
 namespace BrewBotApp.Infrastructure.Persistence.Models.Stores;
 
@@ -25,5 +25,6 @@ public sealed class StoreRow
     public long ConcurrencyVersion { get; set; }
     public DateTimeOffset? ArchivedAt { get; set; }
     public ICollection<StoreOfferRow> StoreOfferItems { get; set; } = new List<StoreOfferRow>();
-    public ICollection<StoreDeliveryRuleRow> StoreDeliveryRuleItems { get; set; } = new List<StoreDeliveryRuleRow>();
+    public ICollection<StoreDeliveryRuleRow> StoreDeliveryRuleItems { get; set; } =
+        new List<StoreDeliveryRuleRow>();
 }

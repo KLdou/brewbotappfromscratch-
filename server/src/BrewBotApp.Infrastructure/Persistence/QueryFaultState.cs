@@ -2,18 +2,18 @@ namespace BrewBotApp.Infrastructure.Persistence;
 
 internal sealed class QueryFaultState
 {
-    private readonly object _gate = new();
-    private readonly HashSet<Guid> _activeReaderCommandIds = [];
-    private bool _isFaulted;
-    private Exception? _firstFailure;
+    private readonly object gate = new();
+    private readonly HashSet<Guid> activeReaderCommandIds = [];
+    private bool isFaulted;
+    private Exception? firstFailure;
 
     internal bool IsFaulted
     {
         get
         {
-            lock (_gate)
+            lock (this.gate)
             {
-                return _isFaulted;
+                return this.isFaulted;
             }
         }
     }
@@ -22,9 +22,9 @@ internal sealed class QueryFaultState
     {
         get
         {
-            lock (_gate)
+            lock (this.gate)
             {
-                return _firstFailure;
+                return this.firstFailure;
             }
         }
     }
@@ -33,35 +33,35 @@ internal sealed class QueryFaultState
     {
         get
         {
-            lock (_gate)
+            lock (this.gate)
             {
-                return _activeReaderCommandIds.Count > 0;
+                return this.activeReaderCommandIds.Count > 0;
             }
         }
     }
 
     internal void RecordFailure(Exception? failure)
     {
-        lock (_gate)
+        lock (this.gate)
         {
-            _isFaulted = true;
-            _firstFailure ??= failure;
+            this.isFaulted = true;
+            this.firstFailure ??= failure;
         }
     }
 
     internal void ReaderOpened(Guid commandId)
     {
-        lock (_gate)
+        lock (this.gate)
         {
-            _activeReaderCommandIds.Add(commandId);
+            this.activeReaderCommandIds.Add(commandId);
         }
     }
 
     internal void ReaderClosed(Guid commandId)
     {
-        lock (_gate)
+        lock (this.gate)
         {
-            _activeReaderCommandIds.Remove(commandId);
+            this.activeReaderCommandIds.Remove(commandId);
         }
     }
 }

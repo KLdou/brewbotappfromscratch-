@@ -27,19 +27,20 @@ public sealed class RepositoryDatabaseTests(OwnedPersistenceFixture fixture)
             Aliases = [],
             DefaultStockMode = "Tracked",
             CreatedAt = now,
-            UpdatedAt = now
+            UpdatedAt = now,
         };
     }
 
-    private static AppUserRow CreateUser(Guid id, string name) => new()
-    {
-        Id = id,
-        DisplayName = name,
-        IsAdmin = false,
-        CreatedAt = DateTimeOffset.UtcNow,
-        UpdatedAt = DateTimeOffset.UtcNow,
-        ConcurrencyVersion = 1
-    };
+    private static AppUserRow CreateUser(Guid id, string name) =>
+        new()
+        {
+            Id = id,
+            DisplayName = name,
+            IsAdmin = false,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            ConcurrencyVersion = 1,
+        };
 
     [Fact]
     public async Task ListAsync_and_FindAsync_ordered_projected_pagination_translates_and_leaves_no_entities_tracked()
@@ -65,7 +66,9 @@ public sealed class RepositoryDatabaseTests(OwnedPersistenceFixture fixture)
 
         await using var context = fixture.CreateRuntimeContext();
         await using var uow = new EfUnitOfWork(context, TimeProvider.System);
-        IRepository<CanonicalIngredientRow> repository = new Repository<CanonicalIngredientRow>(uow);
+        IRepository<CanonicalIngredientRow> repository = new Repository<CanonicalIngredientRow>(
+            uow
+        );
 
         // 1. ListAsync with filter, projection, order, pagination
         // Alphabetical: Alpha Malt (id1), Beta Malt (id2), Delta Malt (id3), Gamma Malt (id4)
@@ -74,7 +77,9 @@ public sealed class RepositoryDatabaseTests(OwnedPersistenceFixture fixture)
             x => ids.Contains(x.Id) && x.Kind == "Malt",
             x => new { x.Id, x.Name },
             q => q.OrderBy(x => x.Name).ThenBy(x => x.Id),
-            offset: 1, limit: 2);
+            offset: 1,
+            limit: 2
+        );
 
         Assert.Equal(2, pagedResults.Count);
         Assert.Equal(id2, pagedResults[0].Id);
@@ -87,14 +92,14 @@ public sealed class RepositoryDatabaseTests(OwnedPersistenceFixture fixture)
             x => ids.Contains(x.Id) && x.Kind == "NonExistentKind",
             x => new { x.Id, x.Name },
             q => q.OrderBy(x => x.Name).ThenBy(x => x.Id),
-            offset: 0, limit: 10);
+            offset: 0,
+            limit: 10
+        );
 
         Assert.Empty(emptyResults);
 
         // 3. FindAsync projected match
-        var found = await repository.FindAsync(
-            x => x.Id == id1,
-            x => new { x.Id, x.Name });
+        var found = await repository.FindAsync(x => x.Id == id1, x => new { x.Id, x.Name });
 
         Assert.NotNull(found);
         Assert.Equal(id1, found.Id);
@@ -103,7 +108,8 @@ public sealed class RepositoryDatabaseTests(OwnedPersistenceFixture fixture)
         // 4. FindAsync no match returns null
         var notFound = await repository.FindAsync(
             x => x.Id == Guid.NewGuid(),
-            x => new { x.Id, x.Name });
+            x => new { x.Id, x.Name }
+        );
 
         Assert.Null(notFound);
 
@@ -113,7 +119,10 @@ public sealed class RepositoryDatabaseTests(OwnedPersistenceFixture fixture)
 
         // 6. CountAsync
         Assert.Equal(4, await repository.CountAsync(x => ids.Contains(x.Id)));
-        Assert.Equal(0, await repository.CountAsync(x => ids.Contains(x.Id) && x.Kind == "NonExistentKind"));
+        Assert.Equal(
+            0,
+            await repository.CountAsync(x => ids.Contains(x.Id) && x.Kind == "NonExistentKind")
+        );
 
         // 7. Verify no entities are tracked in DbContext change tracker by read queries
         Assert.Empty(context.ChangeTracker.Entries());
@@ -134,7 +143,9 @@ public sealed class RepositoryDatabaseTests(OwnedPersistenceFixture fixture)
 
         await using var context = fixture.CreateRuntimeContext();
         await using var uow = new EfUnitOfWork(context, TimeProvider.System);
-        IRepository<CanonicalIngredientRow> repository = new Repository<CanonicalIngredientRow>(uow);
+        IRepository<CanonicalIngredientRow> repository = new Repository<CanonicalIngredientRow>(
+            uow
+        );
 
         // GetForUpdateAsync retrieves entity and attaches it for tracking
         var trackedEntity = await repository.GetForUpdateAsync(x => x.Id == id);
@@ -150,8 +161,8 @@ public sealed class RepositoryDatabaseTests(OwnedPersistenceFixture fixture)
         // Verify fresh context still sees original name before save
         await using (var freshBeforeSave = fixture.CreateRuntimeContext())
         {
-            var currentName = await freshBeforeSave.CanonicalIngredients
-                .Where(x => x.Id == id)
+            var currentName = await freshBeforeSave
+                .CanonicalIngredients.Where(x => x.Id == id)
                 .Select(x => x.Name)
                 .SingleAsync();
             Assert.Equal("Original Malt", currentName);
@@ -163,8 +174,8 @@ public sealed class RepositoryDatabaseTests(OwnedPersistenceFixture fixture)
         // Fresh context now sees modified name
         await using (var freshAfterSave = fixture.CreateRuntimeContext())
         {
-            var updatedName = await freshAfterSave.CanonicalIngredients
-                .Where(x => x.Id == id)
+            var updatedName = await freshAfterSave
+                .CanonicalIngredients.Where(x => x.Id == id)
                 .Select(x => x.Name)
                 .SingleAsync();
             Assert.Equal("Modified Malt", updatedName);
@@ -181,12 +192,12 @@ public sealed class RepositoryDatabaseTests(OwnedPersistenceFixture fixture)
         var services = new ServiceCollection();
         services.AddBrewBotPersistence(connection.ConnectionString);
         // Reuse the fixture-owned data source; its public connection string omits the password.
-        services.AddDbContext<BrewBotDbContext>(options => options.UseNpgsql(fixture.Lease.RuntimeDataSource));
-        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions
-        {
-            ValidateScopes = true,
-            ValidateOnBuild = true
-        });
+        services.AddDbContext<BrewBotDbContext>(options =>
+            options.UseNpgsql(fixture.Lease.RuntimeDataSource)
+        );
+        await using var provider = services.BuildServiceProvider(
+            new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true }
+        );
 
         var runPrefix = $"rep04.di.{Guid.NewGuid():N}";
         var ingredientId = Guid.NewGuid();
@@ -197,19 +208,30 @@ public sealed class RepositoryDatabaseTests(OwnedPersistenceFixture fixture)
 
         await using (var scope = provider.CreateAsyncScope())
         {
-            var ingredientRepo = scope.ServiceProvider.GetRequiredService<IRepository<CanonicalIngredientRow>>();
+            var ingredientRepo = scope.ServiceProvider.GetRequiredService<
+                IRepository<CanonicalIngredientRow>
+            >();
             var userRepo = scope.ServiceProvider.GetRequiredService<IRepository<AppUserRow>>();
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
             // Assert repeated interface resolution returns the same scoped instance
-            Assert.Same(ingredientRepo, scope.ServiceProvider.GetRequiredService<IRepository<CanonicalIngredientRow>>());
-            Assert.Same(userRepo, scope.ServiceProvider.GetRequiredService<IRepository<AppUserRow>>());
+            Assert.Same(
+                ingredientRepo,
+                scope.ServiceProvider.GetRequiredService<IRepository<CanonicalIngredientRow>>()
+            );
+            Assert.Same(
+                userRepo,
+                scope.ServiceProvider.GetRequiredService<IRepository<AppUserRow>>()
+            );
             Assert.Same(uow, scope.ServiceProvider.GetRequiredService<IUnitOfWork>());
 
             // Assert GetRepository matches direct scoped DI resolution and repeated calls agree
             Assert.Same(ingredientRepo, uow.GetRepository<CanonicalIngredientRow>());
             Assert.Same(userRepo, uow.GetRepository<AppUserRow>());
-            Assert.Same(uow.GetRepository<CanonicalIngredientRow>(), uow.GetRepository<CanonicalIngredientRow>());
+            Assert.Same(
+                uow.GetRepository<CanonicalIngredientRow>(),
+                uow.GetRepository<CanonicalIngredientRow>()
+            );
 
             // Query and register via repositories obtained from GetRepository
             uow.GetRepository<CanonicalIngredientRow>().Add(ingredient);
@@ -218,7 +240,9 @@ public sealed class RepositoryDatabaseTests(OwnedPersistenceFixture fixture)
             // Fresh context sees neither before SaveChanges
             await using (var beforeSave = fixture.CreateRuntimeContext())
             {
-                Assert.False(await beforeSave.CanonicalIngredients.AnyAsync(x => x.Id == ingredientId));
+                Assert.False(
+                    await beforeSave.CanonicalIngredients.AnyAsync(x => x.Id == ingredientId)
+                );
                 Assert.False(await beforeSave.AppUsers.AnyAsync(x => x.Id == userId));
             }
 
@@ -252,12 +276,12 @@ public sealed class RepositoryDatabaseTests(OwnedPersistenceFixture fixture)
     {
         var services = new ServiceCollection();
         services.AddBrewBotPersistence("Host=localhost;Database=fake;Username=fake;Password=fake");
-        services.AddDbContext<BrewBotDbContext>(options => options.UseNpgsql(fixture.Lease.RuntimeDataSource));
-        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions
-        {
-            ValidateScopes = true,
-            ValidateOnBuild = true
-        });
+        services.AddDbContext<BrewBotDbContext>(options =>
+            options.UseNpgsql(fixture.Lease.RuntimeDataSource)
+        );
+        await using var provider = services.BuildServiceProvider(
+            new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true }
+        );
 
         var prefix = $"rep04.tx.{Guid.NewGuid():N}";
         var rbIngId = Guid.NewGuid();

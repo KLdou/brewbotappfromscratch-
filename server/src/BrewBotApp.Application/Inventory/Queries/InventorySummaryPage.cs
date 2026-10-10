@@ -4,4 +4,5 @@ public sealed record InventorySummaryPage<T>(
     IReadOnlyList<T> Items,
     InventorySummaryQuery Query,
     int TotalRows,
-    bool HasMore);
+    bool HasMore
+);

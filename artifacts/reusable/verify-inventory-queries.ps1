@@ -30,6 +30,9 @@ $buildLog = Join-Path $artifactDirectory 'build.log'
 $supportDll = Join-Path $repoRoot "server/tests/BrewBotApp.TestSupport/bin/$Configuration/net10.0/BrewBotApp.TestSupport.dll"
 
 try {
+    & (Join-Path $repoRoot 'scripts/check-code-style.ps1') *> (Join-Path $artifactDirectory 'code-style.log')
+    $styleExit = $LASTEXITCODE
+    if ($styleExit -ne 0) { throw "Code-style verification failed with exit code $styleExit." }
     & dotnet build server/BrewBotApp.slnx -c $Configuration -m *> $buildLog
     $buildExit = $LASTEXITCODE
     if ($buildExit -eq 0) {

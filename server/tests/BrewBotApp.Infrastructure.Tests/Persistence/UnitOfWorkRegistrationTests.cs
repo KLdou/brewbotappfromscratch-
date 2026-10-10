@@ -16,20 +16,27 @@ public sealed class UnitOfWorkRegistrationTests
         public List<object> Removed { get; } = [];
         public int FlushCount { get; private set; }
         public int CommitCount { get; private set; }
-        public TaskCompletionSource FlushStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public TaskCompletionSource FlushGate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource FlushStarted { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource FlushGate { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool HoldFlush { get; init; }
         public Exception? FlushException { get; init; }
 
-        public IQueryable<T> GetTable<T>() where T : class => Array.Empty<T>().AsQueryable();
+        public IQueryable<T> GetTable<T>()
+            where T : class => Array.Empty<T>().AsQueryable();
 
-        public void Add<T>(T entity) where T : class => Added.Add(entity);
+        public void Add<T>(T entity)
+            where T : class => Added.Add(entity);
 
-        public void AddRange<T>(IReadOnlyCollection<T> entities) where T : class => Added.AddRange(entities);
+        public void AddRange<T>(IReadOnlyCollection<T> entities)
+            where T : class => Added.AddRange(entities);
 
-        public void Remove<T>(T entity) where T : class => Removed.Add(entity);
+        public void Remove<T>(T entity)
+            where T : class => Removed.Add(entity);
 
-        public void RemoveRange<T>(IReadOnlyCollection<T> entities) where T : class => Removed.AddRange(entities);
+        public void RemoveRange<T>(IReadOnlyCollection<T> entities)
+            where T : class => Removed.AddRange(entities);
 
         public Task BeginAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
@@ -56,7 +63,8 @@ public sealed class UnitOfWorkRegistrationTests
 
         public Task RollbackAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-        public Task DisposeTransactionAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task DisposeTransactionAsync(CancellationToken cancellationToken) =>
+            Task.CompletedTask;
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
@@ -219,7 +227,7 @@ public sealed class UnitOfWorkRegistrationTests
     {
         var session = new RegistrationRecordingSession
         {
-            FlushException = new IOException("Injected flush failure")
+            FlushException = new IOException("Injected flush failure"),
         };
         await using var uow = new EfUnitOfWork(session, TimeProvider.System);
 
@@ -235,10 +243,7 @@ public sealed class UnitOfWorkRegistrationTests
     [Fact]
     public async Task Registration_rejected_when_query_faulted()
     {
-        var session = new RegistrationRecordingSession
-        {
-            HasQueryFault = true
-        };
+        var session = new RegistrationRecordingSession { HasQueryFault = true };
         await using var uow = new EfUnitOfWork(session, TimeProvider.System);
 
         var entity = new TestEntity();
@@ -251,10 +256,7 @@ public sealed class UnitOfWorkRegistrationTests
     [Fact]
     public async Task Registration_rejected_when_busy()
     {
-        var session = new RegistrationRecordingSession
-        {
-            HoldFlush = true
-        };
+        var session = new RegistrationRecordingSession { HoldFlush = true };
         await using var uow = new EfUnitOfWork(session, TimeProvider.System);
 
         var saveTask = uow.SaveChangesAsync();

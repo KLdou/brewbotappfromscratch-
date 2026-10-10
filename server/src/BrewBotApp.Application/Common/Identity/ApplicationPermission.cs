@@ -2,5 +2,5 @@ namespace BrewBotApp.Application.Common.Identity;
 
 public enum ApplicationPermission
 {
-    InventoryRead
+    InventoryRead,
 }

@@ -1,13 +1,13 @@
 using System.Text.Json;
-using NpgsqlTypes;
-using BrewBotApp.Infrastructure.Persistence.Models.Identity;
-using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
-using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
-using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
-using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Communication;
+using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
+using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
+using BrewBotApp.Infrastructure.Persistence.Models.Identity;
+using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
+using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
 using BrewBotApp.Infrastructure.Persistence.Models.Stores;
+using NpgsqlTypes;
 
 namespace BrewBotApp.Infrastructure.Persistence.Models.KnowledgeSharing;
 
@@ -23,5 +23,6 @@ public sealed class KnowledgeDocumentRow
     public DateTimeOffset UpdatedAt { get; set; }
     public long ConcurrencyVersion { get; set; }
     public KnowledgeDocumentVersionRow? KnowledgeDocumentVersion { get; set; }
-    public ICollection<KnowledgeDocumentVersionRow> KnowledgeDocumentVersionItems { get; set; } = new List<KnowledgeDocumentVersionRow>();
+    public ICollection<KnowledgeDocumentVersionRow> KnowledgeDocumentVersionItems { get; set; } =
+        new List<KnowledgeDocumentVersionRow>();
 }

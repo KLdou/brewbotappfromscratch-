@@ -1,13 +1,13 @@
 using System.Text.Json;
-using NpgsqlTypes;
-using BrewBotApp.Infrastructure.Persistence.Models.Identity;
-using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
-using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
-using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
-using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Communication;
+using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
+using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
+using BrewBotApp.Infrastructure.Persistence.Models.Identity;
+using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using BrewBotApp.Infrastructure.Persistence.Models.KnowledgeSharing;
+using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
+using NpgsqlTypes;
 
 namespace BrewBotApp.Infrastructure.Persistence.Models.Stores;
 
@@ -52,6 +52,8 @@ public sealed class StoreOfferRow
     public DateTimeOffset? ArchivedAt { get; set; }
     public StoreRow Store { get; set; } = null!;
     public CanonicalIngredientRow? CanonicalIngredient { get; set; }
-    public ICollection<StoreOfferHistoryRow> StoreOfferHistoryItems { get; set; } = new List<StoreOfferHistoryRow>();
-    public ICollection<ShoppingListItemRow> ShoppingListItemItems { get; set; } = new List<ShoppingListItemRow>();
+    public ICollection<StoreOfferHistoryRow> StoreOfferHistoryItems { get; set; } =
+        new List<StoreOfferHistoryRow>();
+    public ICollection<ShoppingListItemRow> ShoppingListItemItems { get; set; } =
+        new List<ShoppingListItemRow>();
 }

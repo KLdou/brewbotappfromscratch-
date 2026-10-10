@@ -20,22 +20,23 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
 {
     private sealed class CommandCounterInterceptor : DbCommandInterceptor
     {
-        private int _selectCount;
-        private int _writeCount;
+        private int selectCount;
+        private int writeCount;
 
-        public int SelectCount => _selectCount;
-        public int WriteCount => _writeCount;
+        public int SelectCount => this.selectCount;
+        public int WriteCount => this.writeCount;
 
         public void Reset()
         {
-            _selectCount = 0;
-            _writeCount = 0;
+            this.selectCount = 0;
+            this.writeCount = 0;
         }
 
         public override InterceptionResult<DbDataReader> ReaderExecuting(
             DbCommand command,
             CommandEventData eventData,
-            InterceptionResult<DbDataReader> result)
+            InterceptionResult<DbDataReader> result
+        )
         {
             Record(command);
             return base.ReaderExecuting(command, eventData, result);
@@ -45,7 +46,8 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
             DbCommand command,
             CommandEventData eventData,
             InterceptionResult<DbDataReader> result,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default
+        )
         {
             Record(command);
             return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
@@ -54,7 +56,8 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
         public override InterceptionResult<int> NonQueryExecuting(
             DbCommand command,
             CommandEventData eventData,
-            InterceptionResult<int> result)
+            InterceptionResult<int> result
+        )
         {
             Record(command);
             return base.NonQueryExecuting(command, eventData, result);
@@ -64,7 +67,8 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
             DbCommand command,
             CommandEventData eventData,
             InterceptionResult<int> result,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default
+        )
         {
             Record(command);
             return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
@@ -75,13 +79,15 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
             var text = command.CommandText.TrimStart();
             if (text.StartsWith("SELECT", StringComparison.OrdinalIgnoreCase))
             {
-                Interlocked.Increment(ref _selectCount);
+                Interlocked.Increment(ref this.selectCount);
             }
-            else if (text.StartsWith("INSERT", StringComparison.OrdinalIgnoreCase) ||
-                     text.StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase) ||
-                     text.StartsWith("DELETE", StringComparison.OrdinalIgnoreCase))
+            else if (
+                text.StartsWith("INSERT", StringComparison.OrdinalIgnoreCase)
+                || text.StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase)
+                || text.StartsWith("DELETE", StringComparison.OrdinalIgnoreCase)
+            )
             {
-                Interlocked.Increment(ref _writeCount);
+                Interlocked.Increment(ref this.writeCount);
             }
         }
     }
@@ -101,11 +107,9 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
         services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
         services.AddScoped<IUnitOfWork>(sp => new EfUnitOfWork(context, TimeProvider.System, sp));
         services.AddScoped<IInventoryRepository, InventoryRepository>();
-        return services.BuildServiceProvider(new ServiceProviderOptions
-        {
-            ValidateScopes = true,
-            ValidateOnBuild = true
-        });
+        return services.BuildServiceProvider(
+            new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true }
+        );
     }
 
     [Fact]
@@ -140,7 +144,7 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
             UpdatedAt = now.AddMinutes(5),
             ArchivedAt = null,
             ConcurrencyVersion = 1,
-            AlphaAcidPercent = 24.5m
+            AlphaAcidPercent = 24.5m,
         };
 
         var archivedItem = new InventoryItemRow
@@ -157,7 +161,7 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
             CreatedAt = now.AddMinutes(-10),
             UpdatedAt = now.AddMinutes(-5),
             ArchivedAt = now.AddMinutes(-5),
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
 
         await using (var seedExtra = fixture.CreateRuntimeContext())
@@ -194,7 +198,10 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
         for (var offset = 0; offset < packageOrder.Length; offset++)
         {
             interceptor.Reset();
-            var page = await repository.ListPackagesAsync(ownerA, new InventoryPackageFilter(Offset: offset, Limit: 1));
+            var page = await repository.ListPackagesAsync(
+                ownerA,
+                new InventoryPackageFilter(Offset: offset, Limit: 1)
+            );
             Assert.Equal(packageOrder[offset], Assert.Single(page).Id);
             Assert.Equal(1, interceptor.SelectCount);
             Assert.Equal(0, interceptor.WriteCount);
@@ -215,14 +222,20 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
 
         // IncludeArchived test
         interceptor.Reset();
-        var withArchivedA = await repository.ListPackagesAsync(ownerA, new InventoryPackageFilter(IncludeArchived: true));
+        var withArchivedA = await repository.ListPackagesAsync(
+            ownerA,
+            new InventoryPackageFilter(IncludeArchived: true)
+        );
         Assert.Equal(1, interceptor.SelectCount);
         Assert.Equal(3, withArchivedA.Count);
         Assert.Contains(withArchivedA, x => x.Id == archivedId);
 
         // Kind filter test
         interceptor.Reset();
-        var hopPackages = await repository.ListPackagesAsync(ownerA, new InventoryPackageFilter(IngredientKind: "Hop"));
+        var hopPackages = await repository.ListPackagesAsync(
+            ownerA,
+            new InventoryPackageFilter(IngredientKind: "Hop")
+        );
         Assert.Equal(1, interceptor.SelectCount);
         Assert.Single(hopPackages);
         Assert.Equal(unmappedId, hopPackages[0].Id);
@@ -317,7 +330,7 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
             Position = 1,
             Stage = "Mash",
             CreatedAt = now,
-            PlanRevisionId = graphA.PlanGraph.Revision.Id
+            PlanRevisionId = graphA.PlanGraph.Revision.Id,
         };
 
         var planIng3 = new BrewPlanIngredientRow
@@ -336,7 +349,7 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
             Position = 2,
             Stage = "Boil",
             CreatedAt = now,
-            PlanRevisionId = graphA.PlanGraph.Revision.Id
+            PlanRevisionId = graphA.PlanGraph.Revision.Id,
         };
 
         // 2. Canonical-only active reservation (InventoryItemId = null)
@@ -356,7 +369,7 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
             Status = "Active",
             CreatedAt = graphA.Reservation.CreatedAt,
             UpdatedAt = now.AddMinutes(5),
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
 
         // 3. Fulfilled reservation (Status = "Fulfilled", ReservedAmount = 0)
@@ -376,7 +389,7 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
             Status = "Fulfilled",
             CreatedAt = now.AddMinutes(-5),
             UpdatedAt = now.AddMinutes(-5),
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
 
         await using (var seedRes = fixture.CreateRuntimeContext())
@@ -395,7 +408,10 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
         interceptor.Reset();
 
         // Query active reservations for ownerA
-        var reservationsA = await repository.ListActiveReservationsAsync(ownerA, new InventoryReservationFilter());
+        var reservationsA = await repository.ListActiveReservationsAsync(
+            ownerA,
+            new InventoryReservationFilter()
+        );
 
         Assert.Equal(1, interceptor.SelectCount);
         Assert.Equal(0, interceptor.WriteCount);
@@ -406,12 +422,17 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
         Assert.DoesNotContain(reservationsA, x => x.Id == fulfilledResId);
         Assert.DoesNotContain(reservationsA, x => x.Id == graphB.Reservation.Id);
 
-        var reservationOrder = new[] { graphA.Reservation.Id, canonicalOnlyResId }.OrderBy(id => id).ToArray();
+        var reservationOrder = new[] { graphA.Reservation.Id, canonicalOnlyResId }
+            .OrderBy(id => id)
+            .ToArray();
         Assert.Equal(reservationOrder, reservationsA.Select(reservation => reservation.Id));
         for (var offset = 0; offset < reservationOrder.Length; offset++)
         {
             interceptor.Reset();
-            var page = await repository.ListActiveReservationsAsync(ownerA, new InventoryReservationFilter(Offset: offset, Limit: 1));
+            var page = await repository.ListActiveReservationsAsync(
+                ownerA,
+                new InventoryReservationFilter(Offset: offset, Limit: 1)
+            );
             Assert.Equal(reservationOrder[offset], Assert.Single(page).Id);
             Assert.Equal(1, interceptor.SelectCount);
             Assert.Equal(0, interceptor.WriteCount);
@@ -436,15 +457,20 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
 
         // Filter by InventoryItemId
         interceptor.Reset();
-        var byPackage = await repository.ListActiveReservationsAsync(ownerA,
-            new InventoryReservationFilter(InventoryItemId: graphA.Item.Id));
+        var byPackage = await repository.ListActiveReservationsAsync(
+            ownerA,
+            new InventoryReservationFilter(InventoryItemId: graphA.Item.Id)
+        );
         Assert.Equal(1, interceptor.SelectCount);
         Assert.Single(byPackage);
         Assert.Equal(graphA.Reservation.Id, byPackage[0].Id);
 
         // Owner B query returns only owner B reservation
         interceptor.Reset();
-        var reservationsB = await repository.ListActiveReservationsAsync(ownerB, new InventoryReservationFilter());
+        var reservationsB = await repository.ListActiveReservationsAsync(
+            ownerB,
+            new InventoryReservationFilter()
+        );
         Assert.Equal(1, interceptor.SelectCount);
         Assert.Single(reservationsB);
         Assert.Equal(graphB.Reservation.Id, reservationsB[0].Id);
@@ -459,12 +485,12 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
 
         var services = new ServiceCollection();
         services.AddBrewBotPersistence(connection.ConnectionString);
-        services.AddDbContext<BrewBotDbContext>(options => options.UseNpgsql(fixture.Lease.RuntimeDataSource));
-        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions
-        {
-            ValidateScopes = true,
-            ValidateOnBuild = true
-        });
+        services.AddDbContext<BrewBotDbContext>(options =>
+            options.UseNpgsql(fixture.Lease.RuntimeDataSource)
+        );
+        await using var provider = services.BuildServiceProvider(
+            new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true }
+        );
 
         var graph = UnitOfWorkDatabaseTests.CreateInventoryGraph();
         await UnitOfWorkDatabaseTests.SeedInventoryGraphAsync(fixture, graph);
@@ -472,14 +498,27 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
         await using (var scope = provider.CreateAsyncScope())
         {
             var inventoryRepo = scope.ServiceProvider.GetRequiredService<IInventoryRepository>();
-            var itemRepo = scope.ServiceProvider.GetRequiredService<IRepository<InventoryItemRow>>();
-            var resRepo = scope.ServiceProvider.GetRequiredService<IRepository<InventoryReservationRow>>();
+            var itemRepo = scope.ServiceProvider.GetRequiredService<
+                IRepository<InventoryItemRow>
+            >();
+            var resRepo = scope.ServiceProvider.GetRequiredService<
+                IRepository<InventoryReservationRow>
+            >();
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
             // Assert repeated resolution within scope returns same instance
-            Assert.Same(inventoryRepo, scope.ServiceProvider.GetRequiredService<IInventoryRepository>());
-            Assert.Same(itemRepo, scope.ServiceProvider.GetRequiredService<IRepository<InventoryItemRow>>());
-            Assert.Same(resRepo, scope.ServiceProvider.GetRequiredService<IRepository<InventoryReservationRow>>());
+            Assert.Same(
+                inventoryRepo,
+                scope.ServiceProvider.GetRequiredService<IInventoryRepository>()
+            );
+            Assert.Same(
+                itemRepo,
+                scope.ServiceProvider.GetRequiredService<IRepository<InventoryItemRow>>()
+            );
+            Assert.Same(
+                resRepo,
+                scope.ServiceProvider.GetRequiredService<IRepository<InventoryReservationRow>>()
+            );
             Assert.Same(uow, scope.ServiceProvider.GetRequiredService<IUnitOfWork>());
 
             // Assert GetRepository on UoW returns the identical scoped repository instances
@@ -487,7 +526,10 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
             Assert.Same(resRepo, uow.GetRepository<InventoryReservationRow>());
 
             // Execute query through resolved repository
-            var packages = await inventoryRepo.ListPackagesAsync(graph.User.Id, new InventoryPackageFilter());
+            var packages = await inventoryRepo.ListPackagesAsync(
+                graph.User.Id,
+                new InventoryPackageFilter()
+            );
             Assert.NotEmpty(packages);
             Assert.Contains(packages, x => x.Id == graph.Item.Id);
         }

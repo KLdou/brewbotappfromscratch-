@@ -1,13 +1,13 @@
 using System.Text.Json;
-using NpgsqlTypes;
-using BrewBotApp.Infrastructure.Persistence.Models.Identity;
-using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
-using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
-using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Communication;
-using BrewBotApp.Infrastructure.Persistence.Models.Stores;
+using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
+using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
+using BrewBotApp.Infrastructure.Persistence.Models.Identity;
+using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using BrewBotApp.Infrastructure.Persistence.Models.KnowledgeSharing;
+using BrewBotApp.Infrastructure.Persistence.Models.Stores;
+using NpgsqlTypes;
 
 namespace BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
 
@@ -32,15 +32,23 @@ public sealed class BrewPlanRevisionRow
     public Guid? CalculationPolicyId { get; set; }
     public Guid OperationId { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
-    public ICollection<BrewPlanRow> BrewPlanByUserIdIdCurrentRevisionIdItems { get; set; } = new List<BrewPlanRow>();
+    public ICollection<BrewPlanRow> BrewPlanByUserIdIdCurrentRevisionIdItems { get; set; } =
+        new List<BrewPlanRow>();
     public BrewPlanRow? BrewPlanByUserIdIdFrozenRevisionIdItem { get; set; }
-    public ICollection<BrewPlanIngredientRow> BrewPlanIngredientItems { get; set; } = new List<BrewPlanIngredientRow>();
-    public ICollection<BrewPlanStepRow> BrewPlanStepItems { get; set; } = new List<BrewPlanStepRow>();
-    public ICollection<BrewPlanEquipmentRow> BrewPlanEquipmentItems { get; set; } = new List<BrewPlanEquipmentRow>();
-    public ICollection<BrewPlanWaterRow> BrewPlanWaterItems { get; set; } = new List<BrewPlanWaterRow>();
-    public ICollection<BrewPlanWaterAdditionRow> BrewPlanWaterAdditionItems { get; set; } = new List<BrewPlanWaterAdditionRow>();
-    public ICollection<InventoryReservationRow> InventoryReservationItems { get; set; } = new List<InventoryReservationRow>();
-    public ICollection<BrewCalculationRow> BrewCalculationItems { get; set; } = new List<BrewCalculationRow>();
+    public ICollection<BrewPlanIngredientRow> BrewPlanIngredientItems { get; set; } =
+        new List<BrewPlanIngredientRow>();
+    public ICollection<BrewPlanStepRow> BrewPlanStepItems { get; set; } =
+        new List<BrewPlanStepRow>();
+    public ICollection<BrewPlanEquipmentRow> BrewPlanEquipmentItems { get; set; } =
+        new List<BrewPlanEquipmentRow>();
+    public ICollection<BrewPlanWaterRow> BrewPlanWaterItems { get; set; } =
+        new List<BrewPlanWaterRow>();
+    public ICollection<BrewPlanWaterAdditionRow> BrewPlanWaterAdditionItems { get; set; } =
+        new List<BrewPlanWaterAdditionRow>();
+    public ICollection<InventoryReservationRow> InventoryReservationItems { get; set; } =
+        new List<InventoryReservationRow>();
+    public ICollection<BrewCalculationRow> BrewCalculationItems { get; set; } =
+        new List<BrewCalculationRow>();
     public AppUserRow AppUser { get; set; } = null!;
     public BeerStyleRow? BeerStyle { get; set; }
     public CalculationPolicyRow? CalculationPolicy { get; set; }

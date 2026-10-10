@@ -13,7 +13,9 @@ public sealed class GetRepositoryTests
     {
         await using var uow = new EfUnitOfWork(new TestSession(), TimeProvider.System);
 
-        var ex = Assert.Throws<InvalidOperationException>(() => uow.GetRepository<CanonicalIngredientRow>());
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            uow.GetRepository<CanonicalIngredientRow>()
+        );
         Assert.Contains("IServiceProvider", ex.Message, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -42,7 +44,9 @@ public sealed class GetRepositoryTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => uow.SaveChangesAsync());
 
-        var ex = Assert.Throws<InvalidOperationException>(() => uow.GetRepository<CanonicalIngredientRow>());
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            uow.GetRepository<CanonicalIngredientRow>()
+        );
         Assert.Contains("failed", ex.Message, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -56,7 +60,9 @@ public sealed class GetRepositoryTests
         var session = new TestSession { HasQueryFault = true };
         await using var uow = new EfUnitOfWork(session, TimeProvider.System, provider);
 
-        var ex = Assert.Throws<InvalidOperationException>(() => uow.GetRepository<CanonicalIngredientRow>());
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            uow.GetRepository<CanonicalIngredientRow>()
+        );
         Assert.Contains("failed", ex.Message, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -69,12 +75,16 @@ public sealed class GetRepositoryTests
 
         await using var uow = new EfUnitOfWork(new TestSession(), TimeProvider.System, provider);
 
-        await uow.ExecuteAsync((scope, ct) =>
-        {
-            var ex = Assert.Throws<InvalidOperationException>(() => uow.GetRepository<CanonicalIngredientRow>());
-            Assert.Contains("active", ex.Message, StringComparison.OrdinalIgnoreCase);
-            return Task.FromResult(42);
-        });
+        await uow.ExecuteAsync(
+            (scope, ct) =>
+            {
+                var ex = Assert.Throws<InvalidOperationException>(() =>
+                    uow.GetRepository<CanonicalIngredientRow>()
+                );
+                Assert.Contains("active", ex.Message, StringComparison.OrdinalIgnoreCase);
+                return Task.FromResult(42);
+            }
+        );
     }
 
     [Fact]
@@ -84,8 +94,12 @@ public sealed class GetRepositoryTests
         services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
         await using var provider = services.BuildServiceProvider();
 
-        var flushStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var releaseFlush = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var flushStarted = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var releaseFlush = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
 
         var session = new TestSession
         {
@@ -93,7 +107,7 @@ public sealed class GetRepositoryTests
             {
                 flushStarted.TrySetResult();
                 await releaseFlush.Task.WaitAsync(ct);
-            }
+            },
         };
 
         await using var uow = new EfUnitOfWork(session, TimeProvider.System, provider);
@@ -102,7 +116,9 @@ public sealed class GetRepositoryTests
         try
         {
             await flushStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            var ex = Assert.Throws<InvalidOperationException>(() => uow.GetRepository<CanonicalIngredientRow>());
+            var ex = Assert.Throws<InvalidOperationException>(() =>
+                uow.GetRepository<CanonicalIngredientRow>()
+            );
             Assert.Contains("active", ex.Message, StringComparison.OrdinalIgnoreCase);
         }
         finally
@@ -117,7 +133,11 @@ public sealed class GetRepositoryTests
     {
         var services = new ServiceCollection();
         services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
-        services.AddScoped<IUnitOfWork>(sp => new EfUnitOfWork(new TestSession(), TimeProvider.System, sp));
+        services.AddScoped<IUnitOfWork>(sp => new EfUnitOfWork(
+            new TestSession(),
+            TimeProvider.System,
+            sp
+        ));
         await using var provider = services.BuildServiceProvider();
 
         await using var scope = provider.CreateAsyncScope();
@@ -145,7 +165,11 @@ public sealed class GetRepositoryTests
     {
         var services = new ServiceCollection();
         services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
-        services.AddScoped<IUnitOfWork>(sp => new EfUnitOfWork(new TestSession(), TimeProvider.System, sp));
+        services.AddScoped<IUnitOfWork>(sp => new EfUnitOfWork(
+            new TestSession(),
+            TimeProvider.System,
+            sp
+        ));
         await using var provider = services.BuildServiceProvider(validateScopes: true);
 
         await using var scope = provider.CreateAsyncScope();
@@ -153,7 +177,9 @@ public sealed class GetRepositoryTests
 
         var first = uow.GetRepository<CanonicalIngredientRow>();
         var second = uow.GetRepository<CanonicalIngredientRow>();
-        var fromDi = scope.ServiceProvider.GetRequiredService<IRepository<CanonicalIngredientRow>>();
+        var fromDi = scope.ServiceProvider.GetRequiredService<
+            IRepository<CanonicalIngredientRow>
+        >();
 
         Assert.Same(first, second);
         Assert.Same(first, fromDi);
@@ -164,7 +190,11 @@ public sealed class GetRepositoryTests
     {
         var services = new ServiceCollection();
         services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
-        services.AddScoped<IUnitOfWork>(sp => new EfUnitOfWork(new TestSession(), TimeProvider.System, sp));
+        services.AddScoped<IUnitOfWork>(sp => new EfUnitOfWork(
+            new TestSession(),
+            TimeProvider.System,
+            sp
+        ));
         await using var provider = services.BuildServiceProvider(validateScopes: true);
 
         await using var scopeA = provider.CreateAsyncScope();
@@ -188,9 +218,13 @@ public sealed class GetRepositoryTests
         await using var context = new BrewBotDbContext(options);
         await using var provider = new ServiceCollection().BuildServiceProvider();
 
-        Assert.Throws<ArgumentNullException>(() => new EfUnitOfWork((BrewBotDbContext)null!, TimeProvider.System, provider));
+        Assert.Throws<ArgumentNullException>(() =>
+            new EfUnitOfWork((BrewBotDbContext)null!, TimeProvider.System, provider)
+        );
         Assert.Throws<ArgumentNullException>(() => new EfUnitOfWork(context, null!, provider));
-        Assert.Throws<ArgumentNullException>(() => new EfUnitOfWork(context, TimeProvider.System, null!));
+        Assert.Throws<ArgumentNullException>(() =>
+            new EfUnitOfWork(context, TimeProvider.System, null!)
+        );
     }
 
     private sealed class UnregisteredEntity { }
@@ -201,12 +235,23 @@ public sealed class GetRepositoryTests
         public Exception? FlushException { get; set; }
         public Func<CancellationToken, Task>? OnFlushAsync { get; set; }
 
-        public IQueryable<T> GetTable<T>() where T : class => Array.Empty<T>().AsQueryable();
-        public void Add<T>(T entity) where T : class { }
-        public void AddRange<T>(IReadOnlyCollection<T> entities) where T : class { }
-        public void Remove<T>(T entity) where T : class { }
-        public void RemoveRange<T>(IReadOnlyCollection<T> entities) where T : class { }
+        public IQueryable<T> GetTable<T>()
+            where T : class => Array.Empty<T>().AsQueryable();
+
+        public void Add<T>(T entity)
+            where T : class { }
+
+        public void AddRange<T>(IReadOnlyCollection<T> entities)
+            where T : class { }
+
+        public void Remove<T>(T entity)
+            where T : class { }
+
+        public void RemoveRange<T>(IReadOnlyCollection<T> entities)
+            where T : class { }
+
         public Task BeginAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
         public async Task FlushAsync(CancellationToken cancellationToken)
         {
             if (OnFlushAsync is not null)
@@ -218,9 +263,14 @@ public sealed class GetRepositoryTests
                 throw FlushException;
             }
         }
+
         public Task CommitAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
         public Task RollbackAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task DisposeTransactionAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task DisposeTransactionAsync(CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

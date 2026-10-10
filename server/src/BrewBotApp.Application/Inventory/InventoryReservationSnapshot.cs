@@ -12,4 +12,5 @@ public sealed record InventoryReservationSnapshot(
     decimal ReservedAmount,
     DateTimeOffset? ExpiresAt,
     DateTimeOffset CreatedAt,
-    long ConcurrencyVersion);
+    long ConcurrencyVersion
+);

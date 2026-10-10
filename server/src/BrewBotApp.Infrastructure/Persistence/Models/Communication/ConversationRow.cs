@@ -1,13 +1,13 @@
 using System.Text.Json;
-using NpgsqlTypes;
-using BrewBotApp.Infrastructure.Persistence.Models.Identity;
+using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
 using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
-using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
+using BrewBotApp.Infrastructure.Persistence.Models.Identity;
 using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
-using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
-using BrewBotApp.Infrastructure.Persistence.Models.Stores;
 using BrewBotApp.Infrastructure.Persistence.Models.KnowledgeSharing;
+using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
+using BrewBotApp.Infrastructure.Persistence.Models.Stores;
+using NpgsqlTypes;
 
 namespace BrewBotApp.Infrastructure.Persistence.Models.Communication;
 
@@ -29,6 +29,8 @@ public sealed class ConversationRow
     public UserIdentityRow UserIdentity { get; set; } = null!;
     public BrewPlanRow? BrewPlan { get; set; }
     public BrewSessionRow? BrewSession { get; set; }
-    public ICollection<ConversationMessageRow> ConversationMessageItems { get; set; } = new List<ConversationMessageRow>();
-    public ICollection<ToolExecutionRow> ToolExecutionItems { get; set; } = new List<ToolExecutionRow>();
+    public ICollection<ConversationMessageRow> ConversationMessageItems { get; set; } =
+        new List<ConversationMessageRow>();
+    public ICollection<ToolExecutionRow> ToolExecutionItems { get; set; } =
+        new List<ToolExecutionRow>();
 }

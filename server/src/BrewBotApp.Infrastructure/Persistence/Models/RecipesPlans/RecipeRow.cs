@@ -1,13 +1,13 @@
 using System.Text.Json;
-using NpgsqlTypes;
-using BrewBotApp.Infrastructure.Persistence.Models.Identity;
-using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
-using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
-using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Communication;
-using BrewBotApp.Infrastructure.Persistence.Models.Stores;
+using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
+using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
+using BrewBotApp.Infrastructure.Persistence.Models.Identity;
+using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using BrewBotApp.Infrastructure.Persistence.Models.KnowledgeSharing;
+using BrewBotApp.Infrastructure.Persistence.Models.Stores;
+using NpgsqlTypes;
 
 namespace BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
 
@@ -30,7 +30,8 @@ public sealed class RecipeRow
     public RecipeRow? Recipe { get; set; }
     public ICollection<RecipeRow> RecipeItems { get; set; } = new List<RecipeRow>();
     public RecipeVersionRow? RecipeVersion { get; set; }
-    public ICollection<RecipeVersionRow> RecipeVersionItems { get; set; } = new List<RecipeVersionRow>();
+    public ICollection<RecipeVersionRow> RecipeVersionItems { get; set; } =
+        new List<RecipeVersionRow>();
     public ICollection<RecipeShareRow> RecipeShareItems { get; set; } = new List<RecipeShareRow>();
     public ICollection<AssetRow> AssetItems { get; set; } = new List<AssetRow>();
 }

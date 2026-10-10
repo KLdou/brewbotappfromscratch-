@@ -6,8 +6,14 @@ namespace BrewBotApp.TestSupport.Fixtures;
 
 public sealed class EquipmentWaterGraph
 {
-    private EquipmentWaterGraph(AppUserRow user, EquipmentRow equipment, EquipmentPowerRow power,
-        EquipmentPerformanceRow performance, MeasurementDeviceRow device, WaterProfileRow water)
+    private EquipmentWaterGraph(
+        AppUserRow user,
+        EquipmentRow equipment,
+        EquipmentPowerRow power,
+        EquipmentPerformanceRow performance,
+        MeasurementDeviceRow device,
+        WaterProfileRow water
+    )
     {
         User = user;
         Equipment = equipment;
@@ -36,7 +42,7 @@ public sealed class EquipmentWaterGraph
             DisplayName = "Equipment fixture",
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var equipment = new EquipmentRow
         {
@@ -50,10 +56,12 @@ public sealed class EquipmentWaterGraph
             WorkingRecommendedMl = 25_000m,
             WorkingMaxMl = 35_000m,
             BoilOffMlPerHour = 3_000.125m,
-            Metadata = JsonDocument.Parse("{\"controller\":{\"model\":\"RT-40\"},\"calibrated\":true}"),
+            Metadata = JsonDocument.Parse(
+                "{\"controller\":{\"model\":\"RT-40\"},\"calibrated\":true}"
+            ),
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var power = new EquipmentPowerRow
         {
@@ -63,7 +71,7 @@ public sealed class EquipmentWaterGraph
             Watts = 2_200,
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var performance = new EquipmentPerformanceRow
         {
@@ -79,7 +87,7 @@ public sealed class EquipmentWaterGraph
             State = "Accepted",
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var device = new MeasurementDeviceRow
         {
@@ -93,7 +101,7 @@ public sealed class EquipmentWaterGraph
             WortCorrectionFactor = 1.04m,
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
         var water = new WaterProfileRow
         {
@@ -109,7 +117,7 @@ public sealed class EquipmentWaterGraph
             Ph = 7.2m,
             CreatedAt = now,
             UpdatedAt = now,
-            ConcurrencyVersion = 1
+            ConcurrencyVersion = 1,
         };
 
         return new EquipmentWaterGraph(user, equipment, power, performance, device, water);

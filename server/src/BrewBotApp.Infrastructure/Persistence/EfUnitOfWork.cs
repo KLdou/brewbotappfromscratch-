@@ -6,76 +6,105 @@ namespace BrewBotApp.Infrastructure.Persistence;
 
 public sealed class EfUnitOfWork : IUnitOfWork
 {
-    private static readonly TimeSpan CommitTimeout = TimeSpan.FromSeconds(20);
-    private static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(5);
-    private readonly IUnitOfWorkSession _session;
-    private readonly TimeProvider _timeProvider;
-    private readonly IServiceProvider? _serviceProvider;
-    private readonly object _gate = new();
-    private TransactionHandle? _activeTransaction;
-    private bool _busy;
-    private bool _poisoned;
-    private bool _disposed;
-    private bool _callbackActive;
-    private bool _callbackUsed;
+    private static readonly TimeSpan commitTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan cleanupTimeout = TimeSpan.FromSeconds(5);
+    private readonly IUnitOfWorkSession session;
+    private readonly TimeProvider timeProvider;
+    private readonly IServiceProvider? serviceProvider;
+    private readonly object gate = new();
+    private TransactionHandle? activeTransaction;
+    private bool busy;
+    private bool poisoned;
+    private bool disposed;
+    private bool callbackActive;
+    private bool callbackUsed;
 
-    public EfUnitOfWork(BrewBotDbContext context, TimeProvider timeProvider, IServiceProvider serviceProvider)
-        : this(new EfUnitOfWorkSession(context ?? throw new ArgumentNullException(nameof(context))), timeProvider, serviceProvider)
+    public EfUnitOfWork(
+        BrewBotDbContext context,
+        TimeProvider timeProvider,
+        IServiceProvider serviceProvider
+    )
+        : this(
+            new EfUnitOfWorkSession(context ?? throw new ArgumentNullException(nameof(context))),
+            timeProvider,
+            serviceProvider
+        )
     {
         ArgumentNullException.ThrowIfNull(serviceProvider);
     }
 
     internal EfUnitOfWork(BrewBotDbContext context, TimeProvider timeProvider)
-        : this(new EfUnitOfWorkSession(context ?? throw new ArgumentNullException(nameof(context))), timeProvider, serviceProvider: null)
-    {
-    }
+        : this(
+            new EfUnitOfWorkSession(context ?? throw new ArgumentNullException(nameof(context))),
+            timeProvider,
+            serviceProvider: null
+        ) { }
 
     internal EfUnitOfWork(IUnitOfWorkSession session, TimeProvider timeProvider)
-        : this(session, timeProvider, serviceProvider: null)
-    {
-    }
+        : this(session, timeProvider, serviceProvider: null) { }
 
-    internal EfUnitOfWork(IUnitOfWorkSession session, TimeProvider timeProvider, IServiceProvider? serviceProvider)
+    internal EfUnitOfWork(
+        IUnitOfWorkSession session,
+        TimeProvider timeProvider,
+        IServiceProvider? serviceProvider
+    )
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(timeProvider);
-        _session = session;
-        _timeProvider = timeProvider;
-        _serviceProvider = serviceProvider;
+        this.session = session;
+        this.timeProvider = timeProvider;
+        this.serviceProvider = serviceProvider;
     }
 
-    public IRepository<T> GetRepository<T>() where T : class
+    public IRepository<T> GetRepository<T>()
+        where T : class
     {
-        lock (_gate)
+        lock (this.gate)
         {
             ThrowIfUnavailable();
-            if (_busy || _callbackActive)
-                throw new InvalidOperationException("The Unit of Work cannot provide a repository while an operation is active.");
-            if (_serviceProvider is null)
-                throw new InvalidOperationException("GetRepository requires an injected IServiceProvider (not available in legacy constructor).");
+            if (this.busy || this.callbackActive)
+            {
+                throw new InvalidOperationException(
+                    "The Unit of Work cannot provide a repository while an operation is active."
+                );
+            }
 
-            return _serviceProvider.GetRequiredService<IRepository<T>>();
+            if (this.serviceProvider is null)
+            {
+                throw new InvalidOperationException(
+                    "GetRepository requires an injected IServiceProvider (not available in legacy constructor)."
+                );
+            }
+
+            return this.serviceProvider.GetRequiredService<IRepository<T>>();
         }
     }
 
-    public IQueryable<T> GetTable<T>() where T : class
+    public IQueryable<T> GetTable<T>()
+        where T : class
     {
-        lock (_gate)
+        lock (this.gate)
         {
             ThrowIfUnavailable();
-            if (_busy || _callbackActive)
-                throw new InvalidOperationException("The Unit of Work cannot provide a query while an operation is active.");
-            return _session.GetTable<T>();
+            if (this.busy || this.callbackActive)
+            {
+                throw new InvalidOperationException(
+                    "The Unit of Work cannot provide a query while an operation is active."
+                );
+            }
+
+            return this.session.GetTable<T>();
         }
     }
 
-    public void Add<T>(T entity) where T : class
+    public void Add<T>(T entity)
+        where T : class
     {
         EnterOperation();
         try
         {
             ArgumentNullException.ThrowIfNull(entity);
-            _session.Add(entity);
+            this.session.Add(entity);
         }
         finally
         {
@@ -83,14 +112,15 @@ public sealed class EfUnitOfWork : IUnitOfWork
         }
     }
 
-    public void AddRange<T>(IEnumerable<T> entities) where T : class
+    public void AddRange<T>(IEnumerable<T> entities)
+        where T : class
     {
         EnterOperation();
         try
         {
             ArgumentNullException.ThrowIfNull(entities);
             var materialized = MaterializeAndValidateRange(entities);
-            _session.AddRange(materialized);
+            this.session.AddRange(materialized);
         }
         finally
         {
@@ -98,13 +128,14 @@ public sealed class EfUnitOfWork : IUnitOfWork
         }
     }
 
-    public void Remove<T>(T entity) where T : class
+    public void Remove<T>(T entity)
+        where T : class
     {
         EnterOperation();
         try
         {
             ArgumentNullException.ThrowIfNull(entity);
-            _session.Remove(entity);
+            this.session.Remove(entity);
         }
         finally
         {
@@ -112,14 +143,15 @@ public sealed class EfUnitOfWork : IUnitOfWork
         }
     }
 
-    public void RemoveRange<T>(IEnumerable<T> entities) where T : class
+    public void RemoveRange<T>(IEnumerable<T> entities)
+        where T : class
     {
         EnterOperation();
         try
         {
             ArgumentNullException.ThrowIfNull(entities);
             var materialized = MaterializeAndValidateRange(entities);
-            _session.RemoveRange(materialized);
+            this.session.RemoveRange(materialized);
         }
         finally
         {
@@ -127,7 +159,8 @@ public sealed class EfUnitOfWork : IUnitOfWork
         }
     }
 
-    private static List<T> MaterializeAndValidateRange<T>(IEnumerable<T> entities) where T : class
+    private static List<T> MaterializeAndValidateRange<T>(IEnumerable<T> entities)
+        where T : class
     {
         var list = new List<T>();
         foreach (var item in entities)
@@ -152,7 +185,9 @@ public sealed class EfUnitOfWork : IUnitOfWork
         }
     }
 
-    public async Task<IUnitOfWorkTransaction> BeginTransactionAsync(CancellationToken cancellationToken = default)
+    public async Task<IUnitOfWorkTransaction> BeginTransactionAsync(
+        CancellationToken cancellationToken = default
+    )
     {
         EnterOperation();
         try
@@ -167,17 +202,23 @@ public sealed class EfUnitOfWork : IUnitOfWork
 
     public async Task<T> ExecuteAsync<T>(
         Func<IUnitOfWorkScope, CancellationToken, Task<T>> action,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         ArgumentNullException.ThrowIfNull(action);
-        lock (_gate)
+        lock (this.gate)
         {
             ThrowIfUnavailable();
-            if (_busy || _callbackUsed || _activeTransaction is not null)
-                throw new InvalidOperationException("The callback Unit of Work adapter is one-shot and cannot overlap another operation.");
-            _busy = true;
-            _callbackActive = true;
-            _callbackUsed = true;
+            if (this.busy || this.callbackUsed || this.activeTransaction is not null)
+            {
+                throw new InvalidOperationException(
+                    "The callback Unit of Work adapter is one-shot and cannot overlap another operation."
+                );
+            }
+
+            this.busy = true;
+            this.callbackActive = true;
+            this.callbackUsed = true;
         }
 
         var scope = new UnitOfWorkScope(this);
@@ -185,7 +226,8 @@ public sealed class EfUnitOfWork : IUnitOfWork
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            transaction = (TransactionHandle)await BeginCoreAsync(cancellationToken, callbackInternal: true);
+            transaction = (TransactionHandle)
+                await BeginCoreAsync(cancellationToken, callbackInternal: true);
             var result = await action(scope, cancellationToken);
             scope.ThrowIfFaulted();
             scope.Close();
@@ -199,17 +241,20 @@ public sealed class EfUnitOfWork : IUnitOfWork
             scope.Close();
             var primaryFailure = scope.FirstFailure ?? failure;
             if (transaction is not null && !transaction.IsCompleted)
+            {
                 await RollbackTransactionPreservingAsync(transaction, primaryFailure, poison: true);
+            }
+
             await DisposeSessionPreservingAsync(primaryFailure);
             ExceptionDispatchInfo.Capture(primaryFailure).Throw();
             throw new InvalidOperationException("Unreachable exception dispatch.");
         }
         finally
         {
-            lock (_gate)
+            lock (this.gate)
             {
-                _callbackActive = false;
-                _busy = false;
+                this.callbackActive = false;
+                this.busy = false;
             }
         }
     }
@@ -217,30 +262,44 @@ public sealed class EfUnitOfWork : IUnitOfWork
     public async ValueTask DisposeAsync()
     {
         TransactionHandle? transaction;
-        lock (_gate)
+        lock (this.gate)
         {
-            if (_disposed)
+            if (this.disposed)
+            {
                 return;
-            if (_busy)
-                throw new InvalidOperationException("The Unit of Work cannot be disposed while an operation is active.");
-            _busy = true;
-            transaction = _activeTransaction;
+            }
+
+            if (this.busy)
+            {
+                throw new InvalidOperationException(
+                    "The Unit of Work cannot be disposed while an operation is active."
+                );
+            }
+
+            this.busy = true;
+            transaction = this.activeTransaction;
         }
 
         try
         {
             if (transaction is not null && !transaction.IsCompleted)
-                await RollbackTransactionBestEffortAsync(transaction, "implicit Unit of Work disposal");
+            {
+                await RollbackTransactionBestEffortAsync(
+                    transaction,
+                    "implicit Unit of Work disposal"
+                );
+            }
+
             await DisposeSessionBestEffortAsync();
         }
         finally
         {
-            lock (_gate)
+            lock (this.gate)
             {
-                _disposed = true;
-                _poisoned = true;
-                _busy = false;
-                _activeTransaction = null;
+                this.disposed = true;
+                this.poisoned = true;
+                this.busy = false;
+                this.activeTransaction = null;
             }
         }
     }
@@ -251,51 +310,85 @@ public sealed class EfUnitOfWork : IUnitOfWork
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            await _session.FlushAsync(cancellationToken);
+            await this.session.FlushAsync(cancellationToken);
         }
         catch (Exception failure)
         {
-            lock (_gate) _poisoned = true;
-            if (!callbackInternal && _activeTransaction is { } transaction)
+            lock (this.gate)
+            {
+                this.poisoned = true;
+            }
+
+            if (!callbackInternal && this.activeTransaction is { } transaction)
+            {
                 await RollbackTransactionPreservingAsync(transaction, failure, poison: true);
+            }
+
             throw;
         }
     }
 
-    private async Task<IUnitOfWorkTransaction> BeginCoreAsync(CancellationToken cancellationToken, bool callbackInternal)
+    private async Task<IUnitOfWorkTransaction> BeginCoreAsync(
+        CancellationToken cancellationToken,
+        bool callbackInternal
+    )
     {
         CheckAccess(callbackInternal);
-        if (_activeTransaction is not null)
-            throw new InvalidOperationException("A transaction is already active for this Unit of Work.");
+        if (this.activeTransaction is not null)
+        {
+            throw new InvalidOperationException(
+                "A transaction is already active for this Unit of Work."
+            );
+        }
 
         var attempted = false;
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
             attempted = true;
-            await _session.BeginAsync(cancellationToken);
+            await this.session.BeginAsync(cancellationToken);
             var transaction = new TransactionHandle(this);
-            lock (_gate) _activeTransaction = transaction;
+            lock (this.gate)
+            {
+                this.activeTransaction = transaction;
+            }
+
             return transaction;
         }
         catch (Exception failure)
         {
-            lock (_gate) _poisoned = true;
+            lock (this.gate)
+            {
+                this.poisoned = true;
+            }
+
             if (attempted)
             {
-                await RunCleanupPreservingAsync(failure, token => _session.RollbackAsync(token));
-                await RunCleanupPreservingAsync(failure, token => _session.DisposeTransactionAsync(token));
+                await RunCleanupPreservingAsync(
+                    failure,
+                    token => this.session.RollbackAsync(token)
+                );
+                await RunCleanupPreservingAsync(
+                    failure,
+                    token => this.session.DisposeTransactionAsync(token)
+                );
             }
             throw;
         }
     }
 
-    private async Task CommitCoreAsync(TransactionHandle transaction, CancellationToken cancellationToken, bool callbackInternal)
+    private async Task CommitCoreAsync(
+        TransactionHandle transaction,
+        CancellationToken cancellationToken,
+        bool callbackInternal
+    )
     {
         CheckAccess(callbackInternal);
         EnsureActive(transaction);
-        if (_poisoned || _session.HasQueryFault)
+        if (this.poisoned || this.session.HasQueryFault)
+        {
             throw new InvalidOperationException("The Unit of Work has failed and cannot commit.");
+        }
 
         try
         {
@@ -306,44 +399,64 @@ public sealed class EfUnitOfWork : IUnitOfWork
         catch (Exception failure)
         {
             if (!transaction.IsCompleted)
+            {
                 await RollbackTransactionPreservingAsync(transaction, failure, poison: true);
+            }
+
             throw;
         }
 
-        if (_poisoned || _session.HasQueryFault)
+        if (this.poisoned || this.session.HasQueryFault)
+        {
             throw new InvalidOperationException("The Unit of Work has failed and cannot commit.");
+        }
 
-        using var commitTimeout = new CancellationTokenSource(CommitTimeout, _timeProvider);
+        using var commitTimeout = new CancellationTokenSource(
+            EfUnitOfWork.commitTimeout,
+            this.timeProvider
+        );
         try
         {
-            await _session.CommitAsync(commitTimeout.Token);
+            await this.session.CommitAsync(commitTimeout.Token);
         }
         catch (Exception failure)
         {
             var unknownOutcome = new CommitOutcomeUnknownException(failure);
-            lock (_gate)
+            lock (this.gate)
             {
-                _poisoned = true;
-                _activeTransaction = null;
+                this.poisoned = true;
+                this.activeTransaction = null;
                 transaction.MarkCompleted();
             }
-            await RunCleanupPreservingAsync(unknownOutcome, token => _session.DisposeTransactionAsync(token));
+            await RunCleanupPreservingAsync(
+                unknownOutcome,
+                token => this.session.DisposeTransactionAsync(token)
+            );
             ExceptionDispatchInfo.Capture(unknownOutcome).Throw();
         }
 
-        lock (_gate)
+        lock (this.gate)
         {
-            _activeTransaction = null;
+            this.activeTransaction = null;
             transaction.MarkCompleted();
         }
         try
         {
-            using var disposalTimeout = new CancellationTokenSource(CleanupTimeout, _timeProvider);
-            await _session.DisposeTransactionAsync(disposalTimeout.Token).WaitAsync(disposalTimeout.Token);
+            using var disposalTimeout = new CancellationTokenSource(
+                cleanupTimeout,
+                this.timeProvider
+            );
+            await this
+                .session.DisposeTransactionAsync(disposalTimeout.Token)
+                .WaitAsync(disposalTimeout.Token);
         }
         catch (Exception failure)
         {
-            lock (_gate) _poisoned = true;
+            lock (this.gate)
+            {
+                this.poisoned = true;
+            }
+
             PersistenceDiagnostics.ReportCleanupFailure("post-commit session cleanup", failure);
         }
     }
@@ -354,7 +467,10 @@ public sealed class EfUnitOfWork : IUnitOfWork
         try
         {
             EnsureActive(transaction);
-            await RollbackTransactionBestEffortAsync(transaction, "uncommitted transaction disposal");
+            await RollbackTransactionBestEffortAsync(
+                transaction,
+                "uncommitted transaction disposal"
+            );
         }
         finally
         {
@@ -364,66 +480,114 @@ public sealed class EfUnitOfWork : IUnitOfWork
 
     private void EnterCleanupOperation()
     {
-        lock (_gate)
+        lock (this.gate)
         {
-            if (_disposed) throw new ObjectDisposedException(nameof(EfUnitOfWork));
-            if (_busy || _callbackActive)
+            if (this.disposed)
+            {
+                throw new ObjectDisposedException(nameof(EfUnitOfWork));
+            }
+
+            if (this.busy || this.callbackActive)
+            {
                 throw new InvalidOperationException("The Unit of Work is already in use.");
-            _busy = true;
+            }
+
+            this.busy = true;
         }
     }
 
-    private async Task RollbackTransactionPreservingAsync(TransactionHandle transaction, Exception primaryFailure, bool poison)
+    private async Task RollbackTransactionPreservingAsync(
+        TransactionHandle transaction,
+        Exception primaryFailure,
+        bool poison
+    )
     {
-        lock (_gate)
+        lock (this.gate)
         {
-            if (poison) _poisoned = true;
-            if (ReferenceEquals(_activeTransaction, transaction)) _activeTransaction = null;
+            if (poison)
+            {
+                this.poisoned = true;
+            }
+
+            if (ReferenceEquals(this.activeTransaction, transaction))
+            {
+                this.activeTransaction = null;
+            }
+
             transaction.MarkCompleted();
         }
-        await RunCleanupPreservingAsync(primaryFailure, token => _session.RollbackAsync(token));
-        await RunCleanupPreservingAsync(primaryFailure, token => _session.DisposeTransactionAsync(token));
+        await RunCleanupPreservingAsync(primaryFailure, token => this.session.RollbackAsync(token));
+        await RunCleanupPreservingAsync(
+            primaryFailure,
+            token => this.session.DisposeTransactionAsync(token)
+        );
     }
 
-    private async Task RollbackTransactionBestEffortAsync(TransactionHandle transaction, string operation)
+    private async Task RollbackTransactionBestEffortAsync(
+        TransactionHandle transaction,
+        string operation
+    )
     {
-        lock (_gate)
+        lock (this.gate)
         {
-            _poisoned = true;
-            if (ReferenceEquals(_activeTransaction, transaction)) _activeTransaction = null;
+            this.poisoned = true;
+            if (ReferenceEquals(this.activeTransaction, transaction))
+            {
+                this.activeTransaction = null;
+            }
+
             transaction.MarkCompleted();
         }
         var failures = new List<Exception>();
-        await RunCleanupCollectingAsync(failures, token => _session.RollbackAsync(token));
-        await RunCleanupCollectingAsync(failures, token => _session.DisposeTransactionAsync(token));
+        await RunCleanupCollectingAsync(failures, token => this.session.RollbackAsync(token));
+        await RunCleanupCollectingAsync(
+            failures,
+            token => this.session.DisposeTransactionAsync(token)
+        );
         foreach (var failure in failures)
+        {
             PersistenceDiagnostics.ReportCleanupFailure(operation, failure);
+        }
     }
 
-    private async Task RunCleanupPreservingAsync(Exception primaryFailure, Func<CancellationToken, Task> action)
+    private async Task RunCleanupPreservingAsync(
+        Exception primaryFailure,
+        Func<CancellationToken, Task> action
+    )
     {
         try
         {
-            using var timeout = new CancellationTokenSource(CleanupTimeout, _timeProvider);
+            using var timeout = new CancellationTokenSource(cleanupTimeout, this.timeProvider);
             await action(timeout.Token).WaitAsync(timeout.Token);
         }
         catch (Exception cleanupFailure)
         {
-            lock (_gate) _poisoned = true;
+            lock (this.gate)
+            {
+                this.poisoned = true;
+            }
+
             AttachCleanupFailure(primaryFailure, cleanupFailure);
         }
     }
 
-    private async Task RunCleanupCollectingAsync(List<Exception> failures, Func<CancellationToken, Task> action)
+    private async Task RunCleanupCollectingAsync(
+        List<Exception> failures,
+        Func<CancellationToken, Task> action
+    )
     {
         try
         {
-            using var timeout = new CancellationTokenSource(CleanupTimeout, _timeProvider);
+            using var timeout = new CancellationTokenSource(cleanupTimeout, this.timeProvider);
             await action(timeout.Token).WaitAsync(timeout.Token);
         }
         catch (Exception failure)
         {
-            lock (_gate) _poisoned = true;
+            lock (this.gate)
+            {
+                this.poisoned = true;
+            }
+
             failures.Add(failure);
         }
     }
@@ -432,12 +596,16 @@ public sealed class EfUnitOfWork : IUnitOfWork
     {
         try
         {
-            using var timeout = new CancellationTokenSource(CleanupTimeout, _timeProvider);
-            await _session.DisposeAsync().AsTask().WaitAsync(timeout.Token);
+            using var timeout = new CancellationTokenSource(cleanupTimeout, this.timeProvider);
+            await this.session.DisposeAsync().AsTask().WaitAsync(timeout.Token);
         }
         catch (Exception failure)
         {
-            lock (_gate) _poisoned = true;
+            lock (this.gate)
+            {
+                this.poisoned = true;
+            }
+
             PersistenceDiagnostics.ReportCleanupFailure("Unit of Work session disposal", failure);
         }
     }
@@ -446,69 +614,107 @@ public sealed class EfUnitOfWork : IUnitOfWork
     {
         try
         {
-            using var timeout = new CancellationTokenSource(CleanupTimeout, _timeProvider);
-            await _session.DisposeAsync().AsTask().WaitAsync(timeout.Token);
+            using var timeout = new CancellationTokenSource(cleanupTimeout, this.timeProvider);
+            await this.session.DisposeAsync().AsTask().WaitAsync(timeout.Token);
         }
         catch (Exception cleanupFailure)
         {
-            lock (_gate) _poisoned = true;
+            lock (this.gate)
+            {
+                this.poisoned = true;
+            }
+
             AttachCleanupFailure(primaryFailure, cleanupFailure);
         }
     }
 
     private void EnterOperation()
     {
-        lock (_gate)
+        lock (this.gate)
         {
             ThrowIfUnavailable();
-            if (_busy || _callbackActive || _callbackUsed)
-                throw new InvalidOperationException("The Unit of Work is already in use or its callback adapter has completed.");
-            _busy = true;
+            if (this.busy || this.callbackActive || this.callbackUsed)
+            {
+                throw new InvalidOperationException(
+                    "The Unit of Work is already in use or its callback adapter has completed."
+                );
+            }
+
+            this.busy = true;
         }
     }
 
     private void ExitOperation()
     {
-        lock (_gate) _busy = false;
+        lock (this.gate)
+        {
+            this.busy = false;
+        }
     }
 
     private void CheckAccess(bool callbackInternal)
     {
-        lock (_gate)
+        lock (this.gate)
         {
             ThrowIfUnavailable();
-            if (_callbackActive && !callbackInternal)
-                throw new InvalidOperationException("The callback Unit of Work operation is active.");
+            if (this.callbackActive && !callbackInternal)
+            {
+                throw new InvalidOperationException(
+                    "The callback Unit of Work operation is active."
+                );
+            }
         }
     }
 
     private void EnsureActive(TransactionHandle transaction)
     {
-        if (!ReferenceEquals(_activeTransaction, transaction) || transaction.IsCompleted)
+        if (!ReferenceEquals(this.activeTransaction, transaction) || transaction.IsCompleted)
+        {
             throw new InvalidOperationException("The transaction is no longer active.");
+        }
     }
 
     private void ThrowIfUnavailable()
     {
-        if (_disposed) throw new ObjectDisposedException(nameof(EfUnitOfWork));
-        if (_poisoned || _session.HasQueryFault) throw new InvalidOperationException("The Unit of Work has failed and cannot be reused.");
+        if (this.disposed)
+        {
+            throw new ObjectDisposedException(nameof(EfUnitOfWork));
+        }
+
+        if (this.poisoned || this.session.HasQueryFault)
+        {
+            throw new InvalidOperationException(
+                "The Unit of Work has failed and cannot be reused."
+            );
+        }
     }
 
     private static void AttachCleanupFailure(Exception primaryFailure, Exception cleanupFailure)
     {
         if (primaryFailure.Data["PersistenceCleanupFailure"] is List<Exception> failures)
+        {
             failures.Add(cleanupFailure);
+        }
         else if (primaryFailure.Data["PersistenceCleanupFailure"] is Exception previousFailure)
-            primaryFailure.Data["PersistenceCleanupFailure"] = new List<Exception> { previousFailure, cleanupFailure };
+        {
+            primaryFailure.Data["PersistenceCleanupFailure"] = new List<Exception>
+            {
+                previousFailure,
+                cleanupFailure,
+            };
+        }
         else
+        {
             primaryFailure.Data["PersistenceCleanupFailure"] = cleanupFailure;
+        }
     }
 
     private sealed class TransactionHandle(EfUnitOfWork owner) : IUnitOfWorkTransaction
     {
-        private int _completed;
-        public bool IsCompleted => Volatile.Read(ref _completed) != 0;
-        public void MarkCompleted() => Interlocked.Exchange(ref _completed, 1);
+        private int completed;
+        public bool IsCompleted => Volatile.Read(ref this.completed) != 0;
+
+        public void MarkCompleted() => Interlocked.Exchange(ref this.completed, 1);
 
         public Task CommitAsync(CancellationToken cancellationToken = default)
         {
@@ -518,52 +724,76 @@ public sealed class EfUnitOfWork : IUnitOfWork
 
         private async Task CommitAsyncCore(CancellationToken cancellationToken)
         {
-            try { await owner.CommitCoreAsync(this, cancellationToken, callbackInternal: false); }
-            finally { owner.ExitOperation(); }
+            try
+            {
+                await owner.CommitCoreAsync(this, cancellationToken, callbackInternal: false);
+            }
+            finally
+            {
+                owner.ExitOperation();
+            }
         }
 
         public async ValueTask DisposeAsync()
         {
-            if (IsCompleted) return;
+            if (IsCompleted)
+            {
+                return;
+            }
+
             await owner.DisposeTransactionAsync(this);
         }
     }
 
     private sealed class UnitOfWorkScope(EfUnitOfWork owner) : IUnitOfWorkScope
     {
-        private int _active = 1;
-        private int _flushing;
-        private Exception? _firstFailure;
-        public Exception? FirstFailure => Volatile.Read(ref _firstFailure);
+        private int active = 1;
+        private int flushing;
+        private Exception? firstFailure;
+        public Exception? FirstFailure => Volatile.Read(ref this.firstFailure);
 
         public async Task FlushAsync(CancellationToken cancellationToken = default)
         {
-            if (Volatile.Read(ref _active) == 0)
+            if (Volatile.Read(ref this.active) == 0)
+            {
                 throw new InvalidOperationException("The Unit of Work scope is no longer active.");
-            if (Interlocked.CompareExchange(ref _flushing, 1, 0) != 0)
-                throw new InvalidOperationException("Overlapping Unit of Work flushes are not supported.");
+            }
+
+            if (Interlocked.CompareExchange(ref this.flushing, 1, 0) != 0)
+            {
+                throw new InvalidOperationException(
+                    "Overlapping Unit of Work flushes are not supported."
+                );
+            }
+
             if (FirstFailure is not null)
             {
-                Interlocked.Exchange(ref _flushing, 0);
+                Interlocked.Exchange(ref this.flushing, 0);
                 throw new InvalidOperationException("The Unit of Work scope has already failed.");
             }
-            try { await owner.SaveCoreAsync(cancellationToken, callbackInternal: true); }
+            try
+            {
+                await owner.SaveCoreAsync(cancellationToken, callbackInternal: true);
+            }
             catch (Exception failure)
             {
-                Interlocked.CompareExchange(ref _firstFailure, failure, null);
+                Interlocked.CompareExchange(ref this.firstFailure, failure, null);
                 throw;
             }
             finally
             {
-                Interlocked.Exchange(ref _flushing, 0);
+                Interlocked.Exchange(ref this.flushing, 0);
             }
         }
 
         public void ThrowIfFaulted()
         {
-            if (FirstFailure is { } failure) ExceptionDispatchInfo.Capture(failure).Throw();
+            if (FirstFailure is { } failure)
+            {
+                ExceptionDispatchInfo.Capture(failure).Throw();
+            }
         }
 
-        public void Close() => Interlocked.Exchange(ref _active, 0);
+        public void Close() => Interlocked.Exchange(ref this.active, 0);
     }
 }

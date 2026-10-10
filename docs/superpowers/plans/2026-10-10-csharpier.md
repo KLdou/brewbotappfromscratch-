@@ -34,17 +34,18 @@ query confirmed local manifest installation and default format/check behavior;
 
 ## Verification and handoff
 
-- [ ] Install exact stable local tool and format repository with default syntax validation enabled.
-- [ ] Check whole repository formatting; record formatter version/files and command exits.
-- [ ] Review diff for mechanical formatting only; all non-format changes confined to approved tooling/docs.
-- [ ] After last format/source edit, one `dotnet build server/BrewBotApp.slnx -c Release -m`.
+- [x] Install exact stable local tool and format repository with default syntax validation enabled.
+- [x] Check whole repository formatting; record formatter version/files and command exits.
+- [x] Review diff for formatting and the user-approved braces, field naming and qualification;
+  other changes are confined to approved tooling/docs.
+- [x] After last format/source edit, one `dotnet build server/BrewBotApp.slnx -c Release -m`.
   Run Application.Tests, Infrastructure.Tests, Postgres.IntegrationTests and RoundTrip.IntegrationTests
   concurrently Release/net10.0 `--no-build --no-restore -- RunConfiguration.MaxCpuCount=0 xUnit.MaxParallelThreads=0`.
   Full tests justified by formatting throughout solution; no new tests needed. Use existing owned-database
   runner semantics: unique run ID, ownership directory, runner PID/start ticks, valid root `.env` path,
   independent finally cleanup. No credentials in output or reports; no global pool clearing.
-- [ ] Record actual CPUs/concurrency/elapsed, all exits/test counts, PostgreSQL cleanup and limitations.
-- [ ] Check root `.agent-exchange/STOP`; stop all writes/commands, report completion, no commit.
+- [x] Record actual CPUs/concurrency/elapsed, all exits/test counts, PostgreSQL cleanup and limitations.
+- [x] Check root `.agent-exchange/STOP`; stop all writes/commands, report completion, no implementer commit.
 
 Codex independently reviews stopped source and runs formatter check plus appropriate build/test gates;
 commits reviewed files only, records commit hash before next handoff. No merge/push without authorization.

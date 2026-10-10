@@ -1,13 +1,13 @@
 using System.Text.Json;
-using NpgsqlTypes;
-using BrewBotApp.Infrastructure.Persistence.Models.Identity;
+using BrewBotApp.Infrastructure.Persistence.Models.Communication;
 using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
 using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
-using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
+using BrewBotApp.Infrastructure.Persistence.Models.Identity;
 using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
-using BrewBotApp.Infrastructure.Persistence.Models.Communication;
-using BrewBotApp.Infrastructure.Persistence.Models.Stores;
 using BrewBotApp.Infrastructure.Persistence.Models.KnowledgeSharing;
+using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
+using BrewBotApp.Infrastructure.Persistence.Models.Stores;
+using NpgsqlTypes;
 
 namespace BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 
@@ -49,6 +49,8 @@ public sealed class BrewCalculationRow
     public CalculationPolicyRow? CalculationPolicy { get; set; }
     public BrewPlanRevisionRow BrewPlanRevision { get; set; } = null!;
     public BrewSessionRow? BrewSession { get; set; }
-    public ICollection<CalculationUsageInputRow> CalculationUsageInputItems { get; set; } = new List<CalculationUsageInputRow>();
-    public ICollection<CalculationMeasurementInputRow> CalculationMeasurementInputItems { get; set; } = new List<CalculationMeasurementInputRow>();
+    public ICollection<CalculationUsageInputRow> CalculationUsageInputItems { get; set; } =
+        new List<CalculationUsageInputRow>();
+    public ICollection<CalculationMeasurementInputRow> CalculationMeasurementInputItems { get; set; } =
+        new List<CalculationMeasurementInputRow>();
 }
