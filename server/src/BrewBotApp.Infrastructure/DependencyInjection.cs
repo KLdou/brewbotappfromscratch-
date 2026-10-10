@@ -1,5 +1,7 @@
+using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Infrastructure.Persistence;
+using BrewBotApp.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -18,6 +20,7 @@ public static class DependencyInjection
             provider.GetRequiredService<EfUnitOfWorkSession>(),
             provider.GetRequiredService<TimeProvider>()));
         services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
+        services.AddScoped<IInventoryRepository, InventoryRepository>();
         return services;
     }
 }

@@ -1,0 +1,20 @@
+namespace BrewBotApp.Application.Inventory;
+
+public interface IInventoryRepository
+{
+    Task<IReadOnlyList<InventoryPackageSummary>> ListPackagesAsync(
+        Guid ownerId,
+        InventoryPackageFilter filter,
+        CancellationToken cancellationToken = default);
+
+    Task<InventoryPackageDetails?> GetPackageAsync(
+        Guid ownerId,
+        Guid packageId,
+        bool includeArchived = false,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<InventoryReservationSnapshot>> ListActiveReservationsAsync(
+        Guid ownerId,
+        InventoryReservationFilter filter,
+        CancellationToken cancellationToken = default);
+}

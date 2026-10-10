@@ -1,0 +1,474 @@
+using BrewBotApp.Application.Inventory;
+using BrewBotApp.Infrastructure.Persistence;
+using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
+using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
+using BrewBotApp.Infrastructure.Repositories;
+
+namespace BrewBotApp.Infrastructure.Tests.Repositories;
+
+public sealed class InventoryRepositoryTests
+{
+    private readonly RepositoryTestUnitOfWork _uow = new();
+    private readonly Repository<InventoryItemRow> _itemRepository;
+    private readonly Repository<InventoryReservationRow> _reservationRepository;
+    private readonly IInventoryRepository _repository;
+
+    private readonly Guid _ownerA = Guid.NewGuid();
+    private readonly Guid _ownerB = Guid.NewGuid();
+
+    public InventoryRepositoryTests()
+    {
+        _itemRepository = new Repository<InventoryItemRow>(_uow);
+        _reservationRepository = new Repository<InventoryReservationRow>(_uow);
+        _repository = new InventoryRepository(_itemRepository, _reservationRepository);
+    }
+
+    private static InventoryItemRow CreateItem(
+        Guid id,
+        Guid ownerId,
+        string name = "Pilsner Malt",
+        string initialUnit = "g",
+        decimal initialAmount = 5000m,
+        decimal currentAmount = 5000m,
+        string packageState = "Sealed",
+        Guid? canonicalId = null,
+        CanonicalIngredientRow? canonical = null,
+        string? kind = "Malt",
+        DateTimeOffset? createdAt = null,
+        DateTimeOffset? archivedAt = null)
+    {
+        var created = createdAt ?? new DateTimeOffset(2026, 10, 10, 12, 0, 0, TimeSpan.Zero);
+        return new InventoryItemRow
+        {
+            Id = id,
+            UserId = ownerId,
+            OriginalName = name,
+            InitialUnit = initialUnit,
+            InitialAmount = initialAmount,
+            CurrentAmount = currentAmount,
+            PackageState = packageState,
+            IngredientKind = kind,
+            CanonicalIngredientId = canonicalId,
+            CanonicalIngredient = canonical,
+            CreatedAt = created,
+            UpdatedAt = created,
+            ArchivedAt = archivedAt,
+            ConcurrencyVersion = 1,
+            ManufacturerName = "Weyermann",
+            CountryOfOrigin = "DE",
+            Form = "Whole",
+            CropYear = 2025,
+            AlphaAcidPercent = 4.5m,
+            ColorEbc = 3.5m,
+            ExtractPercent = 81.0m,
+            ExtractBasis = "DryBasis",
+            MoisturePercent = 4.2m,
+            ConcentrationPercent = null,
+            ConcentrationBasis = null,
+            DensityGPerMl = null,
+            GrainState = "Unmilled",
+            PurchasedOn = new DateOnly(2026, 1, 15),
+            OpenedOn = packageState == "Open" ? new DateOnly(2026, 2, 1) : null,
+            BestBefore = new DateOnly(2027, 1, 15),
+            MilledOn = null,
+            StorageLocation = "Shelf A",
+            Notes = "Test notes"
+        };
+    }
+
+    private static InventoryReservationRow CreateReservation(
+        Guid id,
+        Guid ownerId,
+        Guid planId,
+        Guid planIngredientId,
+        string status = "Active",
+        Guid? itemId = null,
+        Guid? canonicalId = null,
+        decimal requiredAmount = 1000m,
+        string requiredUnit = "g",
+        decimal fulfilledAmount = 0m,
+        decimal reservedAmount = 1000m,
+        DateTimeOffset? createdAt = null,
+        DateTimeOffset? expiresAt = null)
+    {
+        var created = createdAt ?? new DateTimeOffset(2026, 10, 10, 12, 0, 0, TimeSpan.Zero);
+        return new InventoryReservationRow
+        {
+            Id = id,
+            UserId = ownerId,
+            BrewPlanId = planId,
+            PlanIngredientId = planIngredientId,
+            InventoryItemId = itemId,
+            CanonicalIngredientId = canonicalId,
+            Status = status,
+            RequiredAmount = requiredAmount,
+            RequiredUnit = requiredUnit,
+            FulfilledAmount = fulfilledAmount,
+            ReservedAmount = reservedAmount,
+            ExpiresAt = expiresAt,
+            CreatedAt = created,
+            UpdatedAt = created,
+            ConcurrencyVersion = 1
+        };
+    }
+
+    [Fact]
+    public void Constructor_NullArguments_ThrowsArgumentNullException()
+    {
+        Assert.Throws<ArgumentNullException>(() => new InventoryRepository(null!, _reservationRepository));
+        Assert.Throws<ArgumentNullException>(() => new InventoryRepository(_itemRepository, null!));
+    }
+
+    [Fact]
+    public async Task ListPackagesAsync_InvalidArguments_ThrowsExpectedExceptions()
+    {
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            _repository.ListPackagesAsync(Guid.Empty, new InventoryPackageFilter()));
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            _repository.ListPackagesAsync(_ownerA, null!));
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            _repository.ListPackagesAsync(_ownerA, new InventoryPackageFilter(Offset: -1)));
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            _repository.ListPackagesAsync(_ownerA, new InventoryPackageFilter(Limit: 0)));
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            _repository.ListPackagesAsync(_ownerA, new InventoryPackageFilter(Limit: 201)));
+    }
+
+    [Fact]
+    public async Task ListPackagesAsync_CancelledToken_ThrowsOperationCanceledException()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var ex = await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            _repository.ListPackagesAsync(_ownerA, new InventoryPackageFilter(), cts.Token));
+
+        Assert.Equal(cts.Token, ex.CancellationToken);
+    }
+
+    [Fact]
+    public async Task ListPackagesAsync_OwnerIsolation_ReturnsOnlyCallerPackages()
+    {
+        var itemA = CreateItem(Guid.NewGuid(), _ownerA, "Owner A Item");
+        var itemB = CreateItem(Guid.NewGuid(), _ownerB, "Owner B Item");
+        _uow.RegisterTable(new[] { itemA, itemB });
+
+        var resultsA = await _repository.ListPackagesAsync(_ownerA, new InventoryPackageFilter());
+        var resultsB = await _repository.ListPackagesAsync(_ownerB, new InventoryPackageFilter());
+
+        Assert.Single(resultsA);
+        Assert.Equal(itemA.Id, resultsA[0].Id);
+        Assert.Equal("Owner A Item", resultsA[0].OriginalName);
+
+        Assert.Single(resultsB);
+        Assert.Equal(itemB.Id, resultsB[0].Id);
+        Assert.Equal("Owner B Item", resultsB[0].OriginalName);
+
+        Assert.Equal(0, _uow.SaveChangesCallCount);
+    }
+
+    [Fact]
+    public async Task ListPackagesAsync_ArchivedFiltering_HonorsIncludeArchivedFlag()
+    {
+        var active = CreateItem(Guid.NewGuid(), _ownerA, "Active Item", archivedAt: null);
+        var archived = CreateItem(Guid.NewGuid(), _ownerA, "Archived Item", archivedAt: DateTimeOffset.UtcNow);
+        _uow.RegisterTable(new[] { active, archived });
+
+        var defaultList = await _repository.ListPackagesAsync(_ownerA, new InventoryPackageFilter(IncludeArchived: false));
+        var withArchivedList = await _repository.ListPackagesAsync(_ownerA, new InventoryPackageFilter(IncludeArchived: true));
+
+        Assert.Single(defaultList);
+        Assert.Equal(active.Id, defaultList[0].Id);
+
+        Assert.Equal(2, withArchivedList.Count);
+        Assert.Contains(withArchivedList, x => x.Id == active.Id);
+        Assert.Contains(withArchivedList, x => x.Id == archived.Id);
+    }
+
+    [Fact]
+    public async Task ListPackagesAsync_FilterCombination_FiltersByCanonicalAndKindWithAndLogic()
+    {
+        var can1 = Guid.NewGuid();
+        var can2 = Guid.NewGuid();
+
+        var item1 = CreateItem(Guid.NewGuid(), _ownerA, "Pilsner", canonicalId: can1, kind: "Malt");
+        var item2 = CreateItem(Guid.NewGuid(), _ownerA, "Munich", canonicalId: can2, kind: "Malt");
+        var item3 = CreateItem(Guid.NewGuid(), _ownerA, "Saaz", canonicalId: can1, kind: "Hop");
+        _uow.RegisterTable(new[] { item1, item2, item3 });
+
+        // Filter by CanonicalIngredientId only
+        var byCanonical = await _repository.ListPackagesAsync(_ownerA, new InventoryPackageFilter(CanonicalIngredientId: can1));
+        Assert.Equal(2, byCanonical.Count);
+        Assert.Contains(byCanonical, x => x.Id == item1.Id);
+        Assert.Contains(byCanonical, x => x.Id == item3.Id);
+
+        // Filter by Kind only
+        var byKind = await _repository.ListPackagesAsync(_ownerA, new InventoryPackageFilter(IngredientKind: "Malt"));
+        Assert.Equal(2, byKind.Count);
+        Assert.Contains(byKind, x => x.Id == item1.Id);
+        Assert.Contains(byKind, x => x.Id == item2.Id);
+
+        // Combined AND: can1 AND Malt
+        var combined = await _repository.ListPackagesAsync(_ownerA, new InventoryPackageFilter(CanonicalIngredientId: can1, IngredientKind: "Malt"));
+        Assert.Single(combined);
+        Assert.Equal(item1.Id, combined[0].Id);
+    }
+
+    [Fact]
+    public async Task ListPackagesAsync_NullableCanonicalNavigation_HandlesMappedAndUnmappedItems()
+    {
+        var canonical = new CanonicalIngredientRow
+        {
+            Id = Guid.NewGuid(),
+            Name = "Canonical Pilsner",
+            CanonicalKey = "pils",
+            Kind = "Malt",
+            Aliases = [],
+            DefaultStockMode = "Tracked"
+        };
+
+        var mapped = CreateItem(Guid.NewGuid(), _ownerA, "Local Pilsner", canonicalId: canonical.Id, canonical: canonical);
+        var unmapped = CreateItem(Guid.NewGuid(), _ownerA, "Unknown Herb", canonicalId: null, canonical: null);
+        _uow.RegisterTable(new[] { mapped, unmapped });
+
+        var results = await _repository.ListPackagesAsync(_ownerA, new InventoryPackageFilter());
+
+        var mappedSummary = results.Single(x => x.Id == mapped.Id);
+        Assert.Equal(canonical.Id, mappedSummary.CanonicalIngredientId);
+        Assert.Equal("Canonical Pilsner", mappedSummary.CanonicalName);
+        Assert.Equal("g", mappedSummary.Unit); // Mapped from InitialUnit
+
+        var unmappedSummary = results.Single(x => x.Id == unmapped.Id);
+        Assert.Null(unmappedSummary.CanonicalIngredientId);
+        Assert.Null(unmappedSummary.CanonicalName);
+    }
+
+    [Fact]
+    public async Task ListPackagesAsync_OrderingAndPagination_OrdersByCreatedAtDescThenIdAsc()
+    {
+        var t1 = new DateTimeOffset(2026, 10, 10, 10, 0, 0, TimeSpan.Zero);
+        var t2 = new DateTimeOffset(2026, 10, 10, 12, 0, 0, TimeSpan.Zero);
+
+        var idOlder = Guid.NewGuid();
+        var idNewer1 = Guid.Parse("00000000-0000-0000-0000-000000000001");
+        var idNewer2 = Guid.Parse("00000000-0000-0000-0000-000000000002");
+
+        var older = CreateItem(idOlder, _ownerA, "Older", createdAt: t1);
+        var newer1 = CreateItem(idNewer1, _ownerA, "Newer 1", createdAt: t2);
+        var newer2 = CreateItem(idNewer2, _ownerA, "Newer 2", createdAt: t2);
+
+        _uow.RegisterTable(new[] { older, newer2, newer1 });
+
+        // First page (limit 2)
+        var page1 = await _repository.ListPackagesAsync(_ownerA, new InventoryPackageFilter(Offset: 0, Limit: 2));
+        Assert.Equal(2, page1.Count);
+        Assert.Equal(idNewer1, page1[0].Id); // Same t2, smaller Guid
+        Assert.Equal(idNewer2, page1[1].Id); // Same t2, larger Guid
+
+        // Second page (offset 2, limit 2)
+        var page2 = await _repository.ListPackagesAsync(_ownerA, new InventoryPackageFilter(Offset: 2, Limit: 2));
+        Assert.Single(page2);
+        Assert.Equal(idOlder, page2[0].Id); // t1 older
+    }
+
+    [Fact]
+    public async Task GetPackageAsync_InvalidArguments_ThrowsArgumentException()
+    {
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            _repository.GetPackageAsync(Guid.Empty, Guid.NewGuid()));
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            _repository.GetPackageAsync(_ownerA, Guid.Empty));
+    }
+
+    [Fact]
+    public async Task GetPackageAsync_OwnerIsolationAndNotFound_ReturnsNull()
+    {
+        var packageId = Guid.NewGuid();
+        var itemA = CreateItem(packageId, _ownerA);
+        _uow.RegisterTable(new[] { itemA });
+
+        // Missing package
+        var notFound = await _repository.GetPackageAsync(_ownerA, Guid.NewGuid());
+        Assert.Null(notFound);
+
+        // Foreign package (ownerB querying ownerA's package)
+        var foreign = await _repository.GetPackageAsync(_ownerB, packageId);
+        Assert.Null(foreign);
+
+        Assert.Equal(0, _uow.SaveChangesCallCount);
+    }
+
+    [Fact]
+    public async Task GetPackageAsync_ArchivedPackage_HonorsIncludeArchivedFlag()
+    {
+        var packageId = Guid.NewGuid();
+        var archived = CreateItem(packageId, _ownerA, archivedAt: DateTimeOffset.UtcNow);
+        _uow.RegisterTable(new[] { archived });
+
+        var defaultGet = await _repository.GetPackageAsync(_ownerA, packageId, includeArchived: false);
+        Assert.Null(defaultGet);
+
+        var includedGet = await _repository.GetPackageAsync(_ownerA, packageId, includeArchived: true);
+        Assert.NotNull(includedGet);
+        Assert.Equal(packageId, includedGet.Package.Id);
+    }
+
+    [Fact]
+    public async Task GetPackageAsync_MatchingPackage_ProjectsCompleteDetails()
+    {
+        var packageId = Guid.NewGuid();
+        var item = CreateItem(packageId, _ownerA);
+        _uow.RegisterTable(new[] { item });
+
+        var details = await _repository.GetPackageAsync(_ownerA, packageId);
+
+        Assert.NotNull(details);
+        Assert.Equal(packageId, details.Package.Id);
+        Assert.Equal("Weyermann", details.ManufacturerName);
+        Assert.Equal("DE", details.CountryOfOrigin);
+        Assert.Equal("Whole", details.Form);
+        Assert.Equal(2025, details.CropYear);
+        Assert.Equal(3.5m, details.ColorEbc);
+        Assert.Equal(81.0m, details.ExtractPercent);
+        Assert.Equal("DryBasis", details.ExtractBasis);
+        Assert.Equal(4.2m, details.MoisturePercent);
+        Assert.Equal("Unmilled", details.GrainState);
+        Assert.Equal(new DateOnly(2026, 1, 15), details.PurchasedOn);
+        Assert.Equal("Shelf A", details.StorageLocation);
+        Assert.Equal("Test notes", details.Notes);
+        Assert.Equal(5000m, details.InitialAmount);
+        Assert.Equal("g", details.Package.Unit);
+    }
+
+    [Fact]
+    public async Task ListActiveReservationsAsync_InvalidArguments_ThrowsExpectedExceptions()
+    {
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            _repository.ListActiveReservationsAsync(Guid.Empty, new InventoryReservationFilter()));
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            _repository.ListActiveReservationsAsync(_ownerA, null!));
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            _repository.ListActiveReservationsAsync(_ownerA, new InventoryReservationFilter(Offset: -1)));
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            _repository.ListActiveReservationsAsync(_ownerA, new InventoryReservationFilter(Limit: 0)));
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            _repository.ListActiveReservationsAsync(_ownerA, new InventoryReservationFilter(Limit: 201)));
+    }
+
+    [Fact]
+    public async Task ListActiveReservationsAsync_OwnerIsolation_ReturnsOnlyCallerReservations()
+    {
+        var planId = Guid.NewGuid();
+        var planIngId = Guid.NewGuid();
+        var resA = CreateReservation(Guid.NewGuid(), _ownerA, planId, planIngId);
+        var resB = CreateReservation(Guid.NewGuid(), _ownerB, planId, planIngId);
+        _uow.RegisterTable(new[] { resA, resB });
+
+        var resultsA = await _repository.ListActiveReservationsAsync(_ownerA, new InventoryReservationFilter());
+        var resultsB = await _repository.ListActiveReservationsAsync(_ownerB, new InventoryReservationFilter());
+
+        Assert.Single(resultsA);
+        Assert.Equal(resA.Id, resultsA[0].Id);
+
+        Assert.Single(resultsB);
+        Assert.Equal(resB.Id, resultsB[0].Id);
+    }
+
+    [Fact]
+    public async Task ListActiveReservationsAsync_StatusFiltering_ReturnsOnlyActiveStatus()
+    {
+        var planId = Guid.NewGuid();
+        var planIngId = Guid.NewGuid();
+
+        var pastExpiry = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var active = CreateReservation(Guid.NewGuid(), _ownerA, planId, planIngId, status: "Active",
+            requiredAmount: 500m, requiredUnit: "ml", fulfilledAmount: 100m, reservedAmount: 400m,
+            expiresAt: pastExpiry);
+        var fulfilled = CreateReservation(Guid.NewGuid(), _ownerA, planId, planIngId, status: "Fulfilled");
+        var released = CreateReservation(Guid.NewGuid(), _ownerA, planId, planIngId, status: "Released");
+        var cancelled = CreateReservation(Guid.NewGuid(), _ownerA, planId, planIngId, status: "Cancelled");
+
+        _uow.RegisterTable(new[] { active, fulfilled, released, cancelled });
+
+        var results = await _repository.ListActiveReservationsAsync(_ownerA, new InventoryReservationFilter());
+
+        Assert.Single(results);
+        Assert.Equal(active.Id, results[0].Id);
+        Assert.Equal(500m, results[0].RequiredAmount);
+        Assert.Equal("ml", results[0].RequiredUnit);
+        Assert.Equal(100m, results[0].FulfilledAmount);
+        Assert.Equal(400m, results[0].ReservedAmount);
+        Assert.Equal(pastExpiry, results[0].ExpiresAt);
+    }
+
+    [Fact]
+    public async Task ListActiveReservationsAsync_BoundAndCanonicalOnlyReservations_FiltersCorrectly()
+    {
+        var planId = Guid.NewGuid();
+        var planIngId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var canonicalId = Guid.NewGuid();
+
+        // 1. Bound reservation (has itemId and canonicalId)
+        var bound = CreateReservation(Guid.NewGuid(), _ownerA, planId, planIngId, itemId: itemId, canonicalId: canonicalId);
+        // 2. Canonical-only reservation (itemId is null)
+        var canonicalOnly = CreateReservation(Guid.NewGuid(), _ownerA, planId, planIngId, itemId: null, canonicalId: canonicalId);
+        // 3. Different canonical reservation
+        var other = CreateReservation(Guid.NewGuid(), _ownerA, planId, planIngId, itemId: null, canonicalId: Guid.NewGuid());
+
+        _uow.RegisterTable(new[] { bound, canonicalOnly, other });
+
+        // Filter by CanonicalId
+        var byCanonical = await _repository.ListActiveReservationsAsync(_ownerA, new InventoryReservationFilter(CanonicalIngredientId: canonicalId));
+        Assert.Equal(2, byCanonical.Count);
+        Assert.Contains(byCanonical, x => x.InventoryItemId == itemId);
+        Assert.Contains(byCanonical, x => x.InventoryItemId is null);
+
+        // Filter by InventoryItemId
+        var byItem = await _repository.ListActiveReservationsAsync(_ownerA, new InventoryReservationFilter(InventoryItemId: itemId));
+        Assert.Single(byItem);
+        Assert.Equal(bound.Id, byItem[0].Id);
+
+        // Combined AND
+        var combined = await _repository.ListActiveReservationsAsync(_ownerA, new InventoryReservationFilter(InventoryItemId: itemId, CanonicalIngredientId: canonicalId));
+        Assert.Single(combined);
+        Assert.Equal(bound.Id, combined[0].Id);
+    }
+
+    [Fact]
+    public async Task ListActiveReservationsAsync_OrderingAndPagination_OrdersByCreatedAtDescThenIdAsc()
+    {
+        var planId = Guid.NewGuid();
+        var planIngId = Guid.NewGuid();
+        var t1 = new DateTimeOffset(2026, 10, 10, 10, 0, 0, TimeSpan.Zero);
+        var t2 = new DateTimeOffset(2026, 10, 10, 12, 0, 0, TimeSpan.Zero);
+
+        var idOlder = Guid.NewGuid();
+        var idNewer1 = Guid.Parse("00000000-0000-0000-0000-000000000001");
+        var idNewer2 = Guid.Parse("00000000-0000-0000-0000-000000000002");
+
+        var older = CreateReservation(idOlder, _ownerA, planId, planIngId, createdAt: t1);
+        var newer1 = CreateReservation(idNewer1, _ownerA, planId, planIngId, createdAt: t2);
+        var newer2 = CreateReservation(idNewer2, _ownerA, planId, planIngId, createdAt: t2);
+
+        _uow.RegisterTable(new[] { older, newer2, newer1 });
+
+        var page1 = await _repository.ListActiveReservationsAsync(_ownerA, new InventoryReservationFilter(Offset: 0, Limit: 2));
+        Assert.Equal(2, page1.Count);
+        Assert.Equal(idNewer1, page1[0].Id);
+        Assert.Equal(idNewer2, page1[1].Id);
+
+        var page2 = await _repository.ListActiveReservationsAsync(_ownerA, new InventoryReservationFilter(Offset: 2, Limit: 2));
+        Assert.Single(page2);
+        Assert.Equal(idOlder, page2[0].Id);
+    }
+}
