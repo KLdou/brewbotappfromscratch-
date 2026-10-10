@@ -84,3 +84,53 @@ query-only extension; earlier accepted write lifecycle evidence remains applicab
 At staging, root removed one surplus blank line at EOF in the new query test and reran the
 Release solution build with bare `-m`: zero warnings/errors, 2.35 seconds. The staged whitespace
 check then passed. Test behavior was unchanged, so the PostgreSQL/unit runs were not repeated.
+
+## 2026-10-09 closing checkpoint
+
+User direction: retain existing working code, add no further complexity, verify current
+UoW behavior and stop for the day. No simplification, new dependency, cleanup ownership
+framework or next-layer implementation was made.
+
+Baseline: d7a07b4d8f73e0d844941420d8785057566b6759. Codex confirmed that production
+source, tests and configuration remain unchanged against this accepted commit; no
+untracked server source exists. The initial migration SHA256 above remains unchanged.
+
+Freshly re-parsed retained INF05 run020a8bb5511741d3a322860d0cb42544 TRX proves:
+
+| Project | Passed | Failed |
+| --- | ---: | ---: |
+| Infrastructure | 47 | 0 |
+| Real PostgreSQL integration | 56 | 0 |
+| All-model round trips | 10 | 0 |
+| Total | 113 | 0 |
+
+Actual result elements, total/executed/passed counters and Completed summaries agree;
+failure/abort/timeout counters and RunInfo errors are zero. Final-assertion phase run
+ad2016454dd9429eb4ecc939b7a95e2d also remains28/28. These are existing accepted test
+executions, not a new suite run for today's documentation closure. The final source
+build and actual command/cleanup exits are recorded in the
+[INF05 acceptance report, section8](../superpowers/reports/2026-10-09-infra-05-antigravity.md).
+Logical CPUs:16; original runner177.53s; maximum automatic parallel settings and
+collection locks retained. Closing evidence re-parse took0.126s.
+
+The coverage includes same-scope context/UoW sharing, GetTable LINQ projections and
+tracked changes, repeated saves, final commit visibility, uncommitted rollback,
+forgotten-handle rollback, stock/ledger atomicity, actual row locks, query fault guards
+and diagnostic failures that preserve original results. This is sufficient evidence
+for the existing base persistence cycle.
+
+One exceptional-path limitation remains: a caller cleanup timeout does not prove that
+an operation ignoring cancellation has finished. The paused research does not establish
+a safe bounded solution. Its corrected [architecture note](2026-10-09-cleanup-operation-ownership.md)
+records limitations; no further implementation is selected.
+
+Gemini confirmed all task commands/writes stopped, mailbox sequence52 PAUSED/incomplete.
+STOP remains. Fresh read-only catalog verification exited0 in0.855s:15 exact test
+database/role pairs absent on the matching server (13 captured records plus2 explicitly
+trace-derived read-only targets; the latter are not ownership records or cleanup authority).
+Evidence: .artifacts/unit-of-work-close/a3e86ceaef414ed1bfde309325e4478d/.
+
+At that checkpoint no new assignment, main merge or push was made. On 2026-10-10
+the user selected Antigravity again, identified the repository layer as the next
+step and explicitly authorized closing UoW and integrating its accepted work.
+The remaining hardening queue stays deferred; INF06 is not accepted as completed.

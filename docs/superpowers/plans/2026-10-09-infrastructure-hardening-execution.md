@@ -14,6 +14,17 @@
 
 ## Global Constraints
 
+### Closing direction, 2026-10-09 (supersedes automatic queue continuation)
+
+The user directed us to retain existing working code, add no further complexity,
+verify the current UoW and stop today. INF01-05 remain accepted; INF06 was safely
+stopped, incomplete, with no accepted production design. INF07-13 are deferred and
+must not be assigned automatically. No simplification or removal of existing guards.
+See the [closing checkpoint](../../architecture/2026-10-08-unit-of-work-verification.md).
+On 2026-10-10 the user selected the repository layer as the next step and authorized
+closing/integrating accepted UoW work. No repository implementation is authorized
+by this old hardening queue; its deferred tasks must not resume automatically.
+
 - Актуальные `AGENTS.md`, `GEMINI.md`, collaboration/file protocol синхронизированы в worktree перед стартом. Выбор текущей сессии — Antigravity, transport file; прежний Luna session в основном checkout не является разрешением на работу.
 - Единственный активный исполнитель; одна задача READY/RUNNING. Claim под exclusive lock до редактирования. После отчёта остановить все task commands/writes, затем RESULT. Во время RUNNING Codex читает только control/transport files. Не начинать следующую строку таблицы самостоятельно.
 - После REVIEWING Codex сверяет actual diff/evidence, выполняет затронутые gates и делает focused Conventional Commit, фиксируя hash до нового READY. Для research-only задания коммитятся принятые документы; прототипы/логи остаются ignored. Нельзя коммитить tracked заведомо падающий тест как завершённый deliverable.
@@ -44,7 +55,7 @@
 | INF-03 | Минимальный query-fault guard и безопасный disposal | Task 1 runtime allowlist и named regressions: false commit, isolation, active poisoned handle cleanup; gate U | INF-02 и решение Codex по точным internal signatures | Accepted by Codex: Gate U95/95; independent replay13/13; exact catalog absence and runner failure cases verified. Report section11. |
 | INF-04 | Доказательства позднего чтения и отмены | Task 1 named late-reader/server-cancel/sync/negative-control tests; исправления только выявленных пробелов observer, gate U | INF-03 | Accepted by Codex after correction1: Gate U110/110, independent25/25,13 runner smokes, exact catalog absence. Report section6. |
 | INF-05 | Nonthrowing diagnostics | Task 2 helper + три regressions + локальная Trace collection isolation; gate U | INF-04 | Accepted by Codex: Gate U113/113, independent phase tests28/28, real sink invocation and cleanup order verified. Report section8. |
-| INF-06 | Cleanup ownership prototype | Task 3 proof-only: ignored delayed-task/provider prototype + report; 5s bounds и DI ownership, без runtime edits | INF-05 | Ожидает |
+| INF-06 | Cleanup ownership prototype | Task 3 proof-only: ignored delayed-task/provider prototype + report; 5s bounds и DI ownership, без runtime edits | INF-05 | Stopped/incomplete per user. No ownership design accepted; report section7. No automatic continuation. |
 | INF-07 | Исправление cleanup ownership | Task 3 exact reviewed internal contract + deterministic/unit and owned-provider proof; gate U | INF-06 и доказанное решение Codex | Ожидает |
 | INF-08 | Независимая проверка nine cardinalities | Read-only catalog/model diagnostic в ignored evidence + report; exact 9, nullability, order, reduced FK/alias controls | INF-07 либо отдельный выбор Codex при cleanup blocker | Ожидает |
 | INF-09 | Generator/model/cardinality correction | Task 4 generator + 9 inverse types/configs + manifest/snapshot/necessary consumer adaptations, independent assertion; gate M с actual catalog | INF-08 | Ожидает |

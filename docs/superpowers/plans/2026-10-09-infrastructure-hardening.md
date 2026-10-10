@@ -16,6 +16,17 @@
 
 ## Global Constraints
 
+### User closing direction, 2026-10-09
+
+Retain existing working UoW code, add no further complexity, verify the current base
+cycle and stop for today. INF01-05 are accepted; INF06 is paused/incomplete and its
+production design is not accepted. The remaining tasks in this document are deferred,
+not automatic next assignments. No simplification, new cleanup framework or dependency.
+See the [closing verification](../../architecture/2026-10-08-unit-of-work-verification.md)
+and [corrected research note](../../architecture/2026-10-09-cleanup-operation-ownership.md).
+On 2026-10-10 the user selected the repository layer as the next step and authorized
+closing/integrating accepted UoW work. Repository design remains a separate scope.
+
 - Сохранить `GetTable<T>() -> IQueryable<T> where T : class`, `SaveChangesAsync(CancellationToken)`, `BeginTransactionAsync(CancellationToken) -> Task<IUnitOfWorkTransaction>` и `CommitAsync(CancellationToken)`. Обязательный `ExecuteAsync` не возвращается.
 - LINQ остаётся отложенным и provider-backed. Известные поля выбирать через `Select`, связи загружать явно; lazy loading не включать. Запрос заимствует lifetime scope; конкурентное использование DbContext запрещено.
 - Preserve commit20s, rollback5s and transaction-dispose5s independent bounds. Deadline ожидания не является доказательством остановки provider task.
