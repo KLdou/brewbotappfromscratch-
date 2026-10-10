@@ -3,6 +3,8 @@
 2026-10-10, branch `feat/application-inventory`, worktree
 `D:/Projects/brewbotappfromscratch/.worktrees/application-inventory`.
 Assignment baseline `c75785d6bc573fa73b24cc1f8a45c59b3d3a49cb`.
+Reviewed implementation commit: `591a180103b42dbf51d44e27010b7a7252f07e43`
+(`feat: add authorized inventory summary queries`).
 User approved design/implementation and scenario folders. Continuous session executor:
 Luna/native gpt-6-luna medium, session `8de39634-c182-4c3c-9a46-e1d5dfe3d8ff`.
 

@@ -165,6 +165,6 @@ Application algorithm: query all compact stock aggregates once with trusted owne
 - [x] Read stopped implementer report and full diff; review spec compliance then code quality personally (no reviewer agent).
 - [x] Independently run reusable runner once on final revision; diagnose any failure, at most three correction rounds via same Luna.
 - [x] Preserve durable summary evidence, remove verified step-owned temporary artifacts and record cleanup; retain unresolved evidence explicitly.
-- [ ] Stage only reviewed feature files, commit `feat: add authorized inventory summary queries`, record hash before next handoff. Do not merge/push before required user authorization.
+- [x] Stage only reviewed feature files, commit `feat: add authorized inventory summary queries`, record hash before next handoff. Commit: `591a180103b42dbf51d44e27010b7a7252f07e43`. Do not merge/push before required user authorization.
 
 Self-review: contract signatures/paths agree with approved design; every spec behavior is mapped to steps 3–7, real PostgreSQL/query count to 7, verification/cleanup to 8–10. Organization amendment approved by user is captured in scenario folder map. No schema changes require database-map edits. Future API auth/tools and calculators remain separate tasks.
