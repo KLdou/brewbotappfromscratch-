@@ -17,6 +17,7 @@ public static class DependencyInjection
         services.AddScoped<IUnitOfWork>(provider => new EfUnitOfWork(
             provider.GetRequiredService<EfUnitOfWorkSession>(),
             provider.GetRequiredService<TimeProvider>()));
+        services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
         return services;
     }
 }
