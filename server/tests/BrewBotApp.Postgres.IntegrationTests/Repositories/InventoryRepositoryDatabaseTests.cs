@@ -1,7 +1,7 @@
 using System.Data.Common;
+using BrewBotApp.Application.Common.Models.Ingredients;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Models.Filters;
-using BrewBotApp.Application.Inventory.Models.Ingredients;
 using BrewBotApp.Application.Inventory.Models.Results;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Infrastructure;

@@ -1,8 +1,8 @@
 using BrewBotApp.Application.Canonical;
 using BrewBotApp.Application.Common.Identity;
+using BrewBotApp.Application.Common.Models.Ingredients;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Models.Filters;
-using BrewBotApp.Application.Inventory.Models.Ingredients;
 using BrewBotApp.Application.Inventory.Models.Results;
 using BrewBotApp.Application.Inventory.Queries;
 using BrewBotApp.Infrastructure;
@@ -123,10 +123,7 @@ public sealed class InventoryQueriesRegistrationTests
             Calls.Add((ownerId, filter));
             return Task.FromResult<IReadOnlyList<InventoryIngredientBalance>>([
                 new(
-                    new InventoryIngredientReference(
-                        filter.Ingredients?[0].IngredientKind ?? "Other",
-                        null
-                    ),
+                    new IngredientIdentity(filter.Ingredients?[0].IngredientKind ?? "Other", null),
                     Guid.NewGuid(),
                     ownerId.ToString("N"),
                     "each",

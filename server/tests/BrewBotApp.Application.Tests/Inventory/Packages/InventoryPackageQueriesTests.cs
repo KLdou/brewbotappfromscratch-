@@ -1,8 +1,8 @@
 using BrewBotApp.Application.Common.Identity;
+using BrewBotApp.Application.Common.Models.Ingredients;
 using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Models.Filters;
-using BrewBotApp.Application.Inventory.Models.Ingredients;
 using BrewBotApp.Application.Inventory.Models.Queries;
 using BrewBotApp.Application.Inventory.Models.Results;
 using BrewBotApp.Application.Inventory.Packages;
@@ -330,7 +330,7 @@ public sealed class InventoryPackageQueriesTests
 
         var list100 = Enumerable
             .Range(0, 100)
-            .Select(_ => new InventoryIngredientReference("Hop", null))
+            .Select(_ => new IngredientIdentity("Hop", null))
             .ToList();
         var passRes = await queries.ListPackagesAsync(
             new InventoryPackageFilter(Ingredients: list100)
@@ -339,7 +339,7 @@ public sealed class InventoryPackageQueriesTests
 
         var list101 = Enumerable
             .Range(0, 101)
-            .Select(_ => new InventoryIngredientReference("Hop", null))
+            .Select(_ => new IngredientIdentity("Hop", null))
             .ToList();
         var failRes = await queries.ListPackagesAsync(
             new InventoryPackageFilter(Ingredients: list101)
@@ -397,7 +397,7 @@ public sealed class InventoryPackageQueriesTests
         };
 
         var queries = new InventoryPackageQueries(repo, actor);
-        var mutable = new List<InventoryIngredientReference> { new("Hop", null) };
+        var mutable = new List<IngredientIdentity> { new("Hop", null) };
         var filter = new InventoryPackageFilter(Ingredients: mutable);
 
         var queryTask = queries.ListPackagesAsync(filter);
@@ -630,7 +630,7 @@ public sealed class InventoryPackageQueriesTests
 
         var item1 = new InventoryPackageSummary(
             Guid.NewGuid(),
-            new InventoryIngredientReference("Malt", canonicalId),
+            new IngredientIdentity("Malt", canonicalId),
             "Pilsner Malt",
             "Weyermann Pilsner",
             5000m,
@@ -646,7 +646,7 @@ public sealed class InventoryPackageQueriesTests
 
         var item2 = new InventoryPackageSummary(
             Guid.NewGuid(),
-            new InventoryIngredientReference("WaterAddition", null),
+            new IngredientIdentity("WaterAddition", null),
             null,
             "Lactic Acid 80%",
             250m,
@@ -662,7 +662,7 @@ public sealed class InventoryPackageQueriesTests
 
         var item3 = new InventoryPackageSummary(
             Guid.NewGuid(),
-            new InventoryIngredientReference("FiningOrProcessingAid", null),
+            new IngredientIdentity("FiningOrProcessingAid", null),
             null,
             "Whirlfloc Tablets",
             10m,
@@ -735,7 +735,7 @@ public sealed class InventoryPackageQueriesTests
     private static InventoryPackageSummary CreateSummary(Guid id, string name = "Cascade") =>
         new(
             id,
-            new InventoryIngredientReference("Hop", null),
+            new IngredientIdentity("Hop", null),
             null,
             name,
             100m,
@@ -772,13 +772,13 @@ public sealed class InventoryPackageQueriesTests
             DateTimeOffset.UtcNow
         );
 
-    private sealed class ExplodingList : IReadOnlyList<InventoryIngredientReference>
+    private sealed class ExplodingList : IReadOnlyList<IngredientIdentity>
     {
         public int Count => throw new InvalidOperationException("Enumeration attempted");
-        public InventoryIngredientReference this[int index] =>
+        public IngredientIdentity this[int index] =>
             throw new InvalidOperationException("Indexer attempted");
 
-        public IEnumerator<InventoryIngredientReference> GetEnumerator() =>
+        public IEnumerator<IngredientIdentity> GetEnumerator() =>
             throw new InvalidOperationException("GetEnumerator attempted");
 
         System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() =>

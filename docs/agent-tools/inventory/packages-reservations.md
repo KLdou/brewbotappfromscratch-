@@ -33,7 +33,7 @@ Tools ниже описаны, адаптеры не реализованы. П�
 
 | Аргумент tool → поле Application | Тип | Default и ограничения |
 | --- | --- | --- |
-| ingredients → Ingredients | list? | null; список до 100 элементов [InventoryIngredientReference](../../../server/src/BrewBotApp.Application/Inventory/Models/Ingredients/InventoryIngredientReference.cs). Null или пустой список отключает ограничение по ингредиентам |
+| ingredients → Ingredients | list? | null; список до 100 элементов [IngredientIdentity](../../../server/src/BrewBotApp.Application/Common/Models/Ingredients/IngredientIdentity.cs). Null или пустой список отключает ограничение по ингредиентам. Для поиска `canonicalIngredientId` по названию или алиасу использовать [canonical_search_ingredients](../canonical/ingredient-search.md#canonical_search_ingredients) |
 | ingredients[i].ingredientKind | string? | Malt, Hop, Yeast, WaterAddition, Adjunct, FiningOrProcessingAid, Other; ordinal/case-sensitive. Пустые, пробельные и неизвестные строки недопустимы |
 | ingredients[i].canonicalIngredientId | UUID? | Известный canonical ID, Guid.Empty недопустим. Семантика точного ID (не включает потомков) |
 | includeArchived → IncludeArchived | bool | false |
@@ -51,7 +51,7 @@ IngredientKind в фильтре упаковок сопоставляется �
 [InventoryPackageSummary](../../../server/src/BrewBotApp.Application/Inventory/Models/Results/InventoryPackageSummary.cs):
 
 - Id — идентификатор физической упаковки для inventory_get_package.
-- Ingredient — [InventoryIngredientReference](../../../server/src/BrewBotApp.Application/Inventory/Models/Ingredients/InventoryIngredientReference.cs)
+- Ingredient — [IngredientIdentity](../../../server/src/BrewBotApp.Application/Common/Models/Ingredients/IngredientIdentity.cs)
   с IngredientKind (nullable) и CanonicalIngredientId (nullable).
 - CanonicalName nullable; OriginalName сохраняется отдельно.
 - CurrentAmount (decimal) и Unit — физический остаток с единицей.
@@ -128,7 +128,7 @@ ReservedAmount уже означает непогашенный резерв: Fu
 | Аргумент tool → поле Application | Тип | Default и ограничения |
 | --- | --- | --- |
 | inventoryItemId → InventoryItemId | UUID? | null; Guid.Empty недопустим |
-| ingredients → Ingredients | list? | null; список до 100 элементов [InventoryIngredientReference](../../../server/src/BrewBotApp.Application/Inventory/Models/Ingredients/InventoryIngredientReference.cs). Null или пустой список отключает ограничение по ингредиентам |
+| ingredients → Ingredients | list? | null; список до 100 элементов [IngredientIdentity](../../../server/src/BrewBotApp.Application/Common/Models/Ingredients/IngredientIdentity.cs). Null или пустой список отключает ограничение по ингредиентам. Для поиска `canonicalIngredientId` по названию или алиасу использовать [canonical_search_ingredients](../canonical/ingredient-search.md#canonical_search_ingredients) |
 | ingredients[i].ingredientKind | string? | Malt, Hop, Yeast, WaterAddition, Adjunct, FiningOrProcessingAid, Other; ordinal/case-sensitive. Пустые, пробельные и неизвестные строки недопустимы |
 | ingredients[i].canonicalIngredientId | UUID? | Известный canonical ID, Guid.Empty недопустим. Семантика точного ID |
 | offset → Offset | int | 0; >=0, int.MaxValue допустим |
@@ -151,7 +151,7 @@ InventoryItemId и список ingredients объединяются через 
 [InventoryReservationSnapshot](../../../server/src/BrewBotApp.Application/Inventory/Models/Results/InventoryReservationSnapshot.cs):
 
 - Id, BrewPlanId, PlanIngredientId — отдельные идентификаторы резерва, плана и его строки.
-- Ingredient — [InventoryIngredientReference](../../../server/src/BrewBotApp.Application/Inventory/Models/Ingredients/InventoryIngredientReference.cs)
+- Ingredient — [IngredientIdentity](../../../server/src/BrewBotApp.Application/Common/Models/Ingredients/IngredientIdentity.cs)
   с эффективным IngredientKind (nullable) и CanonicalIngredientId (nullable).
 - InventoryItemId nullable; отсутствие InventoryItemId не удаляет строку.
 - RequiredAmount, FulfilledAmount, ReservedAmount — отдельные decimal-факты с RequiredUnit.

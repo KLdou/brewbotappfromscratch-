@@ -1,9 +1,9 @@
-using BrewBotApp.Application.Inventory.Models.Ingredients;
+using BrewBotApp.Application.Common.Models.Ingredients;
 
 namespace BrewBotApp.Application.Inventory.Models.Results;
 
 public sealed record InventoryCommonBalance(
-    InventoryIngredientReference RootIngredient,
+    IngredientIdentity RootIngredient,
     string? RootName,
     string Unit,
     decimal Amount,

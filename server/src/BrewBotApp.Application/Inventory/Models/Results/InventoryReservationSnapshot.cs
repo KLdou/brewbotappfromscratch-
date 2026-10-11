@@ -1,4 +1,4 @@
-using BrewBotApp.Application.Inventory.Models.Ingredients;
+using BrewBotApp.Application.Common.Models.Ingredients;
 
 namespace BrewBotApp.Application.Inventory.Models.Results;
 
@@ -6,7 +6,7 @@ public sealed record InventoryReservationSnapshot(
     Guid Id,
     Guid BrewPlanId,
     Guid PlanIngredientId,
-    InventoryIngredientReference Ingredient,
+    IngredientIdentity Ingredient,
     Guid? InventoryItemId,
     decimal RequiredAmount,
     string RequiredUnit,

@@ -1,8 +1,8 @@
 using BrewBotApp.Application.Common.Identity;
+using BrewBotApp.Application.Common.Models.Ingredients;
 using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Models.Filters;
-using BrewBotApp.Application.Inventory.Models.Ingredients;
 using BrewBotApp.Application.Inventory.Models.Results;
 using BrewBotApp.Application.Inventory.Reservations;
 using Xunit;
@@ -345,7 +345,7 @@ public sealed class InventoryReservationQueriesTests
         // 2. Ingredients size precedes Ingredients entries
         var list101WithBadEntry = Enumerable
             .Range(0, 101)
-            .Select(_ => new InventoryIngredientReference("InvalidKind", null))
+            .Select(_ => new IngredientIdentity("InvalidKind", null))
             .ToList();
         var r2 = await queries.ListActiveReservationsAsync(
             new InventoryReservationFilter(Ingredients: list101WithBadEntry, Offset: -1)
@@ -405,7 +405,7 @@ public sealed class InventoryReservationQueriesTests
 
         var list100 = Enumerable
             .Range(0, 100)
-            .Select(_ => new InventoryIngredientReference("Hop", null))
+            .Select(_ => new IngredientIdentity("Hop", null))
             .ToList();
         var passRes = await queries.ListActiveReservationsAsync(
             new InventoryReservationFilter(Ingredients: list100)
@@ -414,7 +414,7 @@ public sealed class InventoryReservationQueriesTests
 
         var list101 = Enumerable
             .Range(0, 101)
-            .Select(_ => new InventoryIngredientReference("Hop", null))
+            .Select(_ => new IngredientIdentity("Hop", null))
             .ToList();
         var failRes = await queries.ListActiveReservationsAsync(
             new InventoryReservationFilter(Ingredients: list101)
@@ -474,7 +474,7 @@ public sealed class InventoryReservationQueriesTests
         };
 
         var queries = new InventoryReservationQueries(repo, actor);
-        var mutable = new List<InventoryIngredientReference> { new("Hop", null) };
+        var mutable = new List<IngredientIdentity> { new("Hop", null) };
         var filter = new InventoryReservationFilter(Ingredients: mutable);
 
         var queryTask = queries.ListActiveReservationsAsync(filter);
@@ -571,7 +571,7 @@ public sealed class InventoryReservationQueriesTests
             Guid.NewGuid(),
             brewPlanId,
             planIngredientId,
-            new InventoryIngredientReference("Hop", canonicalId),
+            new IngredientIdentity("Hop", canonicalId),
             packageId,
             1000m,
             "g",
@@ -586,7 +586,7 @@ public sealed class InventoryReservationQueriesTests
             Guid.NewGuid(),
             brewPlanId,
             Guid.NewGuid(),
-            new InventoryIngredientReference("Malt", canonicalId),
+            new IngredientIdentity("Malt", canonicalId),
             null,
             500m,
             "ml",
@@ -601,7 +601,7 @@ public sealed class InventoryReservationQueriesTests
             Guid.NewGuid(),
             brewPlanId,
             Guid.NewGuid(),
-            new InventoryIngredientReference("Other", null),
+            new IngredientIdentity("Other", null),
             packageId,
             5m,
             "each",
@@ -662,7 +662,7 @@ public sealed class InventoryReservationQueriesTests
             id,
             Guid.NewGuid(),
             Guid.NewGuid(),
-            new InventoryIngredientReference("Hop", canonicalId),
+            new IngredientIdentity("Hop", canonicalId),
             itemId,
             500m,
             "g",
@@ -673,13 +673,13 @@ public sealed class InventoryReservationQueriesTests
             1
         );
 
-    private sealed class ExplodingList : IReadOnlyList<InventoryIngredientReference>
+    private sealed class ExplodingList : IReadOnlyList<IngredientIdentity>
     {
         public int Count => throw new InvalidOperationException("Enumeration attempted");
-        public InventoryIngredientReference this[int index] =>
+        public IngredientIdentity this[int index] =>
             throw new InvalidOperationException("Indexer attempted");
 
-        public IEnumerator<InventoryIngredientReference> GetEnumerator() =>
+        public IEnumerator<IngredientIdentity> GetEnumerator() =>
             throw new InvalidOperationException("GetEnumerator attempted");
 
         System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() =>

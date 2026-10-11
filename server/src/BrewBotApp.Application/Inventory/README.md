@@ -34,11 +34,9 @@ server/src/BrewBotApp.Application/Inventory/
 ├── Queries/                         # Поведение: сводные и подробные остатки ингредиентов
 │   ├── IInventoryQueries.cs
 │   └── InventoryQueries.cs
-├── Reservations/                    # Поведение: постраничный список активных резервов
-│   ├── IInventoryReservationQueries.cs
-│   └── InventoryReservationQueries.cs
-└── Validation/                      # Валидация входных коллекций и селекторов ингредиентов
-    └── InventoryIngredientSelectionValidation.cs
+└── Reservations/                    # Поведение: постраничный список активных резервов
+    ├── IInventoryReservationQueries.cs
+    └── InventoryReservationQueries.cs
 ```
 
 ## Разделение моделей и обработчиков
@@ -47,7 +45,7 @@ server/src/BrewBotApp.Application/Inventory/
    - Папки `Packages/`, `Queries/` и `Reservations/` содержат исключительно поведенческие сервисы (`*Queries.cs`) и их интерфейсы (`I*Queries.cs`).
    - Все DTO моделей запросов размещены в `Models/Queries/` (`BrewBotApp.Application.Inventory.Models.Queries`), исключая смешивание входных структур с логикой обработчиков.
 2. **Фильтры, Ингредиенты и Результаты:**
-   - Модель ссылки на ингредиент `InventoryIngredientReference` изолирована в `Models/Ingredients/` (`BrewBotApp.Application.Inventory.Models.Ingredients`) и единообразно используется как во входных фильтрах списков (`Ingredients`), так и во всех выходных DTO-проекциях остатков, упаковок и резервов.
+   - Общая нейтральная модель идентичности ингредиента `IngredientIdentity` (`BrewBotApp.Application.Common.Models.Ingredients`) и валидатор входных селекторов `IngredientSelectionValidation` (`BrewBotApp.Application.Common.Validation`) вынесены в `Common/` и единообразно используются как во входных фильтрах списков (`Ingredients`), так и во всех выходных DTO-проекциях остатков, упаковок и резервов.
    - Фильтры репозитория и прикладных списков изолированы в `Models/Filters/` (`BrewBotApp.Application.Inventory.Models.Filters`).
    - Все проекции, агрегаты, карточки и страницы пагинации находятся в `Models/Results/` (`BrewBotApp.Application.Inventory.Models.Results`).
 3. **Корневой репозиторий:**

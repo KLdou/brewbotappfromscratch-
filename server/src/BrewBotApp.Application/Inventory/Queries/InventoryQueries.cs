@@ -1,11 +1,11 @@
 using BrewBotApp.Application.Canonical;
 using BrewBotApp.Application.Common.Identity;
+using BrewBotApp.Application.Common.Models.Ingredients;
 using BrewBotApp.Application.Common.Queries;
+using BrewBotApp.Application.Common.Validation;
 using BrewBotApp.Application.Inventory.Models.Filters;
-using BrewBotApp.Application.Inventory.Models.Ingredients;
 using BrewBotApp.Application.Inventory.Models.Queries;
 using BrewBotApp.Application.Inventory.Models.Results;
-using BrewBotApp.Application.Inventory.Validation;
 
 namespace BrewBotApp.Application.Inventory.Queries;
 
@@ -107,7 +107,7 @@ public sealed class InventoryQueries : IInventoryQueries
 
         var ordered = grouped
             .Select(x => new InventoryCommonBalance(
-                new InventoryIngredientReference(x.Key.Kind, x.Key.RootId),
+                new IngredientIdentity(x.Key.Kind, x.Key.RootId),
                 x.Key.RootName,
                 x.Key.Unit,
                 x.Value.Amount,
@@ -224,7 +224,7 @@ public sealed class InventoryQueries : IInventoryQueries
 
         if (query.Ingredients is not null)
         {
-            if (query.Ingredients.Count > InventoryIngredientSelectionValidation.MaxSelections)
+            if (query.Ingredients.Count > IngredientSelectionValidation.MaxSelections)
             {
                 return (
                     null,
@@ -233,7 +233,7 @@ public sealed class InventoryQueries : IInventoryQueries
             }
 
             var snapshot = query.Ingredients.ToArray();
-            var selectionError = InventoryIngredientSelectionValidation.Validate(snapshot);
+            var selectionError = IngredientSelectionValidation.Validate(snapshot);
             if (selectionError is not null)
             {
                 return (null, selectionError);

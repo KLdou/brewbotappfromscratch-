@@ -1,7 +1,7 @@
 using BrewBotApp.Application.Common.Identity;
+using BrewBotApp.Application.Common.Models.Ingredients;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Models.Filters;
-using BrewBotApp.Application.Inventory.Models.Ingredients;
 using BrewBotApp.Application.Inventory.Models.Queries;
 using BrewBotApp.Application.Inventory.Models.Results;
 using BrewBotApp.Application.Inventory.Packages;
@@ -154,7 +154,7 @@ public sealed class InventoryPackageReservationRegistrationTests
             return Task.FromResult<IReadOnlyList<InventoryPackageSummary>>([
                 new(
                     Guid.NewGuid(),
-                    new InventoryIngredientReference("Hop", null),
+                    new IngredientIdentity("Hop", null),
                     null,
                     ownerId.ToString("N"),
                     10m,
@@ -182,7 +182,7 @@ public sealed class InventoryPackageReservationRegistrationTests
                 new(
                     new(
                         packageId,
-                        new InventoryIngredientReference("Hop", null),
+                        new IngredientIdentity("Hop", null),
                         null,
                         ownerId.ToString("N"),
                         10m,
@@ -239,7 +239,7 @@ public sealed class InventoryPackageReservationRegistrationTests
                     Guid.NewGuid(),
                     Guid.NewGuid(),
                     Guid.NewGuid(),
-                    new InventoryIngredientReference("Hop", null),
+                    new IngredientIdentity("Hop", null),
                     null,
                     10m,
                     "g",

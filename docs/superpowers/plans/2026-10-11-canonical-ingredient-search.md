@@ -146,7 +146,9 @@ never restore it from HEAD or a backup. Its preservation was recovered by Codex 
   executable after predecessor acceptance and reconciliation under the user's subsequent
   authorization to proceed; do not modify the current running task.
 
-- [ ] **1. Check baseline and create behavioral red tests.** Read mailbox identity/STOP, claim
+- [ ] **1. Check baseline and create behavioral red tests.** Historical red evidence was not
+  found at the report's claimed path during Codex review; do not claim that gate as verified.
+  Implemented behaviors and actual final TRX were reviewed independently. Read mailbox identity/STOP, claim
   exact READY under exclusive lock. Test nullable constructors, actor auth and permission, query
   precedence/trim/bounds, call order and result interpretation before implementing behavior.
   All public signatures and candidate fields are copied exactly from the spec. A temporary
@@ -191,7 +193,7 @@ never restore it from HEAD or a backup. Its preservation was recovered by Codex 
   Test exact exception identity and cancellation tokens for both repository calls; COUNT exceptions
   or cancellation prevent LIST. Do not wrap repository failure as no-match.
 
-- [ ] **2. Implement Application contracts and scoped handler.** Append CanonicalRead after
+- [x] **2. Implement Application contracts and scoped handler.** Append CanonicalRead after
   InventoryRead. Keep trusted actor immutable from the caller's perspective. Implement access,
   validation and sequential count/list per spec; derive resolution from total rather than Items.
   Return existing QueryResult, no direct EF references in Application. Run focused behavior tests:
@@ -200,7 +202,7 @@ never restore it from HEAD or a backup. Its preservation was recovered by Codex 
   dotnet test server/tests/BrewBotApp.Application.Tests/BrewBotApp.Application.Tests.csproj --filter FullyQualifiedName~CanonicalIngredientQueriesTests -- RunConfiguration.MaxCpuCount=0 xUnit.MaxParallelThreads=0
   ```
 
-- [ ] **3. Implement projected global search repository.** Use existing scoped IUnitOfWork and
+- [x] **3. Implement projected global search repository.** Use existing scoped IUnitOfWork and
   shared predicate construction. Guard non-normalized/invalid direct repository input before SQL.
   Exact literal search implementation shape (typed query normalized first):
 
@@ -264,13 +266,13 @@ never restore it from HEAD or a backup. Its preservation was recovered by Codex 
   filtering. Do not copy Context7's incorrect wildcard list blindly: PostgreSQL `%` and `_` are
   wildcards; the other tested punctuation is literal. Prove the final expression on pinned Npgsql.
 
-- [ ] **4. Wire and test DI.** Add scoped ICanonicalIngredientQueries/CanonicalIngredientQueries
+- [x] **4. Wire and test DI.** Add scoped ICanonicalIngredientQueries/CanonicalIngredientQueries
   in AddBrewBotApplication, and repository interface/implementation in AddBrewBotPersistence.
   A no-actor scope must fail to resolve the handler; two simultaneously live scopes receive
   distinct actor/repository/handler instances and no accidental permission grant. Within a scope
   instances are reused. Do not introduce a default actor, nested provider or custom context factory.
 
-- [ ] **5. Add owned PostgreSQL acceptance fixture.** Reuse OwnedPersistenceFixture declared
+- [x] **5. Add owned PostgreSQL acceptance fixture.** Reuse OwnedPersistenceFixture declared
   in `server/tests/BrewBotApp.Postgres.IntegrationTests/Persistence/UnitOfWorkDatabaseTests.cs`;
   use Lease.RuntimeDataSource, existing support ownership and cleanup procedures. Seed only this
   fixture's database using new canonical rows, unique CanonicalKey values, required Aliases and
@@ -300,14 +302,14 @@ never restore it from HEAD or a backup. Its preservation was recovered by Codex 
   null/invalid/non-normalized inputs and pre-cancel before SQL. Include successful empty matches.
   Never substitute in-memory execution for these cases or skip because configuration is missing.
 
-- [ ] **6. Write the future tool card and update links.** Implement the exact card requirements
+- [x] **6. Write the future tool card and update links.** Implement the exact card requirements
   in the spec, catalog row and links from existing stock/package cards. Document trusted actor,
   CanonicalRead, defaults, normalized literal matching, TotalRows-based resolution, live pagination,
   errors, Ingredients array/OR-of-AND semantics and shared ingredient/parentIngredient response
   fields, and no runtime adapter. Preserve common-only-all-stock routing and exact-ID list filters.
   Check every local Markdown link and heading anchor. Do not implement descendant inclusion here.
 
-- [ ] **7. Extend the maintained runner and run final gates once source is final.** Preserve
+- [x] **7. Extend the maintained runner and run final gates once source is final.** Preserve
   the three existing inventory PG filter alternatives and add
   `|FullyQualifiedName~CanonicalIngredientSearchDatabaseTests` only outside Baseline mode.
   Keep one final Release build with bare -m, then independent projects concurrently with net10.0,
@@ -327,7 +329,7 @@ never restore it from HEAD or a backup. Its preservation was recovered by Codex 
   cleanup JSON, not only exit/check boxes; prove the new PG class actually ran. Record logical
   CPUs, exact concurrency, elapsed and commands/exits; no legacy test-count target is imposed.
 
-- [ ] **8. Handoff stopped result.** Save full assigned report with task identity, changed files,
+- [x] **8. Handoff stopped result.** Save full assigned report with task identity, changed files,
   exact evidence and results, limitations, cleanup failures/retained paths with reasons and
   confirmation all task writes/commands stopped. Clean unnecessary step-owned artifacts without
   touching retained previous-task evidence or foreign resources. No commits. Atomically publish

@@ -44,6 +44,7 @@ try {
         if (-not $Baseline) {
             $postgresFilter += '|FullyQualifiedName~InventoryBalanceDatabaseTests'
             $postgresFilter += '|FullyQualifiedName~InventoryPackageReservationDatabaseTests'
+            $postgresFilter += '|FullyQualifiedName~CanonicalIngredientSearchDatabaseTests'
         }
         $projects += @{ Name = 'postgres'; Path = 'server/tests/BrewBotApp.Postgres.IntegrationTests/BrewBotApp.Postgres.IntegrationTests.csproj'; Filter = $postgresFilter }
 

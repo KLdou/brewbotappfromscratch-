@@ -19,11 +19,13 @@
 | «Сколько у меня хмеля?» | inventory_get_detailed | ingredients: [{ ingredientKind: "Hop" }] |
 | «Сколько солода и хмеля?» | inventory_get_detailed | ingredients: [{ ingredientKind: "Malt" }, { ingredientKind: "Hop" }] |
 | «Сколько дрожжей?» | inventory_get_detailed | ingredients: [{ ingredientKind: "Yeast" }] |
-| «Сколько Magnum?» | inventory_get_detailed | ingredients: [{ canonicalIngredientId: <Magnum-Id> }] |
+| «Сколько Magnum?» | inventory_get_detailed | ingredients: [{ canonicalIngredientId: <Magnum-Id> }] (ID получается через [canonical_search_ingredients](../canonical/ingredient-search.md#canonical_search_ingredients)) |
 | «Покажи весь склад подробно» | inventory_get_detailed | ingredients: null или [] |
 
 Common используется только для общего списка всего склада по иерархии категорий. Detailed допустим как для
-ограниченной области (один или несколько типов/ингредиентов), так и для полного подробного списка. Ни один инструмент не показывает
+ограниченной области (один или несколько типов/ингредиентов), так и для полного подробного списка. Для разрешения
+текстового названия или алиаса ингредиента в точный `canonicalIngredientId` предварительно вызывается
+[canonical_search_ingredients](../canonical/ingredient-search.md#canonical_search_ingredients). Ни один инструмент не показывает
 отдельные mapped упаковки с их характеристиками: detailed агрегирует их по ингредиенту и единице.
 
 ## inventory_get_common
@@ -51,7 +53,7 @@ Common используется только для общего списка в
 
 | Поле Application | Тип | Значение |
 | --- | --- | --- |
-| RootIngredient | InventoryIngredientReference | Доменная ссылка: IngredientKind (string?, тип ингредиента) и CanonicalIngredientId (Guid?, верхний узел фактической иерархии внутри типа; null для несопоставленных остатков) |
+| RootIngredient | [IngredientIdentity](../../../server/src/BrewBotApp.Application/Common/Models/Ingredients/IngredientIdentity.cs) | Доменная ссылка: IngredientKind (string?, тип ингредиента) и CanonicalIngredientId (Guid?, верхний узел фактической иерархии внутри типа; null для несопоставленных остатков) |
 | RootName | string? | Имя верхнего узла; null для несопоставленных остатков |
 | Unit | string | Каноническая единица: g, ml или each |
 | Amount | decimal | Сумма CurrentAmount группы в указанной единице |
@@ -88,7 +90,7 @@ PackageCount=1. Это пример данных, а не фиксированн
 Резервы не вычитаются. Для полного списка прочитать все страницы; индивидуальные свойства
 упаковок этим инструментом не возвращаются».
 
-**Аргументы:** ingredients=null (список до 100 элементов [InventoryIngredientReference](../../../server/src/BrewBotApp.Application/Inventory/Models/Ingredients/InventoryIngredientReference.cs)),
+**Аргументы:** ingredients=null (список до 100 элементов [IngredientIdentity](../../../server/src/BrewBotApp.Application/Common/Models/Ingredients/IngredientIdentity.cs); для разрешения названий или алиасов в `canonicalIngredientId` вызывается [canonical_search_ingredients](../canonical/ingredient-search.md#canonical_search_ingredients)),
 includeArchived=false, includeEmpty=false, offset=0, limit=50. Отсутствие или пустота списка ingredients означает
 подробный список всего склада. Элементы списка объединяются логикой OR. Внутри каждого элемента
 пара `(ingredientKind, canonicalIngredientId)` объединяется логикой AND.
@@ -102,7 +104,7 @@ Null-элемент или пара с обоими null-полями недоп
 
 | Поле Application | Тип | Значение |
 | --- | --- | --- |
-| Ingredient | InventoryIngredientReference | Доменная ссылка: IngredientKind (string?, канонический или сохранённый тип) и CanonicalIngredientId (Guid?, заполнен у сопоставленной строки) |
+| Ingredient | [IngredientIdentity](../../../server/src/BrewBotApp.Application/Common/Models/Ingredients/IngredientIdentity.cs) | Доменная ссылка: IngredientKind (string?, канонический или сохранённый тип) и CanonicalIngredientId (Guid?, заполнен у сопоставленной строки) |
 | InventoryItemId | Guid? | Заполнен только у несопоставленной упаковки |
 | Name | string | Canonical.Name у сопоставленной строки, OriginalName у несопоставленной |
 | Unit | string | Каноническая единица: g, ml или each |

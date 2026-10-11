@@ -1,10 +1,10 @@
 using System.Globalization;
+using BrewBotApp.Application.Common.Models.Ingredients;
 using BrewBotApp.Application.Common.Queries;
-using BrewBotApp.Application.Inventory.Models.Ingredients;
 
-namespace BrewBotApp.Application.Inventory.Validation;
+namespace BrewBotApp.Application.Common.Validation;
 
-public static class InventoryIngredientSelectionValidation
+public static class IngredientSelectionValidation
 {
     public const int MaxSelections = 100;
 
@@ -19,7 +19,7 @@ public static class InventoryIngredientSelectionValidation
         "Other",
     };
 
-    public static QueryError? Validate(IReadOnlyList<InventoryIngredientReference>? ingredients)
+    public static QueryError? Validate(IReadOnlyList<IngredientIdentity>? ingredients)
     {
         if (ingredients is null || ingredients.Count == 0)
         {

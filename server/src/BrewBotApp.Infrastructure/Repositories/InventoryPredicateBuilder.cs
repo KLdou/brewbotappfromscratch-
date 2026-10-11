@@ -1,6 +1,6 @@
 using System.Linq.Expressions;
+using BrewBotApp.Application.Common.Models.Ingredients;
 using BrewBotApp.Application.Inventory.Models.Filters;
-using BrewBotApp.Application.Inventory.Models.Ingredients;
 using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
 using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
@@ -148,7 +148,7 @@ internal static class InventoryPredicateBuilder
 
     private static Expression BuildBalanceIngredientsOr(
         ParameterExpression x,
-        IReadOnlyList<InventoryIngredientReference> ingredients
+        IReadOnlyList<IngredientIdentity> ingredients
     )
     {
         Expression? combined = null;
@@ -163,7 +163,7 @@ internal static class InventoryPredicateBuilder
 
     private static Expression BuildBalanceIngredientBranch(
         ParameterExpression x,
-        InventoryIngredientReference selection
+        IngredientIdentity selection
     )
     {
         Expression? branch = null;
@@ -216,7 +216,7 @@ internal static class InventoryPredicateBuilder
 
     private static Expression BuildPackageIngredientsOr(
         ParameterExpression x,
-        IReadOnlyList<InventoryIngredientReference> ingredients
+        IReadOnlyList<IngredientIdentity> ingredients
     )
     {
         Expression? combined = null;
@@ -231,7 +231,7 @@ internal static class InventoryPredicateBuilder
 
     private static Expression BuildPackageIngredientBranch(
         ParameterExpression x,
-        InventoryIngredientReference selection
+        IngredientIdentity selection
     )
     {
         Expression? branch = null;
@@ -269,7 +269,7 @@ internal static class InventoryPredicateBuilder
 
     private static Expression BuildReservationIngredientsOr(
         ParameterExpression x,
-        IReadOnlyList<InventoryIngredientReference> ingredients
+        IReadOnlyList<IngredientIdentity> ingredients
     )
     {
         Expression? combined = null;
@@ -284,7 +284,7 @@ internal static class InventoryPredicateBuilder
 
     private static Expression BuildReservationIngredientBranch(
         ParameterExpression x,
-        InventoryIngredientReference selection
+        IngredientIdentity selection
     )
     {
         Expression? branch = null;

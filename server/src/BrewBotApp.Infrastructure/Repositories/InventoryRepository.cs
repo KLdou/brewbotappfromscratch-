@@ -1,9 +1,9 @@
 using System.Linq.Expressions;
+using BrewBotApp.Application.Common.Models.Ingredients;
+using BrewBotApp.Application.Common.Validation;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Models.Filters;
-using BrewBotApp.Application.Inventory.Models.Ingredients;
 using BrewBotApp.Application.Inventory.Models.Results;
-using BrewBotApp.Application.Inventory.Validation;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using Microsoft.EntityFrameworkCore;
@@ -38,7 +38,7 @@ public sealed class InventoryRepository : IInventoryRepository
         ArgumentNullException.ThrowIfNull(filter);
         if (filter.Ingredients is not null)
         {
-            var error = InventoryIngredientSelectionValidation.Validate(filter.Ingredients);
+            var error = IngredientSelectionValidation.Validate(filter.Ingredients);
             if (error is not null)
             {
                 throw new ArgumentException(
@@ -65,10 +65,7 @@ public sealed class InventoryRepository : IInventoryRepository
                 x.InitialUnit,
             })
             .Select(group => new InventoryIngredientBalance(
-                new InventoryIngredientReference(
-                    group.Key.IngredientKind,
-                    group.Key.CanonicalIngredientId
-                ),
+                new IngredientIdentity(group.Key.IngredientKind, group.Key.CanonicalIngredientId),
                 group.Key.InventoryItemId,
                 group.Key.Name,
                 group.Key.InitialUnit,
@@ -91,7 +88,7 @@ public sealed class InventoryRepository : IInventoryRepository
         ArgumentNullException.ThrowIfNull(filter);
         if (filter.Ingredients is not null)
         {
-            var error = InventoryIngredientSelectionValidation.Validate(filter.Ingredients);
+            var error = IngredientSelectionValidation.Validate(filter.Ingredients);
             if (error is not null)
             {
                 throw new ArgumentException(
@@ -105,7 +102,7 @@ public sealed class InventoryRepository : IInventoryRepository
             InventoryPredicateBuilder.BuildPackagePredicate(ownerId, filter),
             x => new InventoryPackageSummary(
                 x.Id,
-                new InventoryIngredientReference(x.IngredientKind, x.CanonicalIngredientId),
+                new IngredientIdentity(x.IngredientKind, x.CanonicalIngredientId),
                 x.CanonicalIngredient != null ? x.CanonicalIngredient.Name : null,
                 x.OriginalName,
                 x.CurrentAmount,
@@ -138,7 +135,7 @@ public sealed class InventoryRepository : IInventoryRepository
         ArgumentNullException.ThrowIfNull(filter);
         if (filter.Ingredients is not null)
         {
-            var error = InventoryIngredientSelectionValidation.Validate(filter.Ingredients);
+            var error = IngredientSelectionValidation.Validate(filter.Ingredients);
             if (error is not null)
             {
                 throw new ArgumentException(
@@ -178,7 +175,7 @@ public sealed class InventoryRepository : IInventoryRepository
             x => new InventoryPackageDetails(
                 new InventoryPackageSummary(
                     x.Id,
-                    new InventoryIngredientReference(x.IngredientKind, x.CanonicalIngredientId),
+                    new IngredientIdentity(x.IngredientKind, x.CanonicalIngredientId),
                     x.CanonicalIngredient != null ? x.CanonicalIngredient.Name : null,
                     x.OriginalName,
                     x.CurrentAmount,
@@ -227,7 +224,7 @@ public sealed class InventoryRepository : IInventoryRepository
         ArgumentNullException.ThrowIfNull(filter);
         if (filter.Ingredients is not null)
         {
-            var error = InventoryIngredientSelectionValidation.Validate(filter.Ingredients);
+            var error = IngredientSelectionValidation.Validate(filter.Ingredients);
             if (error is not null)
             {
                 throw new ArgumentException(
@@ -243,7 +240,7 @@ public sealed class InventoryRepository : IInventoryRepository
                 x.Id,
                 x.BrewPlanId,
                 x.PlanIngredientId,
-                new InventoryIngredientReference(
+                new IngredientIdentity(
                     x.CanonicalIngredientId.HasValue
                         ? (x.CanonicalIngredient != null ? x.CanonicalIngredient.Kind : null)
                         : (
@@ -282,7 +279,7 @@ public sealed class InventoryRepository : IInventoryRepository
         ArgumentNullException.ThrowIfNull(filter);
         if (filter.Ingredients is not null)
         {
-            var error = InventoryIngredientSelectionValidation.Validate(filter.Ingredients);
+            var error = IngredientSelectionValidation.Validate(filter.Ingredients);
             if (error is not null)
             {
                 throw new ArgumentException(
