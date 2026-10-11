@@ -17,7 +17,7 @@ Tools ниже описаны, адаптеры не реализованы. П�
 
 **Application:**
 [IInventoryPackageQueries.ListPackagesAsync](../../../server/src/BrewBotApp.Application/Inventory/Packages/IInventoryPackageQueries.cs),
-вход [InventoryPackageFilter](../../../server/src/BrewBotApp.Application/Inventory/InventoryPackageFilter.cs),
+вход [InventoryPackageFilter](../../../server/src/BrewBotApp.Application/Inventory/Models/Filters/InventoryPackageFilter.cs),
 выход `QueryResult<InventoryPackagePage>`.
 
 **Проектное описание для модели:**
@@ -39,9 +39,9 @@ inventory_get_detailed. Список имеет пагинацию; свобод
 использующих canonical Kind. IncludeEmpty в этом контракте отсутствует: нулевые остатки включены.
 
 **Успешный ответ:**
-[InventoryPackagePage](../../../server/src/BrewBotApp.Application/Inventory/Packages/InventoryPackagePage.cs)
+[InventoryPackagePage](../../../server/src/BrewBotApp.Application/Inventory/Models/Results/InventoryPackagePage.cs)
 с Items, Query, TotalRows и HasMore. Items содержит
-[InventoryPackageSummary](../../../server/src/BrewBotApp.Application/Inventory/InventoryPackageSummary.cs):
+[InventoryPackageSummary](../../../server/src/BrewBotApp.Application/Inventory/Models/Results/InventoryPackageSummary.cs):
 
 - Id — идентификатор физической упаковки для inventory_get_package.
 - CanonicalIngredientId и CanonicalName nullable; OriginalName сохраняется отдельно.
@@ -67,7 +67,7 @@ TotalRows — число совпавших упаковок до пагинац
 
 **Application:**
 [IInventoryPackageQueries.GetPackageAsync](../../../server/src/BrewBotApp.Application/Inventory/Packages/IInventoryPackageQueries.cs),
-вход [InventoryPackageQuery](../../../server/src/BrewBotApp.Application/Inventory/Packages/InventoryPackageQuery.cs),
+вход [InventoryPackageQuery](../../../server/src/BrewBotApp.Application/Inventory/Models/Queries/InventoryPackageQuery.cs),
 выход `QueryResult<InventoryPackageDetails>`.
 
 **Проектное описание для модели:**
@@ -85,7 +85,7 @@ CanonicalIngredientId не заменяет PackageId. Если известен
 получить его упаковки через inventory_list_packages. Имя/алиас не является аргументом.
 
 **Успешный ответ:**
-[InventoryPackageDetails](../../../server/src/BrewBotApp.Application/Inventory/InventoryPackageDetails.cs).
+[InventoryPackageDetails](../../../server/src/BrewBotApp.Application/Inventory/Models/Results/InventoryPackageDetails.cs).
 Package содержит InventoryPackageSummary с CurrentAmount и Unit. InitialAmount (decimal)
 хранится отдельно от текущего остатка. UpdatedAt — DateTimeOffset.
 
@@ -106,7 +106,7 @@ packageId. Если CurrentAmount=45 g, InitialAmount=100 g, AlphaAcidPercent=14
 
 **Application:**
 [IInventoryReservationQueries.ListActiveReservationsAsync](../../../server/src/BrewBotApp.Application/Inventory/Reservations/IInventoryReservationQueries.cs),
-вход [InventoryReservationFilter](../../../server/src/BrewBotApp.Application/Inventory/InventoryReservationFilter.cs),
+вход [InventoryReservationFilter](../../../server/src/BrewBotApp.Application/Inventory/Models/Filters/InventoryReservationFilter.cs),
 выход `QueryResult<InventoryReservationPage>`.
 
 **Проектное описание для модели:**
@@ -128,9 +128,9 @@ ReservedAmount уже означает непогашенный резерв: Fu
 Без фильтров возвращаются все активные резервы пользователя; архив статусов не включается.
 
 **Успешный ответ:**
-[InventoryReservationPage](../../../server/src/BrewBotApp.Application/Inventory/Reservations/InventoryReservationPage.cs)
+[InventoryReservationPage](../../../server/src/BrewBotApp.Application/Inventory/Models/Results/InventoryReservationPage.cs)
 с Items, Query, TotalRows, HasMore. Items содержит
-[InventoryReservationSnapshot](../../../server/src/BrewBotApp.Application/Inventory/InventoryReservationSnapshot.cs):
+[InventoryReservationSnapshot](../../../server/src/BrewBotApp.Application/Inventory/Models/Results/InventoryReservationSnapshot.cs):
 
 - Id, BrewPlanId, PlanIngredientId — отдельные идентификаторы резерва, плана и его строки.
 - CanonicalIngredientId и InventoryItemId nullable; отсутствие InventoryItemId не удаляет строку.

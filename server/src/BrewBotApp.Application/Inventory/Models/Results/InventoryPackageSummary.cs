@@ -1,4 +1,4 @@
-namespace BrewBotApp.Application.Inventory;
+namespace BrewBotApp.Application.Inventory.Models.Results;
 
 public sealed record InventoryPackageSummary(
     Guid Id,

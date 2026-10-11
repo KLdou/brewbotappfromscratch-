@@ -1,4 +1,4 @@
-namespace BrewBotApp.Application.Inventory.Queries;
+namespace BrewBotApp.Application.Inventory.Models.Results;
 
 public sealed record InventoryCommonBalance(
     string? IngredientKind,

@@ -1,5 +1,7 @@
 using System.Linq.Expressions;
 using BrewBotApp.Application.Inventory;
+using BrewBotApp.Application.Inventory.Models.Filters;
+using BrewBotApp.Application.Inventory.Models.Results;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using Microsoft.EntityFrameworkCore;

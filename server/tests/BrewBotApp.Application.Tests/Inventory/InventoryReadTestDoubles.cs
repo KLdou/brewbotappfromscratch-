@@ -1,4 +1,6 @@
 using BrewBotApp.Application.Inventory;
+using BrewBotApp.Application.Inventory.Models.Filters;
+using BrewBotApp.Application.Inventory.Models.Results;
 
 namespace BrewBotApp.Application.Tests.Inventory;
 

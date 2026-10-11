@@ -1,6 +1,6 @@
 using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Common.Queries;
-using BrewBotApp.Application.Inventory.Queries;
+using BrewBotApp.Application.Inventory.Models.Queries;
 
 namespace BrewBotApp.Application.Tests.Common;
 

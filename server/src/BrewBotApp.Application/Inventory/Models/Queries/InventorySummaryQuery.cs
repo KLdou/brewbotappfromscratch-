@@ -1,4 +1,4 @@
-namespace BrewBotApp.Application.Inventory.Queries;
+namespace BrewBotApp.Application.Inventory.Models.Queries;
 
 public sealed record InventorySummaryQuery(
     string? IngredientKind = null,

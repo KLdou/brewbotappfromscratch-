@@ -1,5 +1,7 @@
 using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Common.Queries;
+using BrewBotApp.Application.Inventory.Models.Filters;
+using BrewBotApp.Application.Inventory.Models.Results;
 
 namespace BrewBotApp.Application.Inventory.Reservations;
 

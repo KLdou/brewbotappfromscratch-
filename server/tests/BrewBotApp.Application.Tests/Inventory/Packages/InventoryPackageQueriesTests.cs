@@ -1,6 +1,9 @@
 using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.Application.Inventory;
+using BrewBotApp.Application.Inventory.Models.Filters;
+using BrewBotApp.Application.Inventory.Models.Queries;
+using BrewBotApp.Application.Inventory.Models.Results;
 using BrewBotApp.Application.Inventory.Packages;
 using Xunit;
 

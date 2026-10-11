@@ -1,6 +1,8 @@
 using BrewBotApp.Application.Canonical;
 using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Inventory;
+using BrewBotApp.Application.Inventory.Models.Filters;
+using BrewBotApp.Application.Inventory.Models.Results;
 using BrewBotApp.Application.Inventory.Queries;
 using BrewBotApp.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;

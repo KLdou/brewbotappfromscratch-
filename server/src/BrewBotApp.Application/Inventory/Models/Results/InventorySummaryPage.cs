@@ -1,4 +1,6 @@
-namespace BrewBotApp.Application.Inventory.Queries;
+using BrewBotApp.Application.Inventory.Models.Queries;
+
+namespace BrewBotApp.Application.Inventory.Models.Results;
 
 public sealed record InventorySummaryPage<T>(
     IReadOnlyList<T> Items,

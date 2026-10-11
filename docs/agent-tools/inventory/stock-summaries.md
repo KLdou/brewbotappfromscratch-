@@ -6,7 +6,7 @@
 
 Основание: [принятый дизайн Application](../../superpowers/specs/2026-10-10-application-inventory-queries-design.md)
 и [отчёт приёмки](../../superpowers/reports/2026-10-10-application-inventory-queries-codex.md).
-Карточки сверены с закоммиченными контрактами ревизии `1957ef0`, без чтения частичной APP-INV-02.
+Карточки приведены в соответствие с текущей структурой контрактов Application (папки Models/Queries, Models/Results, Models/Filters).
 
 ## Выбор инструмента
 
@@ -29,7 +29,7 @@ Common используется только для общего списка в
 
 **Application:**
 [IInventoryQueries.GetCommonAsync](../../../server/src/BrewBotApp.Application/Inventory/Queries/IInventoryQueries.cs)
-принимает [InventorySummaryQuery](../../../server/src/BrewBotApp.Application/Inventory/Queries/InventorySummaryQuery.cs)
+принимает [InventorySummaryQuery](../../../server/src/BrewBotApp.Application/Inventory/Models/Queries/InventorySummaryQuery.cs)
 и CancellationToken; возвращает
 `QueryResult<InventorySummaryPage<InventoryCommonBalance>>`.
 
@@ -45,7 +45,7 @@ Common используется только для общего списка в
 с любым ненулевым предметным фильтром возвращает InvalidRequest до чтения данных.
 
 **Успешный ответ:** `Value.Items` содержит
-[InventoryCommonBalance](../../../server/src/BrewBotApp.Application/Inventory/Queries/InventoryCommonBalance.cs).
+[InventoryCommonBalance](../../../server/src/BrewBotApp.Application/Inventory/Models/Results/InventoryCommonBalance.cs).
 
 | Поле Application | Тип | Значение |
 | --- | --- | --- |
@@ -75,7 +75,7 @@ PackageCount=1. Это пример данных, а не фиксированн
 
 **Application:**
 [IInventoryQueries.GetDetailedAsync](../../../server/src/BrewBotApp.Application/Inventory/Queries/IInventoryQueries.cs)
-принимает [InventorySummaryQuery](../../../server/src/BrewBotApp.Application/Inventory/Queries/InventorySummaryQuery.cs)
+принимает [InventorySummaryQuery](../../../server/src/BrewBotApp.Application/Inventory/Models/Queries/InventorySummaryQuery.cs)
 и CancellationToken; возвращает
 `QueryResult<InventorySummaryPage<InventoryIngredientBalance>>`.
 
@@ -91,7 +91,7 @@ includeEmpty=false, offset=0, limit=50. Отсутствие обоих пред
 подробный список всего склада. Два заданных предметных фильтра применяются через AND.
 
 **Успешный ответ:** `Value.Items` содержит
-[InventoryIngredientBalance](../../../server/src/BrewBotApp.Application/Inventory/InventoryIngredientBalance.cs).
+[InventoryIngredientBalance](../../../server/src/BrewBotApp.Application/Inventory/Models/Results/InventoryIngredientBalance.cs).
 
 | Поле Application | Тип | Значение |
 | --- | --- | --- |
@@ -145,7 +145,7 @@ UserId, ownerId и permissions не входят в аргументы. Дове
 IsSuccess и либо Value, либо Error. Это описание Application-результата, а не окончательная
 JSON-схема AI-провайдера. Адаптер обязан сохранять различие успеха и ошибки.
 
-Value — [InventorySummaryPage<T>](../../../server/src/BrewBotApp.Application/Inventory/Queries/InventorySummaryPage.cs):
+Value — [InventorySummaryPage<T>](../../../server/src/BrewBotApp.Application/Inventory/Models/Results/InventorySummaryPage.cs):
 Items, Query с фактически применёнными фильтрами, TotalRows и HasMore. TotalRows — число
 строк выбранного представления после группировки до пагинации, а не число упаковок или
 общая масса. Суммы и PackageCount вычисляются до пагинации.

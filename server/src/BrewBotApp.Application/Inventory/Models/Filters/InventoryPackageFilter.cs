@@ -1,4 +1,4 @@
-namespace BrewBotApp.Application.Inventory;
+namespace BrewBotApp.Application.Inventory.Models.Filters;
 
 public sealed record InventoryPackageFilter(
     Guid? CanonicalIngredientId = null,
