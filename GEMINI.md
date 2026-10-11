@@ -20,6 +20,11 @@ development instructions for this new repository. Old BrewBotApp contracts are r
   During RESULT/REVIEWING, do not edit implementation files.
 - Run the assignment's exact gates, diagnose failures, and mark checklist items complete
   only with actual evidence. In-memory execution does not verify PostgreSQL.
+- The user's [targeted integration policy](docs/decisions/2026-10-11-targeted-integration-tests.md)
+  overrides older broad integration gates: run only affected GET checks on the persistent read
+  store; run mutating suites only on explicit user request or schema change. A GET run never
+  provisions/seeds/migrates. Record unselected/pending checks honestly; do not substitute the
+  old disposable seeded fixture while persistent tooling is being introduced.
 - Save a full report at the assigned `docs/superpowers/reports/<date>-<task>-antigravity.md`.
   Include commands/results, CPU/concurrency/time, cleanup, limitations and confirmation that
   all task commands/writes stopped. Keep credentials out of reports and Git.

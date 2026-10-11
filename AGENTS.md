@@ -132,6 +132,17 @@
 
 ## Tests and verification performance
 
+- Follow the user-approved [targeted integration policy](docs/decisions/2026-10-11-targeted-integration-tests.md).
+  During implementation, run only affected GET scenarios on the persistent read-only test
+  database; if no database read path is affected, run no integration tests. Mutating/round-trip
+  integration suites run only on an explicit user request or a database schema change, at the
+  end of the step. Task completion, a commit or CI alone does not authorize those suites.
+  Record selection and deferred checks; this policy supersedes broader gates in older plans.
+- Provision/refresh the persistent GET database separately. GET verification must never migrate,
+  seed, reset, create/drop databases, use admin credentials or fall back to a disposable fixture.
+  Validate its identity, schema and fixed fixture version using SELECT only. Preserve this owned
+  persistent database across runs and exclude it from disposable-lease cleanup. Missing/stale
+  configuration fails a selected GET check explicitly; disclose pending verification during rollout.
 - Use the maximum available logical processors/cores for tests and other tasks that support
   parallel execution, including builds, analysis and independent verification. Prefer each
   tool's automatic/all-processors setting; do not introduce fixed worker caps. Preserve
