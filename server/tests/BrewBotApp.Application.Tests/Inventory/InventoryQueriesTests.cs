@@ -1,6 +1,10 @@
 using BrewBotApp.Application.Canonical;
 using BrewBotApp.Application.Common.Identity;
+using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.Application.Inventory;
+using BrewBotApp.Application.Inventory.Models.Ingredients;
+using BrewBotApp.Application.Inventory.Models.Queries;
+using BrewBotApp.Application.Inventory.Models.Results;
 using BrewBotApp.Application.Inventory.Queries;
 
 namespace BrewBotApp.Application.Tests.Inventory;
@@ -16,8 +20,15 @@ public sealed class InventoryQueriesTests
         var leaf = Guid.NewGuid();
         var pale = Guid.NewGuid();
         var stock = new InventoryRepositoryFake([
-            new(leaf, null, "Pilsner variety", "Malt", "g", 1500m, 2),
-            new(pale, null, "Pale Ale", "Malt", "g", 200m, 1),
+            new(
+                new InventoryIngredientReference("Malt", leaf),
+                null,
+                "Pilsner variety",
+                "g",
+                1500m,
+                2
+            ),
+            new(new InventoryIngredientReference("Malt", pale), null, "Pale Ale", "g", 200m, 1),
         ]);
         var hierarchy = new CanonicalHierarchyRepositoryFake([
             new(root, null, "Malt", "Base Malt"),
@@ -31,7 +42,8 @@ public sealed class InventoryQueriesTests
 
         Assert.True(result.IsSuccess);
         var balance = Assert.Single(result.Value!.Items);
-        Assert.Equal(root, balance.RootIngredientId);
+        Assert.Equal(root, balance.RootIngredient.CanonicalIngredientId);
+        Assert.Equal("Malt", balance.RootIngredient.IngredientKind);
         Assert.Equal(1700m, balance.Amount);
         Assert.Equal(3L, balance.PackageCount);
         Assert.Equal(1, result.Value.TotalRows);
@@ -47,11 +59,46 @@ public sealed class InventoryQueriesTests
         var packageOne = Guid.NewGuid();
         var packageTwo = Guid.NewGuid();
         var stock = new InventoryRepositoryFake([
-            new(canonical, null, "Pilsner", "Malt", "g", 1500m, 2),
-            new(null, packageOne, "Mystery", "OddKind", "g", 100m, 1),
-            new(null, packageTwo, "Mystery", "OddKind", "g", 200m, 1),
-            new(null, Guid.NewGuid(), "Yeast", "Yeast", "ml", 5m, 1),
-            new(null, Guid.NewGuid(), "Yeast", "Yeast", "each", 2m, 1),
+            new(
+                new InventoryIngredientReference("Malt", canonical),
+                null,
+                "Pilsner",
+                "g",
+                1500m,
+                2
+            ),
+            new(
+                new InventoryIngredientReference("OddKind", null),
+                packageOne,
+                "Mystery",
+                "g",
+                100m,
+                1
+            ),
+            new(
+                new InventoryIngredientReference("OddKind", null),
+                packageTwo,
+                "Mystery",
+                "g",
+                200m,
+                1
+            ),
+            new(
+                new InventoryIngredientReference("Yeast", null),
+                Guid.NewGuid(),
+                "Yeast",
+                "ml",
+                5m,
+                1
+            ),
+            new(
+                new InventoryIngredientReference("Yeast", null),
+                Guid.NewGuid(),
+                "Yeast",
+                "each",
+                2m,
+                1
+            ),
         ]);
         var sut = new InventoryQueries(
             stock,
@@ -66,7 +113,7 @@ public sealed class InventoryQueriesTests
         Assert.Equal(
             new[] { "each", "ml" },
             result
-                .Value.Items.Where(x => x.IngredientKind == "Yeast")
+                .Value.Items.Where(x => x.Ingredient.IngredientKind == "Yeast")
                 .Select(x => x.Unit)
                 .Order(StringComparer.Ordinal)
                 .ToArray()
@@ -83,7 +130,7 @@ public sealed class InventoryQueriesTests
     }
 
     [Fact]
-    public async Task Common_rejects_subject_filters_before_repository_calls()
+    public async Task Common_validates_offset_and_limit_before_repository_calls()
     {
         var stock = new InventoryRepositoryFake([]);
         var sut = new InventoryQueries(
@@ -92,11 +139,15 @@ public sealed class InventoryQueriesTests
             new ActorFake(Guid.NewGuid(), true)
         );
 
-        var byKind = await sut.GetCommonAsync(new(IngredientKind: "Hop"));
-        var byIngredient = await sut.GetCommonAsync(new(CanonicalIngredientId: Guid.NewGuid()));
+        var nullQuery = await sut.GetCommonAsync(null!);
+        var invalidOffset = await sut.GetCommonAsync(new(Offset: -1));
+        var invalidLimit = await sut.GetCommonAsync(new(Limit: 0));
+        var overLimit = await sut.GetCommonAsync(new(Limit: 201));
 
-        Assert.Equal("IngredientKind", byKind.Error!.Field);
-        Assert.Equal("CanonicalIngredientId", byIngredient.Error!.Field);
+        Assert.Equal("query", nullQuery.Error!.Field);
+        Assert.Equal("Offset", invalidOffset.Error!.Field);
+        Assert.Equal("Limit", invalidLimit.Error!.Field);
+        Assert.Equal("Limit", overLimit.Error!.Field);
         Assert.Empty(stock.Calls);
     }
 
@@ -110,18 +161,17 @@ public sealed class InventoryQueriesTests
             new ActorFake(Guid.NewGuid(), true)
         );
 
-        var invalid = await sut.GetDetailedAsync(new(IngredientKind: " malt ", Offset: -1));
+        var invalid = await sut.GetDetailedAsync(
+            new(Ingredients: [new InventoryIngredientReference(" malt ", null)], Offset: -1)
+        );
         var noActor = await new InventoryQueries(
             stock,
             new CanonicalHierarchyRepositoryFake([]),
             new ActorFake(Guid.Empty, true)
         ).GetDetailedAsync(new());
 
-        Assert.Equal("IngredientKind", invalid.Error!.Field);
-        Assert.Equal(
-            BrewBotApp.Application.Common.Queries.QueryFailureKind.AuthenticationRequired,
-            noActor.Error!.Kind
-        );
+        Assert.Equal("Ingredients[0].IngredientKind", invalid.Error!.Field);
+        Assert.Equal(QueryFailureKind.AuthenticationRequired, noActor.Error!.Kind);
         Assert.Empty(stock.Calls);
     }
 
@@ -138,10 +188,17 @@ public sealed class InventoryQueriesTests
         var nullQuery = await sut.GetDetailedAsync(null!);
         var invalidLimit = await sut.GetDetailedAsync(new(Limit: 201));
         var invalidOffset = await sut.GetDetailedAsync(new(Offset: -1, Limit: 201));
+        var invalidIngredientAndOffset = await sut.GetDetailedAsync(
+            new(Ingredients: [new(null, Guid.Empty)], Offset: -1)
+        );
 
         Assert.Equal("query", nullQuery.Error!.Field);
         Assert.Equal("Limit", invalidLimit.Error!.Field);
         Assert.Equal("Offset", invalidOffset.Error!.Field);
+        Assert.Equal(
+            "Ingredients[0].CanonicalIngredientId",
+            invalidIngredientAndOffset.Error!.Field
+        );
         Assert.Empty(stock.Calls);
     }
 
@@ -160,13 +217,10 @@ public sealed class InventoryQueriesTests
             new ActorFake(Guid.NewGuid(), true)
         );
 
-        var result = await sut.GetDetailedAsync(new(IngredientKind: kind));
+        var result = await sut.GetDetailedAsync(new(Ingredients: [new(kind, null)]));
 
-        Assert.Equal(
-            BrewBotApp.Application.Common.Queries.QueryFailureKind.InvalidRequest,
-            result.Error!.Kind
-        );
-        Assert.Equal("IngredientKind", result.Error.Field);
+        Assert.Equal(QueryFailureKind.InvalidRequest, result.Error!.Kind);
+        Assert.Equal("Ingredients[0].IngredientKind", result.Error.Field);
         Assert.Empty(stock.Calls);
     }
 
@@ -180,10 +234,7 @@ public sealed class InventoryQueriesTests
             new ActorFake(Guid.NewGuid(), true)
         ).GetDetailedAsync(new(Limit: 0));
 
-        Assert.Equal(
-            BrewBotApp.Application.Common.Queries.QueryFailureKind.InvalidRequest,
-            result.Error!.Kind
-        );
+        Assert.Equal(QueryFailureKind.InvalidRequest, result.Error!.Kind);
         Assert.Equal("Limit", result.Error.Field);
         Assert.Empty(stock.Calls);
     }
@@ -203,10 +254,12 @@ public sealed class InventoryQueriesTests
             stock,
             new CanonicalHierarchyRepositoryFake([]),
             new ActorFake(Guid.NewGuid(), true)
-        ).GetDetailedAsync(new(IngredientKind: kind));
+        ).GetDetailedAsync(new(Ingredients: [new(kind, null)]));
 
         Assert.True(result.IsSuccess);
-        Assert.Equal(kind, Assert.Single(stock.Calls).Filter.IngredientKind);
+        var forwarded = Assert.Single(stock.Calls).Filter.Ingredients;
+        Assert.NotNull(forwarded);
+        Assert.Equal(kind, Assert.Single(forwarded!).IngredientKind);
     }
 
     [Fact]
@@ -230,7 +283,9 @@ public sealed class InventoryQueriesTests
     {
         var leaf = Guid.NewGuid();
         var missingParent = Guid.NewGuid();
-        var stock = new InventoryRepositoryFake([new(leaf, null, "Leaf", "Malt", "g", 10m, 1)]);
+        var stock = new InventoryRepositoryFake([
+            new(new InventoryIngredientReference("Malt", leaf), null, "Leaf", "g", 10m, 1),
+        ]);
         var hierarchy = new CanonicalHierarchyRepositoryFake([
             new(leaf, missingParent, "Malt", "Leaf"),
         ]);
@@ -268,15 +323,12 @@ public sealed class InventoryQueriesTests
             stock,
             new CanonicalHierarchyRepositoryFake([]),
             new ActorFake(Guid.NewGuid(), true)
-        ).GetDetailedAsync(new(CanonicalIngredientId: Guid.Empty));
+        ).GetDetailedAsync(new(Ingredients: [new(null, Guid.Empty)]));
 
-        Assert.Equal(
-            BrewBotApp.Application.Common.Queries.QueryFailureKind.PermissionDenied,
-            denied.Error!.Kind
-        );
+        Assert.Equal(QueryFailureKind.PermissionDenied, denied.Error!.Kind);
         Assert.Equal(1, deniedActor.UserIdReadCount);
         Assert.Equal(0, canceledActor.UserIdReadCount);
-        Assert.Equal("CanonicalIngredientId", invalidId.Error!.Field);
+        Assert.Equal("Ingredients[0].CanonicalIngredientId", invalidId.Error!.Field);
         Assert.Empty(stock.Calls);
     }
 
@@ -305,9 +357,23 @@ public sealed class InventoryQueriesTests
     public async Task Common_groups_unmapped_unknown_kinds_and_skips_unused_hierarchy()
     {
         var stock = new InventoryRepositoryFake([
-            new(null, Guid.NewGuid(), "A", "UnknownKind", "g", 4m, 1),
-            new(null, Guid.NewGuid(), "B", "UnknownKind", "g", 7m, 2),
-            new(null, Guid.NewGuid(), "C", null, "ml", 3m, 1),
+            new(
+                new InventoryIngredientReference("UnknownKind", null),
+                Guid.NewGuid(),
+                "A",
+                "g",
+                4m,
+                1
+            ),
+            new(
+                new InventoryIngredientReference("UnknownKind", null),
+                Guid.NewGuid(),
+                "B",
+                "g",
+                7m,
+                2
+            ),
+            new(new InventoryIngredientReference(null, null), Guid.NewGuid(), "C", "ml", 3m, 1),
         ]);
         var hierarchy = new CanonicalHierarchyRepositoryFake([
             new(Guid.NewGuid(), Guid.NewGuid(), "Malt", "unused broken link"),
@@ -318,14 +384,20 @@ public sealed class InventoryQueriesTests
 
         Assert.True(result.IsSuccess);
         Assert.Equal(2, result.Value!.TotalRows);
-        var unknown = Assert.Single(result.Value.Items, x => x.IngredientKind == "UnknownKind");
+        var unknown = Assert.Single(
+            result.Value.Items,
+            x => x.RootIngredient.IngredientKind == "UnknownKind"
+        );
         Assert.True(unknown.IsUnmapped);
-        Assert.Null(unknown.RootIngredientId);
+        Assert.Null(unknown.RootIngredient.CanonicalIngredientId);
         Assert.Null(unknown.RootName);
         Assert.Equal(11m, unknown.Amount);
         Assert.Equal(3L, unknown.PackageCount);
-        var nullKind = Assert.Single(result.Value.Items, x => x.IngredientKind is null);
-        Assert.Null(nullKind.RootIngredientId);
+        var nullKind = Assert.Single(
+            result.Value.Items,
+            x => x.RootIngredient.IngredientKind is null
+        );
+        Assert.Null(nullKind.RootIngredient.CanonicalIngredientId);
         Assert.Null(nullKind.RootName);
         Assert.Empty(hierarchy.Calls);
     }
@@ -334,7 +406,9 @@ public sealed class InventoryQueriesTests
     public async Task Common_forwards_hierarchy_token_and_propagates_hierarchy_failures_unchanged()
     {
         var leaf = Guid.NewGuid();
-        var stock = new InventoryRepositoryFake([new(leaf, null, "Leaf", "Malt", "g", 1m, 1)]);
+        var stock = new InventoryRepositoryFake([
+            new(new InventoryIngredientReference("Malt", leaf), null, "Leaf", "g", 1m, 1),
+        ]);
         using var source = new CancellationTokenSource();
         var failure = new InvalidOperationException("hierarchy failure");
         var hierarchy = new CanonicalHierarchyRepositoryFake([new(leaf, null, "Malt", "Leaf")])
@@ -363,9 +437,30 @@ public sealed class InventoryQueriesTests
         var firstRoot = Guid.NewGuid();
         var secondRoot = Guid.NewGuid();
         var stock = new InventoryRepositoryFake([
-            new(firstRoot, null, "First leaf", "Malt", "g", 10m, 1),
-            new(firstRoot, null, "First leaf", "Malt", "g", 20m, 2),
-            new(secondRoot, null, "Second leaf", "Malt", "g", 99m, 1),
+            new(
+                new InventoryIngredientReference("Malt", firstRoot),
+                null,
+                "First leaf",
+                "g",
+                10m,
+                1
+            ),
+            new(
+                new InventoryIngredientReference("Malt", firstRoot),
+                null,
+                "First leaf",
+                "g",
+                20m,
+                2
+            ),
+            new(
+                new InventoryIngredientReference("Malt", secondRoot),
+                null,
+                "Second leaf",
+                "g",
+                99m,
+                1
+            ),
         ]);
         var hierarchy = new CanonicalHierarchyRepositoryFake([
             new(firstRoot, null, "Malt", "A group"),
@@ -391,7 +486,9 @@ public sealed class InventoryQueriesTests
         var leaf = Guid.NewGuid();
         var otherA = Guid.NewGuid();
         var otherB = Guid.NewGuid();
-        var stock = new InventoryRepositoryFake([new(leaf, null, "Leaf", "Malt", "g", 10m, 1)]);
+        var stock = new InventoryRepositoryFake([
+            new(new InventoryIngredientReference("Malt", leaf), null, "Leaf", "g", 10m, 1),
+        ]);
         var hierarchy = new CanonicalHierarchyRepositoryFake([
             new(leaf, null, "Malt", "Leaf"),
             new(otherA, otherB, "Malt", "Unused A"),
@@ -402,7 +499,7 @@ public sealed class InventoryQueriesTests
         var result = await sut.GetCommonAsync(new());
 
         Assert.True(result.IsSuccess);
-        Assert.Equal(leaf, Assert.Single(result.Value!.Items).RootIngredientId);
+        Assert.Equal(leaf, Assert.Single(result.Value!.Items).RootIngredient.CanonicalIngredientId);
     }
 
     [Theory]
@@ -416,8 +513,8 @@ public sealed class InventoryQueriesTests
         var leaf = Guid.NewGuid();
         var parent = Guid.NewGuid();
         var stock = new InventoryRepositoryFake([
-            new(valid, null, "Valid", "Malt", "g", 5m, 1),
-            new(leaf, null, "Broken", "Malt", "g", 10m, 1),
+            new(new InventoryIngredientReference("Malt", valid), null, "Valid", "g", 5m, 1),
+            new(new InventoryIngredientReference("Malt", leaf), null, "Broken", "g", 10m, 1),
         ]);
         var nodes = new List<CanonicalHierarchyNode> { new(valid, null, "Malt", "Valid") };
         if (corruption == "cycle")
@@ -458,13 +555,171 @@ public sealed class InventoryQueriesTests
             new ActorFake(Guid.NewGuid(), true)
         );
 
-        var result = await sut.GetDetailedAsync(new("Hop", canonical));
+        var result = await sut.GetDetailedAsync(new(Ingredients: [new("Hop", canonical)]));
 
         var call = Assert.Single(stock.Calls);
-        Assert.Equal("Hop", call.Filter.IngredientKind);
-        Assert.Equal(canonical, call.Filter.CanonicalIngredientId);
+        var selection = Assert.Single(call.Filter.Ingredients!);
+        Assert.Equal("Hop", selection.IngredientKind);
+        Assert.Equal(canonical, selection.CanonicalIngredientId);
         Assert.Empty(result.Value!.Items);
         Assert.Equal(0, result.Value.TotalRows);
+    }
+
+    [Fact]
+    public async Task Detailed_null_and_empty_list_both_impose_no_subject_restriction_and_echo_as_supplied()
+    {
+        var stock = new InventoryRepositoryFake([]);
+        var sut = new InventoryQueries(
+            stock,
+            new CanonicalHierarchyRepositoryFake([]),
+            new ActorFake(Guid.NewGuid(), true)
+        );
+
+        var nullResult = await sut.GetDetailedAsync(new(Ingredients: null));
+        var emptyResult = await sut.GetDetailedAsync(new(Ingredients: []));
+
+        Assert.True(nullResult.IsSuccess);
+        Assert.Null(nullResult.Value!.Query.Ingredients);
+        Assert.Null(stock.Calls[0].Filter.Ingredients);
+
+        Assert.True(emptyResult.IsSuccess);
+        Assert.NotNull(emptyResult.Value!.Query.Ingredients);
+        Assert.Empty(emptyResult.Value.Query.Ingredients!);
+        Assert.NotNull(stock.Calls[1].Filter.Ingredients);
+        Assert.Empty(stock.Calls[1].Filter.Ingredients!);
+    }
+
+    [Fact]
+    public async Task Detailed_accepts_mixed_kind_and_exact_id_selections_and_duplicates()
+    {
+        var stock = new InventoryRepositoryFake([]);
+        var pilsnerId = Guid.NewGuid();
+        var selections = new List<InventoryIngredientReference>
+        {
+            new("Hop", null),
+            new("Malt", pilsnerId),
+            new("Hop", null),
+        };
+        var sut = new InventoryQueries(
+            stock,
+            new CanonicalHierarchyRepositoryFake([]),
+            new ActorFake(Guid.NewGuid(), true)
+        );
+
+        var result = await sut.GetDetailedAsync(new(Ingredients: selections));
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(3, result.Value!.Query.Ingredients!.Count);
+        var call = Assert.Single(stock.Calls);
+        Assert.Equal(3, call.Filter.Ingredients!.Count);
+        Assert.Equal("Hop", call.Filter.Ingredients[0].IngredientKind);
+        Assert.Null(call.Filter.Ingredients[0].CanonicalIngredientId);
+        Assert.Equal("Malt", call.Filter.Ingredients[1].IngredientKind);
+        Assert.Equal(pilsnerId, call.Filter.Ingredients[1].CanonicalIngredientId);
+        Assert.Equal("Hop", call.Filter.Ingredients[2].IngredientKind);
+    }
+
+    [Fact]
+    public async Task Detailed_boundary_100_passes_and_101_rejects_with_ingredients_field()
+    {
+        var stock = new InventoryRepositoryFake([]);
+        var sut = new InventoryQueries(
+            stock,
+            new CanonicalHierarchyRepositoryFake([]),
+            new ActorFake(Guid.NewGuid(), true)
+        );
+
+        var list100 = Enumerable
+            .Range(0, 100)
+            .Select(_ => new InventoryIngredientReference("Hop", null))
+            .ToList();
+        var passResult = await sut.GetDetailedAsync(new(Ingredients: list100));
+        Assert.True(passResult.IsSuccess);
+
+        var list101 = Enumerable
+            .Range(0, 101)
+            .Select(_ => new InventoryIngredientReference("Hop", null))
+            .ToList();
+        var failResult = await sut.GetDetailedAsync(new(Ingredients: list101));
+        Assert.False(failResult.IsSuccess);
+        Assert.Equal(QueryFailureKind.InvalidRequest, failResult.Error!.Kind);
+        Assert.Equal("Ingredients", failResult.Error.Field);
+        Assert.Single(stock.Calls); // only the 100 call reached repo
+    }
+
+    [Fact]
+    public async Task Detailed_rejects_null_empty_and_invalid_elements_at_nonzero_indices()
+    {
+        var stock = new InventoryRepositoryFake([]);
+        var sut = new InventoryQueries(
+            stock,
+            new CanonicalHierarchyRepositoryFake([]),
+            new ActorFake(Guid.NewGuid(), true)
+        );
+
+        var nullElem = await sut.GetDetailedAsync(new(Ingredients: [new("Hop", null), null!]));
+        Assert.Equal("Ingredients[1]", nullElem.Error!.Field);
+
+        var bothNull = await sut.GetDetailedAsync(
+            new(Ingredients: [new("Hop", null), new(null, null)])
+        );
+        Assert.Equal("Ingredients[1]", bothNull.Error!.Field);
+
+        var badKind = await sut.GetDetailedAsync(
+            new(Ingredients: [new("Hop", null), new("InvalidKind", null)])
+        );
+        Assert.Equal("Ingredients[1].IngredientKind", badKind.Error!.Field);
+
+        var emptyId = await sut.GetDetailedAsync(
+            new(Ingredients: [new("Hop", null), new(null, Guid.Empty)])
+        );
+        Assert.Equal("Ingredients[1].CanonicalIngredientId", emptyId.Error!.Field);
+        Assert.Empty(stock.Calls);
+    }
+
+    [Fact]
+    public async Task Detailed_preserves_immutable_snapshot_when_caller_list_is_mutated()
+    {
+        var stock = new InventoryRepositoryFake([]);
+        var sut = new InventoryQueries(
+            stock,
+            new CanonicalHierarchyRepositoryFake([]),
+            new ActorFake(Guid.NewGuid(), true)
+        );
+
+        var callerList = new List<InventoryIngredientReference> { new("Hop", null) };
+        var query = new InventoryDetailedQuery(Ingredients: callerList);
+
+        var task = sut.GetDetailedAsync(query);
+        // Mutate caller's list immediately
+        callerList.Add(new("Malt", null));
+        callerList.Clear();
+
+        var result = await task;
+        Assert.True(result.IsSuccess);
+        Assert.Single(result.Value!.Query.Ingredients!);
+        Assert.Equal("Hop", result.Value.Query.Ingredients![0].IngredientKind);
+        Assert.Single(Assert.Single(stock.Calls).Filter.Ingredients!);
+    }
+
+    [Fact]
+    public async Task Detailed_access_failure_precedes_collection_enumeration()
+    {
+        var stock = new InventoryRepositoryFake([]);
+        var deniedActor = new ActorFake(Guid.NewGuid(), false);
+        var sut = new InventoryQueries(
+            stock,
+            new CanonicalHierarchyRepositoryFake([]),
+            deniedActor
+        );
+
+        // A list that throws on enumeration
+        var throwingList = new ExplodingList();
+        var result = await sut.GetDetailedAsync(new(Ingredients: throwingList));
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(QueryFailureKind.PermissionDenied, result.Error!.Kind);
+        Assert.Empty(stock.Calls);
     }
 
     [Fact]
@@ -482,8 +737,8 @@ public sealed class InventoryQueriesTests
 
         var canonical = Guid.NewGuid();
         var unitStock = new InventoryRepositoryFake([
-            new(canonical, null, "Yeast", "Yeast", "g", 4m, 1),
-            new(canonical, null, "Yeast", "Yeast", "ml", 6m, 1),
+            new(new InventoryIngredientReference("Yeast", canonical), null, "Yeast", "g", 4m, 1),
+            new(new InventoryIngredientReference("Yeast", canonical), null, "Yeast", "ml", 6m, 1),
         ]);
         var hierarchy = new CanonicalHierarchyRepositoryFake([
             new(canonical, null, "Yeast", "Yeast"),
@@ -505,8 +760,8 @@ public sealed class InventoryQueriesTests
         var secondId = Guid.Parse("00000000-0000-0000-0000-000000000002");
         var owner = Guid.NewGuid();
         var stock = new InventoryRepositoryFake([
-            new(null, secondId, "Same", "Other", "g", 2m, 1),
-            new(null, firstId, "Same", "Other", "g", 1m, 1),
+            new(new InventoryIngredientReference("Other", null), secondId, "Same", "g", 2m, 1),
+            new(new InventoryIngredientReference("Other", null), firstId, "Same", "g", 1m, 1),
         ]);
         var sut = new InventoryQueries(
             stock,
@@ -522,5 +777,18 @@ public sealed class InventoryQueriesTests
         Assert.True(pageOne.Value.HasMore);
         Assert.False(pageTwo.Value.HasMore);
         Assert.All(stock.Calls, call => Assert.Equal(owner, call.OwnerId));
+    }
+
+    private sealed class ExplodingList : IReadOnlyList<InventoryIngredientReference>
+    {
+        public int Count => throw new InvalidOperationException("Enumeration attempted");
+        public InventoryIngredientReference this[int index] =>
+            throw new InvalidOperationException("Indexer attempted");
+
+        public IEnumerator<InventoryIngredientReference> GetEnumerator() =>
+            throw new InvalidOperationException("GetEnumerator attempted");
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() =>
+            GetEnumerator();
     }
 }

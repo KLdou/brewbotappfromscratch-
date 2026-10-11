@@ -1,8 +1,6 @@
 namespace BrewBotApp.Application.Inventory.Models.Queries;
 
-public sealed record InventorySummaryQuery(
-    string? IngredientKind = null,
-    Guid? CanonicalIngredientId = null,
+public sealed record InventoryCommonQuery(
     bool IncludeArchived = false,
     bool IncludeEmpty = false,
     int Offset = 0,

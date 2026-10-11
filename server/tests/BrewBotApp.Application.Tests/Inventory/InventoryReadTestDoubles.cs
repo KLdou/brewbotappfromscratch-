@@ -51,6 +51,8 @@ internal sealed class InventoryReadRepositoryFake : IInventoryRepository
     public Exception? PackageGetFailure { get; set; }
     public Exception? ReservationCountFailure { get; set; }
     public Exception? ReservationListFailure { get; set; }
+    public Func<InventoryPackageFilter, Task<int>>? OnCountPackages { get; set; }
+    public Func<InventoryReservationFilter, Task<int>>? OnCountReservations { get; set; }
 
     public Task<IReadOnlyList<InventoryIngredientBalance>> ListIngredientBalancesAsync(
         Guid ownerId,
@@ -74,6 +76,11 @@ internal sealed class InventoryReadRepositoryFake : IInventoryRepository
         if (this.PackageCountFailure is not null)
         {
             return Task.FromException<int>(this.PackageCountFailure);
+        }
+
+        if (this.OnCountPackages is not null)
+        {
+            return this.OnCountPackages(filter);
         }
 
         return Task.FromResult(this.PackageCount);
@@ -125,6 +132,11 @@ internal sealed class InventoryReadRepositoryFake : IInventoryRepository
         if (this.ReservationCountFailure is not null)
         {
             return Task.FromException<int>(this.ReservationCountFailure);
+        }
+
+        if (this.OnCountReservations is not null)
+        {
+            return this.OnCountReservations(filter);
         }
 
         return Task.FromResult(this.ReservationCount);

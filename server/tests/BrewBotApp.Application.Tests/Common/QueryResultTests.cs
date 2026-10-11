@@ -30,7 +30,9 @@ public sealed class QueryResultTests
     public void Query_dto_has_no_writable_owner_or_permission_and_actor_identity_is_read_only()
     {
         Assert.DoesNotContain(
-            typeof(InventorySummaryQuery).GetProperties(),
+            typeof(InventoryDetailedQuery)
+                .GetProperties()
+                .Concat(typeof(InventoryCommonQuery).GetProperties()),
             property =>
                 property.Name.Contains("UserId", StringComparison.Ordinal)
                 || property.Name.Contains("Permission", StringComparison.Ordinal)

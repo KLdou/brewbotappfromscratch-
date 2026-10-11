@@ -1,6 +1,7 @@
 using System.Data.Common;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Models.Filters;
+using BrewBotApp.Application.Inventory.Models.Ingredients;
 using BrewBotApp.Application.Inventory.Models.Results;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Infrastructure;
@@ -212,14 +213,14 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
 
         // Verification: nullable left join for CanonicalName
         var unmappedSummary = packagesA.Single(x => x.Id == unmappedId);
-        Assert.Null(unmappedSummary.CanonicalIngredientId);
+        Assert.Null(unmappedSummary.Ingredient.CanonicalIngredientId);
         Assert.Null(unmappedSummary.CanonicalName);
         Assert.Equal("g", unmappedSummary.Unit); // InitialUnit
         Assert.Equal("Open", unmappedSummary.PackageState);
         Assert.Equal(24.5m, unmappedSummary.AlphaAcidPercent);
 
         var mappedSummary = packagesA.Single(x => x.Id == graphA.Item.Id);
-        Assert.Equal(graphA.Canonical.Id, mappedSummary.CanonicalIngredientId);
+        Assert.Equal(graphA.Canonical.Id, mappedSummary.Ingredient.CanonicalIngredientId);
         Assert.Equal(graphA.Canonical.Name, mappedSummary.CanonicalName);
 
         // IncludeArchived test
@@ -236,11 +237,41 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
         interceptor.Reset();
         var hopPackages = await repository.ListPackagesAsync(
             ownerA,
-            new InventoryPackageFilter(IngredientKind: "Hop")
+            new InventoryPackageFilter(Ingredients: [new("Hop", null)])
         );
         Assert.Equal(1, interceptor.SelectCount);
         Assert.Single(hopPackages);
         Assert.Equal(unmappedId, hopPackages[0].Id);
+
+        // Mixed OR filter test (Hop OR Malt)
+        interceptor.Reset();
+        var orPackages = await repository.ListPackagesAsync(
+            ownerA,
+            new InventoryPackageFilter(Ingredients: [new("Hop", null), new("Malt", null)])
+        );
+        Assert.Equal(1, interceptor.SelectCount);
+        Assert.Equal(2, orPackages.Count);
+
+        // Overlapping selection test (Malt OR canonicalId) -> mapped package returned once, not duplicated
+        interceptor.Reset();
+        var overlapPackages = await repository.ListPackagesAsync(
+            ownerA,
+            new InventoryPackageFilter(
+                Ingredients: [new("Malt", null), new(null, graphA.Canonical.Id)]
+            )
+        );
+        Assert.Equal(1, interceptor.SelectCount);
+        Assert.Single(overlapPackages);
+        Assert.Equal(graphA.Item.Id, overlapPackages[0].Id);
+
+        // Within-pair mismatch (Hop kind with Malt canonical ID) -> 0 results
+        interceptor.Reset();
+        var mismatchPackages = await repository.ListPackagesAsync(
+            ownerA,
+            new InventoryPackageFilter(Ingredients: [new("Hop", graphA.Canonical.Id)])
+        );
+        Assert.Equal(1, interceptor.SelectCount);
+        Assert.Empty(mismatchPackages);
 
         // Owner B query
         interceptor.Reset();
@@ -444,7 +475,7 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
         // Verification: canonical-only row has InventoryItemId is null
         var canonicalOnly = reservationsA.Single(x => x.Id == canonicalOnlyResId);
         Assert.Null(canonicalOnly.InventoryItemId);
-        Assert.Equal(graphA.Canonical.Id, canonicalOnly.CanonicalIngredientId);
+        Assert.Equal(graphA.Canonical.Id, canonicalOnly.Ingredient.CanonicalIngredientId);
         Assert.Equal(500m, canonicalOnly.RequiredAmount);
         Assert.Equal(100m, canonicalOnly.FulfilledAmount);
         Assert.Equal(400m, canonicalOnly.ReservedAmount);
@@ -452,7 +483,7 @@ public sealed class InventoryRepositoryDatabaseTests(OwnedPersistenceFixture fix
         // Verification: bound row has InventoryItemId set
         var bound = reservationsA.Single(x => x.Id == graphA.Reservation.Id);
         Assert.Equal(graphA.Item.Id, bound.InventoryItemId);
-        Assert.Equal(graphA.Canonical.Id, bound.CanonicalIngredientId);
+        Assert.Equal(graphA.Canonical.Id, bound.Ingredient.CanonicalIngredientId);
         Assert.Equal(graphA.Reservation.ReservedAmount, bound.ReservedAmount);
         Assert.Equal(graphA.Reservation.FulfilledAmount, bound.FulfilledAmount);
         Assert.Equal(graphA.Reservation.RequiredAmount, bound.RequiredAmount);

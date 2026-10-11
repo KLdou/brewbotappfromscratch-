@@ -1,5 +1,6 @@
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Models.Filters;
+using BrewBotApp.Application.Inventory.Models.Ingredients;
 using BrewBotApp.Application.Inventory.Models.Results;
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
@@ -243,7 +244,7 @@ public sealed class InventoryRepositoryTests
         // Filter by CanonicalIngredientId only
         var byCanonical = await this.repository.ListPackagesAsync(
             this.ownerA,
-            new InventoryPackageFilter(CanonicalIngredientId: can1)
+            new InventoryPackageFilter(Ingredients: [new(null, can1)])
         );
         Assert.Equal(2, byCanonical.Count);
         Assert.Contains(byCanonical, x => x.Id == item1.Id);
@@ -252,7 +253,7 @@ public sealed class InventoryRepositoryTests
         // Filter by Kind only
         var byKind = await this.repository.ListPackagesAsync(
             this.ownerA,
-            new InventoryPackageFilter(IngredientKind: "Malt")
+            new InventoryPackageFilter(Ingredients: [new("Malt", null)])
         );
         Assert.Equal(2, byKind.Count);
         Assert.Contains(byKind, x => x.Id == item1.Id);
@@ -261,7 +262,7 @@ public sealed class InventoryRepositoryTests
         // Combined AND: can1 AND Malt
         var combined = await this.repository.ListPackagesAsync(
             this.ownerA,
-            new InventoryPackageFilter(CanonicalIngredientId: can1, IngredientKind: "Malt")
+            new InventoryPackageFilter(Ingredients: [new("Malt", can1)])
         );
         Assert.Single(combined);
         Assert.Equal(item1.Id, combined[0].Id);
@@ -302,12 +303,12 @@ public sealed class InventoryRepositoryTests
         );
 
         var mappedSummary = results.Single(x => x.Id == mapped.Id);
-        Assert.Equal(canonical.Id, mappedSummary.CanonicalIngredientId);
+        Assert.Equal(canonical.Id, mappedSummary.Ingredient.CanonicalIngredientId);
         Assert.Equal("Canonical Pilsner", mappedSummary.CanonicalName);
         Assert.Equal("g", mappedSummary.Unit); // Mapped from InitialUnit
 
         var unmappedSummary = results.Single(x => x.Id == unmapped.Id);
-        Assert.Null(unmappedSummary.CanonicalIngredientId);
+        Assert.Null(unmappedSummary.Ingredient.CanonicalIngredientId);
         Assert.Null(unmappedSummary.CanonicalName);
     }
 
@@ -584,7 +585,7 @@ public sealed class InventoryRepositoryTests
         // Filter by CanonicalId
         var byCanonical = await this.repository.ListActiveReservationsAsync(
             this.ownerA,
-            new InventoryReservationFilter(CanonicalIngredientId: canonicalId)
+            new InventoryReservationFilter(Ingredients: [new(null, canonicalId)])
         );
         Assert.Equal(2, byCanonical.Count);
         Assert.Contains(byCanonical, x => x.InventoryItemId == itemId);
@@ -603,7 +604,7 @@ public sealed class InventoryRepositoryTests
             this.ownerA,
             new InventoryReservationFilter(
                 InventoryItemId: itemId,
-                CanonicalIngredientId: canonicalId
+                Ingredients: [new(null, canonicalId)]
             )
         );
         Assert.Single(combined);
@@ -761,19 +762,19 @@ public sealed class InventoryRepositoryTests
 
         var byCanonical = await this.repository.CountPackagesAsync(
             this.ownerA,
-            new InventoryPackageFilter(CanonicalIngredientId: can1)
+            new InventoryPackageFilter(Ingredients: [new(null, can1)])
         );
         Assert.Equal(2, byCanonical);
 
         var byKind = await this.repository.CountPackagesAsync(
             this.ownerA,
-            new InventoryPackageFilter(IngredientKind: "Malt")
+            new InventoryPackageFilter(Ingredients: [new("Malt", null)])
         );
         Assert.Equal(2, byKind);
 
         var combined = await this.repository.CountPackagesAsync(
             this.ownerA,
-            new InventoryPackageFilter(CanonicalIngredientId: can1, IngredientKind: "Malt")
+            new InventoryPackageFilter(Ingredients: [new("Malt", can1)])
         );
         Assert.Equal(1, combined);
     }
@@ -952,7 +953,7 @@ public sealed class InventoryRepositoryTests
 
         var countCanonical = await this.repository.CountActiveReservationsAsync(
             this.ownerA,
-            new InventoryReservationFilter(CanonicalIngredientId: canonicalId)
+            new InventoryReservationFilter(Ingredients: [new(null, canonicalId)])
         );
         Assert.Equal(2, countCanonical);
 
@@ -966,7 +967,7 @@ public sealed class InventoryRepositoryTests
             this.ownerA,
             new InventoryReservationFilter(
                 InventoryItemId: itemId,
-                CanonicalIngredientId: canonicalId
+                Ingredients: [new(null, canonicalId)]
             )
         );
         Assert.Equal(1, countCombined);
@@ -1009,6 +1010,169 @@ public sealed class InventoryRepositoryTests
         );
 
         Assert.Equal(0, count);
+    }
+
+    [Fact]
+    public async Task InventoryRepository_SelectionFilters_DisjunctiveOr_PairConjunction_AndOverlapDeduplication()
+    {
+        var canHop = Guid.NewGuid();
+        var canMalt = Guid.NewGuid();
+        var itemHop = CreateItem(
+            Guid.NewGuid(),
+            this.ownerA,
+            "Cascade",
+            canonicalId: canHop,
+            kind: "Hop"
+        );
+        var itemMalt = CreateItem(
+            Guid.NewGuid(),
+            this.ownerA,
+            "Pilsner",
+            canonicalId: canMalt,
+            kind: "Malt"
+        );
+        var itemYeast = CreateItem(
+            Guid.NewGuid(),
+            this.ownerA,
+            "US-05",
+            canonicalId: null,
+            kind: "Yeast"
+        );
+        this.uow.RegisterTable(new[] { itemHop, itemMalt, itemYeast });
+
+        // Multi-element OR: Hop OR Malt
+        var orResult = await this.repository.ListPackagesAsync(
+            this.ownerA,
+            new InventoryPackageFilter(Ingredients: [new("Hop", null), new("Malt", null)])
+        );
+        Assert.Equal(2, orResult.Count);
+        Assert.Contains(orResult, x => x.Id == itemHop.Id);
+        Assert.Contains(orResult, x => x.Id == itemMalt.Id);
+
+        // Disjunctive evaluation with overlapping selections: Hop OR (canHop) -> itemHop included once, not duplicated
+        var overlapResult = await this.repository.ListPackagesAsync(
+            this.ownerA,
+            new InventoryPackageFilter(Ingredients: [new("Hop", null), new(null, canHop)])
+        );
+        Assert.Single(overlapResult);
+        Assert.Equal(itemHop.Id, overlapResult[0].Id);
+
+        // Pair conjunction: kind=Hop AND canonical=canHop matches itemHop
+        var matchPair = await this.repository.ListPackagesAsync(
+            this.ownerA,
+            new InventoryPackageFilter(Ingredients: [new("Hop", canHop)])
+        );
+        Assert.Single(matchPair);
+        Assert.Equal(itemHop.Id, matchPair[0].Id);
+
+        // Pair conjunction mismatch: kind=Malt AND canonical=canHop matches NOTHING
+        var mismatchPair = await this.repository.ListPackagesAsync(
+            this.ownerA,
+            new InventoryPackageFilter(Ingredients: [new("Malt", canHop)])
+        );
+        Assert.Empty(mismatchPair);
+
+        // Null and empty Ingredients list impose no subject restriction
+        var nullFilter = await this.repository.ListPackagesAsync(
+            this.ownerA,
+            new InventoryPackageFilter(Ingredients: null)
+        );
+        Assert.Equal(3, nullFilter.Count);
+
+        var emptyFilter = await this.repository.ListPackagesAsync(
+            this.ownerA,
+            new InventoryPackageFilter(Ingredients: [])
+        );
+        Assert.Equal(3, emptyFilter.Count);
+    }
+
+    [Fact]
+    public async Task InventoryRepository_Packages_PredicateParity_BetweenCountAndList()
+    {
+        var canHop = Guid.NewGuid();
+        var canMalt = Guid.NewGuid();
+        var itemHop = CreateItem(
+            Guid.NewGuid(),
+            this.ownerA,
+            "Cascade",
+            canonicalId: canHop,
+            kind: "Hop"
+        );
+        var itemMalt = CreateItem(
+            Guid.NewGuid(),
+            this.ownerA,
+            "Pilsner",
+            canonicalId: canMalt,
+            kind: "Malt"
+        );
+        this.uow.RegisterTable(new[] { itemHop, itemMalt });
+
+        var filter = new InventoryPackageFilter(Ingredients: [new("Hop", canHop)]);
+        var count = await this.repository.CountPackagesAsync(this.ownerA, filter);
+        var list = await this.repository.ListPackagesAsync(this.ownerA, filter);
+
+        Assert.Equal(1, count);
+        Assert.Single(list);
+        Assert.Equal(itemHop.Id, list[0].Id);
+    }
+
+    [Fact]
+    public async Task InventoryRepository_Reservations_PredicateParity_BetweenCountAndList()
+    {
+        var canHop = Guid.NewGuid();
+        var planId = Guid.NewGuid();
+        var planIngId = Guid.NewGuid();
+        var res1 = CreateReservation(
+            Guid.NewGuid(),
+            this.ownerA,
+            planId,
+            planIngId,
+            canonicalId: canHop
+        );
+        var res2 = CreateReservation(
+            Guid.NewGuid(),
+            this.ownerA,
+            planId,
+            planIngId,
+            canonicalId: Guid.NewGuid()
+        );
+        this.uow.RegisterTable(new[] { res1, res2 });
+
+        var filter = new InventoryReservationFilter(Ingredients: [new(null, canHop)]);
+        var count = await this.repository.CountActiveReservationsAsync(this.ownerA, filter);
+        var list = await this.repository.ListActiveReservationsAsync(this.ownerA, filter);
+
+        Assert.Equal(1, count);
+        Assert.Single(list);
+        Assert.Equal(res1.Id, list[0].Id);
+    }
+
+    [Fact]
+    public async Task InventoryRepository_InvalidSelectionLists_ThrowArgumentException()
+    {
+        var invalidFilter = new InventoryPackageFilter(Ingredients: [new("invalid_kind", null)]);
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            this.repository.ListPackagesAsync(this.ownerA, invalidFilter)
+        );
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            this.repository.CountPackagesAsync(this.ownerA, invalidFilter)
+        );
+
+        var invalidBalanceFilter = new InventoryBalanceFilter(Ingredients: [new(null, Guid.Empty)]);
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            this.repository.ListIngredientBalancesAsync(this.ownerA, invalidBalanceFilter)
+        );
+
+        var invalidReservationFilter = new InventoryReservationFilter(
+            Ingredients: [new(null, null)]
+        );
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            this.repository.ListActiveReservationsAsync(this.ownerA, invalidReservationFilter)
+        );
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            this.repository.CountActiveReservationsAsync(this.ownerA, invalidReservationFilter)
+        );
     }
 }
 
@@ -1068,14 +1232,14 @@ public sealed class InventoryBalanceRepositoryTests
 
         var results = await repository.ListIngredientBalancesAsync(
             owner,
-            new InventoryBalanceFilter("Malt")
+            new InventoryBalanceFilter(Ingredients: [new("Malt", null)])
         );
 
         var mapped = Assert.Single(results);
-        Assert.Equal(canonicalId, mapped.CanonicalIngredientId);
+        Assert.Equal(canonicalId, mapped.Ingredient.CanonicalIngredientId);
         Assert.Null(mapped.InventoryItemId);
         Assert.Equal("Pilsner", mapped.Name);
-        Assert.Equal("Malt", mapped.IngredientKind);
+        Assert.Equal("Malt", mapped.Ingredient.IngredientKind);
         Assert.Equal(300m, mapped.Amount);
         Assert.Equal(2L, mapped.PackageCount);
         Assert.Equal(0, unitOfWork.SaveChangesCallCount);
@@ -1113,11 +1277,15 @@ public sealed class InventoryBalanceRepositoryTests
 
         var current = await repository.ListIngredientBalancesAsync(
             owner,
-            new InventoryBalanceFilter("Yeast")
+            new InventoryBalanceFilter(Ingredients: [new("Yeast", null)])
         );
         var all = await repository.ListIngredientBalancesAsync(
             owner,
-            new InventoryBalanceFilter("Yeast", IncludeArchived: true, IncludeEmpty: true)
+            new InventoryBalanceFilter(
+                Ingredients: [new("Yeast", null)],
+                IncludeArchived: true,
+                IncludeEmpty: true
+            )
         );
 
         Assert.Equal(2, current.Count);

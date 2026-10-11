@@ -3,6 +3,7 @@ using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Models.Filters;
+using BrewBotApp.Application.Inventory.Models.Ingredients;
 using BrewBotApp.Application.Inventory.Models.Queries;
 using BrewBotApp.Application.Inventory.Models.Results;
 using BrewBotApp.Application.Inventory.Packages;
@@ -287,6 +288,40 @@ public sealed class InventoryPackageReservationDatabaseTests(
             5
         );
 
+        // Additional plan ingredients for Owner A distinct reservations
+        var planIngUnmappedYeast = CreatePlanIngredient(
+            Guid.NewGuid(),
+            ownerA,
+            graphA.Plan.Id,
+            graphA.PlanGraph.RecipeVersion.Id,
+            graphA.PlanGraph.Revision.Id,
+            null,
+            "Yeast",
+            6,
+            pkgUnmapped.Id
+        );
+        var planIngNullKind = CreatePlanIngredient(
+            Guid.NewGuid(),
+            ownerA,
+            graphA.Plan.Id,
+            graphA.PlanGraph.RecipeVersion.Id,
+            graphA.PlanGraph.Revision.Id,
+            null,
+            null,
+            7
+        );
+        // Plan kind Hop, but reservation canonical is canonicalMalt (Malt) and package is pkgKindMismatch (Adjunct)
+        var planIngMismatch = CreatePlanIngredient(
+            Guid.NewGuid(),
+            ownerA,
+            graphA.Plan.Id,
+            graphA.PlanGraph.RecipeVersion.Id,
+            graphA.PlanGraph.Revision.Id,
+            canonicalMalt.Id,
+            "Hop",
+            8
+        );
+
         // Additional reservations for Owner A (graphA.Reservation already exists as Active bound to graphA.Item)
         var resActiveCanonical = CreateReservation(
             Guid.NewGuid(),
@@ -311,6 +346,45 @@ public sealed class InventoryPackageReservationDatabaseTests(
             canonicalHop.Id,
             50m,
             50m
+        );
+        // Unmapped reservation bound to unmapped package (stored kind Other), plan kind Yeast -> fallback kind Yeast!
+        var resActiveUnmappedYeast = CreateReservation(
+            Guid.NewGuid(),
+            ownerA,
+            graphA.Plan.Id,
+            graphA.PlanGraph.Revision.Id,
+            planIngUnmappedYeast.Id,
+            "Active",
+            pkgUnmapped.Id,
+            null,
+            20m,
+            20m
+        );
+        // Unmapped reservation with null plan kind -> effective kind null!
+        var resActiveNullPlanKind = CreateReservation(
+            Guid.NewGuid(),
+            ownerA,
+            graphA.Plan.Id,
+            graphA.PlanGraph.Revision.Id,
+            planIngNullKind.Id,
+            "Active",
+            pkgEmpty.Id,
+            null,
+            15m,
+            15m
+        );
+        // Bound to pkgKindMismatch (package kind Adjunct), plan kind Hop, canonical Malt -> effective kind Malt!
+        var resActiveMismatch = CreateReservation(
+            Guid.NewGuid(),
+            ownerA,
+            graphA.Plan.Id,
+            graphA.PlanGraph.Revision.Id,
+            planIngMismatch.Id,
+            "Active",
+            pkgKindMismatch.Id,
+            canonicalMalt.Id,
+            100m,
+            100m
         );
         var resFulfilled = CreateReservation(
             Guid.NewGuid(),
@@ -338,6 +412,100 @@ public sealed class InventoryPackageReservationDatabaseTests(
             0m
         );
 
+        // Foreign owner B entities matching branches
+        var pkgForeignHop = CreateItem(
+            Guid.NewGuid(),
+            ownerB,
+            "Foreign Saaz",
+            500m,
+            canonicalHop.Id,
+            "Hop"
+        );
+        var pkgForeignMalt = CreateItem(
+            Guid.NewGuid(),
+            ownerB,
+            "Foreign Pilsner",
+            800m,
+            canonicalMalt.Id,
+            "Malt"
+        );
+        var pkgForeignOther = CreateItem(
+            Guid.NewGuid(),
+            ownerB,
+            "Foreign Additive",
+            200m,
+            null,
+            "Other"
+        );
+
+        var planIngForeignMalt = CreatePlanIngredient(
+            Guid.NewGuid(),
+            ownerB,
+            graphB.Plan.Id,
+            graphB.PlanGraph.RecipeVersion.Id,
+            graphB.PlanGraph.Revision.Id,
+            canonicalMalt.Id,
+            "Malt",
+            1
+        );
+        var resForeignMalt = CreateReservation(
+            Guid.NewGuid(),
+            ownerB,
+            graphB.Plan.Id,
+            graphB.PlanGraph.Revision.Id,
+            planIngForeignMalt.Id,
+            "Active",
+            pkgForeignMalt.Id,
+            canonicalMalt.Id,
+            500m,
+            500m
+        );
+        var planIngForeignHop = CreatePlanIngredient(
+            Guid.NewGuid(),
+            ownerB,
+            graphB.Plan.Id,
+            graphB.PlanGraph.RecipeVersion.Id,
+            graphB.PlanGraph.Revision.Id,
+            canonicalHop.Id,
+            "Hop",
+            2
+        );
+        var resForeignHop = CreateReservation(
+            Guid.NewGuid(),
+            ownerB,
+            graphB.Plan.Id,
+            graphB.PlanGraph.Revision.Id,
+            planIngForeignHop.Id,
+            "Active",
+            pkgForeignHop.Id,
+            canonicalHop.Id,
+            100m,
+            100m
+        );
+        var planIngForeignYeast = CreatePlanIngredient(
+            Guid.NewGuid(),
+            ownerB,
+            graphB.Plan.Id,
+            graphB.PlanGraph.RecipeVersion.Id,
+            graphB.PlanGraph.Revision.Id,
+            null,
+            "Yeast",
+            3,
+            pkgForeignOther.Id
+        );
+        var resForeignYeast = CreateReservation(
+            Guid.NewGuid(),
+            ownerB,
+            graphB.Plan.Id,
+            graphB.PlanGraph.Revision.Id,
+            planIngForeignYeast.Id,
+            "Active",
+            pkgForeignOther.Id,
+            null,
+            50m,
+            50m
+        );
+
         await using (var seed = this.fixture.CreateRuntimeContext())
         {
             seed.CanonicalIngredients.Add(canonicalHop);
@@ -347,12 +515,37 @@ public sealed class InventoryPackageReservationDatabaseTests(
                 pkgUnmapped,
                 pkgEmpty,
                 pkgArchived,
-                pkgKindMismatch
+                pkgKindMismatch,
+                pkgForeignHop,
+                pkgForeignMalt,
+                pkgForeignOther
             );
             seed.Set<BrewPlanIngredientRow>()
-                .AddRange(planIngCanonical, planIngHop, planIngFulfilled, planIngCancelled);
+                .AddRange(
+                    planIngCanonical,
+                    planIngHop,
+                    planIngFulfilled,
+                    planIngCancelled,
+                    planIngUnmappedYeast,
+                    planIngNullKind,
+                    planIngMismatch,
+                    planIngForeignMalt,
+                    planIngForeignHop,
+                    planIngForeignYeast
+                );
             seed.Set<InventoryReservationRow>()
-                .AddRange(resActiveCanonical, resActiveHop, resFulfilled, resCancelled);
+                .AddRange(
+                    resActiveCanonical,
+                    resActiveHop,
+                    resActiveUnmappedYeast,
+                    resActiveNullPlanKind,
+                    resActiveMismatch,
+                    resFulfilled,
+                    resCancelled,
+                    resForeignMalt,
+                    resForeignHop,
+                    resForeignYeast
+                );
             await seed.SaveChangesAsync();
         }
 
@@ -387,10 +580,7 @@ public sealed class InventoryPackageReservationDatabaseTests(
         // 2. ListPackagesAsync: Positive AND filter (CanonicalId AND Kind)
         recorder.Reset();
         var positiveCombined = await packageQueries.ListPackagesAsync(
-            new InventoryPackageFilter(
-                CanonicalIngredientId: canonicalMalt.Id,
-                IngredientKind: "Malt"
-            )
+            new InventoryPackageFilter(Ingredients: [new("Malt", canonicalMalt.Id)])
         );
         Assert.True(positiveCombined.IsSuccess);
         AssertListMetrics(recorder, context);
@@ -401,10 +591,7 @@ public sealed class InventoryPackageReservationDatabaseTests(
         // Conflicting AND filter (CanonicalId=canonicalMalt AND Kind=Hop) -> TotalRows=0 and empty Items
         recorder.Reset();
         var conflictingCombined = await packageQueries.ListPackagesAsync(
-            new InventoryPackageFilter(
-                CanonicalIngredientId: canonicalMalt.Id,
-                IngredientKind: "Hop"
-            )
+            new InventoryPackageFilter(Ingredients: [new("Hop", canonicalMalt.Id)])
         );
         Assert.True(conflictingCombined.IsSuccess);
         AssertListMetrics(recorder, context);
@@ -415,36 +602,91 @@ public sealed class InventoryPackageReservationDatabaseTests(
         // 3. Stored package Kind when linked canonical Kind differs
         recorder.Reset();
         var kindMismatchResult = await packageQueries.ListPackagesAsync(
-            new InventoryPackageFilter(IngredientKind: "Adjunct")
+            new InventoryPackageFilter(Ingredients: [new("Adjunct", null)])
         );
         Assert.True(kindMismatchResult.IsSuccess);
         AssertListMetrics(recorder, context);
         Assert.Equal(1, kindMismatchResult.Value!.TotalRows);
         var mismatchItem = Assert.Single(kindMismatchResult.Value.Items);
         Assert.Equal(pkgKindMismatch.Id, mismatchItem.Id);
-        Assert.Equal("Adjunct", mismatchItem.IngredientKind);
-        Assert.Equal(canonicalMalt.Id, mismatchItem.CanonicalIngredientId);
+        Assert.Equal("Adjunct", mismatchItem.Ingredient.IngredientKind);
+        Assert.Equal(canonicalMalt.Id, mismatchItem.Ingredient.CanonicalIngredientId);
         Assert.Equal(canonicalMalt.Name, mismatchItem.CanonicalName);
 
         // Positive AND with mismatch kind
         recorder.Reset();
         var mismatchCombined = await packageQueries.ListPackagesAsync(
-            new InventoryPackageFilter(
-                CanonicalIngredientId: canonicalMalt.Id,
-                IngredientKind: "Adjunct"
-            )
+            new InventoryPackageFilter(Ingredients: [new("Adjunct", canonicalMalt.Id)])
         );
         Assert.True(mismatchCombined.IsSuccess);
         AssertListMetrics(recorder, context);
         Assert.Equal(1, mismatchCombined.Value!.TotalRows);
         Assert.Equal(pkgKindMismatch.Id, Assert.Single(mismatchCombined.Value.Items).Id);
 
+        // Multi-element OR across packages (Hop OR Adjunct)
+        recorder.Reset();
+        var orPackages = await packageQueries.ListPackagesAsync(
+            new InventoryPackageFilter(Ingredients: [new("Hop", null), new("Adjunct", null)])
+        );
+        Assert.True(orPackages.IsSuccess);
+        AssertListMetrics(recorder, context);
+        Assert.Equal(2, orPackages.Value!.TotalRows);
+        Assert.Equal(2, orPackages.Value.Items.Count);
+
+        // Mixed kind-only plus exact other-kind ID (Hop OR Adjunct with canonicalMalt)
+        recorder.Reset();
+        var pkgMixed = await packageQueries.ListPackagesAsync(
+            new InventoryPackageFilter(
+                Ingredients: [new("Hop", null), new("Adjunct", canonicalMalt.Id)]
+            )
+        );
+        Assert.True(pkgMixed.IsSuccess);
+        AssertListMetrics(recorder, context);
+        Assert.Equal(2, pkgMixed.Value!.TotalRows);
+        Assert.Contains(pkgMixed.Value.Items, x => x.Id == pkgHop.Id);
+        Assert.Contains(pkgMixed.Value.Items, x => x.Id == pkgKindMismatch.Id);
+        Assert.DoesNotContain(pkgMixed.Value.Items, x => x.Id == pkgForeignHop.Id);
+        Assert.DoesNotContain(pkgMixed.Value.Items, x => x.Id == pkgForeignMalt.Id);
+
+        // Overlap and duplicate selections across packages
+        recorder.Reset();
+        var pkgOverlap = await packageQueries.ListPackagesAsync(
+            new InventoryPackageFilter(
+                Ingredients: [new("Hop", null), new("Hop", null), new(null, canonicalHop.Id)]
+            )
+        );
+        Assert.True(pkgOverlap.IsSuccess);
+        AssertListMetrics(recorder, context);
+        Assert.Equal(1, pkgOverlap.Value!.TotalRows);
+        Assert.Equal(pkgHop.Id, Assert.Single(pkgOverlap.Value.Items).Id);
+
+        // Within-pair mismatch plus valid alternative across packages
+        recorder.Reset();
+        var pkgPairMismatch = await packageQueries.ListPackagesAsync(
+            new InventoryPackageFilter(
+                Ingredients: [new("Hop", canonicalMalt.Id), new("Hop", null)]
+            )
+        );
+        Assert.True(pkgPairMismatch.IsSuccess);
+        AssertListMetrics(recorder, context);
+        Assert.Equal(1, pkgPairMismatch.Value!.TotalRows);
+        Assert.Equal(pkgHop.Id, Assert.Single(pkgPairMismatch.Value.Items).Id);
+
+        // Exact-ID / no-descendant across packages
+        recorder.Reset();
+        var pkgExactIdNotFound = await packageQueries.ListPackagesAsync(
+            new InventoryPackageFilter(Ingredients: [new(null, Guid.NewGuid())])
+        );
+        Assert.True(pkgExactIdNotFound.IsSuccess);
+        AssertListMetrics(recorder, context);
+        Assert.Equal(0, pkgExactIdNotFound.Value!.TotalRows);
+        Assert.Empty(pkgExactIdNotFound.Value.Items);
+
         // 4. ListPackagesAsync: Pagination and beyond-end
         recorder.Reset();
         var maltPage1 = await packageQueries.ListPackagesAsync(
             new InventoryPackageFilter(
-                CanonicalIngredientId: canonicalMalt.Id,
-                IngredientKind: "Malt",
+                Ingredients: [new("Malt", canonicalMalt.Id)],
                 Offset: 0,
                 Limit: 2
             )
@@ -458,8 +700,7 @@ public sealed class InventoryPackageReservationDatabaseTests(
         recorder.Reset();
         var maltPage2 = await packageQueries.ListPackagesAsync(
             new InventoryPackageFilter(
-                CanonicalIngredientId: canonicalMalt.Id,
-                IngredientKind: "Malt",
+                Ingredients: [new("Malt", canonicalMalt.Id)],
                 Offset: 2,
                 Limit: 2
             )
@@ -474,8 +715,7 @@ public sealed class InventoryPackageReservationDatabaseTests(
         recorder.Reset();
         var maltBeyond = await packageQueries.ListPackagesAsync(
             new InventoryPackageFilter(
-                CanonicalIngredientId: canonicalMalt.Id,
-                IngredientKind: "Malt",
+                Ingredients: [new("Malt", canonicalMalt.Id)],
                 Offset: 100,
                 Limit: 50
             )
@@ -504,7 +744,7 @@ public sealed class InventoryPackageReservationDatabaseTests(
         var details = card.Value!;
         Assert.Equal(graphA.Item.Id, details.Package.Id);
         Assert.Equal(graphA.Item.InitialAmount, details.InitialAmount);
-        Assert.Equal(canonicalMalt.Id, details.Package.CanonicalIngredientId);
+        Assert.Equal(canonicalMalt.Id, details.Package.Ingredient.CanonicalIngredientId);
         Assert.Equal(canonicalMalt.Name, details.Package.CanonicalName);
 
         // Distinct properties for two packages of the same canonical ingredient
@@ -570,7 +810,7 @@ public sealed class InventoryPackageReservationDatabaseTests(
         AssertCardMetrics(recorder, context);
         Assert.Equal(pkgArchived.Id, revealedArchived.Value!.Package.Id);
 
-        // 6. ListActiveReservationsAsync: Baseline & graphA active reservation preservation
+        // 6. ListActiveReservationsAsync: Baseline & active reservation preservation
         recorder.Reset();
         var allRes = await reservationQueries.ListActiveReservationsAsync(
             new InventoryReservationFilter()
@@ -578,16 +818,22 @@ public sealed class InventoryPackageReservationDatabaseTests(
         Assert.True(allRes.IsSuccess);
         AssertListMetrics(recorder, context);
         var resPage = allRes.Value!;
-        // Expected Active reservations for Owner A: graphA.Reservation, resActiveCanonical, resActiveHop (3 items)
-        Assert.Equal(3, resPage.TotalRows);
-        Assert.Equal(3, resPage.Items.Count);
+        // Expected Active reservations for Owner A: 6 items
+        Assert.Equal(6, resPage.TotalRows);
+        Assert.Equal(6, resPage.Items.Count);
         Assert.False(resPage.HasMore);
         Assert.Contains(resPage.Items, x => x.Id == graphA.Reservation.Id);
         Assert.Contains(resPage.Items, x => x.Id == resActiveCanonical.Id);
         Assert.Contains(resPage.Items, x => x.Id == resActiveHop.Id);
+        Assert.Contains(resPage.Items, x => x.Id == resActiveUnmappedYeast.Id);
+        Assert.Contains(resPage.Items, x => x.Id == resActiveNullPlanKind.Id);
+        Assert.Contains(resPage.Items, x => x.Id == resActiveMismatch.Id);
         Assert.DoesNotContain(resPage.Items, x => x.Id == resFulfilled.Id);
         Assert.DoesNotContain(resPage.Items, x => x.Id == resCancelled.Id);
         Assert.DoesNotContain(resPage.Items, x => x.Id == graphB.Reservation.Id);
+        Assert.DoesNotContain(resPage.Items, x => x.Id == resForeignMalt.Id);
+        Assert.DoesNotContain(resPage.Items, x => x.Id == resForeignHop.Id);
+        Assert.DoesNotContain(resPage.Items, x => x.Id == resForeignYeast.Id);
 
         // Verify graphA reservation values preserved unchanged (no second subtraction, no read-time expiry)
         var graphARes = resPage.Items.Single(x => x.Id == graphA.Reservation.Id);
@@ -596,7 +842,32 @@ public sealed class InventoryPackageReservationDatabaseTests(
         Assert.Equal(1000m, graphARes.RequiredAmount);
         Assert.Equal(pastExpiry, graphARes.ExpiresAt);
         Assert.Equal(graphA.Item.Id, graphARes.InventoryItemId);
-        Assert.Equal(canonicalMalt.Id, graphARes.CanonicalIngredientId);
+        Assert.Equal(canonicalMalt.Id, graphARes.Ingredient.CanonicalIngredientId);
+        Assert.Equal("Malt", graphARes.Ingredient.IngredientKind);
+
+        // Verify unmapped reservation with plan kind fallback (stored pkg kind Other, plan kind Yeast -> effective kind Yeast!)
+        var unmappedYeastRes = resPage.Items.Single(x => x.Id == resActiveUnmappedYeast.Id);
+        Assert.Null(unmappedYeastRes.Ingredient.CanonicalIngredientId);
+        Assert.Equal("Yeast", unmappedYeastRes.Ingredient.IngredientKind);
+        Assert.Equal(pkgUnmapped.Id, unmappedYeastRes.InventoryItemId);
+
+        // Verify unmapped reservation with null plan kind -> effective kind null!
+        var nullPlanKindRes = resPage.Items.Single(x => x.Id == resActiveNullPlanKind.Id);
+        Assert.Null(nullPlanKindRes.Ingredient.CanonicalIngredientId);
+        Assert.Null(nullPlanKindRes.Ingredient.IngredientKind);
+        Assert.Equal(pkgEmpty.Id, nullPlanKindRes.InventoryItemId);
+
+        // Verify canonical-linked reservation takes canonical Kind over pkg stored kind (Adjunct) and plan kind (Hop)
+        var mismatchRes = resPage.Items.Single(x => x.Id == resActiveMismatch.Id);
+        Assert.Equal(canonicalMalt.Id, mismatchRes.Ingredient.CanonicalIngredientId);
+        Assert.Equal("Malt", mismatchRes.Ingredient.IngredientKind);
+        Assert.Equal(pkgKindMismatch.Id, mismatchRes.InventoryItemId);
+
+        // Verify canonical-only reservation has null InventoryItemId
+        var canonicalOnlyRes = resPage.Items.Single(x => x.Id == resActiveCanonical.Id);
+        Assert.Equal(canonicalMalt.Id, canonicalOnlyRes.Ingredient.CanonicalIngredientId);
+        Assert.Equal("Malt", canonicalOnlyRes.Ingredient.IngredientKind);
+        Assert.Null(canonicalOnlyRes.InventoryItemId);
 
         // 7. ListActiveReservationsAsync: Combined filters (positive AND, conflicting AND)
         recorder.Reset();
@@ -610,20 +881,21 @@ public sealed class InventoryPackageReservationDatabaseTests(
 
         recorder.Reset();
         var byCanonical = await reservationQueries.ListActiveReservationsAsync(
-            new InventoryReservationFilter(CanonicalIngredientId: canonicalMalt.Id)
+            new InventoryReservationFilter(Ingredients: [new(null, canonicalMalt.Id)])
         );
         Assert.True(byCanonical.IsSuccess);
         AssertListMetrics(recorder, context);
-        Assert.Equal(2, byCanonical.Value!.TotalRows);
+        Assert.Equal(3, byCanonical.Value!.TotalRows); // graphA.Reservation, resActiveCanonical, resActiveMismatch
         Assert.Contains(byCanonical.Value.Items, x => x.InventoryItemId == graphA.Item.Id);
         Assert.Contains(byCanonical.Value.Items, x => x.InventoryItemId == null);
+        Assert.Contains(byCanonical.Value.Items, x => x.InventoryItemId == pkgKindMismatch.Id);
 
         // Positive combined AND
         recorder.Reset();
         var resPositiveCombined = await reservationQueries.ListActiveReservationsAsync(
             new InventoryReservationFilter(
                 InventoryItemId: graphA.Item.Id,
-                CanonicalIngredientId: canonicalMalt.Id
+                Ingredients: [new(null, canonicalMalt.Id)]
             )
         );
         Assert.True(resPositiveCombined.IsSuccess);
@@ -636,7 +908,7 @@ public sealed class InventoryPackageReservationDatabaseTests(
         var resConflictingCombined = await reservationQueries.ListActiveReservationsAsync(
             new InventoryReservationFilter(
                 InventoryItemId: graphA.Item.Id,
-                CanonicalIngredientId: canonicalHop.Id
+                Ingredients: [new(null, canonicalHop.Id)]
             )
         );
         Assert.True(resConflictingCombined.IsSuccess);
@@ -645,49 +917,127 @@ public sealed class InventoryPackageReservationDatabaseTests(
         Assert.Empty(resConflictingCombined.Value.Items);
         Assert.False(resConflictingCombined.Value.HasMore);
 
+        // Fallback plan kind matching: Yeast kind matches unmapped reservation via plan kind
+        recorder.Reset();
+        var resFallback = await reservationQueries.ListActiveReservationsAsync(
+            new InventoryReservationFilter(Ingredients: [new("Yeast", null)])
+        );
+        Assert.True(resFallback.IsSuccess);
+        AssertListMetrics(recorder, context);
+        Assert.Equal(1, resFallback.Value!.TotalRows);
+        Assert.Equal(resActiveUnmappedYeast.Id, Assert.Single(resFallback.Value.Items).Id);
+        Assert.DoesNotContain(resFallback.Value.Items, x => x.Id == resForeignYeast.Id);
+
+        // Null plan kind is excluded from all kind string filters
+        recorder.Reset();
+        var resKindFilterAll = await reservationQueries.ListActiveReservationsAsync(
+            new InventoryReservationFilter(
+                Ingredients: [new("Malt", null), new("Hop", null), new("Yeast", null)]
+            )
+        );
+        Assert.True(resKindFilterAll.IsSuccess);
+        AssertListMetrics(recorder, context);
+        Assert.Equal(5, resKindFilterAll.Value!.TotalRows);
+        Assert.DoesNotContain(resKindFilterAll.Value.Items, x => x.Id == resActiveNullPlanKind.Id);
+
+        // Mixed kind-only plus exact other-kind ID: Hop OR (Malt with canonicalMalt)
+        recorder.Reset();
+        var resMixed = await reservationQueries.ListActiveReservationsAsync(
+            new InventoryReservationFilter(
+                Ingredients: [new("Hop", null), new("Malt", canonicalMalt.Id)]
+            )
+        );
+        Assert.True(resMixed.IsSuccess);
+        AssertListMetrics(recorder, context);
+        Assert.Equal(4, resMixed.Value!.TotalRows);
+        Assert.Contains(resMixed.Value.Items, x => x.Id == resActiveHop.Id);
+        Assert.Contains(resMixed.Value.Items, x => x.Id == graphA.Reservation.Id);
+        Assert.Contains(resMixed.Value.Items, x => x.Id == resActiveCanonical.Id);
+        Assert.Contains(resMixed.Value.Items, x => x.Id == resActiveMismatch.Id);
+        Assert.DoesNotContain(resMixed.Value.Items, x => x.Id == resForeignHop.Id);
+        Assert.DoesNotContain(resMixed.Value.Items, x => x.Id == resForeignMalt.Id);
+
+        // Within-pair mismatch plus valid alternative
+        recorder.Reset();
+        var resPairMismatch = await reservationQueries.ListActiveReservationsAsync(
+            new InventoryReservationFilter(
+                Ingredients: [new("Hop", canonicalMalt.Id), new("Yeast", null)]
+            )
+        );
+        Assert.True(resPairMismatch.IsSuccess);
+        AssertListMetrics(recorder, context);
+        Assert.Equal(1, resPairMismatch.Value!.TotalRows);
+        Assert.Equal(resActiveUnmappedYeast.Id, Assert.Single(resPairMismatch.Value.Items).Id);
+
+        // Overlap and duplicate selections
+        recorder.Reset();
+        var resOverlap = await reservationQueries.ListActiveReservationsAsync(
+            new InventoryReservationFilter(
+                Ingredients:
+                [
+                    new("Malt", null),
+                    new(null, canonicalMalt.Id),
+                    new("Malt", canonicalMalt.Id),
+                ]
+            )
+        );
+        Assert.True(resOverlap.IsSuccess);
+        AssertListMetrics(recorder, context);
+        Assert.Equal(3, resOverlap.Value!.TotalRows); // Each of the 3 Malt reservations returned once
+        Assert.Equal(3, resOverlap.Value.Items.Count);
+
+        // Exact-ID / no-descendant
+        recorder.Reset();
+        var resExactIdNotFound = await reservationQueries.ListActiveReservationsAsync(
+            new InventoryReservationFilter(Ingredients: [new(null, Guid.NewGuid())])
+        );
+        Assert.True(resExactIdNotFound.IsSuccess);
+        AssertListMetrics(recorder, context);
+        Assert.Equal(0, resExactIdNotFound.Value!.TotalRows);
+        Assert.Empty(resExactIdNotFound.Value.Items);
+
         // 8. ListActiveReservationsAsync: Pagination, no overlap, beyond-end
         recorder.Reset();
         var resPage1 = await reservationQueries.ListActiveReservationsAsync(
-            new InventoryReservationFilter(Offset: 0, Limit: 1)
+            new InventoryReservationFilter(
+                Ingredients: [new(null, canonicalMalt.Id)],
+                Offset: 0,
+                Limit: 2
+            )
         );
         Assert.True(resPage1.IsSuccess);
         AssertListMetrics(recorder, context);
         Assert.Equal(3, resPage1.Value!.TotalRows);
-        Assert.Single(resPage1.Value.Items);
+        Assert.Equal(2, resPage1.Value.Items.Count);
         Assert.True(resPage1.Value.HasMore);
-        var resItem1 = resPage1.Value.Items[0];
 
         recorder.Reset();
         var resPage2 = await reservationQueries.ListActiveReservationsAsync(
-            new InventoryReservationFilter(Offset: 1, Limit: 1)
+            new InventoryReservationFilter(
+                Ingredients: [new(null, canonicalMalt.Id)],
+                Offset: 2,
+                Limit: 2
+            )
         );
         Assert.True(resPage2.IsSuccess);
         AssertListMetrics(recorder, context);
         Assert.Equal(3, resPage2.Value!.TotalRows);
         Assert.Single(resPage2.Value.Items);
-        Assert.True(resPage2.Value.HasMore);
-        var resItem2 = resPage2.Value.Items[0];
-
-        recorder.Reset();
-        var resPage3 = await reservationQueries.ListActiveReservationsAsync(
-            new InventoryReservationFilter(Offset: 2, Limit: 1)
-        );
-        Assert.True(resPage3.IsSuccess);
-        AssertListMetrics(recorder, context);
-        Assert.Equal(3, resPage3.Value!.TotalRows);
-        Assert.Single(resPage3.Value.Items);
-        Assert.False(resPage3.Value.HasMore);
-        var resItem3 = resPage3.Value.Items[0];
+        Assert.False(resPage2.Value.HasMore);
 
         // Assert no overlap across pages
-        Assert.NotEqual(resItem1.Id, resItem2.Id);
-        Assert.NotEqual(resItem2.Id, resItem3.Id);
-        Assert.NotEqual(resItem1.Id, resItem3.Id);
+        Assert.Empty(
+            resPage1.Value.Items.Select(x => x.Id).Intersect(resPage2.Value.Items.Select(x => x.Id))
+        );
 
         // Beyond end pagination
         recorder.Reset();
         var resBeyond = await reservationQueries.ListActiveReservationsAsync(
-            new InventoryReservationFilter(Offset: int.MaxValue, Limit: 50)
+            new InventoryReservationFilter(
+                Ingredients: [new(null, canonicalMalt.Id)],
+                Offset: int.MaxValue,
+                Limit: 50
+            )
         );
         Assert.True(resBeyond.IsSuccess);
         AssertListMetrics(recorder, context);
@@ -761,8 +1111,9 @@ public sealed class InventoryPackageReservationDatabaseTests(
         Guid recipeVersionId,
         Guid revisionId,
         Guid? canonicalId,
-        string kind,
-        int position
+        string? kind,
+        int position,
+        Guid? unmappedPackageId = null
     ) =>
         new()
         {
@@ -771,12 +1122,14 @@ public sealed class InventoryPackageReservationDatabaseTests(
             BrewPlanId = planId,
             SourceRecipeVersionId = recipeVersionId,
             CanonicalIngredientId = canonicalId,
+            UnmappedPackageId = unmappedPackageId,
             OriginalName = $"Plan Ing {position}",
             Amount = 1000m,
             Unit = "g",
             IngredientKind = kind,
             PropertyBasis = "Package",
-            StockMode = "Tracked",
+            StockMode =
+                canonicalId.HasValue || unmappedPackageId.HasValue ? "Tracked" : "AssumedAvailable",
             Position = position,
             Stage = "Boil",
             CreatedAt = DateTimeOffset.UtcNow,

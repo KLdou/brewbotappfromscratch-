@@ -2,24 +2,15 @@ using BrewBotApp.Application.Canonical;
 using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.Application.Inventory.Models.Filters;
+using BrewBotApp.Application.Inventory.Models.Ingredients;
 using BrewBotApp.Application.Inventory.Models.Queries;
 using BrewBotApp.Application.Inventory.Models.Results;
+using BrewBotApp.Application.Inventory.Validation;
 
 namespace BrewBotApp.Application.Inventory.Queries;
 
 public sealed class InventoryQueries : IInventoryQueries
 {
-    private static readonly HashSet<string> allowedKinds = new(StringComparer.Ordinal)
-    {
-        "Malt",
-        "Hop",
-        "Yeast",
-        "WaterAddition",
-        "Adjunct",
-        "FiningOrProcessingAid",
-        "Other",
-    };
-
     private readonly IInventoryRepository inventoryRepository;
     private readonly ICanonicalHierarchyRepository hierarchyRepository;
     private readonly IApplicationActorContext actorContext;
@@ -37,26 +28,27 @@ public sealed class InventoryQueries : IInventoryQueries
         this.actorContext = actorContext ?? throw new ArgumentNullException(nameof(actorContext));
     }
 
-    public async Task<QueryResult<InventorySummaryPage<InventoryCommonBalance>>> GetCommonAsync(
-        InventorySummaryQuery query,
+    public async Task<QueryResult<InventoryCommonPage>> GetCommonAsync(
+        InventoryCommonQuery query,
         CancellationToken cancellationToken = default
     )
     {
-        var access = CheckAccess(cancellationToken);
+        var access = this.CheckAccess(cancellationToken);
         if (access.Error is not null)
         {
-            return QueryResult<InventorySummaryPage<InventoryCommonBalance>>.Failure(access.Error);
+            return QueryResult<InventoryCommonPage>.Failure(access.Error);
         }
 
-        var validation = Validate(query, common: true);
+        var validation = ValidateCommon(query);
         if (validation is not null)
         {
-            return QueryResult<InventorySummaryPage<InventoryCommonBalance>>.Failure(validation);
+            return QueryResult<InventoryCommonPage>.Failure(validation);
         }
 
         var balances = await this.inventoryRepository.ListIngredientBalancesAsync(
             access.UserId,
             new InventoryBalanceFilter(
+                Ingredients: null,
                 IncludeArchived: query!.IncludeArchived,
                 IncludeEmpty: query.IncludeEmpty
             ),
@@ -64,8 +56,8 @@ public sealed class InventoryQueries : IInventoryQueries
         );
 
         var mappedKinds = balances
-            .Where(x => x.CanonicalIngredientId.HasValue)
-            .Select(x => x.IngredientKind)
+            .Where(x => x.Ingredient.CanonicalIngredientId.HasValue)
+            .Select(x => x.Ingredient.IngredientKind)
             .Where(x => x is not null)
             .Distinct(StringComparer.Ordinal)
             .Cast<string>()
@@ -88,18 +80,18 @@ public sealed class InventoryQueries : IInventoryQueries
         {
             Guid? rootId = null;
             string? rootName = null;
-            var unmapped = !balance.CanonicalIngredientId.HasValue;
+            var unmapped = !balance.Ingredient.CanonicalIngredientId.HasValue;
             if (!unmapped)
             {
                 var root = ResolveRoot(
-                    balance.CanonicalIngredientId!.Value,
-                    balance.IngredientKind,
+                    balance.Ingredient.CanonicalIngredientId!.Value,
+                    balance.Ingredient.IngredientKind,
                     hierarchy,
                     rootCache
                 );
                 if (root is null)
                 {
-                    return QueryResult<InventorySummaryPage<InventoryCommonBalance>>.Failure(
+                    return QueryResult<InventoryCommonPage>.Failure(
                         new QueryError(QueryFailureKind.InvalidData, "CanonicalHierarchy")
                     );
                 }
@@ -108,71 +100,79 @@ public sealed class InventoryQueries : IInventoryQueries
                 rootName = root.Name;
             }
 
-            var key = (balance.IngredientKind, rootId, rootName, balance.Unit, unmapped);
+            var key = (balance.Ingredient.IngredientKind, rootId, rootName, balance.Unit, unmapped);
             var current = grouped.GetValueOrDefault(key);
             grouped[key] = (current.Amount + balance.Amount, current.Count + balance.PackageCount);
         }
 
         var ordered = grouped
             .Select(x => new InventoryCommonBalance(
-                x.Key.Kind,
-                x.Key.RootId,
+                new InventoryIngredientReference(x.Key.Kind, x.Key.RootId),
                 x.Key.RootName,
                 x.Key.Unit,
                 x.Value.Amount,
                 x.Value.Count,
                 x.Key.Unmapped
             ))
-            .OrderBy(x => x.IngredientKind, StringComparer.Ordinal)
+            .OrderBy(x => x.RootIngredient.IngredientKind, StringComparer.Ordinal)
             .ThenBy(x => x.RootName, StringComparer.Ordinal)
-            .ThenBy(x => x.RootIngredientId)
+            .ThenBy(x => x.RootIngredient.CanonicalIngredientId)
             .ThenBy(x => x.Unit, StringComparer.Ordinal)
             .ToArray();
 
-        return QueryResult<InventorySummaryPage<InventoryCommonBalance>>.Success(
-            Page(ordered, query!)
+        var items = ordered.Skip(query!.Offset).Take(query.Limit).ToArray();
+        return QueryResult<InventoryCommonPage>.Success(
+            new InventoryCommonPage(
+                items,
+                query,
+                ordered.Length,
+                (long)query.Offset + items.Length < ordered.Length
+            )
         );
     }
 
-    public async Task<
-        QueryResult<InventorySummaryPage<InventoryIngredientBalance>>
-    > GetDetailedAsync(InventorySummaryQuery query, CancellationToken cancellationToken = default)
+    public async Task<QueryResult<InventoryDetailedPage>> GetDetailedAsync(
+        InventoryDetailedQuery query,
+        CancellationToken cancellationToken = default
+    )
     {
-        var access = CheckAccess(cancellationToken);
+        var access = this.CheckAccess(cancellationToken);
         if (access.Error is not null)
         {
-            return QueryResult<InventorySummaryPage<InventoryIngredientBalance>>.Failure(
-                access.Error
-            );
+            return QueryResult<InventoryDetailedPage>.Failure(access.Error);
         }
 
-        var validation = Validate(query, common: false);
+        var (querySnapshot, validation) = ValidateDetailed(query);
         if (validation is not null)
         {
-            return QueryResult<InventorySummaryPage<InventoryIngredientBalance>>.Failure(
-                validation
-            );
+            return QueryResult<InventoryDetailedPage>.Failure(validation);
         }
 
         var balances = await this.inventoryRepository.ListIngredientBalancesAsync(
             access.UserId,
             new InventoryBalanceFilter(
-                query!.IngredientKind,
-                query.CanonicalIngredientId,
-                query.IncludeArchived,
-                query.IncludeEmpty
+                Ingredients: querySnapshot!.Ingredients,
+                IncludeArchived: querySnapshot.IncludeArchived,
+                IncludeEmpty: querySnapshot.IncludeEmpty
             ),
             cancellationToken
         );
         var ordered = balances
-            .OrderBy(x => x.IngredientKind, StringComparer.Ordinal)
+            .OrderBy(x => x.Ingredient.IngredientKind, StringComparer.Ordinal)
             .ThenBy(x => x.Name, StringComparer.Ordinal)
-            .ThenBy(x => x.CanonicalIngredientId)
+            .ThenBy(x => x.Ingredient.CanonicalIngredientId)
             .ThenBy(x => x.InventoryItemId)
             .ThenBy(x => x.Unit, StringComparer.Ordinal)
             .ToArray();
-        return QueryResult<InventorySummaryPage<InventoryIngredientBalance>>.Success(
-            Page(ordered, query)
+
+        var items = ordered.Skip(querySnapshot!.Offset).Take(querySnapshot.Limit).ToArray();
+        return QueryResult<InventoryDetailedPage>.Success(
+            new InventoryDetailedPage(
+                items,
+                querySnapshot,
+                ordered.Length,
+                (long)querySnapshot.Offset + items.Length < ordered.Length
+            )
         );
     }
 
@@ -193,43 +193,11 @@ public sealed class InventoryQueries : IInventoryQueries
         return (userId, null);
     }
 
-    private static QueryError? Validate(InventorySummaryQuery? query, bool common)
+    private static QueryError? ValidateCommon(InventoryCommonQuery? query)
     {
         if (query is null)
         {
             return new QueryError(QueryFailureKind.InvalidRequest, "query");
-        }
-
-        if (
-            query.IngredientKind is not null
-            && (
-                string.IsNullOrWhiteSpace(query.IngredientKind)
-                || !allowedKinds.Contains(query.IngredientKind)
-            )
-        )
-        {
-            return new QueryError(QueryFailureKind.InvalidRequest, nameof(query.IngredientKind));
-        }
-
-        if (common && query.IngredientKind is not null)
-        {
-            return new QueryError(QueryFailureKind.InvalidRequest, nameof(query.IngredientKind));
-        }
-
-        if (query.CanonicalIngredientId == Guid.Empty)
-        {
-            return new QueryError(
-                QueryFailureKind.InvalidRequest,
-                nameof(query.CanonicalIngredientId)
-            );
-        }
-
-        if (common && query.CanonicalIngredientId.HasValue)
-        {
-            return new QueryError(
-                QueryFailureKind.InvalidRequest,
-                nameof(query.CanonicalIngredientId)
-            );
         }
 
         if (query.Offset < 0)
@@ -245,15 +213,46 @@ public sealed class InventoryQueries : IInventoryQueries
         return null;
     }
 
-    private static InventorySummaryPage<T> Page<T>(T[] ordered, InventorySummaryQuery query)
+    private static (InventoryDetailedQuery? Snapshot, QueryError? Error) ValidateDetailed(
+        InventoryDetailedQuery? query
+    )
     {
-        var items = ordered.Skip(query.Offset).Take(query.Limit).ToArray();
-        return new InventorySummaryPage<T>(
-            items,
-            query,
-            ordered.Length,
-            (long)query.Offset + items.Length < ordered.Length
-        );
+        if (query is null)
+        {
+            return (null, new QueryError(QueryFailureKind.InvalidRequest, "query"));
+        }
+
+        if (query.Ingredients is not null)
+        {
+            if (query.Ingredients.Count > InventoryIngredientSelectionValidation.MaxSelections)
+            {
+                return (
+                    null,
+                    new QueryError(QueryFailureKind.InvalidRequest, nameof(query.Ingredients))
+                );
+            }
+
+            var snapshot = query.Ingredients.ToArray();
+            var selectionError = InventoryIngredientSelectionValidation.Validate(snapshot);
+            if (selectionError is not null)
+            {
+                return (null, selectionError);
+            }
+
+            query = query with { Ingredients = snapshot };
+        }
+
+        if (query.Offset < 0)
+        {
+            return (null, new QueryError(QueryFailureKind.InvalidRequest, nameof(query.Offset)));
+        }
+
+        if (query.Limit is < 1 or > 200)
+        {
+            return (null, new QueryError(QueryFailureKind.InvalidRequest, nameof(query.Limit)));
+        }
+
+        return (query, null);
     }
 
     private static CanonicalHierarchyNode? ResolveRoot(

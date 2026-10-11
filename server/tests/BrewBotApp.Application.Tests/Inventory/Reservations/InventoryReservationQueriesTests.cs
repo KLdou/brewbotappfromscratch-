@@ -2,6 +2,7 @@ using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Models.Filters;
+using BrewBotApp.Application.Inventory.Models.Ingredients;
 using BrewBotApp.Application.Inventory.Models.Results;
 using BrewBotApp.Application.Inventory.Reservations;
 using Xunit;
@@ -92,48 +93,46 @@ public sealed class InventoryReservationQueriesTests
         Assert.Empty(repo.CallOrder);
     }
 
-    [Theory]
-    [InlineData(null, null, null, "query")]
-    [InlineData("00000000-0000-0000-0000-000000000000", null, null, "InventoryItemId")]
-    [InlineData(null, "00000000-0000-0000-0000-000000000000", null, "CanonicalIngredientId")]
-    [InlineData(null, null, -1, "Offset")]
-    public async Task ListActiveReservationsAsync_InvalidArguments_ReturnsInvalidRequestWithField(
-        string? itemIdStr,
-        string? canonicalIdStr,
-        int? offset,
-        string expectedField
-    )
+    [Fact]
+    public async Task ListActiveReservationsAsync_NullQuery_ReturnsInvalidRequest()
     {
         var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
         var repo = new InventoryReadRepositoryFake();
         var queries = new InventoryReservationQueries(repo, actor);
 
-        InventoryReservationFilter? query = (itemIdStr, canonicalIdStr, offset) switch
-        {
-            (null, null, null) => null,
-            _ => new InventoryReservationFilter(
-                InventoryItemId: itemIdStr is not null ? Guid.Parse(itemIdStr) : null,
-                CanonicalIngredientId: canonicalIdStr is not null
-                    ? Guid.Parse(canonicalIdStr)
-                    : null,
-                Offset: offset ?? 0
-            ),
-        };
-
-        var result = await queries.ListActiveReservationsAsync(query!);
+        var result = await queries.ListActiveReservationsAsync(null!);
 
         Assert.False(result.IsSuccess);
         Assert.Equal(QueryFailureKind.InvalidRequest, result.Error!.Kind);
-        Assert.Equal(expectedField, result.Error.Field);
+        Assert.Equal("query", result.Error.Field);
+        Assert.Empty(repo.CallOrder);
+    }
+
+    [Fact]
+    public async Task ListActiveReservationsAsync_EmptyInventoryItemId_ReturnsInvalidRequest()
+    {
+        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var repo = new InventoryReadRepositoryFake();
+        var queries = new InventoryReservationQueries(repo, actor);
+
+        var result = await queries.ListActiveReservationsAsync(
+            new InventoryReservationFilter(InventoryItemId: Guid.Empty)
+        );
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(QueryFailureKind.InvalidRequest, result.Error!.Kind);
+        Assert.Equal("InventoryItemId", result.Error.Field);
         Assert.Empty(repo.CallOrder);
     }
 
     [Theory]
-    [InlineData(0)]
-    [InlineData(-5)]
-    [InlineData(201)]
-    public async Task ListActiveReservationsAsync_InvalidLimit_ReturnsInvalidRequest(
-        int invalidLimit
+    [InlineData("malt")]
+    [InlineData("HOP")]
+    [InlineData("unknown")]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task ListActiveReservationsAsync_InvalidKindOrCase_ReturnsInvalidRequest(
+        string invalidKind
     )
     {
         var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
@@ -141,13 +140,65 @@ public sealed class InventoryReservationQueriesTests
         var queries = new InventoryReservationQueries(repo, actor);
 
         var result = await queries.ListActiveReservationsAsync(
-            new InventoryReservationFilter(Limit: invalidLimit)
+            new InventoryReservationFilter(Ingredients: [new(invalidKind, null)])
         );
 
         Assert.False(result.IsSuccess);
         Assert.Equal(QueryFailureKind.InvalidRequest, result.Error!.Kind);
-        Assert.Equal("Limit", result.Error.Field);
+        Assert.Equal("Ingredients[0].IngredientKind", result.Error.Field);
         Assert.Empty(repo.CallOrder);
+    }
+
+    [Theory]
+    [InlineData(-1, 50, "Offset")]
+    [InlineData(0, 0, "Limit")]
+    [InlineData(0, -5, "Limit")]
+    [InlineData(0, 201, "Limit")]
+    public async Task ListActiveReservationsAsync_InvalidPagination_ReturnsInvalidRequest(
+        int offset,
+        int limit,
+        string expectedField
+    )
+    {
+        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var repo = new InventoryReadRepositoryFake();
+        var queries = new InventoryReservationQueries(repo, actor);
+
+        var result = await queries.ListActiveReservationsAsync(
+            new InventoryReservationFilter(Offset: offset, Limit: limit)
+        );
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(QueryFailureKind.InvalidRequest, result.Error!.Kind);
+        Assert.Equal(expectedField, result.Error.Field);
+        Assert.Empty(repo.CallOrder);
+    }
+
+    [Fact]
+    public async Task ListActiveReservationsAsync_ValidKinds_AcceptedByValidation()
+    {
+        string[] validKinds =
+        [
+            "Malt",
+            "Hop",
+            "Yeast",
+            "WaterAddition",
+            "Adjunct",
+            "FiningOrProcessingAid",
+            "Other",
+        ];
+        foreach (var kind in validKinds)
+        {
+            var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+            var repo = new InventoryReadRepositoryFake { ReservationCount = 0, Reservations = [] };
+            var queries = new InventoryReservationQueries(repo, actor);
+
+            var result = await queries.ListActiveReservationsAsync(
+                new InventoryReservationFilter(Ingredients: [new(kind, null)])
+            );
+
+            Assert.True(result.IsSuccess);
+        }
     }
 
     [Fact]
@@ -163,7 +214,11 @@ public sealed class InventoryReservationQueriesTests
             Reservations = [res1, res2],
         };
         var queries = new InventoryReservationQueries(repo, actor);
-        var filter = new InventoryReservationFilter(Offset: 0, Limit: 2);
+        var filter = new InventoryReservationFilter(
+            Ingredients: [new("Hop", null)],
+            Offset: 0,
+            Limit: 2
+        );
 
         using var cts = new CancellationTokenSource();
         var result = await queries.ListActiveReservationsAsync(filter, cts.Token);
@@ -176,19 +231,23 @@ public sealed class InventoryReservationQueriesTests
 
         Assert.Single(repo.ReservationCountCalls);
         Assert.Equal(userId, repo.ReservationCountCalls[0].OwnerId);
-        Assert.Equal(filter, repo.ReservationCountCalls[0].Filter);
+        Assert.Equal(filter.Offset, repo.ReservationCountCalls[0].Filter.Offset);
+        Assert.Equal(filter.Limit, repo.ReservationCountCalls[0].Filter.Limit);
         Assert.Equal(cts.Token, repo.ReservationCountCalls[0].Token);
 
         Assert.Single(repo.ReservationListCalls);
         Assert.Equal(userId, repo.ReservationListCalls[0].OwnerId);
-        Assert.Equal(filter, repo.ReservationListCalls[0].Filter);
+        Assert.Equal(filter.Offset, repo.ReservationListCalls[0].Filter.Offset);
+        Assert.Equal(filter.Limit, repo.ReservationListCalls[0].Filter.Limit);
         Assert.Equal(cts.Token, repo.ReservationListCalls[0].Token);
 
         var page = result.Value!;
         Assert.Equal(2, page.Items.Count);
         Assert.Equal(4, page.TotalRows);
         Assert.True(page.HasMore); // 0 + 2 < 4
-        Assert.Equal(filter, page.Query);
+        Assert.Equal(filter.Offset, page.Query.Offset);
+        Assert.Equal(filter.Limit, page.Query.Limit);
+        Assert.Single(page.Query.Ingredients!);
     }
 
     [Theory]
@@ -224,7 +283,7 @@ public sealed class InventoryReservationQueriesTests
         Assert.Equal(returnedCount, result.Value!.Items.Count);
         Assert.Equal(totalRows, result.Value.TotalRows);
         Assert.Equal(expectedHasMore, result.Value.HasMore);
-        Assert.Equal(query, result.Value.Query);
+        Assert.Equal(query.Offset, result.Value.Query.Offset);
     }
 
     [Fact]
@@ -265,60 +324,193 @@ public sealed class InventoryReservationQueriesTests
         Assert.Equal(2, repo.CallOrder.Count);
     }
 
-    [Theory]
-    [InlineData(
-        "00000000-0000-0000-0000-000000000000",
-        "00000000-0000-0000-0000-000000000000",
-        -1,
-        0,
-        "InventoryItemId"
-    )]
-    [InlineData(
-        "00000000-0000-0000-0000-000000000000",
-        "00000000-0000-0000-0000-000000000000",
-        0,
-        50,
-        "InventoryItemId"
-    )]
-    [InlineData("00000000-0000-0000-0000-000000000000", null, -1, 50, "InventoryItemId")]
-    [InlineData("00000000-0000-0000-0000-000000000000", null, 0, 0, "InventoryItemId")]
-    [InlineData("00000000-0000-0000-0000-000000000000", null, 0, 201, "InventoryItemId")]
-    [InlineData(null, "00000000-0000-0000-0000-000000000000", -1, 0, "CanonicalIngredientId")]
-    [InlineData(null, "00000000-0000-0000-0000-000000000000", -1, 50, "CanonicalIngredientId")]
-    [InlineData(null, "00000000-0000-0000-0000-000000000000", 0, 0, "CanonicalIngredientId")]
-    [InlineData(null, "00000000-0000-0000-0000-000000000000", 0, 201, "CanonicalIngredientId")]
-    [InlineData(null, null, -1, 0, "Offset")]
-    [InlineData(null, null, -1, 201, "Offset")]
-    public async Task ListActiveReservationsAsync_SimultaneousInvalidFields_FollowsPrecedenceWithZeroRepoCalls(
-        string? itemIdStr,
-        string? canonicalIdStr,
-        int offset,
-        int limit,
-        string expectedField
-    )
+    [Fact]
+    public async Task ListActiveReservationsAsync_SimultaneousInvalidFields_FollowsPrecedenceWithZeroRepoCalls()
     {
         var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
         var repo = new InventoryReadRepositoryFake();
         var queries = new InventoryReservationQueries(repo, actor);
-        var itemId = itemIdStr is not null ? Guid.Parse(itemIdStr) : (Guid?)null;
-        var canonicalId = canonicalIdStr is not null ? Guid.Parse(canonicalIdStr) : (Guid?)null;
-        var query = new InventoryReservationFilter(
-            InventoryItemId: itemId,
-            CanonicalIngredientId: canonicalId,
-            Offset: offset,
-            Limit: limit
+
+        // 1. InventoryItemId empty precedes Ingredients
+        var r1 = await queries.ListActiveReservationsAsync(
+            new InventoryReservationFilter(
+                InventoryItemId: Guid.Empty,
+                Ingredients: [new("InvalidKind", null)],
+                Offset: -1,
+                Limit: 0
+            )
+        );
+        Assert.Equal("InventoryItemId", r1.Error!.Field);
+
+        // 2. Ingredients size precedes Ingredients entries
+        var list101WithBadEntry = Enumerable
+            .Range(0, 101)
+            .Select(_ => new InventoryIngredientReference("InvalidKind", null))
+            .ToList();
+        var r2 = await queries.ListActiveReservationsAsync(
+            new InventoryReservationFilter(Ingredients: list101WithBadEntry, Offset: -1)
+        );
+        Assert.Equal("Ingredients", r2.Error!.Field);
+
+        // 3. Ingredients entries precede Offset
+        var r3 = await queries.ListActiveReservationsAsync(
+            new InventoryReservationFilter(
+                Ingredients: [new("InvalidKind", null)],
+                Offset: -1,
+                Limit: 0
+            )
+        );
+        Assert.Equal("Ingredients[0].IngredientKind", r3.Error!.Field);
+
+        // 4. Offset precedes Limit
+        var r4 = await queries.ListActiveReservationsAsync(
+            new InventoryReservationFilter(Offset: -1, Limit: 0)
+        );
+        Assert.Equal("Offset", r4.Error!.Field);
+
+        Assert.Empty(repo.CallOrder);
+    }
+
+    [Fact]
+    public async Task ListActiveReservationsAsync_NullAndEmptyIngredients_BothImposeNoSubjectRestrictionAndEcho()
+    {
+        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var repo = new InventoryReadRepositoryFake { ReservationCount = 0, Reservations = [] };
+        var queries = new InventoryReservationQueries(repo, actor);
+
+        var nullRes = await queries.ListActiveReservationsAsync(
+            new InventoryReservationFilter(Ingredients: null)
+        );
+        var emptyRes = await queries.ListActiveReservationsAsync(
+            new InventoryReservationFilter(Ingredients: [])
         );
 
-        var result = await queries.ListActiveReservationsAsync(query);
+        Assert.True(nullRes.IsSuccess);
+        Assert.Null(nullRes.Value!.Query.Ingredients);
+        Assert.Null(repo.ReservationCountCalls[0].Filter.Ingredients);
 
-        Assert.False(result.IsSuccess);
-        Assert.Equal(QueryFailureKind.InvalidRequest, result.Error!.Kind);
-        Assert.Equal(expectedField, result.Error.Field);
-        Assert.Equal(1, actor.UserIdReadCount);
-        Assert.Equal(1, actor.PermissionCheckCount);
+        Assert.True(emptyRes.IsSuccess);
+        Assert.NotNull(emptyRes.Value!.Query.Ingredients);
+        Assert.Empty(emptyRes.Value.Query.Ingredients!);
+        Assert.NotNull(repo.ReservationCountCalls[1].Filter.Ingredients);
+        Assert.Empty(repo.ReservationCountCalls[1].Filter.Ingredients!);
+    }
+
+    [Fact]
+    public async Task ListActiveReservationsAsync_Boundary100Passes_101RejectsWithIngredients()
+    {
+        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var repo = new InventoryReadRepositoryFake { ReservationCount = 0, Reservations = [] };
+        var queries = new InventoryReservationQueries(repo, actor);
+
+        var list100 = Enumerable
+            .Range(0, 100)
+            .Select(_ => new InventoryIngredientReference("Hop", null))
+            .ToList();
+        var passRes = await queries.ListActiveReservationsAsync(
+            new InventoryReservationFilter(Ingredients: list100)
+        );
+        Assert.True(passRes.IsSuccess);
+
+        var list101 = Enumerable
+            .Range(0, 101)
+            .Select(_ => new InventoryIngredientReference("Hop", null))
+            .ToList();
+        var failRes = await queries.ListActiveReservationsAsync(
+            new InventoryReservationFilter(Ingredients: list101)
+        );
+        Assert.False(failRes.IsSuccess);
+        Assert.Equal("Ingredients", failRes.Error!.Field);
+        Assert.Single(repo.ReservationCountCalls);
+    }
+
+    [Fact]
+    public async Task ListActiveReservationsAsync_RejectsInvalidElementsAtNonzeroIndices()
+    {
+        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var repo = new InventoryReadRepositoryFake();
+        var queries = new InventoryReservationQueries(repo, actor);
+
+        var nullElem = await queries.ListActiveReservationsAsync(
+            new(Ingredients: [new("Hop", null), null!])
+        );
+        Assert.Equal("Ingredients[1]", nullElem.Error!.Field);
+
+        var bothNull = await queries.ListActiveReservationsAsync(
+            new(Ingredients: [new("Hop", null), new(null, null)])
+        );
+        Assert.Equal("Ingredients[1]", bothNull.Error!.Field);
+
+        var badKind = await queries.ListActiveReservationsAsync(
+            new(Ingredients: [new("Hop", null), new("WrongKind", null)])
+        );
+        Assert.Equal("Ingredients[1].IngredientKind", badKind.Error!.Field);
+
+        var emptyId = await queries.ListActiveReservationsAsync(
+            new(Ingredients: [new("Hop", null), new(null, Guid.Empty)])
+        );
+        Assert.Equal("Ingredients[1].CanonicalIngredientId", emptyId.Error!.Field);
+
         Assert.Empty(repo.CallOrder);
-        Assert.Empty(repo.ReservationCountCalls);
-        Assert.Empty(repo.ReservationListCalls);
+    }
+
+    [Fact]
+    public async Task ListActiveReservationsAsync_PreservesMutableListSnapshot()
+    {
+        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var repo = new InventoryReadRepositoryFake { ReservationCount = 1, Reservations = [] };
+        var countEntered = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var proceedCount = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+
+        repo.OnCountReservations = async filter =>
+        {
+            countEntered.SetResult(true);
+            await proceedCount.Task;
+            return 1;
+        };
+
+        var queries = new InventoryReservationQueries(repo, actor);
+        var mutable = new List<InventoryIngredientReference> { new("Hop", null) };
+        var filter = new InventoryReservationFilter(Ingredients: mutable);
+
+        var queryTask = queries.ListActiveReservationsAsync(filter);
+        await countEntered.Task;
+
+        // Mutate caller's list while CountActiveReservationsAsync is suspended
+        mutable.Add(new("Malt", null));
+        mutable.Clear();
+
+        proceedCount.SetResult(true);
+        var res = await queryTask;
+
+        Assert.True(res.IsSuccess);
+        Assert.Single(res.Value!.Query.Ingredients!);
+        Assert.Equal("Hop", res.Value.Query.Ingredients![0].IngredientKind);
+
+        Assert.Equal(2, repo.CallOrder.Count);
+        Assert.Single(repo.ReservationCountCalls[0].Filter.Ingredients!);
+        Assert.Equal("Hop", repo.ReservationCountCalls[0].Filter.Ingredients![0].IngredientKind);
+        Assert.Single(repo.ReservationListCalls[0].Filter.Ingredients!);
+        Assert.Equal("Hop", repo.ReservationListCalls[0].Filter.Ingredients![0].IngredientKind);
+    }
+
+    [Fact]
+    public async Task ListActiveReservationsAsync_AccessFailurePrecedesCollectionEnumeration()
+    {
+        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: false);
+        var repo = new InventoryReadRepositoryFake();
+        var queries = new InventoryReservationQueries(repo, actor);
+
+        var exploding = new ExplodingList();
+        var res = await queries.ListActiveReservationsAsync(new(Ingredients: exploding));
+
+        Assert.False(res.IsSuccess);
+        Assert.Equal(QueryFailureKind.PermissionDenied, res.Error!.Kind);
+        Assert.Empty(repo.CallOrder);
     }
 
     [Fact]
@@ -379,7 +571,7 @@ public sealed class InventoryReservationQueriesTests
             Guid.NewGuid(),
             brewPlanId,
             planIngredientId,
-            canonicalId,
+            new InventoryIngredientReference("Hop", canonicalId),
             packageId,
             1000m,
             "g",
@@ -394,7 +586,7 @@ public sealed class InventoryReservationQueriesTests
             Guid.NewGuid(),
             brewPlanId,
             Guid.NewGuid(),
-            canonicalId,
+            new InventoryIngredientReference("Malt", canonicalId),
             null,
             500m,
             "ml",
@@ -409,7 +601,7 @@ public sealed class InventoryReservationQueriesTests
             Guid.NewGuid(),
             brewPlanId,
             Guid.NewGuid(),
-            null,
+            new InventoryIngredientReference("Other", null),
             packageId,
             5m,
             "each",
@@ -436,7 +628,8 @@ public sealed class InventoryReservationQueriesTests
         Assert.Equal(res1.Id, items[0].Id);
         Assert.Equal(brewPlanId, items[0].BrewPlanId);
         Assert.Equal(planIngredientId, items[0].PlanIngredientId);
-        Assert.Equal(canonicalId, items[0].CanonicalIngredientId);
+        Assert.Equal("Hop", items[0].Ingredient.IngredientKind);
+        Assert.Equal(canonicalId, items[0].Ingredient.CanonicalIngredientId);
         Assert.Equal(packageId, items[0].InventoryItemId);
         Assert.Equal(1000m, items[0].RequiredAmount);
         Assert.Equal("g", items[0].RequiredUnit);
@@ -445,7 +638,8 @@ public sealed class InventoryReservationQueriesTests
         Assert.Equal(pastExpires, items[0].ExpiresAt);
 
         Assert.Equal(res2.Id, items[1].Id);
-        Assert.Equal(canonicalId, items[1].CanonicalIngredientId);
+        Assert.Equal("Malt", items[1].Ingredient.IngredientKind);
+        Assert.Equal(canonicalId, items[1].Ingredient.CanonicalIngredientId);
         Assert.Null(items[1].InventoryItemId);
         Assert.Equal("ml", items[1].RequiredUnit);
         Assert.Equal(500m, items[1].ReservedAmount);
@@ -453,6 +647,8 @@ public sealed class InventoryReservationQueriesTests
         Assert.Equal(futureExpires, items[1].ExpiresAt);
 
         Assert.Equal(res3.Id, items[2].Id);
+        Assert.Equal("Other", items[2].Ingredient.IngredientKind);
+        Assert.Null(items[2].Ingredient.CanonicalIngredientId);
         Assert.Equal("each", items[2].RequiredUnit);
         Assert.Equal(5m, items[2].ReservedAmount);
     }
@@ -466,7 +662,7 @@ public sealed class InventoryReservationQueriesTests
             id,
             Guid.NewGuid(),
             Guid.NewGuid(),
-            canonicalId,
+            new InventoryIngredientReference("Hop", canonicalId),
             itemId,
             500m,
             "g",
@@ -476,4 +672,17 @@ public sealed class InventoryReservationQueriesTests
             DateTimeOffset.UtcNow,
             1
         );
+
+    private sealed class ExplodingList : IReadOnlyList<InventoryIngredientReference>
+    {
+        public int Count => throw new InvalidOperationException("Enumeration attempted");
+        public InventoryIngredientReference this[int index] =>
+            throw new InvalidOperationException("Indexer attempted");
+
+        public IEnumerator<InventoryIngredientReference> GetEnumerator() =>
+            throw new InvalidOperationException("GetEnumerator attempted");
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() =>
+            GetEnumerator();
+    }
 }

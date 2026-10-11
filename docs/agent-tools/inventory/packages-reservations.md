@@ -1,17 +1,20 @@
 # Склад: упаковки, карточка и активные резервы
 
-Статус на 2026-10-11: контракты APP-INV-02 сверены после корректировки R1 и приняты Codex
-по независимым проверкам. Окончательная пользовательская приёмка ещё ожидается.
+Статус на 2026-10-11: контракты APP-INV-02 сверены и приняты Codex по независимым проверкам;
+списки выбора [APP-INV-SELECT-01 после C1](../../superpowers/reports/2026-10-11-inventory-ingredient-selections-codex.md)
+также независимо проверены и приняты Codex.
+Окончательная пользовательская приёмка ещё ожидается.
 Tools ниже описаны, адаптеры не реализованы. Проектные имена
 и camelCase-аргументы следуют [правилам каталога](../README.md); формат JSON-ответа ещё не закреплён.
 
-Основания: [дизайн](../../superpowers/specs/2026-10-10-application-inventory-packages-reservations-design.md)
-и [приёмка](../../superpowers/reports/2026-10-11-application-inventory-packages-reservations-codex.md).
+Основания: [дизайн](../../superpowers/specs/2026-10-10-application-inventory-packages-reservations-design.md),
+[план реализации списков выбора](../../superpowers/plans/2026-10-11-inventory-ingredient-selections.md)
+и [отчёт приёмки](../../superpowers/reports/2026-10-11-application-inventory-packages-reservations-codex.md).
 
 ## inventory_list_packages
 
 **Область:** inventory. **Когда вызывать:** «Какие у меня упаковки хмеля?»,
-«Покажи отдельные партии Magnum», «Какие упаковки открыты?».
+«Покажи отдельные партии Magnum и Cascade», «Какие упаковки открыты?».
 Для последнего вопроса получить список и проверить PackageState/OpenedOn: отдельного фильтра
 по состоянию в контракте нет, частичную страницу нельзя выдавать за весь отобранный список.
 
@@ -22,21 +25,25 @@ Tools ниже описаны, адаптеры не реализованы. П�
 
 **Проектное описание для модели:**
 «Перечислить отдельные физические упаковки ингредиентов текущего пользователя с их остатками
-и характеристиками. Упаковки одного canonical ingredient не объединяются. По умолчанию архив
-скрыт, пустые неархивные упаковки включены. Для количества по каждому ингредиенту использовать
-inventory_get_detailed. Список имеет пагинацию; свободный остаток не вычисляется».
+и характеристиками. Упаковки одного canonical ingredient не объединяются. Можно передать
+список ingredients для выбора типов и/или конкретных канонических ингредиентов (дизъюнкция OR
+между элементами, конъюнкция AND внутри элемента). По умолчанию архив скрыт, пустые неархивные
+упаковки включены. Для количества по каждому ингредиенту использовать inventory_get_detailed.
+Список имеет пагинацию; свободный остаток не вычисляется».
 
 | Аргумент tool → поле Application | Тип | Default и ограничения |
 | --- | --- | --- |
-| canonicalIngredientId → CanonicalIngredientId | UUID? | null; известный canonical ID, Guid.Empty недопустим |
-| ingredientKind → IngredientKind | string? | null; Malt, Hop, Yeast, WaterAddition, Adjunct, FiningOrProcessingAid, Other, ordinal/case-sensitive; пустые/неизвестные строки недопустимы |
+| ingredients → Ingredients | list? | null; список до 100 элементов [InventoryIngredientReference](../../../server/src/BrewBotApp.Application/Inventory/Models/Ingredients/InventoryIngredientReference.cs). Null или пустой список отключает ограничение по ингредиентам |
+| ingredients[i].ingredientKind | string? | Malt, Hop, Yeast, WaterAddition, Adjunct, FiningOrProcessingAid, Other; ordinal/case-sensitive. Пустые, пробельные и неизвестные строки недопустимы |
+| ingredients[i].canonicalIngredientId | UUID? | Известный canonical ID, Guid.Empty недопустим. Семантика точного ID (не включает потомков) |
 | includeArchived → IncludeArchived | bool | false |
 | offset → Offset | int | 0; >=0, int.MaxValue допустим |
 | limit → Limit | int | 50; 1..200 |
 
-Предметные фильтры применяются через AND. IngredientKind — сохранённый тип упаковки,
-даже если он отличается от canonical Kind. Это отличается от mapped строк summary-запросов,
-использующих canonical Kind. IncludeEmpty в этом контракте отсутствует: нулевые остатки включены.
+Дизъюнкция OR применяется между элементами списка ingredients. Внутри каждого элемента
+пара `(ingredientKind, canonicalIngredientId)` применяется через AND.
+IngredientKind в фильтре упаковок сопоставляется с сохранённым типом упаковки,
+даже если он отличается от canonical Kind. IncludeEmpty в этом контракте отсутствует: нулевые остатки включены.
 
 **Успешный ответ:**
 [InventoryPackagePage](../../../server/src/BrewBotApp.Application/Inventory/Models/Results/InventoryPackagePage.cs)
@@ -44,8 +51,10 @@ inventory_get_detailed. Список имеет пагинацию; свобод
 [InventoryPackageSummary](../../../server/src/BrewBotApp.Application/Inventory/Models/Results/InventoryPackageSummary.cs):
 
 - Id — идентификатор физической упаковки для inventory_get_package.
-- CanonicalIngredientId и CanonicalName nullable; OriginalName сохраняется отдельно.
-- IngredientKind nullable; CurrentAmount (decimal) и Unit — физический остаток с единицей.
+- Ingredient — [InventoryIngredientReference](../../../server/src/BrewBotApp.Application/Inventory/Models/Ingredients/InventoryIngredientReference.cs)
+  с IngredientKind (nullable) и CanonicalIngredientId (nullable).
+- CanonicalName nullable; OriginalName сохраняется отдельно.
+- CurrentAmount (decimal) и Unit — физический остаток с единицей.
 - PackageState и nullable AlphaAcidPercent сохраняют различия между упаковками.
 - OpenedOn/BestBefore — nullable DateOnly; CreatedAt — DateTimeOffset,
   ArchivedAt — nullable DateTimeOffset. Не придумывать время суток для DateOnly.
@@ -55,7 +64,7 @@ TotalRows — число совпавших упаковок до пагинац
 Истечение BestBefore не исключает упаковку автоматически. Несопоставленные упаковки остаются
 отдельными с null canonical-полями. Query отражает применённые фильтры.
 
-**Пример:** «Покажи упаковки хмеля» → `{"ingredientKind":"Hop"}`.
+**Пример:** «Покажи упаковки хмеля» → `{"ingredients":[{"ingredientKind":"Hop"}]}`.
 Для двух упаковок одного Magnum вернуть две строки: 80 g с AlphaAcidPercent=12
 и 45 g с AlphaAcidPercent=14, с их собственными Id и состояниями. Detailed для этих же
 упаковок даёт одну строку 125 g, PackageCount=2 и не заменяет выбор физических упаковок.
@@ -86,7 +95,7 @@ CanonicalIngredientId не заменяет PackageId. Если известен
 
 **Успешный ответ:**
 [InventoryPackageDetails](../../../server/src/BrewBotApp.Application/Inventory/Models/Results/InventoryPackageDetails.cs).
-Package содержит InventoryPackageSummary с CurrentAmount и Unit. InitialAmount (decimal)
+Package содержит InventoryPackageSummary с CurrentAmount, Unit и Ingredient. InitialAmount (decimal)
 хранится отдельно от текущего остатка. UpdatedAt — DateTimeOffset.
 
 Остальные поля nullable: ManufacturerName, CountryOfOrigin, Form, CropYear;
@@ -102,7 +111,7 @@ packageId. Если CurrentAmount=45 g, InitialAmount=100 g, AlphaAcidPercent=14
 ## inventory_list_active_reservations
 
 **Область:** inventory. **Когда вызывать:** «Что у меня зарезервировано?»,
-«Какие резервы есть у этой упаковки?», «Что зарезервировано по этому ингредиенту?».
+«Какие резервы есть у этой упаковки?», «Что зарезервировано по этому хмелю или солоду?».
 
 **Application:**
 [IInventoryReservationQueries.ListActiveReservationsAsync](../../../server/src/BrewBotApp.Application/Inventory/Reservations/IInventoryReservationQueries.cs),
@@ -111,21 +120,30 @@ packageId. Если CurrentAmount=45 g, InitialAmount=100 g, AlphaAcidPercent=14
 
 **Проектное описание для модели:**
 «Перечислить активные резервы текущего пользователя, при необходимости по известному
-ID упаковки и/или canonical ingredient. Включает резервы без привязки к упаковке.
+ID упаковки и/или списку выбора ингредиентов ingredients (OR между элементами списка, AND внутри пары).
+Включает резервы без привязки к упаковке.
 ReservedAmount уже означает непогашенный резерв: FulfilledAmount повторно не вычитается.
 Инструмент не освобождает резервы, не определяет свободный остаток и имеет пагинацию».
 
 | Аргумент tool → поле Application | Тип | Default и ограничения |
 | --- | --- | --- |
 | inventoryItemId → InventoryItemId | UUID? | null; Guid.Empty недопустим |
-| canonicalIngredientId → CanonicalIngredientId | UUID? | null; Guid.Empty недопустим |
+| ingredients → Ingredients | list? | null; список до 100 элементов [InventoryIngredientReference](../../../server/src/BrewBotApp.Application/Inventory/Models/Ingredients/InventoryIngredientReference.cs). Null или пустой список отключает ограничение по ингредиентам |
+| ingredients[i].ingredientKind | string? | Malt, Hop, Yeast, WaterAddition, Adjunct, FiningOrProcessingAid, Other; ordinal/case-sensitive. Пустые, пробельные и неизвестные строки недопустимы |
+| ingredients[i].canonicalIngredientId | UUID? | Известный canonical ID, Guid.Empty недопустим. Семантика точного ID |
 | offset → Offset | int | 0; >=0, int.MaxValue допустим |
 | limit → Limit | int | 50; 1..200 |
 
-Оба фильтра применяются через AND. InventoryItemId выбирает только привязанные к этой
-упаковке резервы. Такой список не включает canonical-only резервы и не является полной
-потребностью по ингредиенту. Фильтр CanonicalIngredientId сохраняет canonical-only строки.
+InventoryItemId и список ingredients объединяются через AND. InventoryItemId выбирает только привязанные к этой
+упаковке резервы. Список ingredients объединяет входящие элементы логикой OR, а внутри каждого элемента
+сопоставляет `(ingredientKind AND canonicalIngredientId)`. Для резервов эффективный тип определяется как
+тип канонического ингредиента (если привязан) или тип строки плана (если не привязан).
 Без фильтров возвращаются все активные резервы пользователя; архив статусов не включается.
+
+Для обоих списков каждый элемент ingredients должен содержать хотя бы одно непустое
+поле пары; null-элемент и пара с обоими null-полями недопустимы. Лимит 100 проверяется
+до устранения повторов. Повторы и пересечения условий не удваивают строки или TotalRows.
+Валидный неизвестный canonical ID и несовместимая пара дают пустое совпадение.
 
 **Успешный ответ:**
 [InventoryReservationPage](../../../server/src/BrewBotApp.Application/Inventory/Models/Results/InventoryReservationPage.cs)
@@ -133,7 +151,9 @@ ReservedAmount уже означает непогашенный резерв: Fu
 [InventoryReservationSnapshot](../../../server/src/BrewBotApp.Application/Inventory/Models/Results/InventoryReservationSnapshot.cs):
 
 - Id, BrewPlanId, PlanIngredientId — отдельные идентификаторы резерва, плана и его строки.
-- CanonicalIngredientId и InventoryItemId nullable; отсутствие InventoryItemId не удаляет строку.
+- Ingredient — [InventoryIngredientReference](../../../server/src/BrewBotApp.Application/Inventory/Models/Ingredients/InventoryIngredientReference.cs)
+  с эффективным IngredientKind (nullable) и CanonicalIngredientId (nullable).
+- InventoryItemId nullable; отсутствие InventoryItemId не удаляет строку.
 - RequiredAmount, FulfilledAmount, ReservedAmount — отдельные decimal-факты с RequiredUnit.
 - ExpiresAt nullable и CreatedAt имеют DateTimeOffset; ConcurrencyVersion — long.
 
@@ -152,9 +172,10 @@ scoped actor; UserId/ownerId/permissions отсутствуют в аргуме�
 владельца через текст или ID объекта. Чтения не изменяют данные, не запускают варку,
 не вычитают резервы из физического остатка и не обещают, что ингредиент уже доступен для плана.
 
-Порядок: отмена, однократное чтение UserId, разрешение, затем ввод. Пакетный список проверяет
-query, CanonicalIngredientId, IngredientKind, Offset, Limit; карточка — query, PackageId;
-резервы — query, InventoryItemId, CanonicalIngredientId, Offset, Limit.
+Порядок проверок: отмена, однократное чтение UserId, разрешение, затем входные параметры.
+- Для пакетов: query -> Ingredients (размер > 100) -> элементы Ingredients по индексам (пара null/empty -> IngredientKind -> CanonicalIngredientId) -> Offset -> Limit.
+- Для карточки: query -> PackageId.
+- Для резервов: query -> InventoryItemId (Guid.Empty) -> Ingredients (размер > 100) -> элементы Ingredients по индексам -> Offset -> Limit.
 
 Страницы используют COUNT, затем List последовательно в одном scoped контексте. Два SELECT
 на список, один на карточку; единого snapshot между COUNT/List/следующими вызовами нет.
@@ -166,7 +187,7 @@ TotalRows сохраняется, HasMore=false. Для полного спис�
 | --- | --- | --- |
 | AuthenticationRequired | null | UserId trusted actor пуст; восстановить доверенную сессию, не назначать ID через модель |
 | PermissionDenied | null | Нет InventoryRead; это отказ, не пустой список |
-| InvalidRequest | Первое неверное поле в указанном порядке | Исправить ввод; не повторять неизменённый неверный запрос |
+| InvalidRequest | Первое неверное поле в указанном порядке (query, InventoryItemId, Ingredients, Ingredients[i], Ingredients[i].IngredientKind, Ingredients[i].CanonicalIngredientId, Offset, Limit) | Исправить ввод; не повторять неизменённый неверный запрос |
 | NotFound | null | Только карточка: отсутствующая, чужая или скрытая архивная упаковка; существование чужого объекта не раскрывается |
 
 Нет совпадений в списке — успешная пустая страница. Отсутствующий actor в DI препятствует

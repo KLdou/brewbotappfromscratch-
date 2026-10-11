@@ -3,22 +3,12 @@ using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.Application.Inventory.Models.Filters;
 using BrewBotApp.Application.Inventory.Models.Queries;
 using BrewBotApp.Application.Inventory.Models.Results;
+using BrewBotApp.Application.Inventory.Validation;
 
 namespace BrewBotApp.Application.Inventory.Packages;
 
 public sealed class InventoryPackageQueries : IInventoryPackageQueries
 {
-    private static readonly HashSet<string> allowedKinds = new(StringComparer.Ordinal)
-    {
-        "Malt",
-        "Hop",
-        "Yeast",
-        "WaterAddition",
-        "Adjunct",
-        "FiningOrProcessingAid",
-        "Other",
-    };
-
     private readonly IInventoryRepository inventoryRepository;
     private readonly IApplicationActorContext actorContext;
 
@@ -43,7 +33,7 @@ public sealed class InventoryPackageQueries : IInventoryPackageQueries
             return QueryResult<InventoryPackagePage>.Failure(access.Error);
         }
 
-        var validation = ValidateListPackagesQuery(query);
+        var (querySnapshot, validation) = ValidateListPackagesQuery(query);
         if (validation is not null)
         {
             return QueryResult<InventoryPackagePage>.Failure(validation);
@@ -51,19 +41,19 @@ public sealed class InventoryPackageQueries : IInventoryPackageQueries
 
         var totalRows = await this.inventoryRepository.CountPackagesAsync(
             access.UserId,
-            query!,
+            querySnapshot!,
             cancellationToken
         );
 
         var items = await this.inventoryRepository.ListPackagesAsync(
             access.UserId,
-            query!,
+            querySnapshot!,
             cancellationToken
         );
 
-        var hasMore = (long)query!.Offset + items.Count < totalRows;
+        var hasMore = (long)querySnapshot!.Offset + items.Count < totalRows;
         return QueryResult<InventoryPackagePage>.Success(
-            new InventoryPackagePage(items, query, totalRows, hasMore)
+            new InventoryPackagePage(items, querySnapshot, totalRows, hasMore)
         );
     }
 
@@ -118,43 +108,46 @@ public sealed class InventoryPackageQueries : IInventoryPackageQueries
         return (userId, null);
     }
 
-    private static QueryError? ValidateListPackagesQuery(InventoryPackageFilter? query)
+    private static (InventoryPackageFilter? Snapshot, QueryError? Error) ValidateListPackagesQuery(
+        InventoryPackageFilter? query
+    )
     {
         if (query is null)
         {
-            return new QueryError(QueryFailureKind.InvalidRequest, "query");
+            return (null, new QueryError(QueryFailureKind.InvalidRequest, "query"));
         }
 
-        if (query.CanonicalIngredientId == Guid.Empty)
+        if (query.Ingredients is not null)
         {
-            return new QueryError(
-                QueryFailureKind.InvalidRequest,
-                nameof(query.CanonicalIngredientId)
-            );
-        }
+            if (query.Ingredients.Count > InventoryIngredientSelectionValidation.MaxSelections)
+            {
+                return (
+                    null,
+                    new QueryError(QueryFailureKind.InvalidRequest, nameof(query.Ingredients))
+                );
+            }
 
-        if (
-            query.IngredientKind is not null
-            && (
-                string.IsNullOrWhiteSpace(query.IngredientKind)
-                || !allowedKinds.Contains(query.IngredientKind)
-            )
-        )
-        {
-            return new QueryError(QueryFailureKind.InvalidRequest, nameof(query.IngredientKind));
+            var snapshot = query.Ingredients.ToArray();
+            var selectionError = InventoryIngredientSelectionValidation.Validate(snapshot);
+            if (selectionError is not null)
+            {
+                return (null, selectionError);
+            }
+
+            query = query with { Ingredients = snapshot };
         }
 
         if (query.Offset < 0)
         {
-            return new QueryError(QueryFailureKind.InvalidRequest, nameof(query.Offset));
+            return (null, new QueryError(QueryFailureKind.InvalidRequest, nameof(query.Offset)));
         }
 
         if (query.Limit is < 1 or > 200)
         {
-            return new QueryError(QueryFailureKind.InvalidRequest, nameof(query.Limit));
+            return (null, new QueryError(QueryFailureKind.InvalidRequest, nameof(query.Limit)));
         }
 
-        return null;
+        return (query, null);
     }
 
     private static QueryError? ValidateGetPackageQuery(InventoryPackageQuery? query)

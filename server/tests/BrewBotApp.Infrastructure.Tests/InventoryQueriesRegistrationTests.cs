@@ -2,6 +2,7 @@ using BrewBotApp.Application.Canonical;
 using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Models.Filters;
+using BrewBotApp.Application.Inventory.Models.Ingredients;
 using BrewBotApp.Application.Inventory.Models.Results;
 using BrewBotApp.Application.Inventory.Queries;
 using BrewBotApp.Infrastructure;
@@ -46,10 +47,10 @@ public sealed class InventoryQueriesRegistrationTests
         Assert.Same(repositoryB, scopeB.ServiceProvider.GetRequiredService<IInventoryRepository>());
         Assert.NotSame(repositoryA, repositoryB);
 
-        var aHop = await queryA.GetDetailedAsync(new(IngredientKind: "Hop"));
-        var bMalt = await queryB.GetDetailedAsync(new(IngredientKind: "Malt"));
-        var aMalt = await queryA.GetDetailedAsync(new(IngredientKind: "Malt"));
-        var bHop = await queryB.GetDetailedAsync(new(IngredientKind: "Hop"));
+        var aHop = await queryA.GetDetailedAsync(new(Ingredients: [new("Hop", null)]));
+        var bMalt = await queryB.GetDetailedAsync(new(Ingredients: [new("Malt", null)]));
+        var aMalt = await queryA.GetDetailedAsync(new(Ingredients: [new("Malt", null)]));
+        var bHop = await queryB.GetDetailedAsync(new(Ingredients: [new("Hop", null)]));
 
         Assert.All(
             new[] { aHop, aMalt },
@@ -64,12 +65,12 @@ public sealed class InventoryQueriesRegistrationTests
             call =>
             {
                 Assert.Equal(ownerA, call.Owner);
-                Assert.Equal("Hop", call.Filter.IngredientKind);
+                Assert.Equal("Hop", call.Filter.Ingredients![0].IngredientKind);
             },
             call =>
             {
                 Assert.Equal(ownerA, call.Owner);
-                Assert.Equal("Malt", call.Filter.IngredientKind);
+                Assert.Equal("Malt", call.Filter.Ingredients![0].IngredientKind);
             }
         );
         Assert.Collection(
@@ -77,12 +78,12 @@ public sealed class InventoryQueriesRegistrationTests
             call =>
             {
                 Assert.Equal(ownerB, call.Owner);
-                Assert.Equal("Malt", call.Filter.IngredientKind);
+                Assert.Equal("Malt", call.Filter.Ingredients![0].IngredientKind);
             },
             call =>
             {
                 Assert.Equal(ownerB, call.Owner);
-                Assert.Equal("Hop", call.Filter.IngredientKind);
+                Assert.Equal("Hop", call.Filter.Ingredients![0].IngredientKind);
             }
         );
     }
@@ -122,10 +123,12 @@ public sealed class InventoryQueriesRegistrationTests
             Calls.Add((ownerId, filter));
             return Task.FromResult<IReadOnlyList<InventoryIngredientBalance>>([
                 new(
-                    null,
+                    new InventoryIngredientReference(
+                        filter.Ingredients?[0].IngredientKind ?? "Other",
+                        null
+                    ),
                     Guid.NewGuid(),
                     ownerId.ToString("N"),
-                    filter.IngredientKind,
                     "each",
                     1m,
                     1

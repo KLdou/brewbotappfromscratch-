@@ -1,10 +1,11 @@
+using BrewBotApp.Application.Inventory.Models.Ingredients;
+
 namespace BrewBotApp.Application.Inventory.Models.Results;
 
 public sealed record InventoryIngredientBalance(
-    Guid? CanonicalIngredientId,
+    InventoryIngredientReference Ingredient,
     Guid? InventoryItemId,
     string Name,
-    string? IngredientKind,
     string Unit,
     decimal Amount,
     long PackageCount

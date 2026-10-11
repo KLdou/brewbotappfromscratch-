@@ -6,13 +6,13 @@ namespace BrewBotApp.Application.Inventory.Queries;
 
 public interface IInventoryQueries
 {
-    Task<QueryResult<InventorySummaryPage<InventoryCommonBalance>>> GetCommonAsync(
-        InventorySummaryQuery query,
+    Task<QueryResult<InventoryCommonPage>> GetCommonAsync(
+        InventoryCommonQuery query,
         CancellationToken cancellationToken = default
     );
 
-    Task<QueryResult<InventorySummaryPage<InventoryIngredientBalance>>> GetDetailedAsync(
-        InventorySummaryQuery query,
+    Task<QueryResult<InventoryDetailedPage>> GetDetailedAsync(
+        InventoryDetailedQuery query,
         CancellationToken cancellationToken = default
     );
 }

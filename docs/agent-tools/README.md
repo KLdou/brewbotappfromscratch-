@@ -21,6 +21,8 @@
 | Склад | [inventory_list_active_reservations](inventory/packages-reservations.md#inventory_list_active_reservations) | IInventoryReservationQueries.ListActiveReservationsAsync | Application реализован и проверен Codex; tool описан, адаптер отложен |
 
 Контракты упаковок и резервов сверены после APP-INV-02-R1; независимые проверки Codex пройдены.
+Общие ссылки на ингредиенты, списки выбора и отдельные common/detailed DTO сверены в
+[APP-INV-SELECT-01 после C1](../superpowers/reports/2026-10-11-inventory-ingredient-selections-codex.md).
 Окончательная пользовательская приёмка feature-ветки и интеграция в main ещё ожидаются.
 Универсальный запрос данных остаётся
 [отложенной идеей](../planning/2026-10-10-controlled-read-query-idea.md).

@@ -2,6 +2,7 @@ using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Models.Filters;
+using BrewBotApp.Application.Inventory.Models.Ingredients;
 using BrewBotApp.Application.Inventory.Models.Queries;
 using BrewBotApp.Application.Inventory.Models.Results;
 using BrewBotApp.Application.Inventory.Packages;
@@ -86,7 +87,6 @@ public sealed class InventoryPackageQueriesTests
         var repo = new InventoryReadRepositoryFake();
         var queries = new InventoryPackageQueries(repo, actor);
 
-        // query is null, but permission denied should be reported first
         var result = await queries.ListPackagesAsync(null!);
 
         Assert.False(result.IsSuccess);
@@ -94,29 +94,18 @@ public sealed class InventoryPackageQueriesTests
         Assert.Empty(repo.CallOrder);
     }
 
-    [Theory]
-    [InlineData(null, "query")]
-    [InlineData("00000000-0000-0000-0000-000000000000", "CanonicalIngredientId")]
-    public async Task ListPackagesAsync_InvalidIdsAndNull_ReturnsInvalidRequestWithField(
-        string? canonicalIdStr,
-        string expectedField
-    )
+    [Fact]
+    public async Task ListPackagesAsync_NullQuery_ReturnsInvalidRequest()
     {
         var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
         var repo = new InventoryReadRepositoryFake();
         var queries = new InventoryPackageQueries(repo, actor);
 
-        InventoryPackageFilter? query = canonicalIdStr switch
-        {
-            null => null,
-            _ => new InventoryPackageFilter(CanonicalIngredientId: Guid.Parse(canonicalIdStr)),
-        };
-
-        var result = await queries.ListPackagesAsync(query!);
+        var result = await queries.ListPackagesAsync(null!);
 
         Assert.False(result.IsSuccess);
         Assert.Equal(QueryFailureKind.InvalidRequest, result.Error!.Kind);
-        Assert.Equal(expectedField, result.Error.Field);
+        Assert.Equal("query", result.Error.Field);
         Assert.Empty(repo.CallOrder);
     }
 
@@ -133,12 +122,12 @@ public sealed class InventoryPackageQueriesTests
         var queries = new InventoryPackageQueries(repo, actor);
 
         var result = await queries.ListPackagesAsync(
-            new InventoryPackageFilter(IngredientKind: invalidKind)
+            new InventoryPackageFilter(Ingredients: [new(invalidKind, null)])
         );
 
         Assert.False(result.IsSuccess);
         Assert.Equal(QueryFailureKind.InvalidRequest, result.Error!.Kind);
-        Assert.Equal("IngredientKind", result.Error.Field);
+        Assert.Equal("Ingredients[0].IngredientKind", result.Error.Field);
         Assert.Empty(repo.CallOrder);
     }
 
@@ -187,7 +176,7 @@ public sealed class InventoryPackageQueriesTests
             var queries = new InventoryPackageQueries(repo, actor);
 
             var result = await queries.ListPackagesAsync(
-                new InventoryPackageFilter(IngredientKind: kind)
+                new InventoryPackageFilter(Ingredients: [new(kind, null)])
             );
 
             Assert.True(result.IsSuccess);
@@ -203,7 +192,11 @@ public sealed class InventoryPackageQueriesTests
         var item2 = CreateSummary(Guid.NewGuid(), "Cascade");
         var repo = new InventoryReadRepositoryFake { PackageCount = 5, Packages = [item1, item2] };
         var queries = new InventoryPackageQueries(repo, actor);
-        var filter = new InventoryPackageFilter(IngredientKind: "Hop", Offset: 0, Limit: 2);
+        var filter = new InventoryPackageFilter(
+            Ingredients: [new("Hop", null)],
+            Offset: 0,
+            Limit: 2
+        );
 
         using var cts = new CancellationTokenSource();
         var result = await queries.ListPackagesAsync(filter, cts.Token);
@@ -216,19 +209,23 @@ public sealed class InventoryPackageQueriesTests
 
         Assert.Single(repo.PackageCountCalls);
         Assert.Equal(userId, repo.PackageCountCalls[0].OwnerId);
-        Assert.Equal(filter, repo.PackageCountCalls[0].Filter);
+        Assert.Equal(filter.Offset, repo.PackageCountCalls[0].Filter.Offset);
+        Assert.Equal(filter.Limit, repo.PackageCountCalls[0].Filter.Limit);
         Assert.Equal(cts.Token, repo.PackageCountCalls[0].Token);
 
         Assert.Single(repo.PackageListCalls);
         Assert.Equal(userId, repo.PackageListCalls[0].OwnerId);
-        Assert.Equal(filter, repo.PackageListCalls[0].Filter);
+        Assert.Equal(filter.Offset, repo.PackageListCalls[0].Filter.Offset);
+        Assert.Equal(filter.Limit, repo.PackageListCalls[0].Filter.Limit);
         Assert.Equal(cts.Token, repo.PackageListCalls[0].Token);
 
         var page = result.Value!;
         Assert.Equal(2, page.Items.Count);
         Assert.Equal(5, page.TotalRows);
         Assert.True(page.HasMore); // 0 + 2 < 5
-        Assert.Equal(filter, page.Query);
+        Assert.Equal(filter.Offset, page.Query.Offset);
+        Assert.Equal(filter.Limit, page.Query.Limit);
+        Assert.Single(page.Query.Ingredients!);
     }
 
     [Theory]
@@ -260,7 +257,7 @@ public sealed class InventoryPackageQueriesTests
         Assert.Equal(returnedCount, result.Value!.Items.Count);
         Assert.Equal(totalRows, result.Value.TotalRows);
         Assert.Equal(expectedHasMore, result.Value.HasMore);
-        Assert.Equal(query, result.Value.Query);
+        Assert.Equal(query.Offset, result.Value.Query.Offset);
     }
 
     [Fact]
@@ -299,6 +296,144 @@ public sealed class InventoryPackageQueriesTests
 
         Assert.Same(expectedEx, actualEx);
         Assert.Equal(2, repo.CallOrder.Count);
+    }
+
+    [Fact]
+    public async Task ListPackagesAsync_NullAndEmptyIngredients_BothImposeNoSubjectRestrictionAndEcho()
+    {
+        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var repo = new InventoryReadRepositoryFake { PackageCount = 0, Packages = [] };
+        var queries = new InventoryPackageQueries(repo, actor);
+
+        var nullRes = await queries.ListPackagesAsync(
+            new InventoryPackageFilter(Ingredients: null)
+        );
+        var emptyRes = await queries.ListPackagesAsync(new InventoryPackageFilter(Ingredients: []));
+
+        Assert.True(nullRes.IsSuccess);
+        Assert.Null(nullRes.Value!.Query.Ingredients);
+        Assert.Null(repo.PackageCountCalls[0].Filter.Ingredients);
+
+        Assert.True(emptyRes.IsSuccess);
+        Assert.NotNull(emptyRes.Value!.Query.Ingredients);
+        Assert.Empty(emptyRes.Value.Query.Ingredients!);
+        Assert.NotNull(repo.PackageCountCalls[1].Filter.Ingredients);
+        Assert.Empty(repo.PackageCountCalls[1].Filter.Ingredients!);
+    }
+
+    [Fact]
+    public async Task ListPackagesAsync_Boundary100Passes_101RejectsWithIngredients()
+    {
+        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var repo = new InventoryReadRepositoryFake { PackageCount = 0, Packages = [] };
+        var queries = new InventoryPackageQueries(repo, actor);
+
+        var list100 = Enumerable
+            .Range(0, 100)
+            .Select(_ => new InventoryIngredientReference("Hop", null))
+            .ToList();
+        var passRes = await queries.ListPackagesAsync(
+            new InventoryPackageFilter(Ingredients: list100)
+        );
+        Assert.True(passRes.IsSuccess);
+
+        var list101 = Enumerable
+            .Range(0, 101)
+            .Select(_ => new InventoryIngredientReference("Hop", null))
+            .ToList();
+        var failRes = await queries.ListPackagesAsync(
+            new InventoryPackageFilter(Ingredients: list101)
+        );
+        Assert.False(failRes.IsSuccess);
+        Assert.Equal("Ingredients", failRes.Error!.Field);
+        Assert.Single(repo.PackageCountCalls);
+    }
+
+    [Fact]
+    public async Task ListPackagesAsync_RejectsInvalidElementsAtNonzeroIndices()
+    {
+        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var repo = new InventoryReadRepositoryFake();
+        var queries = new InventoryPackageQueries(repo, actor);
+
+        var nullElem = await queries.ListPackagesAsync(new(Ingredients: [new("Hop", null), null!]));
+        Assert.Equal("Ingredients[1]", nullElem.Error!.Field);
+
+        var bothNull = await queries.ListPackagesAsync(
+            new(Ingredients: [new("Hop", null), new(null, null)])
+        );
+        Assert.Equal("Ingredients[1]", bothNull.Error!.Field);
+
+        var badKind = await queries.ListPackagesAsync(
+            new(Ingredients: [new("Hop", null), new("WrongKind", null)])
+        );
+        Assert.Equal("Ingredients[1].IngredientKind", badKind.Error!.Field);
+
+        var emptyId = await queries.ListPackagesAsync(
+            new(Ingredients: [new("Hop", null), new(null, Guid.Empty)])
+        );
+        Assert.Equal("Ingredients[1].CanonicalIngredientId", emptyId.Error!.Field);
+
+        Assert.Empty(repo.CallOrder);
+    }
+
+    [Fact]
+    public async Task ListPackagesAsync_PreservesMutableListSnapshot()
+    {
+        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var repo = new InventoryReadRepositoryFake { PackageCount = 1, Packages = [] };
+        var countEntered = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var proceedCount = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+
+        repo.OnCountPackages = async filter =>
+        {
+            countEntered.SetResult(true);
+            await proceedCount.Task;
+            return 1;
+        };
+
+        var queries = new InventoryPackageQueries(repo, actor);
+        var mutable = new List<InventoryIngredientReference> { new("Hop", null) };
+        var filter = new InventoryPackageFilter(Ingredients: mutable);
+
+        var queryTask = queries.ListPackagesAsync(filter);
+        await countEntered.Task;
+
+        // Mutate caller's list while CountPackagesAsync is suspended
+        mutable.Add(new("Malt", null));
+        mutable.Clear();
+
+        proceedCount.SetResult(true);
+        var res = await queryTask;
+
+        Assert.True(res.IsSuccess);
+        Assert.Single(res.Value!.Query.Ingredients!);
+        Assert.Equal("Hop", res.Value.Query.Ingredients![0].IngredientKind);
+
+        Assert.Equal(2, repo.CallOrder.Count);
+        Assert.Single(repo.PackageCountCalls[0].Filter.Ingredients!);
+        Assert.Equal("Hop", repo.PackageCountCalls[0].Filter.Ingredients![0].IngredientKind);
+        Assert.Single(repo.PackageListCalls[0].Filter.Ingredients!);
+        Assert.Equal("Hop", repo.PackageListCalls[0].Filter.Ingredients![0].IngredientKind);
+    }
+
+    [Fact]
+    public async Task ListPackagesAsync_AccessFailurePrecedesCollectionEnumeration()
+    {
+        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: false);
+        var repo = new InventoryReadRepositoryFake();
+        var queries = new InventoryPackageQueries(repo, actor);
+
+        var exploding = new ExplodingList();
+        var res = await queries.ListPackagesAsync(new(Ingredients: exploding));
+
+        Assert.False(res.IsSuccess);
+        Assert.Equal(QueryFailureKind.PermissionDenied, res.Error!.Kind);
+        Assert.Empty(repo.CallOrder);
     }
 
     [Fact]
@@ -421,61 +556,6 @@ public sealed class InventoryPackageQueriesTests
         Assert.Equal(cts.Token, repo.PackageGetCalls[0].Token);
     }
 
-    [Theory]
-    [InlineData(
-        "00000000-0000-0000-0000-000000000000",
-        "InvalidKind",
-        -1,
-        0,
-        "CanonicalIngredientId"
-    )]
-    [InlineData(
-        "00000000-0000-0000-0000-000000000000",
-        "InvalidKind",
-        0,
-        50,
-        "CanonicalIngredientId"
-    )]
-    [InlineData("00000000-0000-0000-0000-000000000000", "Malt", -1, 50, "CanonicalIngredientId")]
-    [InlineData("00000000-0000-0000-0000-000000000000", "Malt", 0, 0, "CanonicalIngredientId")]
-    [InlineData("00000000-0000-0000-0000-000000000000", "Malt", 0, 201, "CanonicalIngredientId")]
-    [InlineData(null, "InvalidKind", -1, 0, "IngredientKind")]
-    [InlineData(null, "InvalidKind", -1, 50, "IngredientKind")]
-    [InlineData(null, "InvalidKind", 0, 0, "IngredientKind")]
-    [InlineData(null, "InvalidKind", 0, 201, "IngredientKind")]
-    [InlineData(null, "Malt", -1, 0, "Offset")]
-    [InlineData(null, "Malt", -1, 201, "Offset")]
-    public async Task ListPackagesAsync_SimultaneousInvalidFields_FollowsPrecedenceWithZeroRepoCalls(
-        string? canonicalIdStr,
-        string? ingredientKind,
-        int offset,
-        int limit,
-        string expectedField
-    )
-    {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
-        var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryPackageQueries(repo, actor);
-        var canonicalId = canonicalIdStr is not null ? Guid.Parse(canonicalIdStr) : (Guid?)null;
-        var query = new InventoryPackageFilter(
-            CanonicalIngredientId: canonicalId,
-            IngredientKind: ingredientKind,
-            Offset: offset,
-            Limit: limit
-        );
-
-        var result = await queries.ListPackagesAsync(query);
-
-        Assert.False(result.IsSuccess);
-        Assert.Equal(QueryFailureKind.InvalidRequest, result.Error!.Kind);
-        Assert.Equal(expectedField, result.Error.Field);
-        Assert.Equal(1, actor.UserIdReadCount);
-        Assert.Equal(1, actor.PermissionCheckCount);
-        Assert.Empty(repo.CallOrder);
-        Assert.Empty(repo.PackageCountCalls);
-        Assert.Empty(repo.PackageListCalls);
-    }
-
     [Fact]
     public async Task ListPackagesAsync_CountRepositoryCancellation_PropagatesTokenAndPreventsList()
     {
@@ -550,10 +630,9 @@ public sealed class InventoryPackageQueriesTests
 
         var item1 = new InventoryPackageSummary(
             Guid.NewGuid(),
-            canonicalId,
+            new InventoryIngredientReference("Malt", canonicalId),
             "Pilsner Malt",
             "Weyermann Pilsner",
-            "Malt",
             5000m,
             "g",
             "Sealed",
@@ -567,10 +646,9 @@ public sealed class InventoryPackageQueriesTests
 
         var item2 = new InventoryPackageSummary(
             Guid.NewGuid(),
-            null,
+            new InventoryIngredientReference("WaterAddition", null),
             null,
             "Lactic Acid 80%",
-            "WaterAddition",
             250m,
             "ml",
             "Opened",
@@ -584,10 +662,9 @@ public sealed class InventoryPackageQueriesTests
 
         var item3 = new InventoryPackageSummary(
             Guid.NewGuid(),
-            null,
+            new InventoryIngredientReference("FiningOrProcessingAid", null),
             null,
             "Whirlfloc Tablets",
-            "FiningOrProcessingAid",
             10m,
             "each",
             "Sealed",
@@ -613,10 +690,10 @@ public sealed class InventoryPackageQueriesTests
         Assert.Equal(3, items.Count);
 
         Assert.Equal(item1.Id, items[0].Id);
-        Assert.Equal(canonicalId, items[0].CanonicalIngredientId);
+        Assert.Equal(canonicalId, items[0].Ingredient.CanonicalIngredientId);
         Assert.Equal("Pilsner Malt", items[0].CanonicalName);
         Assert.Equal("Weyermann Pilsner", items[0].OriginalName);
-        Assert.Equal("Malt", items[0].IngredientKind);
+        Assert.Equal("Malt", items[0].Ingredient.IngredientKind);
         Assert.Equal(5000m, items[0].CurrentAmount);
         Assert.Equal("g", items[0].Unit);
         Assert.Equal("Sealed", items[0].PackageState);
@@ -627,7 +704,7 @@ public sealed class InventoryPackageQueriesTests
         Assert.Equal(2, items[0].ConcurrencyVersion);
 
         Assert.Equal(item2.Id, items[1].Id);
-        Assert.Null(items[1].CanonicalIngredientId);
+        Assert.Null(items[1].Ingredient.CanonicalIngredientId);
         Assert.Null(items[1].CanonicalName);
         Assert.Equal("ml", items[1].Unit);
         Assert.Null(items[1].AlphaAcidPercent);
@@ -637,7 +714,7 @@ public sealed class InventoryPackageQueriesTests
 
         Assert.Equal(item3.Id, items[2].Id);
         Assert.Equal("each", items[2].Unit);
-        Assert.Equal("FiningOrProcessingAid", items[2].IngredientKind);
+        Assert.Equal("FiningOrProcessingAid", items[2].Ingredient.IngredientKind);
     }
 
     [Fact]
@@ -658,10 +735,9 @@ public sealed class InventoryPackageQueriesTests
     private static InventoryPackageSummary CreateSummary(Guid id, string name = "Cascade") =>
         new(
             id,
-            null,
+            new InventoryIngredientReference("Hop", null),
             null,
             name,
-            "Hop",
             100m,
             "g",
             "Sealed",
@@ -695,4 +771,17 @@ public sealed class InventoryPackageQueriesTests
             "Notes",
             DateTimeOffset.UtcNow
         );
+
+    private sealed class ExplodingList : IReadOnlyList<InventoryIngredientReference>
+    {
+        public int Count => throw new InvalidOperationException("Enumeration attempted");
+        public InventoryIngredientReference this[int index] =>
+            throw new InvalidOperationException("Indexer attempted");
+
+        public IEnumerator<InventoryIngredientReference> GetEnumerator() =>
+            throw new InvalidOperationException("GetEnumerator attempted");
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() =>
+            GetEnumerator();
+    }
 }

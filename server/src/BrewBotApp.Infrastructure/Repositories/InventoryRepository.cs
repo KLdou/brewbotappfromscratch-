@@ -1,7 +1,9 @@
 using System.Linq.Expressions;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Models.Filters;
+using BrewBotApp.Application.Inventory.Models.Ingredients;
 using BrewBotApp.Application.Inventory.Models.Results;
+using BrewBotApp.Application.Inventory.Validation;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using Microsoft.EntityFrameworkCore;
@@ -34,26 +36,20 @@ public sealed class InventoryRepository : IInventoryRepository
         }
 
         ArgumentNullException.ThrowIfNull(filter);
-
-        var query = this
-            .unitOfWork.GetTable<InventoryItemRow>()
-            .Where(x =>
-                x.UserId == ownerId
-                && (filter.IncludeArchived || x.ArchivedAt == null)
-                && (filter.IncludeEmpty || x.CurrentAmount > 0)
-            );
-        if (filter.CanonicalIngredientId.HasValue)
+        if (filter.Ingredients is not null)
         {
-            query = query.Where(x => x.CanonicalIngredientId == filter.CanonicalIngredientId.Value);
+            var error = InventoryIngredientSelectionValidation.Validate(filter.Ingredients);
+            if (error is not null)
+            {
+                throw new ArgumentException(
+                    $"Invalid ingredients filter: {error.Field}",
+                    nameof(filter)
+                );
+            }
         }
 
-        if (filter.IngredientKind is not null)
-        {
-            query = query.Where(x =>
-                (x.CanonicalIngredientId.HasValue ? x.CanonicalIngredient!.Kind : x.IngredientKind)
-                == filter.IngredientKind
-            );
-        }
+        var predicate = InventoryPredicateBuilder.BuildBalancePredicate(ownerId, filter);
+        var query = this.unitOfWork.GetTable<InventoryItemRow>().Where(predicate);
 
         return await query
             .GroupBy(x => new
@@ -69,10 +65,12 @@ public sealed class InventoryRepository : IInventoryRepository
                 x.InitialUnit,
             })
             .Select(group => new InventoryIngredientBalance(
-                group.Key.CanonicalIngredientId,
+                new InventoryIngredientReference(
+                    group.Key.IngredientKind,
+                    group.Key.CanonicalIngredientId
+                ),
                 group.Key.InventoryItemId,
                 group.Key.Name,
-                group.Key.IngredientKind,
                 group.Key.InitialUnit,
                 group.Sum(x => x.CurrentAmount),
                 group.LongCount()
@@ -91,15 +89,25 @@ public sealed class InventoryRepository : IInventoryRepository
             throw new ArgumentException("Owner ID cannot be empty.", nameof(ownerId));
         }
         ArgumentNullException.ThrowIfNull(filter);
+        if (filter.Ingredients is not null)
+        {
+            var error = InventoryIngredientSelectionValidation.Validate(filter.Ingredients);
+            if (error is not null)
+            {
+                throw new ArgumentException(
+                    $"Invalid ingredients filter: {error.Field}",
+                    nameof(filter)
+                );
+            }
+        }
 
         return await this.itemRepository.ListAsync(
-            PackagePredicate(ownerId, filter),
+            InventoryPredicateBuilder.BuildPackagePredicate(ownerId, filter),
             x => new InventoryPackageSummary(
                 x.Id,
-                x.CanonicalIngredientId,
+                new InventoryIngredientReference(x.IngredientKind, x.CanonicalIngredientId),
                 x.CanonicalIngredient != null ? x.CanonicalIngredient.Name : null,
                 x.OriginalName,
-                x.IngredientKind,
                 x.CurrentAmount,
                 x.InitialUnit,
                 x.PackageState,
@@ -128,9 +136,20 @@ public sealed class InventoryRepository : IInventoryRepository
             throw new ArgumentException("Owner ID cannot be empty.", nameof(ownerId));
         }
         ArgumentNullException.ThrowIfNull(filter);
+        if (filter.Ingredients is not null)
+        {
+            var error = InventoryIngredientSelectionValidation.Validate(filter.Ingredients);
+            if (error is not null)
+            {
+                throw new ArgumentException(
+                    $"Invalid ingredients filter: {error.Field}",
+                    nameof(filter)
+                );
+            }
+        }
 
         return await this.itemRepository.CountAsync(
-            PackagePredicate(ownerId, filter),
+            InventoryPredicateBuilder.BuildPackagePredicate(ownerId, filter),
             cancellationToken
         );
     }
@@ -159,10 +178,9 @@ public sealed class InventoryRepository : IInventoryRepository
             x => new InventoryPackageDetails(
                 new InventoryPackageSummary(
                     x.Id,
-                    x.CanonicalIngredientId,
+                    new InventoryIngredientReference(x.IngredientKind, x.CanonicalIngredientId),
                     x.CanonicalIngredient != null ? x.CanonicalIngredient.Name : null,
                     x.OriginalName,
-                    x.IngredientKind,
                     x.CurrentAmount,
                     x.InitialUnit,
                     x.PackageState,
@@ -207,14 +225,34 @@ public sealed class InventoryRepository : IInventoryRepository
             throw new ArgumentException("Owner ID cannot be empty.", nameof(ownerId));
         }
         ArgumentNullException.ThrowIfNull(filter);
+        if (filter.Ingredients is not null)
+        {
+            var error = InventoryIngredientSelectionValidation.Validate(filter.Ingredients);
+            if (error is not null)
+            {
+                throw new ArgumentException(
+                    $"Invalid ingredients filter: {error.Field}",
+                    nameof(filter)
+                );
+            }
+        }
 
         return await this.reservationRepository.ListAsync(
-            ActiveReservationPredicate(ownerId, filter),
+            InventoryPredicateBuilder.BuildReservationPredicate(ownerId, filter),
             x => new InventoryReservationSnapshot(
                 x.Id,
                 x.BrewPlanId,
                 x.PlanIngredientId,
-                x.CanonicalIngredientId,
+                new InventoryIngredientReference(
+                    x.CanonicalIngredientId.HasValue
+                        ? (x.CanonicalIngredient != null ? x.CanonicalIngredient.Kind : null)
+                        : (
+                            x.BrewPlanIngredient != null
+                                ? x.BrewPlanIngredient.IngredientKind
+                                : null
+                        ),
+                    x.CanonicalIngredientId
+                ),
                 x.InventoryItemId,
                 x.RequiredAmount,
                 x.RequiredUnit,
@@ -242,39 +280,21 @@ public sealed class InventoryRepository : IInventoryRepository
             throw new ArgumentException("Owner ID cannot be empty.", nameof(ownerId));
         }
         ArgumentNullException.ThrowIfNull(filter);
+        if (filter.Ingredients is not null)
+        {
+            var error = InventoryIngredientSelectionValidation.Validate(filter.Ingredients);
+            if (error is not null)
+            {
+                throw new ArgumentException(
+                    $"Invalid ingredients filter: {error.Field}",
+                    nameof(filter)
+                );
+            }
+        }
 
         return await this.reservationRepository.CountAsync(
-            ActiveReservationPredicate(ownerId, filter),
+            InventoryPredicateBuilder.BuildReservationPredicate(ownerId, filter),
             cancellationToken
         );
     }
-
-    private static Expression<Func<InventoryItemRow, bool>> PackagePredicate(
-        Guid ownerId,
-        InventoryPackageFilter filter
-    ) =>
-        x =>
-            x.UserId == ownerId
-            && (filter.IncludeArchived || x.ArchivedAt == null)
-            && (
-                !filter.CanonicalIngredientId.HasValue
-                || x.CanonicalIngredientId == filter.CanonicalIngredientId.Value
-            )
-            && (filter.IngredientKind == null || x.IngredientKind == filter.IngredientKind);
-
-    private static Expression<Func<InventoryReservationRow, bool>> ActiveReservationPredicate(
-        Guid ownerId,
-        InventoryReservationFilter filter
-    ) =>
-        x =>
-            x.UserId == ownerId
-            && x.Status == "Active"
-            && (
-                !filter.InventoryItemId.HasValue
-                || x.InventoryItemId == filter.InventoryItemId.Value
-            )
-            && (
-                !filter.CanonicalIngredientId.HasValue
-                || x.CanonicalIngredientId == filter.CanonicalIngredientId.Value
-            );
 }

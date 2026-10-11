@@ -2,6 +2,7 @@ using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.Application.Inventory.Models.Filters;
 using BrewBotApp.Application.Inventory.Models.Results;
+using BrewBotApp.Application.Inventory.Validation;
 
 namespace BrewBotApp.Application.Inventory.Reservations;
 
@@ -31,7 +32,7 @@ public sealed class InventoryReservationQueries : IInventoryReservationQueries
             return QueryResult<InventoryReservationPage>.Failure(access.Error);
         }
 
-        var validation = ValidateReservationQuery(query);
+        var (querySnapshot, validation) = ValidateReservationQuery(query);
         if (validation is not null)
         {
             return QueryResult<InventoryReservationPage>.Failure(validation);
@@ -39,19 +40,19 @@ public sealed class InventoryReservationQueries : IInventoryReservationQueries
 
         var totalRows = await this.inventoryRepository.CountActiveReservationsAsync(
             access.UserId,
-            query!,
+            querySnapshot!,
             cancellationToken
         );
 
         var items = await this.inventoryRepository.ListActiveReservationsAsync(
             access.UserId,
-            query!,
+            querySnapshot!,
             cancellationToken
         );
 
-        var hasMore = (long)query!.Offset + items.Count < totalRows;
+        var hasMore = (long)querySnapshot!.Offset + items.Count < totalRows;
         return QueryResult<InventoryReservationPage>.Success(
-            new InventoryReservationPage(items, query, totalRows, hasMore)
+            new InventoryReservationPage(items, querySnapshot, totalRows, hasMore)
         );
     }
 
@@ -72,36 +73,54 @@ public sealed class InventoryReservationQueries : IInventoryReservationQueries
         return (userId, null);
     }
 
-    private static QueryError? ValidateReservationQuery(InventoryReservationFilter? query)
+    private static (
+        InventoryReservationFilter? Snapshot,
+        QueryError? Error
+    ) ValidateReservationQuery(InventoryReservationFilter? query)
     {
         if (query is null)
         {
-            return new QueryError(QueryFailureKind.InvalidRequest, "query");
+            return (null, new QueryError(QueryFailureKind.InvalidRequest, "query"));
         }
 
         if (query.InventoryItemId == Guid.Empty)
         {
-            return new QueryError(QueryFailureKind.InvalidRequest, nameof(query.InventoryItemId));
+            return (
+                null,
+                new QueryError(QueryFailureKind.InvalidRequest, nameof(query.InventoryItemId))
+            );
         }
 
-        if (query.CanonicalIngredientId == Guid.Empty)
+        if (query.Ingredients is not null)
         {
-            return new QueryError(
-                QueryFailureKind.InvalidRequest,
-                nameof(query.CanonicalIngredientId)
-            );
+            if (query.Ingredients.Count > InventoryIngredientSelectionValidation.MaxSelections)
+            {
+                return (
+                    null,
+                    new QueryError(QueryFailureKind.InvalidRequest, nameof(query.Ingredients))
+                );
+            }
+
+            var snapshot = query.Ingredients.ToArray();
+            var selectionError = InventoryIngredientSelectionValidation.Validate(snapshot);
+            if (selectionError is not null)
+            {
+                return (null, selectionError);
+            }
+
+            query = query with { Ingredients = snapshot };
         }
 
         if (query.Offset < 0)
         {
-            return new QueryError(QueryFailureKind.InvalidRequest, nameof(query.Offset));
+            return (null, new QueryError(QueryFailureKind.InvalidRequest, nameof(query.Offset)));
         }
 
         if (query.Limit is < 1 or > 200)
         {
-            return new QueryError(QueryFailureKind.InvalidRequest, nameof(query.Limit));
+            return (null, new QueryError(QueryFailureKind.InvalidRequest, nameof(query.Limit)));
         }
 
-        return null;
+        return (query, null);
     }
 }

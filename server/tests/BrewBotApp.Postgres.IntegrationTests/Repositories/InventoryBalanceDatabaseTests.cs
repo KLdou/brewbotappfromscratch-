@@ -3,6 +3,7 @@ using BrewBotApp.Application.Canonical;
 using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Models.Filters;
+using BrewBotApp.Application.Inventory.Models.Ingredients;
 using BrewBotApp.Application.Inventory.Queries;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Infrastructure;
@@ -109,6 +110,9 @@ public sealed class InventoryBalanceDatabaseTests(
                     archivedAt: DateTimeOffset.UtcNow
                 ),
                 Package(foreignGraph.User.Id, foreignGraph.Canonical.Id, 9_999m, "Malt"),
+                Package(graph.User.Id, null, 15m, "Hop", "Saaz Pellet"),
+                Package(foreignGraph.User.Id, null, 8_888m, "Hop"),
+                Package(foreignGraph.User.Id, null, 7_777m, "Yeast"),
             ])
             .ToArray();
         await using (var seed = fixture.CreateRuntimeContext())
@@ -126,16 +130,19 @@ public sealed class InventoryBalanceDatabaseTests(
             var repository = scope.ServiceProvider.GetRequiredService<IInventoryRepository>();
             var result = await repository.ListIngredientBalancesAsync(
                 graph.User.Id,
-                new InventoryBalanceFilter("Malt")
+                new InventoryBalanceFilter(Ingredients: [new("Malt", null)])
             );
 
             var canonical = Assert.Single(
                 result,
-                x => x.CanonicalIngredientId == graph.Canonical.Id
+                x => x.Ingredient.CanonicalIngredientId == graph.Canonical.Id
             );
             Assert.Equal(5_510m, canonical.Amount);
             Assert.Equal(62L, canonical.PackageCount);
-            Assert.Contains(result, x => x.CanonicalIngredientId == leaf.Id && x.Amount == 10m);
+            Assert.Contains(
+                result,
+                x => x.Ingredient.CanonicalIngredientId == leaf.Id && x.Amount == 10m
+            );
             Assert.Single(recorder.Commands);
             Assert.Contains("GROUP BY", recorder.Commands[0], StringComparison.OrdinalIgnoreCase);
             Assert.Contains("SUM", recorder.Commands[0], StringComparison.OrdinalIgnoreCase);
@@ -145,15 +152,18 @@ public sealed class InventoryBalanceDatabaseTests(
             recorder.Reset();
             var canonicalAndKind = await repository.ListIngredientBalancesAsync(
                 graph.User.Id,
-                new InventoryBalanceFilter("Malt", graph.Canonical.Id)
+                new InventoryBalanceFilter(Ingredients: [new("Malt", graph.Canonical.Id)])
             );
-            Assert.Equal(graph.Canonical.Id, Assert.Single(canonicalAndKind).CanonicalIngredientId);
+            Assert.Equal(
+                graph.Canonical.Id,
+                Assert.Single(canonicalAndKind).Ingredient.CanonicalIngredientId
+            );
             Assert.Single(recorder.Commands);
 
             recorder.Reset();
             var mismatchedKind = await repository.ListIngredientBalancesAsync(
                 graph.User.Id,
-                new InventoryBalanceFilter("Hop", graph.Canonical.Id)
+                new InventoryBalanceFilter(Ingredients: [new("Hop", graph.Canonical.Id)])
             );
             Assert.Empty(mismatchedKind);
             Assert.Single(recorder.Commands);
@@ -161,7 +171,7 @@ public sealed class InventoryBalanceDatabaseTests(
             recorder.Reset();
             var otherOwnerCanonical = await repository.ListIngredientBalancesAsync(
                 graph.User.Id,
-                new InventoryBalanceFilter("Malt", foreignGraph.Canonical.Id)
+                new InventoryBalanceFilter(Ingredients: [new("Malt", foreignGraph.Canonical.Id)])
             );
             Assert.Empty(otherOwnerCanonical);
             Assert.Single(recorder.Commands);
@@ -169,9 +179,34 @@ public sealed class InventoryBalanceDatabaseTests(
             recorder.Reset();
             var rawKindFilter = await repository.ListIngredientBalancesAsync(
                 graph.User.Id,
-                new InventoryBalanceFilter("Adjunct")
+                new InventoryBalanceFilter(Ingredients: [new("Adjunct", null)])
             );
             Assert.Empty(rawKindFilter);
+            Assert.Single(recorder.Commands);
+
+            // Exact ID semantics: filtering for root.Id directly does not match leaf.Id
+            recorder.Reset();
+            var exactRootFilter = await repository.ListIngredientBalancesAsync(
+                graph.User.Id,
+                new InventoryBalanceFilter(Ingredients: [new(null, root.Id)])
+            );
+            Assert.Empty(exactRootFilter);
+            Assert.Single(recorder.Commands);
+
+            // Disjunctive OR with overlapping entries does not duplicate rows or inflate sums
+            recorder.Reset();
+            var overlapFilter = await repository.ListIngredientBalancesAsync(
+                graph.User.Id,
+                new InventoryBalanceFilter(
+                    Ingredients: [new("Malt", null), new(null, graph.Canonical.Id)]
+                )
+            );
+            var overlapCanonical = Assert.Single(
+                overlapFilter,
+                x => x.Ingredient.CanonicalIngredientId == graph.Canonical.Id
+            );
+            Assert.Equal(5_510m, overlapCanonical.Amount);
+            Assert.Equal(62L, overlapCanonical.PackageCount);
             Assert.Single(recorder.Commands);
         }
 
@@ -212,8 +247,8 @@ public sealed class InventoryBalanceDatabaseTests(
             ).GetCommonAsync(new());
             Assert.True(onlyUnmapped.IsSuccess);
             var unmapped = Assert.Single(onlyUnmapped.Value!.Items);
-            Assert.Equal("Other", unmapped.IngredientKind);
-            Assert.Null(unmapped.RootIngredientId);
+            Assert.Equal("Other", unmapped.RootIngredient.IngredientKind);
+            Assert.Null(unmapped.RootIngredient.CanonicalIngredientId);
             Assert.Null(unmapped.RootName);
             Assert.Equal("g", unmapped.Unit);
             Assert.Equal(unmappedGraph.Item.CurrentAmount, unmapped.Amount);
@@ -233,7 +268,7 @@ public sealed class InventoryBalanceDatabaseTests(
             var hierarchy =
                 scope.ServiceProvider.GetRequiredService<ICanonicalHierarchyRepository>();
             var queries = new InventoryQueries(stock, hierarchy, new TestActor(graph.User.Id));
-            var detailed = await queries.GetDetailedAsync(new(IngredientKind: "Malt"));
+            var detailed = await queries.GetDetailedAsync(new(Ingredients: [new("Malt", null)]));
             Assert.True(detailed.IsSuccess);
             Assert.Equal(2, detailed.Value!.TotalRows);
             Assert.Single(recorder.Commands);
@@ -243,17 +278,126 @@ public sealed class InventoryBalanceDatabaseTests(
             recorder.Reset();
             var allDetailed = await queries.GetDetailedAsync(new());
             Assert.True(allDetailed.IsSuccess);
-            Assert.Equal(6, allDetailed.Value!.TotalRows);
+            Assert.Equal(7, allDetailed.Value!.TotalRows);
             Assert.Equal(2, allDetailed.Value.Items.Count(x => x.Name == "Same unmapped label"));
             Assert.Equal(
                 new[] { "each", "g", "g", "ml" },
                 allDetailed
-                    .Value.Items.Where(x => x.IngredientKind == "Yeast")
+                    .Value.Items.Where(x => x.Ingredient.IngredientKind == "Yeast")
                     .Select(x => x.Unit)
                     .Order(StringComparer.Ordinal)
                     .ToArray()
             );
             Assert.Single(recorder.Commands);
+            Assert.Empty(context.ChangeTracker.Entries());
+            Assert.Equal(0, recorder.WriteCount);
+
+            // Mixed kind-only plus exact other-kind ID
+            recorder.Reset();
+            var mixed = await queries.GetDetailedAsync(
+                new(Ingredients: [new("Hop", null), new("Malt", leaf.Id)])
+            );
+            Assert.True(mixed.IsSuccess);
+            Assert.Equal(2, mixed.Value!.TotalRows);
+            Assert.Contains(
+                mixed.Value.Items,
+                x => x.Name == "Saaz Pellet" && x.Ingredient.IngredientKind == "Hop"
+            );
+            Assert.Contains(
+                mixed.Value.Items,
+                x => x.Ingredient.CanonicalIngredientId == leaf.Id && x.Amount == 10m
+            );
+            Assert.DoesNotContain(
+                mixed.Value.Items,
+                x => x.Ingredient.CanonicalIngredientId == graph.Canonical.Id
+            );
+            Assert.DoesNotContain(mixed.Value.Items, x => x.Amount == 8_888m); // Foreign Hop
+            Assert.DoesNotContain(mixed.Value.Items, x => x.Amount == 9_999m); // Foreign Malt
+            Assert.Single(recorder.Commands);
+            Assert.Empty(context.ChangeTracker.Entries());
+            Assert.Equal(0, recorder.WriteCount);
+
+            // Overlap and duplicate selections
+            recorder.Reset();
+            var overlap = await queries.GetDetailedAsync(
+                new(Ingredients: [new("Malt", null), new(null, leaf.Id), new("Malt", leaf.Id)])
+            );
+            Assert.True(overlap.IsSuccess);
+            Assert.Equal(2, overlap.Value!.TotalRows);
+            var leafItem = Assert.Single(
+                overlap.Value.Items,
+                x => x.Ingredient.CanonicalIngredientId == leaf.Id
+            );
+            Assert.Equal(10m, leafItem.Amount); // Amount not doubled!
+            Assert.Single(recorder.Commands);
+            Assert.Empty(context.ChangeTracker.Entries());
+            Assert.Equal(0, recorder.WriteCount);
+
+            // Within-pair mismatch plus valid alternative
+            recorder.Reset();
+            var mismatch = await queries.GetDetailedAsync(
+                new(Ingredients: [new("Hop", leaf.Id), new("Malt", leaf.Id)])
+            );
+            Assert.True(mismatch.IsSuccess);
+            Assert.Equal(1, mismatch.Value!.TotalRows);
+            Assert.Equal(
+                leaf.Id,
+                Assert.Single(mismatch.Value.Items).Ingredient.CanonicalIngredientId
+            );
+            Assert.Single(recorder.Commands);
+            Assert.Empty(context.ChangeTracker.Entries());
+            Assert.Equal(0, recorder.WriteCount);
+
+            // Exact-ID / no-descendant semantics (root has no direct packages; packages are on leaf)
+            recorder.Reset();
+            var parentOnly = await queries.GetDetailedAsync(new(Ingredients: [new(null, root.Id)]));
+            Assert.True(parentOnly.IsSuccess);
+            Assert.Equal(0, parentOnly.Value!.TotalRows);
+            Assert.Empty(parentOnly.Value.Items);
+            Assert.Single(recorder.Commands);
+            Assert.Empty(context.ChangeTracker.Entries());
+            Assert.Equal(0, recorder.WriteCount);
+
+            // Filtered pagination, parity, and HasMore
+            recorder.Reset();
+            var page1 = await queries.GetDetailedAsync(
+                new(Ingredients: [new("Yeast", null)], Offset: 0, Limit: 2)
+            );
+            Assert.True(page1.IsSuccess);
+            Assert.Equal(4, page1.Value!.TotalRows);
+            Assert.Equal(2, page1.Value.Items.Count);
+            Assert.True(page1.Value.HasMore);
+            Assert.Single(recorder.Commands);
+            Assert.Empty(context.ChangeTracker.Entries());
+            Assert.Equal(0, recorder.WriteCount);
+
+            recorder.Reset();
+            var page2 = await queries.GetDetailedAsync(
+                new(Ingredients: [new("Yeast", null)], Offset: 2, Limit: 2)
+            );
+            Assert.True(page2.IsSuccess);
+            Assert.Equal(4, page2.Value!.TotalRows);
+            Assert.Equal(2, page2.Value.Items.Count);
+            Assert.False(page2.Value.HasMore);
+            Assert.Empty(
+                page1
+                    .Value.Items.Select(x => x.InventoryItemId)
+                    .Intersect(page2.Value.Items.Select(x => x.InventoryItemId))
+            );
+            Assert.Single(recorder.Commands);
+            Assert.Empty(context.ChangeTracker.Entries());
+            Assert.Equal(0, recorder.WriteCount);
+
+            recorder.Reset();
+            var beyond = await queries.GetDetailedAsync(
+                new(Ingredients: [new("Yeast", null)], Offset: 50, Limit: 50)
+            );
+            Assert.True(beyond.IsSuccess);
+            Assert.Equal(4, beyond.Value!.TotalRows);
+            Assert.Empty(beyond.Value.Items);
+            Assert.False(beyond.Value.HasMore);
+            Assert.Single(recorder.Commands);
+            Assert.Empty(context.ChangeTracker.Entries());
             Assert.Equal(0, recorder.WriteCount);
         }
 
@@ -272,16 +416,19 @@ public sealed class InventoryBalanceDatabaseTests(
             Assert.True(common.IsSuccess);
             var rootBalance = Assert.Single(
                 common.Value!.Items,
-                x => x.RootIngredientId == graph.Canonical.Id
+                x => x.RootIngredient.CanonicalIngredientId == graph.Canonical.Id
             );
             Assert.Equal(5_510m, rootBalance.Amount);
             Assert.Equal(62L, rootBalance.PackageCount);
-            var deepBalance = Assert.Single(common.Value.Items, x => x.RootIngredientId == root.Id);
+            var deepBalance = Assert.Single(
+                common.Value.Items,
+                x => x.RootIngredient.CanonicalIngredientId == root.Id
+            );
             Assert.Equal(10m, deepBalance.Amount);
             Assert.Equal(1L, deepBalance.PackageCount);
             var unmappedG = Assert.Single(
                 common.Value.Items,
-                x => x.IngredientKind == "Yeast" && x.Unit == "g"
+                x => x.RootIngredient.IngredientKind == "Yeast" && x.Unit == "g"
             );
             Assert.True(unmappedG.IsUnmapped);
             Assert.Equal(7m, unmappedG.Amount);
@@ -299,7 +446,11 @@ public sealed class InventoryBalanceDatabaseTests(
             var repository = scope.ServiceProvider.GetRequiredService<IInventoryRepository>();
             var expanded = await repository.ListIngredientBalancesAsync(
                 graph.User.Id,
-                new InventoryBalanceFilter("Yeast", IncludeArchived: true, IncludeEmpty: true)
+                new InventoryBalanceFilter(
+                    Ingredients: [new("Yeast", null)],
+                    IncludeArchived: true,
+                    IncludeEmpty: true
+                )
             );
             Assert.Equal(6, expanded.Count);
             Assert.Contains(expanded, x => x.Unit == "each" && x.Amount == 0m);
