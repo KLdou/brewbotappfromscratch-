@@ -10,6 +10,12 @@ Codex проектирует, пишет планы, назначает ровн
 принимает результат и коммитит. Antigravity/Gemini или Luna исполняет эту задачу без коммитов.
 Небольшие документальные правки и тривиальные исправления Codex может делать самостоятельно.
 
+По [решению 2026-10-11](decisions/2026-10-11-primary-checkout-workflow.md) работаем в основной
+папке `D:\Projects\brewbotappfromscratch` на обычных feature-ветках. Новые linked worktree
+не создаём без явного запроса пользователя. Изолированный контекст Luna относится к контексту
+модели и не требует отдельной копии файлов. Все назначения и transport files используют
+основную папку; исторические пути завершённых задач остаются только свидетельством их выполнения.
+
 Рабочая сессия — непрерывный рабочий заход: новый чат или возвращение к работе после
 перерыва как новый заход. Смена календарного дня сама по себе не начинает новую сессию.
 Продолжение текущей работы, compaction контекста и correction rounds сохраняют её выбор;
@@ -122,7 +128,7 @@ Context7 MCP, когда требуется документация библи�
 задачи вне пользовательского объёма. Любой gate меняется через обновление плана с причиной.
 
 ```text
-Open the worktree at <absolute new-project worktree path>.
+Open the primary checkout at D:\Projects\brewbotappfromscratch on the exact assigned feature branch.
 Execute only <task ID / step> from <absolute current plan path>.
 Read AGENTS.md and follow <exact authoritative new-project specs/contracts>.
 For library/framework/SDK/tool documentation questions, use Context7 MCP first; resolve the library ID, query docs and check the pinned version. State unavailability or missing coverage before using official primary documentation as fallback.

@@ -4,8 +4,9 @@ Read [AGENTS.md](AGENTS.md), [the collaboration policy](docs/agent-collaboration
 for file mode, [the file protocol](docs/agent-file-protocol.md). These are the authoritative
 development instructions for this new repository. Old BrewBotApp contracts are references only.
 
-- Work only in `D:\Projects\brewbotappfromscratch` or the exact new-project worktree named
-  by Codex. Never use the old migration mailbox or modify old application data.
+- Work only in the primary checkout `D:\Projects\brewbotappfromscratch` on the ordinary feature
+  branch named by Codex. Do not create linked worktrees unless the user explicitly requests them.
+  Never use the old migration mailbox or modify old application data.
 - Codex owns architecture, plans, assignments, independent acceptance and commits.
   Execute exactly one bounded task from its written plan; do not commit, push or publish.
 - File mode starts only after the user's explicit activation in this IDE session. A file

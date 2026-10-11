@@ -6,9 +6,11 @@ BrewBotApp; старые mailbox, task IDs, retry state и миграционн�
 
 ## Область и включение
 
-Корень по умолчанию: `D:\Projects\brewbotappfromscratch`. Если план требует отдельный
-worktree нового репозитория, Codex явно указывает его абсолютный путь в обоих startup prompts;
-все transport files находятся именно в нём. Никогда не использовать mailbox старого проекта.
+Рабочий корень: `D:\Projects\brewbotappfromscratch`, обычная feature-ветка в основной папке.
+По [решению 2026-10-11](decisions/2026-10-11-primary-checkout-workflow.md) linked worktree
+не создаются без нового явного запроса пользователя. Поле `worktree` и аргумент `-Worktree`
+означают согласованный корень checkout, включая основную папку; их названия не требуют linked
+worktree. Все transport files находятся именно здесь. Никогда не использовать mailbox старого проекта.
 
 Файловый режим требует явного включения пользователем в обеих существующих IDE-сессиях
 и выбора Antigravity для рабочей сессии. Codex не может включить/разбудить чужой IDE turn записью файла.

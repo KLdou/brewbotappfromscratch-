@@ -3,6 +3,9 @@
 ## Authority
 
 - Work only in `D:\Projects\brewbotappfromscratch` for new-project assignments.
+- Use ordinary feature branches in this primary checkout. Do not create linked Git worktrees
+  unless the user explicitly requests them again. See
+  [the primary-checkout workflow](docs/decisions/2026-10-11-primary-checkout-workflow.md).
 - Read `docs/requirements/ai_first_homebrewing_architecture_spec.md` and
   `docs/decisions/2026-10-07-fresh-start.md` before designing or implementing a subsystem.
 - User instructions override repository documents. The system design is a draft until reviewed.
