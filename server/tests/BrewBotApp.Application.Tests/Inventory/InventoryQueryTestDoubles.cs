@@ -68,6 +68,18 @@ internal sealed class InventoryRepositoryFake(IReadOnlyList<InventoryIngredientB
         CancellationToken cancellationToken = default
     ) => Unsupported<IReadOnlyList<InventoryReservationSnapshot>>();
 
+    public Task<int> CountPackagesAsync(
+        Guid ownerId,
+        InventoryPackageFilter filter,
+        CancellationToken cancellationToken = default
+    ) => Unsupported<int>();
+
+    public Task<int> CountActiveReservationsAsync(
+        Guid ownerId,
+        InventoryReservationFilter filter,
+        CancellationToken cancellationToken = default
+    ) => Unsupported<int>();
+
     private static Task<T> Unsupported<T>() =>
         Task.FromException<T>(
             new NotSupportedException("This query fake supports aggregate reads only.")

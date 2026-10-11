@@ -641,6 +641,373 @@ public sealed class InventoryRepositoryTests
         Assert.Single(page2);
         Assert.Equal(idOlder, page2[0].Id);
     }
+
+    [Fact]
+    public async Task CountPackagesAsync_InvalidArguments_ThrowsExpectedExceptions()
+    {
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            this.repository.CountPackagesAsync(Guid.Empty, new InventoryPackageFilter())
+        );
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            this.repository.CountPackagesAsync(this.ownerA, null!)
+        );
+    }
+
+    [Fact]
+    public async Task CountPackagesAsync_CancelledToken_ThrowsOperationCanceledException()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var ex = await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            this.repository.CountPackagesAsync(this.ownerA, new InventoryPackageFilter(), cts.Token)
+        );
+
+        Assert.Equal(cts.Token, ex.CancellationToken);
+    }
+
+    [Fact]
+    public async Task CountPackagesAsync_OwnerIsolation_ReturnsOnlyCallerPackageCount()
+    {
+        var itemA1 = CreateItem(Guid.NewGuid(), this.ownerA, "Item A1");
+        var itemA2 = CreateItem(Guid.NewGuid(), this.ownerA, "Item A2");
+        var itemB = CreateItem(Guid.NewGuid(), this.ownerB, "Item B");
+        this.uow.RegisterTable(new[] { itemA1, itemA2, itemB });
+
+        var countA = await this.repository.CountPackagesAsync(
+            this.ownerA,
+            new InventoryPackageFilter()
+        );
+        var countB = await this.repository.CountPackagesAsync(
+            this.ownerB,
+            new InventoryPackageFilter()
+        );
+
+        Assert.Equal(2, countA);
+        Assert.Equal(1, countB);
+        Assert.Equal(0, this.uow.SaveChangesCallCount);
+    }
+
+    [Fact]
+    public async Task CountPackagesAsync_ArchivedFiltering_HonorsIncludeArchivedFlag()
+    {
+        var active = CreateItem(Guid.NewGuid(), this.ownerA, "Active", archivedAt: null);
+        var archived = CreateItem(
+            Guid.NewGuid(),
+            this.ownerA,
+            "Archived",
+            archivedAt: DateTimeOffset.UtcNow
+        );
+        this.uow.RegisterTable(new[] { active, archived });
+
+        var defaultCount = await this.repository.CountPackagesAsync(
+            this.ownerA,
+            new InventoryPackageFilter(IncludeArchived: false)
+        );
+        var withArchivedCount = await this.repository.CountPackagesAsync(
+            this.ownerA,
+            new InventoryPackageFilter(IncludeArchived: true)
+        );
+
+        Assert.Equal(1, defaultCount);
+        Assert.Equal(2, withArchivedCount);
+    }
+
+    [Fact]
+    public async Task CountPackagesAsync_IncludesEmptyNonArchivedPackages()
+    {
+        var emptyPackage = CreateItem(
+            Guid.NewGuid(),
+            this.ownerA,
+            "Empty Package",
+            currentAmount: 0m,
+            archivedAt: null
+        );
+        this.uow.RegisterTable(new[] { emptyPackage });
+
+        var count = await this.repository.CountPackagesAsync(
+            this.ownerA,
+            new InventoryPackageFilter(IncludeArchived: false)
+        );
+
+        Assert.Equal(1, count);
+    }
+
+    [Fact]
+    public async Task CountPackagesAsync_FilterCombination_FiltersByCanonicalAndKindWithAndLogic()
+    {
+        var can1 = Guid.NewGuid();
+        var can2 = Guid.NewGuid();
+
+        var item1 = CreateItem(
+            Guid.NewGuid(),
+            this.ownerA,
+            "Pilsner",
+            canonicalId: can1,
+            kind: "Malt"
+        );
+        var item2 = CreateItem(
+            Guid.NewGuid(),
+            this.ownerA,
+            "Munich",
+            canonicalId: can2,
+            kind: "Malt"
+        );
+        var item3 = CreateItem(Guid.NewGuid(), this.ownerA, "Saaz", canonicalId: can1, kind: "Hop");
+        this.uow.RegisterTable(new[] { item1, item2, item3 });
+
+        var byCanonical = await this.repository.CountPackagesAsync(
+            this.ownerA,
+            new InventoryPackageFilter(CanonicalIngredientId: can1)
+        );
+        Assert.Equal(2, byCanonical);
+
+        var byKind = await this.repository.CountPackagesAsync(
+            this.ownerA,
+            new InventoryPackageFilter(IngredientKind: "Malt")
+        );
+        Assert.Equal(2, byKind);
+
+        var combined = await this.repository.CountPackagesAsync(
+            this.ownerA,
+            new InventoryPackageFilter(CanonicalIngredientId: can1, IngredientKind: "Malt")
+        );
+        Assert.Equal(1, combined);
+    }
+
+    [Fact]
+    public async Task CountPackagesAsync_IgnoresOffsetAndLimit_ReturnsTotalMatches()
+    {
+        var item1 = CreateItem(Guid.NewGuid(), this.ownerA, "Item 1");
+        var item2 = CreateItem(Guid.NewGuid(), this.ownerA, "Item 2");
+        var item3 = CreateItem(Guid.NewGuid(), this.ownerA, "Item 3");
+        this.uow.RegisterTable(new[] { item1, item2, item3 });
+
+        var countDefault = await this.repository.CountPackagesAsync(
+            this.ownerA,
+            new InventoryPackageFilter(Offset: 0, Limit: 1)
+        );
+        var countPage2 = await this.repository.CountPackagesAsync(
+            this.ownerA,
+            new InventoryPackageFilter(Offset: 2, Limit: 1)
+        );
+        var countBeyond = await this.repository.CountPackagesAsync(
+            this.ownerA,
+            new InventoryPackageFilter(Offset: int.MaxValue, Limit: 50)
+        );
+
+        Assert.Equal(3, countDefault);
+        Assert.Equal(3, countPage2);
+        Assert.Equal(3, countBeyond);
+    }
+
+    [Fact]
+    public async Task CountPackagesAsync_EmptySet_ReturnsZero()
+    {
+        var count = await this.repository.CountPackagesAsync(
+            this.ownerA,
+            new InventoryPackageFilter()
+        );
+
+        Assert.Equal(0, count);
+    }
+
+    [Fact]
+    public async Task CountActiveReservationsAsync_InvalidArguments_ThrowsExpectedExceptions()
+    {
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            this.repository.CountActiveReservationsAsync(
+                Guid.Empty,
+                new InventoryReservationFilter()
+            )
+        );
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            this.repository.CountActiveReservationsAsync(this.ownerA, null!)
+        );
+    }
+
+    [Fact]
+    public async Task CountActiveReservationsAsync_CancelledToken_ThrowsOperationCanceledException()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var ex = await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            this.repository.CountActiveReservationsAsync(
+                this.ownerA,
+                new InventoryReservationFilter(),
+                cts.Token
+            )
+        );
+
+        Assert.Equal(cts.Token, ex.CancellationToken);
+    }
+
+    [Fact]
+    public async Task CountActiveReservationsAsync_OwnerIsolation_ReturnsOnlyCallerReservationCount()
+    {
+        var planId = Guid.NewGuid();
+        var planIngId = Guid.NewGuid();
+        var resA1 = CreateReservation(Guid.NewGuid(), this.ownerA, planId, planIngId);
+        var resA2 = CreateReservation(Guid.NewGuid(), this.ownerA, planId, planIngId);
+        var resB = CreateReservation(Guid.NewGuid(), this.ownerB, planId, planIngId);
+        this.uow.RegisterTable(new[] { resA1, resA2, resB });
+
+        var countA = await this.repository.CountActiveReservationsAsync(
+            this.ownerA,
+            new InventoryReservationFilter()
+        );
+        var countB = await this.repository.CountActiveReservationsAsync(
+            this.ownerB,
+            new InventoryReservationFilter()
+        );
+
+        Assert.Equal(2, countA);
+        Assert.Equal(1, countB);
+    }
+
+    [Fact]
+    public async Task CountActiveReservationsAsync_StatusFiltering_CountsOnlyActiveStatus()
+    {
+        var planId = Guid.NewGuid();
+        var planIngId = Guid.NewGuid();
+
+        var active = CreateReservation(
+            Guid.NewGuid(),
+            this.ownerA,
+            planId,
+            planIngId,
+            status: "Active"
+        );
+        var fulfilled = CreateReservation(
+            Guid.NewGuid(),
+            this.ownerA,
+            planId,
+            planIngId,
+            status: "Fulfilled"
+        );
+        var released = CreateReservation(
+            Guid.NewGuid(),
+            this.ownerA,
+            planId,
+            planIngId,
+            status: "Released"
+        );
+        var cancelled = CreateReservation(
+            Guid.NewGuid(),
+            this.ownerA,
+            planId,
+            planIngId,
+            status: "Cancelled"
+        );
+
+        this.uow.RegisterTable(new[] { active, fulfilled, released, cancelled });
+
+        var count = await this.repository.CountActiveReservationsAsync(
+            this.ownerA,
+            new InventoryReservationFilter()
+        );
+
+        Assert.Equal(1, count);
+    }
+
+    [Fact]
+    public async Task CountActiveReservationsAsync_BoundAndCanonicalOnlyReservations_FiltersCorrectly()
+    {
+        var planId = Guid.NewGuid();
+        var planIngId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var canonicalId = Guid.NewGuid();
+
+        var bound = CreateReservation(
+            Guid.NewGuid(),
+            this.ownerA,
+            planId,
+            planIngId,
+            itemId: itemId,
+            canonicalId: canonicalId
+        );
+        var canonicalOnly = CreateReservation(
+            Guid.NewGuid(),
+            this.ownerA,
+            planId,
+            planIngId,
+            itemId: null,
+            canonicalId: canonicalId
+        );
+        var other = CreateReservation(
+            Guid.NewGuid(),
+            this.ownerA,
+            planId,
+            planIngId,
+            itemId: null,
+            canonicalId: Guid.NewGuid()
+        );
+
+        this.uow.RegisterTable(new[] { bound, canonicalOnly, other });
+
+        var countCanonical = await this.repository.CountActiveReservationsAsync(
+            this.ownerA,
+            new InventoryReservationFilter(CanonicalIngredientId: canonicalId)
+        );
+        Assert.Equal(2, countCanonical);
+
+        var countItem = await this.repository.CountActiveReservationsAsync(
+            this.ownerA,
+            new InventoryReservationFilter(InventoryItemId: itemId)
+        );
+        Assert.Equal(1, countItem);
+
+        var countCombined = await this.repository.CountActiveReservationsAsync(
+            this.ownerA,
+            new InventoryReservationFilter(
+                InventoryItemId: itemId,
+                CanonicalIngredientId: canonicalId
+            )
+        );
+        Assert.Equal(1, countCombined);
+    }
+
+    [Fact]
+    public async Task CountActiveReservationsAsync_IgnoresOffsetAndLimit_ReturnsTotalMatches()
+    {
+        var planId = Guid.NewGuid();
+        var planIngId = Guid.NewGuid();
+        var res1 = CreateReservation(Guid.NewGuid(), this.ownerA, planId, planIngId);
+        var res2 = CreateReservation(Guid.NewGuid(), this.ownerA, planId, planIngId);
+        var res3 = CreateReservation(Guid.NewGuid(), this.ownerA, planId, planIngId);
+        this.uow.RegisterTable(new[] { res1, res2, res3 });
+
+        var countDefault = await this.repository.CountActiveReservationsAsync(
+            this.ownerA,
+            new InventoryReservationFilter(Offset: 0, Limit: 1)
+        );
+        var countPage2 = await this.repository.CountActiveReservationsAsync(
+            this.ownerA,
+            new InventoryReservationFilter(Offset: 2, Limit: 1)
+        );
+        var countBeyond = await this.repository.CountActiveReservationsAsync(
+            this.ownerA,
+            new InventoryReservationFilter(Offset: int.MaxValue, Limit: 50)
+        );
+
+        Assert.Equal(3, countDefault);
+        Assert.Equal(3, countPage2);
+        Assert.Equal(3, countBeyond);
+    }
+
+    [Fact]
+    public async Task CountActiveReservationsAsync_EmptySet_ReturnsZero()
+    {
+        var count = await this.repository.CountActiveReservationsAsync(
+            this.ownerA,
+            new InventoryReservationFilter()
+        );
+
+        Assert.Equal(0, count);
+    }
 }
 
 public sealed class InventoryBalanceRepositoryTests

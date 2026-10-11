@@ -7,6 +7,10 @@
 **Goal:** Implement owner-scoped Application reads for package lists, package details and active
 reservation lists, with exact counts and pagination.
 
+**Acceptance:** Codex accepted APP-INV-02-R1 on 2026-10-11 after independent final style/build
+and 278 passing checks. Final user acceptance and main integration remain pending. See the
+Codex report for evidence and the policy-blocked raw-file cleanup limitation.
+
 **Architecture:** Application owns typed contracts and handlers; Infrastructure adds two COUNT
 operations to the existing inventory repository. Both layers enforce their respective trusted
 ownership boundaries. API/AI adapters remain deferred.
@@ -19,10 +23,12 @@ Its exact signatures, field names, error/validation ordering and read semantics 
 
 ## Assignment identity and constraints
 
-- Task APP-INV-02, initial round 0; executor Antigravity/Gemini, manual transport.
+- Task family APP-INV-02; current assignment APP-INV-02-R1, correction round 1;
+  executor Antigravity/Gemini, file transport. Preserve initial implementation and evidence.
 - Worktree `D:/Projects/brewbotappfromscratch/.worktrees/application-inventory`,
   branch `feat/application-inventory`. Implementation predecessor `8d41cd2`; Codex's subsequent
-  design/plan commit is the handoff baseline. Verify branch and clean task files before editing.
+  design/plan commit `1957ef0c696d9344a82119f89a5d2b87923e41d9` is the handoff baseline.
+  Verify the branch and preserve existing APP-INV-02 changes when resuming; do not reset them.
 - User approved proceeding with packages/reservations and explicitly selected Gemini on 2026-10-11.
   Previous Luna tasks stopped and were reconciled; native live-agent inspection showed only Codex.
 - Read worktree AGENTS.md, GEMINI.md, docs/agent-collaboration.md, source requirements,
@@ -34,8 +40,14 @@ Its exact signatures, field names, error/validation ordering and read semantics 
   calculators, universal read tool or transport scripts. Never read/print credentials.
 - Only the implementer edits task source while running. No commit, merge, push or publication.
   Root and worktree STOP markers must be checked before editing, after resumption and at handoff.
-- No file-mode activation: do not create/claim mailbox or run a mailbox monitor. Return the report
-  path and stopped confirmation in the existing Gemini chat; the user forwards completion to Codex.
+- The user activated file mode in both chats and forwarded Gemini's confirmation that all task
+  commands/writes stopped before transition. Resume the same task and saved partial implementation,
+  not a duplicate assignment. Read docs/agent-file-protocol.md, then atomically claim the exact
+  READY task/sequence in this worktree before editing. Session ID remains
+  `8de39634-c182-4c3c-9a46-e1d5dfe3d8ff`; transport files are allowed for coordination.
+- Deliver the full report, stop all task commands/writes, publish RESULT with commands_stopped=true,
+  then follow the shared scripted-wait contract. Do not restart already completed steps blindly;
+  verify their saved evidence. User-reported 53 passing checks are not independent acceptance.
 
 ## Exact file allowlist
 
@@ -109,13 +121,13 @@ If essential changes exceed this allowlist, stop and report the exact blocker; d
   cancellation propagation and repository exceptions from either count or list; count failure
   prevents list execution. Preserve nullable values, canonical-only reserves and separate units.
 
-- [ ] **2. Record red evidence.** Run new behavioral tests against minimal compileable contract
+- [x] **2. Record red evidence.** Run new behavioral tests against minimal compileable contract
   scaffolding before completing production behavior; record command, actual failure and its cause.
   Missing symbols may be recorded during scaffolding, but do not call compilation failures alone
   proof that the behavior test detects the intended missing logic. TDD builds are separate from
   the one final post-edit solution build.
 
-- [ ] **3. Implement exact Application contracts from the spec.** Constructor order for new
+- [x] **3. Implement exact Application contracts from the spec.** Constructor order for new
   handlers is `(IInventoryRepository inventoryRepository, IApplicationActorContext actorContext)`;
   reject null dependencies. Inputs reuse existing InventoryPackageFilter/InventoryReservationFilter.
   Add InventoryPackageQuery/Page and InventoryReservationPage exactly as specified.
@@ -136,7 +148,7 @@ If essential changes exceed this allowlist, stop and report the exact blocker; d
   free amounts. Do not change existing common/detailed behavior. Keep new helpers private unless
   explicitly part of the spec; no service location or new general framework.
 
-- [ ] **4. Add two repository counts and prove predicate parity.** Implement exact
+- [x] **4. Add two repository counts and prove predicate parity.** Implement exact
   CountPackagesAsync/CountActiveReservationsAsync signatures from the spec using existing
   IRepository.CountAsync and scalar predicates. Validate ownerId/filter at persistence boundary.
   COUNT ignores Offset/Limit. Package COUNT matches stored IngredientKind, canonical filter and
@@ -146,7 +158,7 @@ If essential changes exceed this allowlist, stop and report the exact blocker; d
   and both filters, empty sets, offset beyond end and pagination-independent counts. Preserve all
   existing List/Get results. Update old fake implementations for added interface members.
 
-- [ ] **5. Register and test scoped DI.** Register IInventoryPackageQueries and
+- [x] **5. Register and test scoped DI.** Register IInventoryPackageQueries and
   IInventoryReservationQueries in AddBrewBotApplication. No default actor implementation.
   Test missing trusted actor rejection, same handler within a scope, different handlers across
   two coexisting scopes from one host/provider, same scoped repository/context and different
@@ -162,7 +174,7 @@ If essential changes exceed this allowlist, stop and report the exact blocker; d
   accidental entity materialization must be proved on PostgreSQL, not just an async LINQ fake.
   SQL/exception evidence must not contain credentials.
 
-- [ ] **7. Extend the maintained runner filter.** Add the new class to non-Baseline PostgreSQL
+- [x] **7. Extend the maintained runner filter.** Add the new class to non-Baseline PostgreSQL
   filtering, preserving the existing inventory regression classes:
 
   ```powershell
@@ -197,13 +209,67 @@ If essential changes exceed this allowlist, stop and report the exact blocker; d
   Preserve owned database identity/name <=63 bytes, exact cleanup and interruption recovery.
   Do not weaken maintenance-gate timeouts or concurrency to hide failures.
 
-- [ ] **9. Cleanup and stopped handoff.** Remove unneeded step-owned helpers/temps. Retain final
+- [x] **9. Cleanup and stopped handoff.** Remove unneeded step-owned helpers/temps. Retain final
   logs/TRX/cleanup reports for Codex review, documenting each retained path and reason. Do not
   delete reusable lock/gate files or another task's resources. Mark only actually verified items.
   Write full report to
   `docs/superpowers/reports/2026-10-11-application-inventory-packages-reservations-antigravity.md`:
   task/plan identity, changed files, exact commands/exits/results, red/green evidence, limitations,
   CPU/concurrency/time, real PostgreSQL/SQL-count evidence, ownership cleanup and stopped confirmation.
-  Stop all commands/writes before returning status and absolute report path to the user.
+  Stop all task commands/writes before publishing RESULT and the absolute report path to Codex.
+  Then run scripts/wait-agent-mailbox.ps1 as Gemini according to the file protocol; repeat TIMEOUT
+  windows and report explicitly if the IDE cannot keep its waiting turn active.
   Do not commit. Codex independently reviews after stopped confirmation, verifies, commits and
   records the hash; main integration remains subject to the user's final feature acceptance.
+
+## Correction APP-INV-02-R1 — evidence gaps from independent review
+
+Initial implementer evidence is real: TRX contains 87 Application, 156 Infrastructure and 6
+focused PostgreSQL passing tests, and cleanup reports no failures. Initial behavioral red log
+contains 51 failures / 2 passes against missing implementation. These results do not prove all
+approved acceptance cases. Codex has reviewed the source; no production-contract defect is
+currently established. Do not change production behavior merely to increase test coverage.
+Preserve the initial report/evidence and append the correction's commands and results.
+
+The correction changes only the existing new Application test files, InventoryReadTestDoubles.cs
+if necessary, InventoryPackageReservationDatabaseTests.cs, this checklist and the assigned
+Antigravity report. Keep every other implementation file unchanged unless a new test establishes
+an actual contract defect; report such a defect to Codex before expanding the correction scope.
+Codex's parallel AGENTS.md and docs/agent-tools changes were explicitly requested by the user;
+do not edit, format, stage or attribute those documents to this correction.
+
+- [x] **R1.1 Application contract edges.** Add simultaneous-invalid-field cases proving package
+  list precedence CanonicalIngredientId -> IngredientKind -> Offset -> Limit and reservation list
+  precedence InventoryItemId -> CanonicalIngredientId -> Offset -> Limit, with zero repository
+  calls. Assert exactly one actor UserId read on a successful package card. Prove repository-origin
+  cancellation propagates unchanged with the same token: count failure prevents list for each
+  list handler, list cancellation propagates for each, and card cancellation propagates. Existing
+  pre-cancel tests cover a different branch and are retained. Prove returned list items preserve
+  nullable properties, canonical-only reservation identity, fulfilled/reserved fields and separate
+  units (g/ml/each) without transformation, using meaningful DTO assertions.
+- [x] **R1.2 PostgreSQL cases that distinguish implementations.** Existing package combined
+  filter uses only mutually matching Canonical/Kind data, and reservation queries never combine
+  their two filters. Add positive and conflicting AND filters for both lists; conflicting filters
+  must return TotalRows=0 and no Items on PostgreSQL. Prove stored package IngredientKind is used
+  when it differs from the linked canonical Kind. Assert a valid random missing card is the same
+  NotFound/null Field as foreign and hidden-archive cards. Add reservation first/last pagination
+  and int.MaxValue beyond-end cases with exact TotalRows/HasMore and no overlap. Assert nullable
+  package properties and distinct properties for two packages of the same canonical ingredient
+  remain distinct. The existing graphA active reservation already has FulfilledAmount=100,
+  ReservedAmount=500 and a past ExpiresAt: assert those exact unchanged values (no second
+  subtraction), and retain its inclusion after reads. Use existing owned fixtures only.
+- [x] **R1.3 Complete command evidence.** The new CommandRecorder only overrides asynchronous
+  execution methods, and several operations omit write/tracker assertions. Capture synchronous
+  and asynchronous reader/scalar/nonquery executions. For every exercised successful/empty list
+  assert exactly two commands and two SELECTs; for every successful/missing/foreign/hidden card
+  assert exactly one command and one SELECT. Assert zero writes and an empty tracker after each
+  operation. Preserve scalar projections and the existing scoped context. Do not print secrets.
+- [x] **R1.4 Final gates and stopped result.** Run the unchanged final style/runner commands
+  after the final test edit; one final Release build with bare -m, then concurrent tests without
+  rebuilding. Record actual counts/names, CPU/elapsed/exits and independent owned cleanup.
+  Mark only verified checklist items; report initial gaps and their resolution honestly. Preserve
+  needed initial evidence, clean unnecessary correction-owned temporary files, stop all task
+  commands/writes and publish RESULT for APP-INV-02-R1 with the same assigned full report path.
+
+Codex review evidence and scope are recorded in
+`docs/superpowers/reports/2026-10-11-application-inventory-packages-reservations-codex.md`.

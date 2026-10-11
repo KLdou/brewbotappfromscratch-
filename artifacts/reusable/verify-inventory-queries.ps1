@@ -41,7 +41,10 @@ try {
         }
         $projects += @{ Name = 'infrastructure'; Path = 'server/tests/BrewBotApp.Infrastructure.Tests/BrewBotApp.Infrastructure.Tests.csproj'; Filter = $null }
         $postgresFilter = 'FullyQualifiedName~InventoryRepositoryDatabaseTests'
-        if (-not $Baseline) { $postgresFilter += '|FullyQualifiedName~InventoryBalanceDatabaseTests' }
+        if (-not $Baseline) {
+            $postgresFilter += '|FullyQualifiedName~InventoryBalanceDatabaseTests'
+            $postgresFilter += '|FullyQualifiedName~InventoryPackageReservationDatabaseTests'
+        }
         $projects += @{ Name = 'postgres'; Path = 'server/tests/BrewBotApp.Postgres.IntegrationTests/BrewBotApp.Postgres.IntegrationTests.csproj'; Filter = $postgresFilter }
 
         foreach ($project in $projects) {

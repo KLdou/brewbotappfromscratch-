@@ -74,6 +74,14 @@
 
 - Preserve Domain, Application, Infrastructure and API boundaries; the API and AI adapters
   call Application commands and queries.
+- Maintain [the agent tool catalog](docs/agent-tools/README.md) alongside client-facing Application
+  scenarios. A change to an Application contract must update its corresponding tool card in the
+  same task and commit: inputs, outputs, errors, permissions, units, nullable values, pagination
+  and observable behavior are contract changes. Update every affected tool, including renames and
+  removals. If its adapter exists, update the tool schema, mapping and relevant adapter tests too;
+  otherwise update the future tool description without claiming runtime implementation. New
+  scenarios require a linked card before acceptance. Internal refactoring with unchanged contracts
+  does not require artificial documentation edits. Tools never accept or assign actor UserId.
 - Prefer explicit EF projections (`Select`) and eager loading (`Include`/`ThenInclude`) for
   known data requirements, ideally in one database query. Avoid implicit navigation lazy loading
   and N+1 queries; do not enable lazy-loading proxies by default. Use split queries or separate

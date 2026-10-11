@@ -149,6 +149,18 @@ public sealed class InventoryQueriesRegistrationTests
             InventoryReservationFilter filter,
             CancellationToken cancellationToken = default
         ) => throw new NotSupportedException();
+
+        public Task<int> CountPackagesAsync(
+            Guid ownerId,
+            InventoryPackageFilter filter,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+
+        public Task<int> CountActiveReservationsAsync(
+            Guid ownerId,
+            InventoryReservationFilter filter,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
     }
 
     private sealed class EmptyHierarchyRepository : ICanonicalHierarchyRepository

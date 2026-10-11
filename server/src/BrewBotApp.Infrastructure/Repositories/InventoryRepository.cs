@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
@@ -90,14 +91,7 @@ public sealed class InventoryRepository : IInventoryRepository
         ArgumentNullException.ThrowIfNull(filter);
 
         return await this.itemRepository.ListAsync(
-            x =>
-                x.UserId == ownerId
-                && (filter.IncludeArchived || x.ArchivedAt == null)
-                && (
-                    !filter.CanonicalIngredientId.HasValue
-                    || x.CanonicalIngredientId == filter.CanonicalIngredientId.Value
-                )
-                && (filter.IngredientKind == null || x.IngredientKind == filter.IngredientKind),
+            PackagePredicate(ownerId, filter),
             x => new InventoryPackageSummary(
                 x.Id,
                 x.CanonicalIngredientId,
@@ -117,6 +111,24 @@ public sealed class InventoryRepository : IInventoryRepository
             q => q.OrderByDescending(x => x.CreatedAt).ThenBy(x => x.Id),
             filter.Offset,
             filter.Limit,
+            cancellationToken
+        );
+    }
+
+    public async Task<int> CountPackagesAsync(
+        Guid ownerId,
+        InventoryPackageFilter filter,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (ownerId == Guid.Empty)
+        {
+            throw new ArgumentException("Owner ID cannot be empty.", nameof(ownerId));
+        }
+        ArgumentNullException.ThrowIfNull(filter);
+
+        return await this.itemRepository.CountAsync(
+            PackagePredicate(ownerId, filter),
             cancellationToken
         );
     }
@@ -195,17 +207,7 @@ public sealed class InventoryRepository : IInventoryRepository
         ArgumentNullException.ThrowIfNull(filter);
 
         return await this.reservationRepository.ListAsync(
-            x =>
-                x.UserId == ownerId
-                && x.Status == "Active"
-                && (
-                    !filter.InventoryItemId.HasValue
-                    || x.InventoryItemId == filter.InventoryItemId.Value
-                )
-                && (
-                    !filter.CanonicalIngredientId.HasValue
-                    || x.CanonicalIngredientId == filter.CanonicalIngredientId.Value
-                ),
+            ActiveReservationPredicate(ownerId, filter),
             x => new InventoryReservationSnapshot(
                 x.Id,
                 x.BrewPlanId,
@@ -226,4 +228,51 @@ public sealed class InventoryRepository : IInventoryRepository
             cancellationToken
         );
     }
+
+    public async Task<int> CountActiveReservationsAsync(
+        Guid ownerId,
+        InventoryReservationFilter filter,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (ownerId == Guid.Empty)
+        {
+            throw new ArgumentException("Owner ID cannot be empty.", nameof(ownerId));
+        }
+        ArgumentNullException.ThrowIfNull(filter);
+
+        return await this.reservationRepository.CountAsync(
+            ActiveReservationPredicate(ownerId, filter),
+            cancellationToken
+        );
+    }
+
+    private static Expression<Func<InventoryItemRow, bool>> PackagePredicate(
+        Guid ownerId,
+        InventoryPackageFilter filter
+    ) =>
+        x =>
+            x.UserId == ownerId
+            && (filter.IncludeArchived || x.ArchivedAt == null)
+            && (
+                !filter.CanonicalIngredientId.HasValue
+                || x.CanonicalIngredientId == filter.CanonicalIngredientId.Value
+            )
+            && (filter.IngredientKind == null || x.IngredientKind == filter.IngredientKind);
+
+    private static Expression<Func<InventoryReservationRow, bool>> ActiveReservationPredicate(
+        Guid ownerId,
+        InventoryReservationFilter filter
+    ) =>
+        x =>
+            x.UserId == ownerId
+            && x.Status == "Active"
+            && (
+                !filter.InventoryItemId.HasValue
+                || x.InventoryItemId == filter.InventoryItemId.Value
+            )
+            && (
+                !filter.CanonicalIngredientId.HasValue
+                || x.CanonicalIngredientId == filter.CanonicalIngredientId.Value
+            );
 }

@@ -26,4 +26,16 @@ public interface IInventoryRepository
         InventoryReservationFilter filter,
         CancellationToken cancellationToken = default
     );
+
+    Task<int> CountPackagesAsync(
+        Guid ownerId,
+        InventoryPackageFilter filter,
+        CancellationToken cancellationToken = default
+    );
+
+    Task<int> CountActiveReservationsAsync(
+        Guid ownerId,
+        InventoryReservationFilter filter,
+        CancellationToken cancellationToken = default
+    );
 }

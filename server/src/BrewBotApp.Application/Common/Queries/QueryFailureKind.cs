@@ -6,4 +6,5 @@ public enum QueryFailureKind
     PermissionDenied,
     InvalidRequest,
     InvalidData,
+    NotFound,
 }

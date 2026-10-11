@@ -1,6 +1,8 @@
 using BrewBotApp.Application.Canonical;
 using BrewBotApp.Application.Inventory;
+using BrewBotApp.Application.Inventory.Packages;
 using BrewBotApp.Application.Inventory.Queries;
+using BrewBotApp.Application.Inventory.Reservations;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Repositories;
@@ -15,6 +17,8 @@ public static class DependencyInjection
     {
         ArgumentNullException.ThrowIfNull(services);
         services.AddScoped<IInventoryQueries, InventoryQueries>();
+        services.AddScoped<IInventoryPackageQueries, InventoryPackageQueries>();
+        services.AddScoped<IInventoryReservationQueries, InventoryReservationQueries>();
         return services;
     }
 
