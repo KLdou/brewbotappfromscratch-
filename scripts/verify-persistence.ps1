@@ -1,9 +1,17 @@
 param(
     [string]$EnvFile,
-    [string]$Configuration = 'Release'
+    [string]$Configuration = 'Release',
+    [ValidateSet('UserRequested', 'SchemaChanged')]
+    [string]$Reason
 )
 
 $ErrorActionPreference = 'Stop'
+
+if ([string]::IsNullOrWhiteSpace($Reason)) {
+    Write-Error "Mutating persistence verification requires an explicit -Reason ('UserRequested' or 'SchemaChanged') under the targeted integration policy (docs/decisions/2026-10-11-targeted-integration-tests.md)."
+    exit 1
+}
+
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $repoRoot
 
@@ -98,6 +106,7 @@ function Write-RedactedLog([string]$Path) {
     }
 }
 
+Write-Output "Persistence verification reason: $Reason"
 Write-Output "Build exit: $buildExit"
 Write-Output "Logical processors: $logicalProcessorCount"
 Write-Output "Test worker Environment.ProcessorCount: $workerProcessorCount"

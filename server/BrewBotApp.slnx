@@ -6,4 +6,5 @@
   <Project Path="tests/BrewBotApp.Postgres.IntegrationTests/BrewBotApp.Postgres.IntegrationTests.csproj" />
   <Project Path="tests/BrewBotApp.RoundTrip.IntegrationTests/BrewBotApp.RoundTrip.IntegrationTests.csproj" />
   <Project Path="tests/BrewBotApp.TestSupport/BrewBotApp.TestSupport.csproj" />
+  <Project Path="tests/BrewBotApp.Get.IntegrationTests/BrewBotApp.Get.IntegrationTests.csproj" />
 </Solution>

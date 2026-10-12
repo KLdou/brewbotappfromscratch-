@@ -1,0 +1,39 @@
+﻿# TEST-GET-01-C2 — Luna completion report
+
+Date: 2026-10-11
+Assignment: C2 correction round 2, executing `docs/superpowers/plans/2026-10-11-persistent-get-tests-c2.md` plus original/C1 acceptance requirements. Baseline: `1afdeef011ccaff850f3aa1f5a4c416d517e6fb7`. Branch: `feat/application`.
+
+## Changes
+
+Corrected GET test settings publication and identity handling: the publisher accepts only the ignored `.env.get-tests.local` target inside the checkout, rejects tracked/unsafe/reparse paths and unrecognized settings, validates registry paths before provisioning, and atomically publishes through unique temporary and backup files. Normal reader configuration now requires independent server, database and role OIDs and the complete nonce, and registry corruption no longer bypasses identity checks.
+
+Hardened registry and provision lifecycle handling. Journals and central records are validated and reconciled so a Ready journal wins over stale central state. Ready stages are retained across a post-Ready settings publication failure. A targeted fake-boundary regression persists Ready, simulates publication failure, and proves neither database nor role cleanup is invoked while the journal remains Ready. Separate pure tests prove role cleanup proceeds after database OID mismatch and database cleanup exception. Cross-process lifecycle locking, bounded independent cleanup, exact resource identities, and fail-closed ambiguous cleanup are retained.
+
+Expanded SELECT-only ACL preflight across non-system schemas, tables/partitions/views, columns, sequences, ownership/membership, mutation privileges including REFERENCES/TRIGGER, and executable routines. Explicit reader grants are least-privilege. The successful refresh completed all 14 read-only preflight steps; no live destructive probe or INSERT probe was used.
+
+The manifest pins ordered migration/source and current fixture source hashes. Typed deterministic framing covers row boundaries and nullable/string/array values. Fixture expectations now include existing projected/filter-relevant package fields (moisture, concentration and basis, density, grain state); no nonexistent schema fields were invented. A pure current-source-versus-pinned-manifest test passed before the successful provisioning retry. Final manifest: 10 tables, 1 migration; fixture digest `fcd0b7fc9fd812dcc499570cb9c05e94c666577f409443a901ada98abc23ed91`; fixture source `65585e07bda3d8b41a5b1d4423a3d05c4c2f15549003030bef291f9cb34887e3`; migration source `b7f28b204ae12a3955d6296b5783777312a6ac81de9f4129f3cefb060aec3892`.
+
+GET coverage includes alias search followed by resolved identity and owner-scoped inventory lookup; nested root grouping; package state and archived filters; overlap/null/unit selection; planned-kind reservation behavior; canonical ambiguity under Limit 1 and beyond-end paging; and parent context. Tests assert exact result shape, per-operation SELECT counts, no tracking and stable paging. The new canonical parent/ambiguity regression is included in final 8-test run.
+
+The scenario runner now validates catalog IDs against actual discovered methods, rejects missing/empty discovery and malformed selections, normalizes comma-separated IDs, and preserves multi-ID selections across PowerShell 5.1 child invocation. The documented CLI accepts one comma-separated string; the wrapper joins native array input before invoking the child. The pure selection guard covers a real nested `powershell -File` two-ID invocation, mixed selections, malformed catalog and discovery gaps.
+
+## Verification
+
+Actual logical processor count: 16. Runner MaxCpuCount and xUnit parallel threads were both set to 0 for the .NET targeted suite.
+
+- Prescribed style chain passed after the final source edit: `dotnet tool restore`; `dotnet format style server/BrewBotApp.slnx --diagnostics IDE0011 IDE0009 IDE1006 --no-restore`; `dotnet csharpier format .` (326 files formatted); `scripts/check-code-style.ps1` (326 checked).
+- Final solution build: `dotnet build server/BrewBotApp.slnx -c Release -m`; exit 0, 0 warnings, 0 errors, 3.63s. Log: `.artifacts/get-verification/c2-final/build-final.log`.
+- Targeted pure tests after the final cleanup-branch edit: `dotnet test server/tests/BrewBotApp.Infrastructure.Tests/BrewBotApp.Infrastructure.Tests.csproj -c Release --framework net10.0 --no-build --no-restore --filter "FullyQualifiedName~ReadDatabaseManifestTests|FullyQualifiedName~ReadDatabaseRegistryTests|FullyQualifiedName~ReadLifecycleLockTests|FullyQualifiedName~ReadTestDatabaseSettingsTests" --logger "trx;LogFileName=c2-pure-final.trx" --results-directory .artifacts/get-verification/c2-final/pure-final -- RunConfiguration.MaxCpuCount=0 xUnit.MaxParallelThreads=0`; exit 0, 37 passed, 0 failed/skipped, 261ms. Log/TRX: `.artifacts/get-verification/c2-final/pure-final.log`, `.artifacts/get-verification/c2-final/pure-final/c2-pure-final.trx`.
+- PowerShell selection guard: 17/17 passed, zero database connections. Log: `.artifacts/get-verification/c2-final/selection.log`.
+- Final affected GET run: `powershell -NoProfile -ExecutionPolicy Bypass -File artifacts/reusable/verify-get-queries.ps1 -Scenarios 'canonical.search' -ReadEnvFile '.env.get-tests.local' -Configuration Release -NoBuild`; exit 0, 8/8, discovery 1.981s, tests 10.083s, total 12.161s. Run ID `49cedaf1ce83464fae006e804b2db73c`; log `.artifacts/get-verification/c2-final/get-runner-canonical-final.log`; TRX is in the run evidence directory.
+- Remaining GET families: `powershell -NoProfile -ExecutionPolicy Bypass -File artifacts/reusable/verify-get-queries.ps1 -Scenarios 'inventory.summary,inventory.detailed,inventory.packages,inventory.reservations' -ReadEnvFile '.env.get-tests.local' -Configuration Release -NoBuild`; exit 0, 18/18, discovery 1.828s, tests 9.439s, total 11.361s. Run ID `c9645ebc9e4f43db93552ad4235245d0`; log `.artifacts/get-verification/c2-final/get-runner-remaining.log`; TRX is in the run evidence directory. Combined final runs executed 26 cases, 25 unique catalog methods because one alias method has two scenario traits and is exercised in both family selections.
+- Final successful persistent refresh: migration 6.628s, seeding 1.364s, ACL 48ms, 14-step preflight 458ms, reader preflight 467ms; raw log `.artifacts/get-verification/c2-final/refresh.log`. Ready generation `e0d9c288aa6fb662dd1a37695fc84d2f`.
+- SELECT-only exact catalog audit after final GET run confirmed the three required existing Ready generations (`c1ae1a146c03bd01f55b1f890d7ba98c`, `a4415b83e7a1d660b9ea8eef93f7538c`, `c8ac509479c91747c42eb4ca9a1f2706`) and new `e0d9c288aa6fb662dd1a37695fc84d2f` each have the database and role present with exact OID and generation/nonce identity. All other historical failed/cleaned entries audited absent; retained output: `.artifacts/get-verification/c2-final/catalog-audit/audit-final.log`.
+
+## Limits, cleanup and handoff
+
+Four unsuccessful refresh attempts occurred before the final successful refresh. Their raw logs were overwritten when the same path was reused. `.artifacts/get-verification/c2-final/refresh-retries-summary.log` records the captured failure causes, but is explicitly a summary, not recovered raw proof; exact elapsed times and stack traces are unavailable. The final successful refresh raw log and catalog evidence remain available.
+
+The targeted GET suites, selected pure regressions, selection guard and solution build passed. No broad legacy mutating suite or disposable-database fallback was run. The final support-code-only cleanup retention edit does not affect the GET query path; GET was not repeated after it. The persisted settings file, registry, four Ready stores and ignored `.artifacts/get-verification/c2-final` evidence are retained for operation and root acceptance. Audited failed generations have no owned database or role remaining. No commit was made.
+
+All source and report writes and task commands are stopped at handoff.

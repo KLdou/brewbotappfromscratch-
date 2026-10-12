@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Text.Json;
+using BrewBotApp.TestSupport.Fixtures.Reads;
 using BrewBotApp.TestSupport.Postgres;
+using BrewBotApp.TestSupport.Postgres.Reads;
 
 namespace BrewBotApp.TestSupport;
 
@@ -53,8 +55,12 @@ internal static class Program
                 );
                 return 0;
             }
+            if (args.Length >= 1 && args[0] == "prepare-get-database")
+            {
+                return await PrepareGetDatabaseAsync(args);
+            }
             Console.Error.WriteLine(
-                "Usage: BrewBotApp.TestSupport.dll cleanup [--report path]|hold-maintenance-gate identity|hold-lease|hold-allocation stage"
+                "Usage: BrewBotApp.TestSupport.dll cleanup [--report path]|prepare-get-database --settings-file path [--refresh]|hold-maintenance-gate identity|hold-lease|hold-allocation stage"
             );
             return 2;
         }
@@ -248,5 +254,74 @@ internal static class Program
     {
         var value = Environment.GetEnvironmentVariable("BREWBOT_TEST_RUN_ID");
         return Guid.TryParseExact(value, "N", out _) ? value! : Guid.NewGuid().ToString("N");
+    }
+
+    private static async Task<int> PrepareGetDatabaseAsync(string[] args)
+    {
+        string? settingsFile = null;
+        string? envFile = null;
+        string? registryDir = null;
+        var refresh = false;
+
+        for (var i = 1; i < args.Length; i++)
+        {
+            if (args[i] == "--settings-file" && i + 1 < args.Length)
+            {
+                settingsFile = args[++i];
+            }
+            else if (args[i] == "--env-file" && i + 1 < args.Length)
+            {
+                envFile = args[++i];
+            }
+            else if (args[i] == "--registry-dir" && i + 1 < args.Length)
+            {
+                registryDir = args[++i];
+            }
+            else if (args[i] == "--refresh")
+            {
+                refresh = true;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(settingsFile))
+        {
+            Console.Error.WriteLine("Error: --settings-file is required for prepare-get-database.");
+            return 2;
+        }
+
+        try
+        {
+            var adminSettings = TestDatabaseSettings.Load(envFile);
+            var manifestPath = Path.Combine(
+                AppContext.BaseDirectory,
+                "Fixtures",
+                "Reads",
+                "read-fixtures.manifest.json"
+            );
+            var manifest = File.Exists(manifestPath)
+                ? ReadDatabaseManifest.FromJson(File.ReadAllText(manifestPath))
+                : ReadFixtureData.BuildExpectedManifest(
+                    "599756cee09a973ee69905254b5ec6e2b746f87d5814d904e6abc23dd57be78b",
+                    ["20261007192548_InitialFullSchema"]
+                );
+
+            var provisioner = new ReadTestDatabaseProvisioner(
+                adminSettings,
+                manifest,
+                settingsFile,
+                registryDir
+            );
+
+            var identity = await provisioner.PrepareAsync(refresh);
+            Console.WriteLine(
+                $"Persistent GET database ready: {identity.DatabaseName} (generation: {identity.Generation}, reader: {identity.ReaderRoleName})"
+            );
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"prepare-get-database failed: {ex}");
+            return 1;
+        }
     }
 }

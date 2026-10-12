@@ -1,7 +1,12 @@
 param(
+    [Alias('ReadEnvFile')]
     [string]$EnvFile,
     [string]$Configuration = 'Release',
-    [switch]$Baseline
+    [switch]$Baseline,
+    [Alias('GetScenarios')]
+    [string[]]$Scenarios = @(),
+    [ValidateSet('UserRequested', 'SchemaChanged')]
+    [string]$PersistenceReason
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,13 +26,14 @@ if (-not [string]::IsNullOrWhiteSpace($EnvFile)) {
 }
 
 $buildExit = -1
-$cleanupExit = -1
+$cleanupExit = 0
 $workerProcessorCount = 'not recorded'
 $projectResults = @()
 $jobs = @()
 $projects = @()
 $buildLog = Join-Path $artifactDirectory 'build.log'
 $supportDll = Join-Path $repoRoot "server/tests/BrewBotApp.TestSupport/bin/$Configuration/net10.0/BrewBotApp.TestSupport.dll"
+$getRunnerExit = 0
 
 try {
     & (Join-Path $repoRoot 'scripts/check-code-style.ps1') *> (Join-Path $artifactDirectory 'code-style.log')
@@ -40,13 +46,17 @@ try {
             $projects += @{ Name = 'application'; Path = 'server/tests/BrewBotApp.Application.Tests/BrewBotApp.Application.Tests.csproj'; Filter = $null }
         }
         $projects += @{ Name = 'infrastructure'; Path = 'server/tests/BrewBotApp.Infrastructure.Tests/BrewBotApp.Infrastructure.Tests.csproj'; Filter = $null }
-        $postgresFilter = 'FullyQualifiedName~InventoryRepositoryDatabaseTests'
-        if (-not $Baseline) {
-            $postgresFilter += '|FullyQualifiedName~InventoryBalanceDatabaseTests'
-            $postgresFilter += '|FullyQualifiedName~InventoryPackageReservationDatabaseTests'
-            $postgresFilter += '|FullyQualifiedName~CanonicalIngredientSearchDatabaseTests'
+
+        # Targeted integration policy (2026-10-11): Mutating PostgreSQL tests run only on explicit user request or schema change.
+        if (-not [string]::IsNullOrWhiteSpace($PersistenceReason)) {
+            $postgresFilter = 'FullyQualifiedName~InventoryRepositoryDatabaseTests'
+            if (-not $Baseline) {
+                $postgresFilter += '|FullyQualifiedName~InventoryBalanceDatabaseTests'
+                $postgresFilter += '|FullyQualifiedName~InventoryPackageReservationDatabaseTests'
+                $postgresFilter += '|FullyQualifiedName~CanonicalIngredientSearchDatabaseTests'
+            }
+            $projects += @{ Name = 'postgres'; Path = 'server/tests/BrewBotApp.Postgres.IntegrationTests/BrewBotApp.Postgres.IntegrationTests.csproj'; Filter = $postgresFilter }
         }
-        $projects += @{ Name = 'postgres'; Path = 'server/tests/BrewBotApp.Postgres.IntegrationTests/BrewBotApp.Postgres.IntegrationTests.csproj'; Filter = $postgresFilter }
 
         foreach ($project in $projects) {
             $logPath = Join-Path $artifactDirectory "$($project.Name).log"
@@ -73,6 +83,22 @@ try {
                 }
             }
         }
+
+        # Targeted integration policy: Invoke persistent GET runner for explicit affected scenarios
+        if ($Scenarios.Count -gt 0) {
+            $getScript = Join-Path $repoRoot 'artifacts/reusable/verify-get-queries.ps1'
+            $getLog = Join-Path $artifactDirectory 'get-queries.log'
+            $scenariosCsv = ($Scenarios -join ',')
+            $childArgs = @('-NoProfile', '-File', $getScript, '-Scenarios', $scenariosCsv, '-Configuration', $Configuration, '-NoBuild')
+            if (-not [string]::IsNullOrWhiteSpace($EnvFile)) {
+                $childArgs += @('-ReadEnvFile', $EnvFile)
+            }
+            & powershell @childArgs *> $getLog
+            $getRunnerExit = $LASTEXITCODE
+            if ($getRunnerExit -ne 0) {
+                Write-Output "Persistent GET scenario verification failed (exit code $getRunnerExit)."
+            }
+        }
     }
 }
 finally {
@@ -81,15 +107,17 @@ finally {
         Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
     }
 
-    if (Test-Path -LiteralPath $supportDll) {
-        $cleanupLog = Join-Path $artifactDirectory 'cleanup.log'
-        $cleanupReport = Join-Path $artifactDirectory 'cleanup-report.json'
-        & dotnet $supportDll cleanup --report $cleanupReport *> $cleanupLog
-        $cleanupExit = $LASTEXITCODE
-    }
-    else {
-        $cleanupExit = 1
-        Set-Content -LiteralPath (Join-Path $artifactDirectory 'cleanup.log') -Value 'Test-support cleanup command was unavailable.'
+    if (-not [string]::IsNullOrWhiteSpace($PersistenceReason)) {
+        if (Test-Path -LiteralPath $supportDll) {
+            $cleanupLog = Join-Path $artifactDirectory 'cleanup.log'
+            $cleanupReport = Join-Path $artifactDirectory 'cleanup-report.json'
+            & dotnet $supportDll cleanup --report $cleanupReport *> $cleanupLog
+            $cleanupExit = $LASTEXITCODE
+        }
+        else {
+            $cleanupExit = 1
+            Set-Content -LiteralPath (Join-Path $artifactDirectory 'cleanup.log') -Value 'Test-support cleanup command was unavailable.'
+        }
     }
 }
 
@@ -135,11 +163,27 @@ foreach ($summary in $testRunSummaries) {
     $result = $projectResults | Where-Object Name -eq $summary.Name | Select-Object -First 1
     if ($null -ne $result) { Write-RedactedLog $result.Log }
 }
-Write-Output "Owned-resource cleanup exit: $cleanupExit"
-Write-RedactedLog (Join-Path $artifactDirectory 'cleanup.log')
+
+if ([string]::IsNullOrWhiteSpace($PersistenceReason)) {
+    Write-Output "Legacy mutating PostgreSQL tests skipped (no PersistenceReason specified). Under targeted integration policy (2026-10-11), mutating suites run only on explicit user request or schema change."
+}
+else {
+    Write-Output "Persistence reason: $PersistenceReason"
+    Write-Output "Owned-resource cleanup exit: $cleanupExit"
+    Write-RedactedLog (Join-Path $artifactDirectory 'cleanup.log')
+}
+
+if ($Scenarios.Count -gt 0) {
+    Write-Output "Persistent GET scenarios ($($Scenarios -join ', ')) exit: $getRunnerExit"
+    Write-RedactedLog (Join-Path $artifactDirectory 'get-queries.log')
+}
+else {
+    Write-Output "No persistent GET scenarios selected (-Scenarios). Zero database queries executed."
+}
+
 Write-Output "Elapsed seconds: $([Math]::Round($stopwatch.Elapsed.TotalSeconds, 3))"
 Write-Output "Evidence directory: $artifactDirectory"
 
 $failedTests = @($testRunSummaries | Where-Object ExitCode -ne 0).Count -gt 0
-if ($buildExit -ne 0 -or $failedTests -or -not $countsValid -or $cleanupExit -ne 0) { exit 1 }
+if ($buildExit -ne 0 -or $failedTests -or -not $countsValid -or $cleanupExit -ne 0 -or $getRunnerExit -ne 0) { exit 1 }
 exit 0

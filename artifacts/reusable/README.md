@@ -1,11 +1,119 @@
-# Inventory query verification
+# Reusable test and verification tooling
 
-The [targeted integration policy](../../docs/decisions/2026-10-11-targeted-integration-tests.md)
-supersedes the automatic execution guidance below. Until TEST-GET-01 adds the persistent GET
-runner, do not invoke this legacy seeded runner for routine GET verification. Its PostgreSQL
-fixtures provision and write data. Retain it for a relevant schema change or explicit user
-request; the historical invocation below describes its current implementation, not a default gate.
+This directory contains reusable test runners and database maintenance tooling adhering to the
+[targeted integration policy](../../docs/decisions/2026-10-11-targeted-integration-tests.md).
 
-Run `powershell -File artifacts/reusable/verify-inventory-queries.ps1 -EnvFile D:/Projects/brewbotappfromscratch/.env` from any directory. The script resolves the project root from its own location, builds the solution once in Release with bare `-m`, then runs the Application, Infrastructure and focused PostgreSQL test projects concurrently without rebuilding. PostgreSQL configuration must provide valid `BREWBOT_TEST_ADMIN_CONNECTION` through the selected env file; the harness creates owned runtime roles. The script does not print or copy the connection values.
+## Targeted integration policy summary
 
-Pass `-Configuration Debug` to change the build/test configuration. Pass `-Baseline` to omit the new Application project and restrict PostgreSQL tests to the existing inventory repository suite. Outside baseline mode, the runner covers Application tests, Infrastructure tests, and PostgreSQL integration tests for inventory repositories, package/reservation queries, balance queries, and canonical ingredient search (`CanonicalIngredientSearchDatabaseTests`). Each run records logs, TRX results, worker evidence and owned database cleanup under ignored `.artifacts/application-inventory/<run-id>`; the cleanup command also runs after a build or test failure and removes verified owned remnants after interrupted test processes. To rerun cleanup after an interrupted runner, use `powershell -File scripts/cleanup-owned-test-databases.ps1 -EnvFile D:/Projects/brewbotappfromscratch/.env`.
+During routine development, integration tests run selectively:
+- If no database read path is affected, run **no integration tests**.
+- If a GET query, repository projection, filter, ordering, paging, or DI registration changes, run **only affected GET scenarios** on the persistent read database.
+- Mutating integration tests (INSERT, UPDATE, DELETE, migrations, round-trip suites) run **only on explicit user request or database schema changes**.
+- Task completion, commit, or CI does not automatically authorize mutating suites.
+
+---
+
+## 1. Persistent GET test database: `prepare-get-database.ps1`
+
+Provisions or refreshes an owned, persistent read-only PostgreSQL database containing fixed fixtures for all GET scenarios.
+
+```powershell
+# Idempotent provision/check (no-op if active generation matches manifest and passes preflight)
+powershell -File artifacts/reusable/prepare-get-database.ps1 -EnvFile .env
+
+# Explicit refresh (creates a new generation, applies migrations, seeds fixtures, and publishes .env.get-tests.local)
+powershell -File artifacts/reusable/prepare-get-database.ps1 -EnvFile .env -Refresh
+
+# Reuse existing build
+powershell -File artifacts/reusable/prepare-get-database.ps1 -EnvFile .env -NoBuild
+```
+
+### Parameters and aliases
+- `-EnvFile` (alias: `-AdminEnvFile`): Path to environment file containing `BREWBOT_TEST_ADMIN_CONNECTION`.
+- `-SettingsFile`: Optional target settings file path (defaults to `.env.get-tests.local` in repository root). Enforces containment within repo root and `.env.*` filename pattern.
+- `-Refresh`: When specified, provisions a new generation, seeds fixtures, applies explicit table-by-table ACLs, and publishes settings atomically. When omitted, verifies existing ready generation via 14-step reader preflight and fails closed if drifted or missing.
+- `-NoBuild`: Skips building the solution before running the preparation tool.
+
+### Key lifecycle guarantees
+- **Inviolable Ready stores**: Once a database generation reaches `Stage = "Ready"`, it is NEVER deleted by cleanup or subsequent test runs.
+- **Cross-process lifecycle lock**: Protects registry operations, recovery, and provisioning from race conditions.
+- **Dedicated non-owner reader role**: Role `bbgetr_<gen>` is created with `NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS LOGIN` and `default_transaction_read_only = on`. The database is owned by the admin user, NOT the reader role.
+- **Explicit table-by-table grants**: Grants `SELECT` only on the 10 fixture tables in `brew` and `__EFMigrationsHistory` in `public`. Zero privileges on sequences, zero write privileges, and no default wide grants. Prohibited `INSERT` probes have been completely removed.
+- **Origin marker**: Comment `BrewBotAppRead:v1:<gen>:<nonce>` stamped on the database.
+- **Atomic configuration publication**: Settings file is validated for repo root containment and written via temporary file with atomic replacement.
+
+---
+
+## 2. Selective GET query runner: `verify-get-queries.ps1`
+
+Runs targeted GET-only integration tests against the persistent database with non-owner credentials.
+
+```powershell
+# Run a single affected scenario
+powershell -File artifacts/reusable/verify-get-queries.ps1 -Scenarios @('inventory.packages')
+
+# When calling PowerShell 5.1 with -File, pass multiple IDs as one comma-separated argument
+powershell -File artifacts/reusable/verify-get-queries.ps1 -Scenarios 'inventory.summary,inventory.detailed'
+
+# Run using aliases
+powershell -File artifacts/reusable/verify-get-queries.ps1 -GetScenarios 'canonical.search' -EnvFile .env.get-tests.local -NoBuild
+
+# Empty selection: exits 0 immediately without opening database connections
+powershell -File artifacts/reusable/verify-get-queries.ps1
+```
+
+### Parameters and aliases
+- `-Scenarios` (alias: `-GetScenarios`): Scenario IDs to run. With `powershell -File`, pass multiple IDs in one comma-separated string; the wrapper converts its array input to this form for the child process.
+- `-ReadEnvFile` (alias: `-EnvFile`): Path to read test environment file (defaults to `BREWBOT_TEST_READ_ENV_FILE` / `.env.get-tests.local`).
+- `-Configuration`: Build configuration (`Release` by default).
+- `-NoBuild`: Skips building before executing tests.
+
+### Supported scenario IDs (`artifacts/reusable/get-test-scenarios.json`)
+| Scenario ID | Trait value | Description |
+| --- | --- | --- |
+| `inventory.summary` | `inventory.summary` | Common grouping, root balances, and summary queries |
+| `inventory.detailed` | `inventory.detailed` | Detailed stock, selections, ordering, and paging |
+| `inventory.packages` | `inventory.packages` | Package card, package list, filters, and owner scoping |
+| `inventory.reservations` | `inventory.reservations` | Reservation card, reservation list, status filters, and owner scoping |
+| `canonical.search` | `canonical.search` | Canonical exact name, alias lookup, disambiguation, and SQL literal handling |
+
+### Reader preflight validation
+Before executing tests, `PersistentGetFixture` validates the persistent store via a 14-step SELECT-only preflight:
+1. Server system identity (`system_identifier`).
+2. Database name and OID.
+3. Database owner is not the reader role (`datdba != readerRoleOid`).
+4. Reader role name, OID, and flags (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT LOGIN`).
+5. Zero role memberships.
+6. Ownership comment marker match.
+7. Database privileges: `CONNECT` only, zero `CREATE` or `TEMP`.
+8. Schema privileges: `brew` `USAGE` only.
+9. Table privileges: `SELECT` only on the 10 fixture tables.
+10. Zero write privileges on any table in `brew`.
+11. Zero privileges on sequences in `brew`.
+12. Zero executable `SECURITY DEFINER` routines in `brew`.
+13. Applied migrations in `public.__EFMigrationsHistory`.
+14. Structural schema SHA and independently computed live fixture digest verification.
+
+---
+
+## 3. Pure selection guard: `check-get-test-selection.ps1`
+
+Validates scenario selection syntax, aliases, array passing across CLI processes, rejection of unknown IDs, empty strings, duplicates, and wildcard injection without opening database connections or building.
+
+```powershell
+powershell -File artifacts/reusable/check-get-test-selection.ps1
+```
+
+---
+
+## 4. Multi-layer inventory verification: `verify-inventory-queries.ps1`
+
+Verifies code style, builds the solution, runs pure Application and Infrastructure tests, and optionally invokes GET scenarios (passing scenarios safely across PowerShell 5.1 CLI child processes) or legacy mutating integration tests.
+
+```powershell
+# Default targeted mode: pure unit tests + selected GET scenarios (zero mutating DB execution)
+powershell -File artifacts/reusable/verify-inventory-queries.ps1 -Scenarios @('inventory.packages', 'inventory.reservations')
+
+# Legacy mutating persistence mode (strictly requires UserRequested or SchemaChanged reason)
+powershell -File artifacts/reusable/verify-inventory-queries.ps1 -EnvFile .env -PersistenceReason UserRequested
+```

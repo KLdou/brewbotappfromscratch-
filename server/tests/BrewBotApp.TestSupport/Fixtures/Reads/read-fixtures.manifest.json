@@ -1,0 +1,62 @@
+{
+  "manifestVersion": 1,
+  "schemaSha256": "599756cee09a973ee69905254b5ec6e2b746f87d5814d904e6abc23dd57be78b",
+  "migrations": [
+    "20261007192548_InitialFullSchema"
+  ],
+  "fixtureSha256": "fcd0b7fc9fd812dcc499570cb9c05e94c666577f409443a901ada98abc23ed91",
+  "tables": [
+    {
+      "tableName": "app_user",
+      "rowCount": 2,
+      "contentSha256": "15e489a271b82ad4c35daaa6fe4cc1c9d32e5e8c72d7da4dbb3cb5b2ba6d8f90"
+    },
+    {
+      "tableName": "brew_plan",
+      "rowCount": 2,
+      "contentSha256": "e76f3724b6cd11a56844266ceddfaebbd6178b96ea2f50cb6e1e206fa517b187"
+    },
+    {
+      "tableName": "brew_plan_ingredient",
+      "rowCount": 6,
+      "contentSha256": "a8201facb3be24c5f6ae420b1d315ca9bbe1dc77b32461a50e2859d3a1b2de0a"
+    },
+    {
+      "tableName": "brew_plan_revision",
+      "rowCount": 2,
+      "contentSha256": "fd50e262362d118b6287ee1c071aa4cbcee5aa66fbfb2b93098f9a5e0b465680"
+    },
+    {
+      "tableName": "canonical_ingredient",
+      "rowCount": 17,
+      "contentSha256": "39f57cd247358888e2ddac8f5f19db8c75b014577006207c121f861642adc6e6"
+    },
+    {
+      "tableName": "domain_operation",
+      "rowCount": 2,
+      "contentSha256": "deefdbf6ffa322b247c974acad663ce35392035de0e35c37de8410f3c153ea11"
+    },
+    {
+      "tableName": "inventory_item",
+      "rowCount": 10,
+      "contentSha256": "91fdd5f4e77b07a42286171ddf0047d527049d3173421cd562e3b23e9b67c09a"
+    },
+    {
+      "tableName": "inventory_reservation",
+      "rowCount": 6,
+      "contentSha256": "c412a7e08a643c3d42d8191d43789195db3fb5b2a8fed33f6ccbd4f92a3479a3"
+    },
+    {
+      "tableName": "recipe",
+      "rowCount": 2,
+      "contentSha256": "5015107e54c46a71ff97ef47ca2ab12bd18f0c901ce938c1ecf19bf67445f10d"
+    },
+    {
+      "tableName": "recipe_version",
+      "rowCount": 2,
+      "contentSha256": "a4c5fd9c7284119c5b4a7d6dfbc3def66b48b2d626a6b64e6dd2d4b7ab3e1231"
+    }
+  ],
+  "migrationSourceSha256": "b7f28b204ae12a3955d6296b5783777312a6ac81de9f4129f3cefb060aec3892",
+  "fixtureSourceSha256": "65585e07bda3d8b41a5b1d4423a3d05c4c2f15549003030bef291f9cb34887e3"
+}

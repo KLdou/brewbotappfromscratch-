@@ -279,3 +279,18 @@ No main merge without user final feature acceptance; no push.
 The user's prior two independent gpt-6.1-sol Application reviews and Unified dictionary
 transfer remain authorized. This infrastructure work must not silently cancel them.
 Reviewers inspect immutable source and do not start builds/DB checks while Gemini writes.
+
+## Codex review status — 2026-10-11
+
+Initial RESULT was reviewed and not accepted. Checklist items are reopened because lifecycle,
+identity/ACL, manifest, coverage and evidence requirements remain incomplete. See
+[Codex findings](../reports/2026-10-11-persistent-get-tests-codex.md) and
+[correction round 1](2026-10-11-persistent-get-tests-c1.md). Existing passing GET executions
+remain historical evidence; they do not close these missing guards.
+
+## Final disposition — 2026-10-12
+
+Accepted after stopped C2/C3 review and a trivial Codex OID-retention guard correction.
+See [independent acceptance](../reports/2026-10-12-persistent-get-tests-acceptance-codex.md)
+for actual test counts, catalog identities, historical evidence limitations and cleanup.
+The reopened checklist above records the initial review, not the final implementation state.

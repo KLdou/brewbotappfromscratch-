@@ -1,0 +1,191 @@
+using System.Collections.Concurrent;
+using BrewBotApp.Application.Canonical;
+using BrewBotApp.Application.Canonical.Queries;
+using BrewBotApp.Application.Common.Identity;
+using BrewBotApp.Application.Inventory;
+using BrewBotApp.Application.Inventory.Packages;
+using BrewBotApp.Application.Inventory.Queries;
+using BrewBotApp.Application.Inventory.Reservations;
+using BrewBotApp.Application.Persistence;
+using BrewBotApp.Get.IntegrationTests.Queries;
+using BrewBotApp.Infrastructure;
+using BrewBotApp.Infrastructure.Persistence;
+using BrewBotApp.Infrastructure.Repositories;
+using BrewBotApp.TestSupport.Postgres.Reads;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace BrewBotApp.Get.IntegrationTests;
+
+public sealed class PersistentGetFixture : IAsyncLifetime
+{
+    private ReadTestDatabase? database;
+    private readonly ConcurrentBag<QuerySession> trackedSessions = [];
+
+    public ReadDatabaseIdentity? Identity { get; private set; }
+
+    public async Task InitializeAsync()
+    {
+        var envPath =
+            Environment.GetEnvironmentVariable("BREWBOT_TEST_READ_ENV_FILE")
+            ?? Environment.GetEnvironmentVariable("BREWBOT_TEST_GET_ENV_FILE");
+        if (string.IsNullOrWhiteSpace(envPath))
+        {
+            var dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir is not null)
+            {
+                var candidate = Path.Combine(dir.FullName, ".env.get-tests.local");
+                if (File.Exists(candidate))
+                {
+                    envPath = candidate;
+                    break;
+                }
+
+                dir = dir.Parent;
+            }
+        }
+
+        var settings = ReadTestDatabaseSettings.Load(envPath);
+        this.database = new ReadTestDatabase(settings);
+        this.Identity = await this.database.ValidateAsync();
+    }
+
+    public async Task DisposeAsync()
+    {
+        foreach (var session in this.trackedSessions)
+        {
+            await session.DisposeAsync();
+        }
+
+        if (this.database is not null)
+        {
+            await this.database.DisposeAsync();
+        }
+    }
+
+    public QuerySession CreateSession(
+        IApplicationActorContext actor,
+        ReadCommandRecorder? recorder = null
+    )
+    {
+        if (this.database is null)
+        {
+            throw new InvalidOperationException("PersistentGetFixture has not been initialized.");
+        }
+
+        var rec = recorder ?? new ReadCommandRecorder();
+        var options = new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql(this.database.DataSource)
+            .AddInterceptors(rec)
+            .Options;
+        var context = new BrewBotDbContext(options);
+
+        var services = new ServiceCollection();
+        services.AddBrewBotApplication();
+        services.AddSingleton(TimeProvider.System);
+        services.AddScoped<BrewBotDbContext>(_ => context);
+        services.AddScoped<IUnitOfWork, EfUnitOfWork>();
+        services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
+        services.AddScoped<IInventoryRepository, InventoryRepository>();
+        services.AddScoped<ICanonicalHierarchyRepository, CanonicalHierarchyRepository>();
+        services.AddScoped<
+            ICanonicalIngredientSearchRepository,
+            CanonicalIngredientSearchRepository
+        >();
+        services.AddScoped<IApplicationActorContext>(_ => actor);
+
+        var provider = services.BuildServiceProvider(
+            new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true }
+        );
+        var scope = provider.CreateScope();
+        var session = new QuerySession(provider, scope, context, rec);
+        this.trackedSessions.Add(session);
+        return session;
+    }
+
+    public IInventoryQueries InventoryQueriesFor(Guid userId, ReadCommandRecorder? recorder = null)
+    {
+        var session = this.CreateSession(new TestActor(userId), recorder);
+        return session.GetRequiredService<IInventoryQueries>();
+    }
+
+    public IInventoryQueries InventoryQueriesFor(
+        Guid userId,
+        out ReadCommandRecorder recorder,
+        out BrewBotDbContext context
+    )
+    {
+        var rec = new ReadCommandRecorder();
+        var session = this.CreateSession(new TestActor(userId), rec);
+        recorder = rec;
+        context = session.Context;
+        return session.GetRequiredService<IInventoryQueries>();
+    }
+
+    public IInventoryPackageQueries PackageQueriesFor(
+        Guid userId,
+        ReadCommandRecorder? recorder = null
+    )
+    {
+        var session = this.CreateSession(new TestActor(userId), recorder);
+        return session.GetRequiredService<IInventoryPackageQueries>();
+    }
+
+    public IInventoryPackageQueries PackageQueriesFor(
+        Guid userId,
+        out ReadCommandRecorder recorder,
+        out BrewBotDbContext context
+    )
+    {
+        var rec = new ReadCommandRecorder();
+        var session = this.CreateSession(new TestActor(userId), rec);
+        recorder = rec;
+        context = session.Context;
+        return session.GetRequiredService<IInventoryPackageQueries>();
+    }
+
+    public IInventoryReservationQueries ReservationQueriesFor(
+        Guid userId,
+        ReadCommandRecorder? recorder = null
+    )
+    {
+        var session = this.CreateSession(new TestActor(userId), recorder);
+        return session.GetRequiredService<IInventoryReservationQueries>();
+    }
+
+    public IInventoryReservationQueries ReservationQueriesFor(
+        Guid userId,
+        out ReadCommandRecorder recorder,
+        out BrewBotDbContext context
+    )
+    {
+        var rec = new ReadCommandRecorder();
+        var session = this.CreateSession(new TestActor(userId), rec);
+        recorder = rec;
+        context = session.Context;
+        return session.GetRequiredService<IInventoryReservationQueries>();
+    }
+
+    public ICanonicalIngredientQueries CanonicalQueriesFor(
+        Guid userId,
+        ReadCommandRecorder? recorder = null
+    )
+    {
+        var session = this.CreateSession(new TestActor(userId), recorder);
+        return session.GetRequiredService<ICanonicalIngredientQueries>();
+    }
+
+    public ICanonicalIngredientQueries CanonicalQueriesFor(
+        Guid userId,
+        out ReadCommandRecorder recorder,
+        out BrewBotDbContext context
+    )
+    {
+        var rec = new ReadCommandRecorder();
+        var session = this.CreateSession(new TestActor(userId), rec);
+        recorder = rec;
+        context = session.Context;
+        return session.GetRequiredService<ICanonicalIngredientQueries>();
+    }
+}

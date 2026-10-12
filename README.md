@@ -16,21 +16,48 @@
 Итоговые команды, версии, время и ограничения записаны в
 [свидетельстве приёмки PostgreSQL](docs/architecture/schema/verification-full-persistence-2026-10-07.md).
 
-## Проверка persistence foundation
+## Интеграционные проверки и персистентная GET-база
 
-Установлен и закреплён .NET SDK 10.0.401. Реальные PostgreSQL integration gates требуют
-`BREWBOT_TEST_ADMIN_CONNECTION` в Process/User environment либо локальный `.env`, переданный
-скрипту явно. `.env` не добавляется в Git. Harness подключается к maintenance-базе `postgres`,
-создаёт уникальные временные БД и роли и отказывает при отсутствующей или placeholder-настройке.
+В репозитории действует [политика точечных интеграционных проверок](docs/decisions/2026-10-11-targeted-integration-tests.md).
+При рутинной разработке запускаются только затронутые GET-сценарии на персистентной тестовой БД.
+Мутирующие интеграционные тесты (INSERT, UPDATE, DELETE, миграции, round-trip) выполняются исключительно
+по прямому запросу пользователя (`-Reason UserRequested`) или при изменении схемы БД (`-Reason SchemaChanged`).
+
+### 1. Подготовка персистентной GET-базы
+Персистентная база (`bbget_<gen>`) с ролью для чтения (`bbgetr_<gen>`) готовится отдельно и сохраняется между запусками:
 
 ```powershell
-./scripts/verify-persistence.ps1 -EnvFile D:/Projects/brewbotappfromscratch/.env
-./scripts/cleanup-owned-test-databases.ps1 -EnvFile D:/Projects/brewbotappfromscratch/.env
+# Первичное создание или явная генерация новой базы (старые Ready-базы сохраняются)
+powershell -File artifacts/reusable/prepare-get-database.ps1 -AdminEnvFile .env -Refresh
+
+# Проверка и повторное использование уже подготовленной базы
+powershell -File artifacts/reusable/prepare-get-database.ps1 -AdminEnvFile .env
 ```
 
-Runner собирает solution один раз, запускает независимые test projects параллельно и сохраняет
-TRX/логи в `.artifacts/persistence-verification/`. Cleanup проверяет ownership-маркеры и не
-удаляет незарегистрированные ресурсы.
+### 2. Точечные проверки GET-сценариев
+Тесты выполняются под ролью без прав на запись (SELECT-only):
+
+```powershell
+# Проверка конкретного сценария
+powershell -File artifacts/reusable/verify-get-queries.ps1 -Scenarios @('inventory.packages')
+
+# Проверка нескольких сценариев
+powershell -File artifacts/reusable/verify-get-queries.ps1 -Scenarios 'inventory.summary,inventory.detailed'
+
+# Запуск без сценариев (выходит с кодом 0 без открытия подключений к БД)
+powershell -File artifacts/reusable/verify-get-queries.ps1
+```
+
+Доступные сценарии: `inventory.summary`, `inventory.detailed`, `inventory.packages`, `inventory.reservations`, `canonical.search`.
+Подробнее см. [документацию инструментов](artifacts/reusable/README.md).
+
+### 3. Полные мутирующие проверки (по запросу)
+Требуют явного указания причины:
+
+```powershell
+./scripts/verify-persistence.ps1 -EnvFile .env -Reason UserRequested
+./scripts/cleanup-owned-test-databases.ps1 -EnvFile .env
+```
 
 ## Начать здесь
 
