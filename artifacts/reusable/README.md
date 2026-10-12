@@ -117,3 +117,15 @@ powershell -File artifacts/reusable/verify-inventory-queries.ps1 -Scenarios @('i
 # Legacy mutating persistence mode (strictly requires UserRequested or SchemaChanged reason)
 powershell -File artifacts/reusable/verify-inventory-queries.ps1 -EnvFile .env -PersistenceReason UserRequested
 ```
+
+---
+
+## 5. Unified catalog dataset and fixture refresh
+
+The persistent GET read store incorporates the 354 global canonical ingredients from the Unified dictionary along with 15 synthetic scenario rows (369 canonical rows total in `read-fixtures.manifest.json`).
+
+- **Dataset Location:** `server/tests/BrewBotApp.TestSupport/Fixtures/Reads/Unified/`
+- **Source Dictionary:** `unified-dictionary.source.json` (SHA-256 `0ff77207b3dcf1858c308bc1e18fdf3053f5628563f0f584d550261f889a183b`, covered by `-text` in `.gitattributes`).
+- **Provenance Manifest:** `unified-provenance.manifest.json` (LF line endings, verified transfer provenance, counts, and ambiguous alias pairings).
+- **When Refresh is Required:** An explicit database refresh (`prepare-get-database.ps1 -Refresh`) is required **only** when fixture table row content hashes or database migrations change. Routine metadata, documentation, or test assertion edits that do not alter fixture table contents reuse the active Ready generation.
+- **Ready Store Preservation:** When a refresh does occur, all prior Ready generations in the registry are strictly preserved (zero deletion of verified Ready generations).

@@ -6,14 +6,20 @@ public static class ReadFixtureIds
     public static readonly Guid OwnerA = new("00000001-0000-0000-0000-000000000001");
     public static readonly Guid OwnerB = new("00000001-0000-0000-0000-000000000002");
 
-    // Canonical Ingredients
+    // Real Canonical Ingredients from Unified Dictionary
+    public static readonly Guid PilsnerMalt = new("71fe8bd8-792c-ef34-8b1e-398a6e562d5e");
+    public static readonly Guid MagnumHop = new("a3f8a466-d783-3e31-a227-821451c569c5");
+    public static readonly Guid LotusHop = new("46892edc-fff2-3c3d-b22b-92b20b05d945");
+    public static readonly Guid SultanaHop = new("e144d03c-95fd-ac33-b555-d6efa9a869c6");
+    public static readonly Guid LallemandWit1 = new("61945fea-91fa-d337-937f-09efc9ce4adf");
+    public static readonly Guid LallemandWit2 = new("81dfeead-781c-cf3e-9aff-a584b13fa3f1");
+
+    // Synthetic Canonical Ingredients
     public static readonly Guid RootMalt = new("00000002-0000-0000-0000-000000000001");
-    public static readonly Guid PilsnerMalt = new("00000002-0000-0000-0000-000000000002");
     public static readonly Guid ViennaMalt = new("00000002-0000-0000-0000-000000000003");
     public static readonly Guid InactiveNobleHops = new("00000002-0000-0000-0000-000000000004");
     public static readonly Guid SaazHop = new("00000002-0000-0000-0000-000000000005");
     public static readonly Guid InactiveCascadeHop = new("00000002-0000-0000-0000-000000000006");
-    public static readonly Guid MagnumHop = new("00000002-0000-0000-0000-000000000007");
     public static readonly Guid SharedAliasRow = new("00000002-0000-0000-0000-000000000008");
     public static readonly Guid CollisionNameTarget = new("00000002-0000-0000-0000-000000000009");
     public static readonly Guid AliasMatchesNameRow = new("00000002-0000-0000-0000-00000000000a");

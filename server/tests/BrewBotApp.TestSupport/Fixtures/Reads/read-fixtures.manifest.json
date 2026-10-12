@@ -4,7 +4,7 @@
   "migrations": [
     "20261007192548_InitialFullSchema"
   ],
-  "fixtureSha256": "fcd0b7fc9fd812dcc499570cb9c05e94c666577f409443a901ada98abc23ed91",
+  "fixtureSha256": "4a82327422869303d40b5614b9a6e7bc4fd8fdd01f70dfc58a9495e9c4b2842c",
   "tables": [
     {
       "tableName": "app_user",
@@ -19,7 +19,7 @@
     {
       "tableName": "brew_plan_ingredient",
       "rowCount": 6,
-      "contentSha256": "a8201facb3be24c5f6ae420b1d315ca9bbe1dc77b32461a50e2859d3a1b2de0a"
+      "contentSha256": "49fa345de4c59ceb5ad942f79142a8b60038926d2ba130d299f8d0c26b80739a"
     },
     {
       "tableName": "brew_plan_revision",
@@ -28,8 +28,8 @@
     },
     {
       "tableName": "canonical_ingredient",
-      "rowCount": 17,
-      "contentSha256": "39f57cd247358888e2ddac8f5f19db8c75b014577006207c121f861642adc6e6"
+      "rowCount": 369,
+      "contentSha256": "16ef86ea42ac48c5258e75254c96254206581016426e61439ec456ba21a311e7"
     },
     {
       "tableName": "domain_operation",
@@ -39,12 +39,12 @@
     {
       "tableName": "inventory_item",
       "rowCount": 10,
-      "contentSha256": "91fdd5f4e77b07a42286171ddf0047d527049d3173421cd562e3b23e9b67c09a"
+      "contentSha256": "324e0226400943e775c584e3dcbc5db6177ca683853e4afd5d67d353d0742cb4"
     },
     {
       "tableName": "inventory_reservation",
       "rowCount": 6,
-      "contentSha256": "c412a7e08a643c3d42d8191d43789195db3fb5b2a8fed33f6ccbd4f92a3479a3"
+      "contentSha256": "b23442d132a8efe7fceb59a50e6bc9f87fc71e045c79b30bf8f9455c204e6d46"
     },
     {
       "tableName": "recipe",
@@ -58,5 +58,5 @@
     }
   ],
   "migrationSourceSha256": "b7f28b204ae12a3955d6296b5783777312a6ac81de9f4129f3cefb060aec3892",
-  "fixtureSourceSha256": "65585e07bda3d8b41a5b1d4423a3d05c4c2f15549003030bef291f9cb34887e3"
+  "fixtureSourceSha256": "c455b8703ed07d45dab309a369ff811b23166cc61f4430295a8455ece23849f1"
 }

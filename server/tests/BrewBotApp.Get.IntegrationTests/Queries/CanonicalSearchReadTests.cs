@@ -31,15 +31,15 @@ public sealed class CanonicalSearchReadTests : IClassFixture<PersistentGetFixtur
             out var recorder,
             out var context
         );
-        var result = await queries.SearchAsync(new CanonicalIngredientSearchQuery("Pilsner"));
+        var result = await queries.SearchAsync(new CanonicalIngredientSearchQuery("Magnum"));
 
         Assert.True(result.IsSuccess);
         var page = result.Value!;
         Assert.Equal(CanonicalIngredientMatchStatus.Unique, page.MatchStatus);
         Assert.Equal(1, page.TotalRows);
         var match = Assert.Single(page.Items);
-        Assert.Equal(ReadFixtureIds.PilsnerMalt, match.Ingredient.CanonicalIngredientId);
-        Assert.Equal("Pilsner", match.Name);
+        Assert.Equal(ReadFixtureIds.MagnumHop, match.Ingredient.CanonicalIngredientId);
+        Assert.Equal("Magnum", match.Name);
 
         Assert.Equal(2, recorder.Commands.Count);
         recorder.AssertZeroMutations();
@@ -63,6 +63,7 @@ public sealed class CanonicalSearchReadTests : IClassFixture<PersistentGetFixtur
         Assert.Equal(1, page.TotalRows);
         var match = Assert.Single(page.Items);
         Assert.Equal(ReadFixtureIds.PilsnerMalt, match.Ingredient.CanonicalIngredientId);
+        Assert.Equal("Ячменный солод Pilsner (~3-4 EBC)", match.Name);
 
         Assert.Equal(2, recorder.Commands.Count);
         recorder.AssertZeroMutations();
@@ -154,6 +155,56 @@ public sealed class CanonicalSearchReadTests : IClassFixture<PersistentGetFixtur
 
     [Fact]
     [Trait("GetScenario", "canonical.search")]
+    public async Task Search_with_real_ambiguous_alias_detects_ambiguity()
+    {
+        var queries = this.fixture.CanonicalQueriesFor(
+            ReadFixtureIds.OwnerA,
+            out var recorder,
+            out var context
+        );
+
+        // 1. EXP 06277 matches Lotus and Sultana
+        var expResult = await queries.SearchAsync(new CanonicalIngredientSearchQuery("EXP 06277"));
+        Assert.True(expResult.IsSuccess);
+        var expPage = expResult.Value!;
+        Assert.Equal(CanonicalIngredientMatchStatus.Ambiguous, expPage.MatchStatus);
+        Assert.Equal(2, expPage.TotalRows);
+        Assert.Equal(2, expPage.Items.Count);
+        var expIds = expPage.Items.Select(x => x.Ingredient.CanonicalIngredientId).ToHashSet();
+        Assert.Contains(ReadFixtureIds.LotusHop, expIds);
+        Assert.Contains(ReadFixtureIds.SultanaHop, expIds);
+
+        recorder.Reset();
+        // Limit = 1 preserves TotalRows = 2
+        var expLimited = await queries.SearchAsync(
+            new CanonicalIngredientSearchQuery("EXP 06277", Limit: 1)
+        );
+        Assert.True(expLimited.IsSuccess);
+        Assert.Equal(CanonicalIngredientMatchStatus.Ambiguous, expLimited.Value!.MatchStatus);
+        Assert.Equal(2, expLimited.Value.TotalRows);
+        Assert.Single(expLimited.Value.Items);
+
+        recorder.Reset();
+        // 2. LALLEMAND WIT matches two yeast rows
+        var witResult = await queries.SearchAsync(
+            new CanonicalIngredientSearchQuery("LALLEMAND WIT")
+        );
+        Assert.True(witResult.IsSuccess);
+        var witPage = witResult.Value!;
+        Assert.Equal(CanonicalIngredientMatchStatus.Ambiguous, witPage.MatchStatus);
+        Assert.Equal(2, witPage.TotalRows);
+        Assert.Equal(2, witPage.Items.Count);
+        var witIds = witPage.Items.Select(x => x.Ingredient.CanonicalIngredientId).ToHashSet();
+        Assert.Contains(ReadFixtureIds.LallemandWit1, witIds);
+        Assert.Contains(ReadFixtureIds.LallemandWit2, witIds);
+
+        Assert.Equal(2, recorder.Commands.Count);
+        recorder.AssertZeroMutations();
+        Assert.Empty(context.ChangeTracker.Entries());
+    }
+
+    [Fact]
+    [Trait("GetScenario", "canonical.search")]
     public async Task Search_preserves_ambiguity_and_parent_context_with_limited_pages()
     {
         var queries = this.fixture.CanonicalQueriesFor(
@@ -172,7 +223,10 @@ public sealed class CanonicalSearchReadTests : IClassFixture<PersistentGetFixtur
         );
         Assert.Equal(2, firstAmbiguousPage.Value.TotalRows);
         var firstAmbiguousMatch = Assert.Single(firstAmbiguousPage.Value.Items);
-        Assert.Equal(ReadFixtureIds.SaazHop, firstAmbiguousMatch.Ingredient.CanonicalIngredientId);
+        Assert.Equal(
+            ReadFixtureIds.SharedAliasRow,
+            firstAmbiguousMatch.Ingredient.CanonicalIngredientId
+        );
         Assert.Equal(2, recorder.Commands.Count);
         recorder.AssertZeroMutations();
         Assert.Empty(context.ChangeTracker.Entries());
@@ -194,7 +248,7 @@ public sealed class CanonicalSearchReadTests : IClassFixture<PersistentGetFixtur
         Assert.Empty(context.ChangeTracker.Entries());
 
         recorder.Reset();
-        var child = await queries.SearchAsync(new CanonicalIngredientSearchQuery("Saaz"));
+        var child = await queries.SearchAsync(new CanonicalIngredientSearchQuery("Synthetic Saaz"));
 
         Assert.True(child.IsSuccess);
         var childMatch = Assert.Single(child.Value!.Items);
@@ -203,7 +257,7 @@ public sealed class CanonicalSearchReadTests : IClassFixture<PersistentGetFixtur
             ReadFixtureIds.InactiveNobleHops,
             childMatch.ParentIngredient!.CanonicalIngredientId
         );
-        Assert.Equal("Noble Hops", childMatch.ParentName);
+        Assert.Equal("Synthetic Noble Hops", childMatch.ParentName);
         Assert.Equal(2, recorder.Commands.Count);
         recorder.AssertZeroMutations();
         Assert.Empty(context.ChangeTracker.Entries());
@@ -219,9 +273,9 @@ public sealed class CanonicalSearchReadTests : IClassFixture<PersistentGetFixtur
             out var context
         );
 
-        // Noble Hops is inactive
+        // Synthetic Noble Hops is inactive
         var activeOnly = await queries.SearchAsync(
-            new CanonicalIngredientSearchQuery("Noble Hops", IncludeInactive: false)
+            new CanonicalIngredientSearchQuery("Synthetic Noble Hops", IncludeInactive: false)
         );
         Assert.True(activeOnly.IsSuccess);
         Assert.Equal(CanonicalIngredientMatchStatus.NoMatch, activeOnly.Value!.MatchStatus);
@@ -229,7 +283,7 @@ public sealed class CanonicalSearchReadTests : IClassFixture<PersistentGetFixtur
 
         recorder.Reset();
         var withInactive = await queries.SearchAsync(
-            new CanonicalIngredientSearchQuery("Noble Hops", IncludeInactive: true)
+            new CanonicalIngredientSearchQuery("Synthetic Noble Hops", IncludeInactive: true)
         );
         Assert.True(withInactive.IsSuccess);
         Assert.Equal(CanonicalIngredientMatchStatus.Unique, withInactive.Value!.MatchStatus);

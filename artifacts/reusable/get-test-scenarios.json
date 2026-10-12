@@ -49,6 +49,7 @@
         "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Search_by_exact_canonical_name_finds_unique_ingredient",
         "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Search_by_alias_finds_unique_ingredient",
         "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Search_with_shared_alias_detects_ambiguity",
+        "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Search_with_real_ambiguous_alias_detects_ambiguity",
         "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Search_filters_inactive_ingredients_unless_explicitly_included",
         "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Search_handles_punctuation_and_sql_injection_literals",
         "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Search_supports_pagination",

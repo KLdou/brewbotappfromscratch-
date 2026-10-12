@@ -89,6 +89,36 @@ public sealed record ReadDatabaseManifest(
                     "Reads",
                     "ReadFixtureIds.cs"
                 ),
+                Path.Combine(
+                    root,
+                    "server",
+                    "tests",
+                    "BrewBotApp.TestSupport",
+                    "Fixtures",
+                    "Reads",
+                    "Unified",
+                    "UnifiedDictionaryFixtureLoader.cs"
+                ),
+                Path.Combine(
+                    root,
+                    "server",
+                    "tests",
+                    "BrewBotApp.TestSupport",
+                    "Fixtures",
+                    "Reads",
+                    "Unified",
+                    "unified-dictionary.source.json"
+                ),
+                Path.Combine(
+                    root,
+                    "server",
+                    "tests",
+                    "BrewBotApp.TestSupport",
+                    "Fixtures",
+                    "Reads",
+                    "Unified",
+                    "unified-provenance.manifest.json"
+                ),
             ]),
         };
     }

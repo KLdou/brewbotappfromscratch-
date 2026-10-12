@@ -5,6 +5,7 @@ using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
 using BrewBotApp.Infrastructure.Persistence.Models.Identity;
 using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
+using BrewBotApp.TestSupport.Fixtures.Reads.Unified;
 using BrewBotApp.TestSupport.Postgres.Reads;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -180,15 +181,22 @@ public static class ReadFixtureData
             },
         ];
 
-    public static IReadOnlyList<CanonicalIngredientRow> CreateCanonicalIngredients() =>
+    public static IReadOnlyList<CanonicalIngredientRow> CreateCanonicalIngredients()
+    {
+        var imported = UnifiedDictionaryFixtureLoader.LoadCanonicalIngredients();
+        var synthetic = CreateSyntheticCanonicalIngredients();
+        return [.. imported, .. synthetic];
+    }
+
+    public static IReadOnlyList<CanonicalIngredientRow> CreateSyntheticCanonicalIngredients() =>
         [
             new()
             {
                 Id = ReadFixtureIds.RootMalt,
-                CanonicalKey = "canonical.malt.base",
+                CanonicalKey = "synthetic.malt.base",
                 Kind = "Malt",
-                Name = "Base Malt",
-                Aliases = ["Базовый солод"],
+                Name = "Synthetic Base Malt",
+                Aliases = ["Синтетический базовый солод"],
                 ParentId = null,
                 IsActive = true,
                 DefaultStockMode = "Tracked",
@@ -198,25 +206,11 @@ public static class ReadFixtureData
             },
             new()
             {
-                Id = ReadFixtureIds.PilsnerMalt,
-                CanonicalKey = "canonical.malt.pilsner",
-                Kind = "Malt",
-                Name = "Pilsner",
-                Aliases = ["Пилснер", "Пильзнер", "Pilsen Malt"],
-                ParentId = ReadFixtureIds.RootMalt,
-                IsActive = true,
-                DefaultStockMode = "Tracked",
-                CreatedAt = fixedTime,
-                UpdatedAt = fixedTime,
-                ConcurrencyVersion = 1,
-            },
-            new()
-            {
                 Id = ReadFixtureIds.ViennaMalt,
-                CanonicalKey = "canonical.malt.vienna",
+                CanonicalKey = "synthetic.malt.vienna",
                 Kind = "Malt",
-                Name = "Vienna",
-                Aliases = ["Венский", "Vienna Malt"],
+                Name = "Synthetic Vienna",
+                Aliases = ["Синтетический венский", "Synthetic Vienna Malt"],
                 ParentId = ReadFixtureIds.RootMalt,
                 IsActive = true,
                 DefaultStockMode = "Tracked",
@@ -227,10 +221,10 @@ public static class ReadFixtureData
             new()
             {
                 Id = ReadFixtureIds.InactiveNobleHops,
-                CanonicalKey = "canonical.hop.noble.inactive",
+                CanonicalKey = "synthetic.hop.noble.inactive",
                 Kind = "Hop",
-                Name = "Noble Hops",
-                Aliases = ["Благородные хмели"],
+                Name = "Synthetic Noble Hops",
+                Aliases = ["Синтетические благородные хмели"],
                 ParentId = null,
                 IsActive = false,
                 DefaultStockMode = "Tracked",
@@ -241,10 +235,10 @@ public static class ReadFixtureData
             new()
             {
                 Id = ReadFixtureIds.SaazHop,
-                CanonicalKey = "canonical.hop.saaz",
+                CanonicalKey = "synthetic.hop.saaz",
                 Kind = "Hop",
-                Name = "Saaz",
-                Aliases = ["Жатецкий", "Saazer", "SharedCollisionAlias"],
+                Name = "Synthetic Saaz",
+                Aliases = ["Синтетический жатецкий", "Synthetic Saazer", "SharedCollisionAlias"],
                 ParentId = ReadFixtureIds.InactiveNobleHops,
                 IsActive = true,
                 DefaultStockMode = "Tracked",
@@ -255,10 +249,10 @@ public static class ReadFixtureData
             new()
             {
                 Id = ReadFixtureIds.InactiveCascadeHop,
-                CanonicalKey = "canonical.hop.cascade.inactive",
+                CanonicalKey = "synthetic.hop.cascade.inactive",
                 Kind = "Hop",
-                Name = "Cascade",
-                Aliases = ["Каскад"],
+                Name = "Synthetic Cascade",
+                Aliases = ["Синтетический каскад"],
                 ParentId = null,
                 IsActive = false,
                 DefaultStockMode = "Tracked",
@@ -268,22 +262,8 @@ public static class ReadFixtureData
             },
             new()
             {
-                Id = ReadFixtureIds.MagnumHop,
-                CanonicalKey = "canonical.hop.magnum",
-                Kind = "Hop",
-                Name = "Magnum",
-                Aliases = ["Магнум"],
-                ParentId = null,
-                IsActive = true,
-                DefaultStockMode = "Tracked",
-                CreatedAt = fixedTime,
-                UpdatedAt = fixedTime,
-                ConcurrencyVersion = 1,
-            },
-            new()
-            {
                 Id = ReadFixtureIds.SharedAliasRow,
-                CanonicalKey = "canonical.other.sharedalias",
+                CanonicalKey = "synthetic.other.sharedalias",
                 Kind = "Other",
                 Name = "SharedAliasRow",
                 Aliases = ["SharedCollisionAlias"],
@@ -297,7 +277,7 @@ public static class ReadFixtureData
             new()
             {
                 Id = ReadFixtureIds.CollisionNameTarget,
-                CanonicalKey = "canonical.adjunct.collisiontarget",
+                CanonicalKey = "synthetic.adjunct.collisiontarget",
                 Kind = "Adjunct",
                 Name = "CollisionNameTarget",
                 Aliases = ["SomeUniqueAlias"],
@@ -311,7 +291,7 @@ public static class ReadFixtureData
             new()
             {
                 Id = ReadFixtureIds.AliasMatchesNameRow,
-                CanonicalKey = "canonical.adjunct.otherrow",
+                CanonicalKey = "synthetic.adjunct.otherrow",
                 Kind = "Adjunct",
                 Name = "OtherRow",
                 Aliases = ["CollisionNameTarget"],
@@ -325,7 +305,7 @@ public static class ReadFixtureData
             new()
             {
                 Id = ReadFixtureIds.DuplicateAliasRow,
-                CanonicalKey = "canonical.yeast.duplicatealias",
+                CanonicalKey = "synthetic.yeast.duplicatealias",
                 Kind = "Yeast",
                 Name = "DuplicateAliasRow",
                 Aliases = ["DuplicateAliasRow", "SameAliasTwice", "SameAliasTwice"],
@@ -339,7 +319,7 @@ public static class ReadFixtureData
             new()
             {
                 Id = ReadFixtureIds.PunctuationMalt,
-                CanonicalKey = "canonical.malt.punctuation",
+                CanonicalKey = "synthetic.malt.punctuation",
                 Kind = "Malt",
                 Name = "Punctuation %_!\\\"' Malt",
                 Aliases = ["%_!\\\"'"],
@@ -353,7 +333,7 @@ public static class ReadFixtureData
             new()
             {
                 Id = ReadFixtureIds.SqlLiteralIngredient,
-                CanonicalKey = "canonical.malt.sqlliteral",
+                CanonicalKey = "synthetic.malt.sqlliteral",
                 Kind = "Malt",
                 Name = "Select * From Ingredients",
                 Aliases = ["'; DROP TABLE users; --"],
@@ -367,7 +347,7 @@ public static class ReadFixtureData
             new()
             {
                 Id = ReadFixtureIds.SiblingMalt1,
-                CanonicalKey = "canonical.malt.sibling.1",
+                CanonicalKey = "synthetic.malt.sibling.1",
                 Kind = "Malt",
                 Name = "Sibling Malt",
                 Aliases = ["Sibling 1"],
@@ -381,7 +361,7 @@ public static class ReadFixtureData
             new()
             {
                 Id = ReadFixtureIds.SiblingMalt2,
-                CanonicalKey = "canonical.malt.sibling.2",
+                CanonicalKey = "synthetic.malt.sibling.2",
                 Kind = "Malt",
                 Name = "Sibling Malt",
                 Aliases = ["Sibling 2"],
@@ -395,7 +375,7 @@ public static class ReadFixtureData
             new()
             {
                 Id = ReadFixtureIds.SiblingMalt3,
-                CanonicalKey = "canonical.malt.sibling.3",
+                CanonicalKey = "synthetic.malt.sibling.3",
                 Kind = "Malt",
                 Name = "Sibling Malt",
                 Aliases = ["Sibling 3"],
@@ -409,10 +389,10 @@ public static class ReadFixtureData
             new()
             {
                 Id = ReadFixtureIds.Us05Yeast,
-                CanonicalKey = "canonical.yeast.us05",
+                CanonicalKey = "synthetic.yeast.us05",
                 Kind = "Yeast",
-                Name = "US-05",
-                Aliases = ["US-05 Dry Yeast"],
+                Name = "Synthetic US-05",
+                Aliases = ["Synthetic US-05 Dry Yeast"],
                 ParentId = null,
                 IsActive = true,
                 DefaultStockMode = "Tracked",

@@ -4,7 +4,9 @@
 > Execute only a matching future READY assignment. Do not start from this draft, create
 > worktrees, spawn workers, commit or touch an active predecessor's implementation.
 
-**Status:** Activated 2026-10-12 after TEST-GET-01 acceptance and commit
+**Status:** Accepted 2026-10-12 after initial implementation, correction C1 and
+[independent verification](../reports/2026-10-12-unified-get-fixtures-acceptance-codex.md).
+Activation followed TEST-GET-01 acceptance and commit
 `0cff8f2feb964f07a1ca43a21259f1b1f9cd8a90`. Independent Application review documentation
 is committed at `94a77ae4e49683311a5094fa95306d5dadfff882`. The user explicitly resumed
 Gemini/file mode; the mailbox assignment pins the subsequent planning commit.
@@ -127,35 +129,35 @@ to make the data fit. Report a demonstrated required scope expansion before edit
 
 ## Implementation and verification sequence
 
-- [ ] **1. Reconcile the stopped predecessor.** Read its accepted report/commit, fixture
+- [x] **1. Reconcile the stopped predecessor.** Read its accepted report/commit, fixture
   manifests and APIs. Codex finalizes the assignment allowlist and mapping decisions.
-- [ ] **2. Produce reproducible source-controlled data.** Verify exact input hashes;
+- [x] **2. Produce reproducible source-controlled data.** Verify exact input hashes;
   transform only inspected source rows. Stable ordering/serialization must reproduce
   the same output bytes. Pure checks prove all IDs/keys/names/aliases and relationship
   endpoints survive, mapped counts match, and no scope or ambiguity is silently lost.
-- [ ] **3. Integrate into explicit fixture preparation.** Load imported rows once per
+- [x] **3. Integrate into explicit fixture preparation.** Load imported rows once per
   newly provisioned generation, then compose separately named synthetic test cases.
   Update source/content manifests and synthetic collision expectations atomically in
   source. Normal reader fixtures remain SELECT-only and never depend on the old database.
-- [ ] **4. Add realistic read cases.** Cover Magnum/Магнум and Pilsner multilingual exact
+- [x] **4. Add realistic read cases.** Cover Magnum/Магнум and Pilsner multilingual exact
   aliases; real ambiguous aliases with TotalRows=2 even at Limit=1; canonical-ID follow-up
   through trusted-owner inventory queries; no arbitrary first result; unsupported
   hierarchy/properties remain unknown. Preserve existing synthetic ownership/grouping,
   null, inactive, wildcard and stored-vs-canonical-kind cases.
-- [ ] **5. Final source gates.** Run pinned style commands, then one bare `-m` solution
+- [x] **5. Final source gates.** Run pinned style commands, then one bare `-m` solution
   build after final source edits. Run affected pure projects concurrently with --no-build
   and the pinned concurrency flags. Record available logical CPUs and elapsed times.
-- [ ] **6. Explicit fixture refresh.** Use only the accepted prepare command's Refresh
+- [x] **6. Explicit fixture refresh.** Use only the accepted prepare command's Refresh
   mode. Create and validate a new persistent generation; preserve all ready generations
   and their ownership records. This is an authorized dataset update, not a write-suite
   run or permission to delete a retained database. Record new/previous identities without
   secrets, imported subset counts/content hashes, actual schema match and reader ACLs.
-- [ ] **7. Selected GET proof.** Run only affected catalog scenarios. Fixture composition
+- [x] **7. Selected GET proof.** Run only affected catalog scenarios. Fixture composition
   changes may affect all five existing IDs; select them only after tracing those effects.
   Prove real Npgsql/PostgreSQL, exact SELECT counts and empty tracking where required.
   No INSERT/UPDATE/DELETE/round-trip suite, no live corruption/mutation probes, no repeat
   performance benchmark unless a new diagnosed concern justifies it.
-- [ ] **8. Durable report and stopped handoff.** Report exact files/commands/exits/TRX,
+- [x] **8. Durable report and stopped handoff.** Report exact files/commands/exits/TRX,
   mapping/provenance hashes, source vs synthetic counts, limitations, retained databases
   and cleanup. Keep required exact exports and ready GET generations; remove only verified
   task-owned unnecessary temporary artifacts. Stop all commands/writes, then RESULT.

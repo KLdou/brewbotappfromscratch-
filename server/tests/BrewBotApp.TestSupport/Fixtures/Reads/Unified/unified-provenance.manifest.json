@@ -1,0 +1,1733 @@
+{
+  "version": 1,
+  "taskId": "DATA-UNIFIED-GET-01",
+  "status": "Accepted transfer provenance for persistent GET read fixtures",
+  "source": {
+    "database": "brewbotapp",
+    "snapshot": "463248:463248:",
+    "read_only": "on",
+    "server_version": "18.6",
+    "exported_at_utc": "2026-10-11T14:02:03.546273+00:00"
+  },
+  "sourceJsonSha256": "0ff77207b3dcf1858c308bc1e18fdf3053f5628563f0f584d550261f889a183b",
+  "kindMapping": {
+    "Malt": "Malt",
+    "Hop": "Hop",
+    "Yeast": "Yeast",
+    "Grain": "Adjunct",
+    "Flakes": "Adjunct",
+    "BrewingAid": "FiningOrProcessingAid"
+  },
+  "counts": {
+    "ingredients": 354,
+    "rawAliases": 1000,
+    "substitutions": 207,
+    "userRows": 0
+  },
+  "kindCounts": {
+    "Adjunct": 7,
+    "FiningOrProcessingAid": 1,
+    "Hop": 88,
+    "Malt": 59,
+    "Yeast": 199
+  },
+  "usageScopes": {
+    "Beer": 247,
+    "Cider": 5,
+    "Cider, Wine": 3,
+    "Kvass": 2,
+    "Mead": 3,
+    "Spirits": 56,
+    "Wine": 36,
+    "Wine, Mead": 2
+  },
+  "ambiguousAliases": [
+    {
+      "normalizedAlias": "EXP 06277",
+      "exactSpellings": [
+        "Exp 06277"
+      ],
+      "ingredientIds": [
+        "46892edc-fff2-3c3d-b22b-92b20b05d945",
+        "e144d03c-95fd-ac33-b555-d6efa9a869c6"
+      ],
+      "ingredientNames": [
+        "Lotus",
+        "Sultana"
+      ]
+    },
+    {
+      "normalizedAlias": "LALLEMAND WIT",
+      "exactSpellings": [
+        "Lallemand Wit",
+        "Lallemand WIT"
+      ],
+      "ingredientIds": [
+        "61945fea-91fa-d337-937f-09efc9ce4adf",
+        "81dfeead-781c-cf3e-9aff-a584b13fa3f1"
+      ],
+      "ingredientNames": [
+        "Lallemand Lalbrew Wit Belgian Wit-Style Ale",
+        "Lallemand WIT"
+      ]
+    }
+  ],
+  "preservedSubstitutionProvenance": [
+    {
+      "Id": "00151e3a-2a30-1136-b4f7-d1f4b877c8d0",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "4601871d-efe9-a635-95b6-844cf1e9fb95",
+      "TargetUnifiedIngredientId": "d438b94e-91b3-6938-9fe8-bf5950ca59e8"
+    },
+    {
+      "Id": "026c2b4d-cad4-0535-b420-cce981ea99c7",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "98e6e257-5267-f335-b8cc-6469e3674019",
+      "TargetUnifiedIngredientId": "792c2b8f-84f6-8b35-aae1-129ab72a356a"
+    },
+    {
+      "Id": "04259bb8-05a3-853b-91ad-cc05fa15f4f3",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "75e4ffb3-7ce9-8b32-868b-cd1378e0d7a2",
+      "TargetUnifiedIngredientId": "35e252af-77bf-4c34-9b6b-3dda8019014d"
+    },
+    {
+      "Id": "0619b172-52bc-453b-99f0-2894afcb86c4",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "263279b3-7824-6036-95f5-a49da8bd803a",
+      "TargetUnifiedIngredientId": "184b07ac-0d43-133e-b1d3-3bdc8a3ee103"
+    },
+    {
+      "Id": "06a8c651-d993-a63f-a209-0912f5e5eb14",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "98e6e257-5267-f335-b8cc-6469e3674019",
+      "TargetUnifiedIngredientId": "96825f11-a236-a332-830b-e4e69346aa20"
+    },
+    {
+      "Id": "078d7ba7-b1b3-8c3c-8b7f-22b39fed8fb6",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "a0a77152-1e8b-8538-ba9d-92bc4c9393a4",
+      "TargetUnifiedIngredientId": "792c2b8f-84f6-8b35-aae1-129ab72a356a"
+    },
+    {
+      "Id": "0798dafe-d8fe-9e3f-9eb4-64218ec7e1c3",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "2872c4fe-3bec-2334-a1d9-fb90726842e7",
+      "TargetUnifiedIngredientId": "323aea84-e0d4-5834-b0cd-e0b0ddff579f"
+    },
+    {
+      "Id": "08376165-6a8c-8337-919a-4f03eb06a367",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "70b3a861-6bce-7837-87bc-04ccb3b636c9",
+      "TargetUnifiedIngredientId": "96825f11-a236-a332-830b-e4e69346aa20"
+    },
+    {
+      "Id": "089cd69a-520f-9633-ab58-6c5e983ed549",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "9d877a18-3d1b-0230-8362-337587209735",
+      "TargetUnifiedIngredientId": "52bc86ae-4260-dc3e-bbfa-c6a763f11424"
+    },
+    {
+      "Id": "09eca7e6-0482-2035-a084-bcb550635820",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "41a9449b-9c78-3730-9dbc-fd340360764f",
+      "TargetUnifiedIngredientId": "323aea84-e0d4-5834-b0cd-e0b0ddff579f"
+    },
+    {
+      "Id": "0a0541c5-9567-403e-b168-19f0c1e7803d",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "792c2b8f-84f6-8b35-aae1-129ab72a356a",
+      "TargetUnifiedIngredientId": "98e6e257-5267-f335-b8cc-6469e3674019"
+    },
+    {
+      "Id": "0a3a8cc6-546e-403a-8e5a-c6fbe0c404af",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "a1ac2374-3bdd-8c3c-9bbd-e9ed4731cf21",
+      "TargetUnifiedIngredientId": "b4dfdedd-e6b4-ca31-a3cc-1870f0ea5786"
+    },
+    {
+      "Id": "0f709574-e71f-d936-a8f2-6b27f71bfd21",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "7ef7a9f1-aa9d-ec34-94dd-135e89526a2e",
+      "TargetUnifiedIngredientId": "0703af2b-dc9b-563c-b8fe-c017f153f44a"
+    },
+    {
+      "Id": "10c004b7-cf0c-c23f-820b-4c86095b5d19",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "d5b30e90-1e3a-9235-8ee0-70a548281b84",
+      "TargetUnifiedIngredientId": "a3f8a466-d783-3e31-a227-821451c569c5"
+    },
+    {
+      "Id": "11676fe3-f60c-613c-911b-44fe70233070",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "0987af28-8d44-2e30-8ec8-f8b7eb2ed5a3",
+      "TargetUnifiedIngredientId": "a1ac2374-3bdd-8c3c-9bbd-e9ed4731cf21"
+    },
+    {
+      "Id": "13776b5b-70f1-3e36-a047-b55de8887696",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "ad3c402f-69ed-ef3c-baa1-043f723c550e",
+      "TargetUnifiedIngredientId": "d52afb21-1053-1132-93a1-05ace478d2da"
+    },
+    {
+      "Id": "1493e380-31a5-383f-934a-7b0dddb7f554",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "8b2bcc4b-4fbf-843f-b795-fc6dfdc5ddef",
+      "TargetUnifiedIngredientId": "792c2b8f-84f6-8b35-aae1-129ab72a356a"
+    },
+    {
+      "Id": "14fed7c8-319e-2b33-8d10-f5b4a1ab346a",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "5148647b-8bee-9839-aa25-1a6c1e802c73",
+      "TargetUnifiedIngredientId": "70b3a861-6bce-7837-87bc-04ccb3b636c9"
+    },
+    {
+      "Id": "1565048a-9214-9e38-9ec5-c910e9eb6fa3",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "a2637111-9568-4131-88df-8bf4a2f12d44",
+      "TargetUnifiedIngredientId": "70b3a861-6bce-7837-87bc-04ccb3b636c9"
+    },
+    {
+      "Id": "18cadc29-5248-e232-a792-b29e3fa09e5e",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "04a95f70-6cfa-8b3e-804e-f40504005725",
+      "TargetUnifiedIngredientId": "323aea84-e0d4-5834-b0cd-e0b0ddff579f"
+    },
+    {
+      "Id": "1939e672-0f49-a932-b047-cf138a67946e",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "854d6212-969f-3138-92d7-d24e5344c0f5",
+      "TargetUnifiedIngredientId": "96825f11-a236-a332-830b-e4e69346aa20"
+    },
+    {
+      "Id": "1a95985f-b793-5f3e-8980-6bfbc5d88b26",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "74846268-00e9-bd3c-af81-05bb57ca1bad",
+      "TargetUnifiedIngredientId": "b4dfdedd-e6b4-ca31-a3cc-1870f0ea5786"
+    },
+    {
+      "Id": "1b710d2d-1f4d-cb3b-8d10-914a5ede6819",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "c137fc2f-0507-3730-8546-8d47823e22b6",
+      "TargetUnifiedIngredientId": "b4dfdedd-e6b4-ca31-a3cc-1870f0ea5786"
+    },
+    {
+      "Id": "1ff86276-4329-c93d-8ab3-af1fc036a0f9",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "b4dfdedd-e6b4-ca31-a3cc-1870f0ea5786",
+      "TargetUnifiedIngredientId": "3de8f393-f5c0-fb37-a0e3-1765edc0fc83"
+    },
+    {
+      "Id": "20bfc3e2-5ffa-9a3f-bdea-a47999ab211f",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "680161a6-a2cc-c934-8beb-8dc5eebef20e",
+      "TargetUnifiedIngredientId": "d6ce8a86-539c-8039-9ef7-2faa474a6c57"
+    },
+    {
+      "Id": "21c3d8a1-9e9a-9431-a557-46b3f68ac31c",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "a3f8a466-d783-3e31-a227-821451c569c5",
+      "TargetUnifiedIngredientId": "648b45d8-bdbb-2234-904e-3f7fbafa1ecd"
+    },
+    {
+      "Id": "21fb9dde-8348-3c3b-bf13-a64b954f32ec",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "28f14281-edc3-2839-a808-010d2156f550",
+      "TargetUnifiedIngredientId": "792c2b8f-84f6-8b35-aae1-129ab72a356a"
+    },
+    {
+      "Id": "2286db82-d15f-cc3b-ad2c-cb8f2a4713f1",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "41a9449b-9c78-3730-9dbc-fd340360764f",
+      "TargetUnifiedIngredientId": "a2637111-9568-4131-88df-8bf4a2f12d44"
+    },
+    {
+      "Id": "24732bdb-1486-bb39-84f4-0506e77bafd7",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "a30b67e4-9b72-4a39-a29d-b32e7cc7329d",
+      "TargetUnifiedIngredientId": "4601871d-efe9-a635-95b6-844cf1e9fb95"
+    },
+    {
+      "Id": "26e2f686-2958-c835-bfe2-688a0a187ee0",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "41a9449b-9c78-3730-9dbc-fd340360764f",
+      "TargetUnifiedIngredientId": "b4dfdedd-e6b4-ca31-a3cc-1870f0ea5786"
+    },
+    {
+      "Id": "27ec9ff4-5576-8d37-ba59-64c4b4e85f20",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "b4dfdedd-e6b4-ca31-a3cc-1870f0ea5786",
+      "TargetUnifiedIngredientId": "a1ac2374-3bdd-8c3c-9bbd-e9ed4731cf21"
+    },
+    {
+      "Id": "28514178-8c9c-223d-8b96-5f58d2d82d7b",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "ef3beda5-74a9-0a30-bcba-3f8589b447fd",
+      "TargetUnifiedIngredientId": "c137fc2f-0507-3730-8546-8d47823e22b6"
+    },
+    {
+      "Id": "29560809-f156-8533-a0e9-891c9e3e3aa8",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "d6ce8a86-539c-8039-9ef7-2faa474a6c57",
+      "TargetUnifiedIngredientId": "ad3c402f-69ed-ef3c-baa1-043f723c550e"
+    },
+    {
+      "Id": "2a0891af-97f1-7139-bf79-8b7baef8c537",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "323aea84-e0d4-5834-b0cd-e0b0ddff579f",
+      "TargetUnifiedIngredientId": "d438b94e-91b3-6938-9fe8-bf5950ca59e8"
+    },
+    {
+      "Id": "2b6dbba6-96f8-323d-a420-3d683de3e626",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "d17d93c2-ca21-3834-a318-434018e12a34",
+      "TargetUnifiedIngredientId": "a3f8a466-d783-3e31-a227-821451c569c5"
+    },
+    {
+      "Id": "2c088e2b-9d7c-0c3c-8380-69fc5d28150b",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "d52afb21-1053-1132-93a1-05ace478d2da",
+      "TargetUnifiedIngredientId": "a1ac2374-3bdd-8c3c-9bbd-e9ed4731cf21"
+    },
+    {
+      "Id": "2c5a81aa-0c94-d439-b325-6bcec7e05957",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "da893929-2897-6439-94d7-7df688dc3d05",
+      "TargetUnifiedIngredientId": "6f37456a-4ec4-da33-a391-24a56631caec"
+    },
+    {
+      "Id": "2e01af8f-d4d4-ae34-9ef9-64fd13217b9d",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "35afa397-f9ae-1331-8356-98cfceab5390",
+      "TargetUnifiedIngredientId": "98e6e257-5267-f335-b8cc-6469e3674019"
+    },
+    {
+      "Id": "2e5902f8-b2a8-553e-8f0d-bdfaa443f1a4",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "706b1c9e-c87a-d930-be99-6fc6d5d581c9",
+      "TargetUnifiedIngredientId": "f2be56d6-4778-523e-92a7-f0cde226f258"
+    },
+    {
+      "Id": "3144e34e-bdbc-5235-b550-ade2fc04d5d3",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "86fe31ff-9780-dd3d-92e5-e12f633e760a",
+      "TargetUnifiedIngredientId": "648b45d8-bdbb-2234-904e-3f7fbafa1ecd"
+    },
+    {
+      "Id": "379c8846-dad4-1837-ae9b-ec82eb8ecf17",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "c137fc2f-0507-3730-8546-8d47823e22b6",
+      "TargetUnifiedIngredientId": "3de8f393-f5c0-fb37-a0e3-1765edc0fc83"
+    },
+    {
+      "Id": "3abf8e10-83f9-fa3e-87b8-0c22cd612040",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "f86ab234-9732-0337-8ac4-73db35bd8e7b",
+      "TargetUnifiedIngredientId": "706b1c9e-c87a-d930-be99-6fc6d5d581c9"
+    },
+    {
+      "Id": "3c56aeb5-ad8b-c638-a552-4a60b3283569",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "e144d03c-95fd-ac33-b555-d6efa9a869c6",
+      "TargetUnifiedIngredientId": "d438b94e-91b3-6938-9fe8-bf5950ca59e8"
+    },
+    {
+      "Id": "3d26b991-1d5e-ad37-acf3-8113c9bfa9fe",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "ae4594f1-57f5-c739-9b30-05317faacd9d",
+      "TargetUnifiedIngredientId": "8b2bcc4b-4fbf-843f-b795-fc6dfdc5ddef"
+    },
+    {
+      "Id": "3d64b613-ebbf-2a3e-a86b-61a9d298173e",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "56a45266-4cdf-5432-91b0-4de72e347edf",
+      "TargetUnifiedIngredientId": "323aea84-e0d4-5834-b0cd-e0b0ddff579f"
+    },
+    {
+      "Id": "3d7443cb-38f6-7132-b571-0e8fd590747f",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "23a3a1eb-3140-5b3f-8006-ea60975f7d1a",
+      "TargetUnifiedIngredientId": "ae4594f1-57f5-c739-9b30-05317faacd9d"
+    },
+    {
+      "Id": "3dbea4bb-f890-5234-b8a7-41216cac7160",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "7a77653d-36dd-3235-9c38-a77953f65318",
+      "TargetUnifiedIngredientId": "04a95f70-6cfa-8b3e-804e-f40504005725"
+    },
+    {
+      "Id": "3ec2e795-f660-0139-ad50-54122a17e2e6",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "d5b30e90-1e3a-9235-8ee0-70a548281b84",
+      "TargetUnifiedIngredientId": "52bc86ae-4260-dc3e-bbfa-c6a763f11424"
+    },
+    {
+      "Id": "40666ae9-71a8-903b-97dc-1146b55d40cd",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "52bc86ae-4260-dc3e-bbfa-c6a763f11424",
+      "TargetUnifiedIngredientId": "854d6212-969f-3138-92d7-d24e5344c0f5"
+    },
+    {
+      "Id": "430d426c-4129-d83b-93b6-68ae1727cafd",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "323aea84-e0d4-5834-b0cd-e0b0ddff579f",
+      "TargetUnifiedIngredientId": "3de8f393-f5c0-fb37-a0e3-1765edc0fc83"
+    },
+    {
+      "Id": "44b6f0d4-3485-243e-b651-a49814907c6b",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "7a77653d-36dd-3235-9c38-a77953f65318",
+      "TargetUnifiedIngredientId": "3de8f393-f5c0-fb37-a0e3-1765edc0fc83"
+    },
+    {
+      "Id": "46dc8b25-27fc-a638-8cf7-6cfb79ad186c",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "2872c4fe-3bec-2334-a1d9-fb90726842e7",
+      "TargetUnifiedIngredientId": "4601871d-efe9-a635-95b6-844cf1e9fb95"
+    },
+    {
+      "Id": "47101320-a726-0235-b621-ef30c0562ee3",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "14a31977-2a32-5131-a842-7c621bbb0095",
+      "TargetUnifiedIngredientId": "04a95f70-6cfa-8b3e-804e-f40504005725"
+    },
+    {
+      "Id": "487a8e85-d58a-0f3a-b6b5-6aeb3d1f990c",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "2872c4fe-3bec-2334-a1d9-fb90726842e7",
+      "TargetUnifiedIngredientId": "648b45d8-bdbb-2234-904e-3f7fbafa1ecd"
+    },
+    {
+      "Id": "487ad36f-4c7a-4c3c-862f-fe8f88dbb116",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "be82e39a-3061-cd3b-9716-c19c7c4b9323",
+      "TargetUnifiedIngredientId": "323aea84-e0d4-5834-b0cd-e0b0ddff579f"
+    },
+    {
+      "Id": "48ba1d9d-78e6-8e3e-b121-b771adf4be88",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "4601871d-efe9-a635-95b6-844cf1e9fb95",
+      "TargetUnifiedIngredientId": "323aea84-e0d4-5834-b0cd-e0b0ddff579f"
+    },
+    {
+      "Id": "48dd378c-8f61-8d37-8fd8-a4bc0e08fb37",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "d6ce8a86-539c-8039-9ef7-2faa474a6c57",
+      "TargetUnifiedIngredientId": "d52afb21-1053-1132-93a1-05ace478d2da"
+    },
+    {
+      "Id": "48f4aaba-dbc2-dc32-8cd0-c224c9fbab0b",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "ad3c402f-69ed-ef3c-baa1-043f723c550e",
+      "TargetUnifiedIngredientId": "b4dfdedd-e6b4-ca31-a3cc-1870f0ea5786"
+    },
+    {
+      "Id": "491924b9-7b30-ba33-8ea3-ff486543a6f6",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "46892edc-fff2-3c3d-b22b-92b20b05d945",
+      "TargetUnifiedIngredientId": "d52afb21-1053-1132-93a1-05ace478d2da"
+    },
+    {
+      "Id": "4a709059-eb9f-b431-82ad-16714e3bb3e2",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "854d6212-969f-3138-92d7-d24e5344c0f5",
+      "TargetUnifiedIngredientId": "52bc86ae-4260-dc3e-bbfa-c6a763f11424"
+    },
+    {
+      "Id": "4a74243b-c56c-5b3f-b3ae-f4ddf3622a42",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "0737a4df-f9df-bb30-80a6-c7ceb44efafb",
+      "TargetUnifiedIngredientId": "70b3a861-6bce-7837-87bc-04ccb3b636c9"
+    },
+    {
+      "Id": "4b857caf-47d0-2a32-bd77-b4edfa5ad980",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "f86ab234-9732-0337-8ac4-73db35bd8e7b",
+      "TargetUnifiedIngredientId": "f2be56d6-4778-523e-92a7-f0cde226f258"
+    },
+    {
+      "Id": "4bdbe6fb-3898-8930-bca4-bd09b3e4714e",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "2fb9047f-28ff-2434-b512-17837d97a609",
+      "TargetUnifiedIngredientId": "3de8f393-f5c0-fb37-a0e3-1765edc0fc83"
+    },
+    {
+      "Id": "4bf5c7e0-d1c5-7c3c-a3e7-5eb26e639677",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "0987af28-8d44-2e30-8ec8-f8b7eb2ed5a3",
+      "TargetUnifiedIngredientId": "d52afb21-1053-1132-93a1-05ace478d2da"
+    },
+    {
+      "Id": "4c8572d7-5145-9d30-86f5-0663613b4a64",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "a2637111-9568-4131-88df-8bf4a2f12d44",
+      "TargetUnifiedIngredientId": "a14f1f21-52b9-6a3a-851e-37907e324488"
+    },
+    {
+      "Id": "4d6961bc-e680-5735-a59d-70ef8e4bb122",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "ce211a2b-d4ad-143e-976d-48c286c534d4",
+      "TargetUnifiedIngredientId": "d6ce8a86-539c-8039-9ef7-2faa474a6c57"
+    },
+    {
+      "Id": "4d88f052-712e-9931-942e-4b9513ecea1c",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "05614327-bad4-3f33-b2a5-ff5ffdaf478a",
+      "TargetUnifiedIngredientId": "c137fc2f-0507-3730-8546-8d47823e22b6"
+    },
+    {
+      "Id": "4f9035f3-9c2a-7337-a8a0-ebb4a4a03b1e",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "d6ce8a86-539c-8039-9ef7-2faa474a6c57",
+      "TargetUnifiedIngredientId": "b4dfdedd-e6b4-ca31-a3cc-1870f0ea5786"
+    },
+    {
+      "Id": "4fea131a-4ffc-ad39-8fd0-ab967c9d6f78",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "74846268-00e9-bd3c-af81-05bb57ca1bad",
+      "TargetUnifiedIngredientId": "ad3c402f-69ed-ef3c-baa1-043f723c550e"
+    },
+    {
+      "Id": "524cd5a7-606c-2b33-9c35-a9cc24131267",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "c137fc2f-0507-3730-8546-8d47823e22b6",
+      "TargetUnifiedIngredientId": "d52afb21-1053-1132-93a1-05ace478d2da"
+    },
+    {
+      "Id": "53f7bf81-cdf6-f737-b770-7d9058653ee2",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "a45403be-ffb5-7c3b-8533-69ea4b060d63",
+      "TargetUnifiedIngredientId": "98e6e257-5267-f335-b8cc-6469e3674019"
+    },
+    {
+      "Id": "566ef6f0-d0e4-7131-9e7b-27a732c7273e",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "706b1c9e-c87a-d930-be99-6fc6d5d581c9",
+      "TargetUnifiedIngredientId": "52bc86ae-4260-dc3e-bbfa-c6a763f11424"
+    },
+    {
+      "Id": "5675fe8d-d359-e030-90bf-fca45e579398",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "f1e35c12-d318-a739-8335-f04f2c61dbd8",
+      "TargetUnifiedIngredientId": "b4dfdedd-e6b4-ca31-a3cc-1870f0ea5786"
+    },
+    {
+      "Id": "5809605d-5788-6139-8b29-b12e60364ad2",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "e104596a-8ff1-af30-883b-b8ae93aa2117",
+      "TargetUnifiedIngredientId": "70b3a861-6bce-7837-87bc-04ccb3b636c9"
+    },
+    {
+      "Id": "583bb7c8-01d7-703f-a8aa-903785890065",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "52bc86ae-4260-dc3e-bbfa-c6a763f11424",
+      "TargetUnifiedIngredientId": "184b07ac-0d43-133e-b1d3-3bdc8a3ee103"
+    },
+    {
+      "Id": "5883cdc6-54ad-2f32-a0de-fce825f263b8",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "a2637111-9568-4131-88df-8bf4a2f12d44",
+      "TargetUnifiedIngredientId": "41a9449b-9c78-3730-9dbc-fd340360764f"
+    },
+    {
+      "Id": "59260beb-9f3e-8a39-bee4-c975fa91d0eb",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "be82e39a-3061-cd3b-9716-c19c7c4b9323",
+      "TargetUnifiedIngredientId": "3de8f393-f5c0-fb37-a0e3-1765edc0fc83"
+    },
+    {
+      "Id": "5a072cf0-f3b6-be31-95df-fe8a454e1f9f",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "d438b94e-91b3-6938-9fe8-bf5950ca59e8",
+      "TargetUnifiedIngredientId": "648b45d8-bdbb-2234-904e-3f7fbafa1ecd"
+    },
+    {
+      "Id": "5a4f97e2-3b7c-943f-ac67-e11bf9c07e52",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "75e4ffb3-7ce9-8b32-868b-cd1378e0d7a2",
+      "TargetUnifiedIngredientId": "8b2bcc4b-4fbf-843f-b795-fc6dfdc5ddef"
+    },
+    {
+      "Id": "5c3cabfc-bc4c-f53b-a5d7-64dd7ba62b4f",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "14a31977-2a32-5131-a842-7c621bbb0095",
+      "TargetUnifiedIngredientId": "0703af2b-dc9b-563c-b8fe-c017f153f44a"
+    },
+    {
+      "Id": "5d241ab0-155a-b33a-af8d-35ed9016c125",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "f8ef31ac-9d51-9a35-b218-86f501255a6d",
+      "TargetUnifiedIngredientId": "d17d93c2-ca21-3834-a318-434018e12a34"
+    },
+    {
+      "Id": "5f7b3824-4286-913b-8cda-88523023cd72",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "a3f8a466-d783-3e31-a227-821451c569c5",
+      "TargetUnifiedIngredientId": "d17d93c2-ca21-3834-a318-434018e12a34"
+    },
+    {
+      "Id": "5fbdf0ab-84b9-d23c-b780-acd54414946f",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "0703af2b-dc9b-563c-b8fe-c017f153f44a",
+      "TargetUnifiedIngredientId": "7ef7a9f1-aa9d-ec34-94dd-135e89526a2e"
+    },
+    {
+      "Id": "61672039-2a6f-6530-b754-cb391c3deebc",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "b4dfdedd-e6b4-ca31-a3cc-1870f0ea5786",
+      "TargetUnifiedIngredientId": "c137fc2f-0507-3730-8546-8d47823e22b6"
+    },
+    {
+      "Id": "619c4f02-4c11-f43b-a1b7-4d9ae46627fa",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "648b45d8-bdbb-2234-904e-3f7fbafa1ecd",
+      "TargetUnifiedIngredientId": "a3f8a466-d783-3e31-a227-821451c569c5"
+    },
+    {
+      "Id": "620dddc2-ba78-513c-b713-904831d03076",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "dff8b025-9957-9d3a-8de8-50616366f9e9",
+      "TargetUnifiedIngredientId": "3de8f393-f5c0-fb37-a0e3-1765edc0fc83"
+    },
+    {
+      "Id": "6375aeb9-2517-713a-ad17-162438ac2846",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "b1c4d174-69b7-fd33-a544-4aa73eb6c251",
+      "TargetUnifiedIngredientId": "7ef7a9f1-aa9d-ec34-94dd-135e89526a2e"
+    },
+    {
+      "Id": "64f217d5-1c48-b939-b88c-e2d099c3d1d7",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "96825f11-a236-a332-830b-e4e69346aa20",
+      "TargetUnifiedIngredientId": "70b3a861-6bce-7837-87bc-04ccb3b636c9"
+    },
+    {
+      "Id": "65895e1f-4c13-ad3f-9207-3b6e3e430c91",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "23a3a1eb-3140-5b3f-8006-ea60975f7d1a",
+      "TargetUnifiedIngredientId": "8b2bcc4b-4fbf-843f-b795-fc6dfdc5ddef"
+    },
+    {
+      "Id": "65a3cc89-2e99-7734-b6a3-ac0ba90a2154",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "74846268-00e9-bd3c-af81-05bb57ca1bad",
+      "TargetUnifiedIngredientId": "c137fc2f-0507-3730-8546-8d47823e22b6"
+    },
+    {
+      "Id": "66a2ddc0-9f05-5736-894f-83e7ac952644",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "5148647b-8bee-9839-aa25-1a6c1e802c73",
+      "TargetUnifiedIngredientId": "96825f11-a236-a332-830b-e4e69346aa20"
+    },
+    {
+      "Id": "670953cf-3924-4c31-93cb-5067559a5f28",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "5bb2c2f3-b255-8f36-8d26-3c7a91342faf",
+      "TargetUnifiedIngredientId": "ae4594f1-57f5-c739-9b30-05317faacd9d"
+    },
+    {
+      "Id": "686510ae-abb2-8933-b0b4-33a9d3443e8a",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "e144d03c-95fd-ac33-b555-d6efa9a869c6",
+      "TargetUnifiedIngredientId": "648b45d8-bdbb-2234-904e-3f7fbafa1ecd"
+    },
+    {
+      "Id": "69cfc90b-6e31-173f-88c0-f87d7bc989b3",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "d438b94e-91b3-6938-9fe8-bf5950ca59e8",
+      "TargetUnifiedIngredientId": "6f18a0a7-7856-7634-a5c5-33efcd75943b"
+    },
+    {
+      "Id": "69d1bd0e-3992-503c-85c9-a35c4b129e79",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "04a95f70-6cfa-8b3e-804e-f40504005725",
+      "TargetUnifiedIngredientId": "b4dfdedd-e6b4-ca31-a3cc-1870f0ea5786"
+    },
+    {
+      "Id": "6fd5b8ec-db1f-3e3c-945e-6b0ef059eccd",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "16fdd239-0dd7-b430-97e2-7c64f09ac35f",
+      "TargetUnifiedIngredientId": "75eaa576-5bcb-d235-9808-94132d6e9fec"
+    },
+    {
+      "Id": "70c90f5f-d267-2934-86a2-ed9b2af1142b",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "c0168c76-aa18-c933-98f3-f6f146897b95",
+      "TargetUnifiedIngredientId": "a30b67e4-9b72-4a39-a29d-b32e7cc7329d"
+    },
+    {
+      "Id": "736090e4-364c-d832-892d-bc924b53a329",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "17908d16-e1ef-d936-a04e-1f1cf518f232",
+      "TargetUnifiedIngredientId": "98e6e257-5267-f335-b8cc-6469e3674019"
+    },
+    {
+      "Id": "7430ca3a-b955-d238-8fc5-4eccff7bd0bb",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "6f18a0a7-7856-7634-a5c5-33efcd75943b",
+      "TargetUnifiedIngredientId": "ae4594f1-57f5-c739-9b30-05317faacd9d"
+    },
+    {
+      "Id": "75f85631-c9fb-0737-ab70-917a9f539273",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "ae7ba2ae-591c-7b3b-9991-9cf8dbdc5ed4",
+      "TargetUnifiedIngredientId": "a1ac2374-3bdd-8c3c-9bbd-e9ed4731cf21"
+    },
+    {
+      "Id": "7665400f-fbce-fc33-9a84-aefcaec01a78",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "bb4d5ec0-e13c-1130-902a-c4fc1a4eb722",
+      "TargetUnifiedIngredientId": "35e252af-77bf-4c34-9b6b-3dda8019014d"
+    },
+    {
+      "Id": "7828e5de-1448-f53c-a1d5-d5a499b86f59",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "75eaa576-5bcb-d235-9808-94132d6e9fec",
+      "TargetUnifiedIngredientId": "a1ac2374-3bdd-8c3c-9bbd-e9ed4731cf21"
+    },
+    {
+      "Id": "7a10c6fa-42b3-5d31-9fa5-e32aa9ddf5c4",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "6f18a0a7-7856-7634-a5c5-33efcd75943b",
+      "TargetUnifiedIngredientId": "648b45d8-bdbb-2234-904e-3f7fbafa1ecd"
+    },
+    {
+      "Id": "7ae0ab7d-80c2-0938-9211-8d9d1a2a6c0c",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "792c2b8f-84f6-8b35-aae1-129ab72a356a",
+      "TargetUnifiedIngredientId": "8b2bcc4b-4fbf-843f-b795-fc6dfdc5ddef"
+    },
+    {
+      "Id": "7b298504-60cf-6f36-af19-3936af79ec8e",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "46892edc-fff2-3c3d-b22b-92b20b05d945",
+      "TargetUnifiedIngredientId": "ad3c402f-69ed-ef3c-baa1-043f723c550e"
+    },
+    {
+      "Id": "7b7a9019-ba9a-3f32-8d7f-37fd5ab0308c",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "f8ef31ac-9d51-9a35-b218-86f501255a6d",
+      "TargetUnifiedIngredientId": "a3f8a466-d783-3e31-a227-821451c569c5"
+    },
+    {
+      "Id": "7b996586-1430-ff36-b350-f587cdf4d689",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "807e6106-8519-623b-8670-418fdca9fa9a",
+      "TargetUnifiedIngredientId": "f2be56d6-4778-523e-92a7-f0cde226f258"
+    },
+    {
+      "Id": "7cce599d-f5ed-c43c-af78-c756b024444e",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "b9e2f0b9-0cc4-883d-96f1-c4b410b60cc9",
+      "TargetUnifiedIngredientId": "648b45d8-bdbb-2234-904e-3f7fbafa1ecd"
+    },
+    {
+      "Id": "7ccfccff-1542-8e32-93b6-3b8f0dac6e17",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "ef3beda5-74a9-0a30-bcba-3f8589b447fd",
+      "TargetUnifiedIngredientId": "b4dfdedd-e6b4-ca31-a3cc-1870f0ea5786"
+    },
+    {
+      "Id": "7f85074e-87e0-7935-a75c-7b453251b0ff",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "6f37456a-4ec4-da33-a391-24a56631caec",
+      "TargetUnifiedIngredientId": "648b45d8-bdbb-2234-904e-3f7fbafa1ecd"
+    },
+    {
+      "Id": "808ecc67-208b-7837-a5b9-2b91f70866e7",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "b1c4d174-69b7-fd33-a544-4aa73eb6c251",
+      "TargetUnifiedIngredientId": "04a95f70-6cfa-8b3e-804e-f40504005725"
+    },
+    {
+      "Id": "80c0960a-6a51-e33b-8507-fa8a46fc6d72",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "17908d16-e1ef-d936-a04e-1f1cf518f232",
+      "TargetUnifiedIngredientId": "a45403be-ffb5-7c3b-8533-69ea4b060d63"
+    },
+    {
+      "Id": "8140db76-cebd-c037-8933-af17be8a4275",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "263279b3-7824-6036-95f5-a49da8bd803a",
+      "TargetUnifiedIngredientId": "ae4594f1-57f5-c739-9b30-05317faacd9d"
+    },
+    {
+      "Id": "8236fbef-d746-6f35-b708-1cadd808de0a",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "1750592b-66aa-8c3c-b328-405f526da701",
+      "TargetUnifiedIngredientId": "ae4594f1-57f5-c739-9b30-05317faacd9d"
+    },
+    {
+      "Id": "82830189-7f5d-6d38-8e4f-b6a8c09377bc",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "e699fdcd-1867-d736-8ebd-a22dedabe529",
+      "TargetUnifiedIngredientId": "d52afb21-1053-1132-93a1-05ace478d2da"
+    },
+    {
+      "Id": "874d72a7-d545-2630-b0cc-f82570630fdf",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "96825f11-a236-a332-830b-e4e69346aa20",
+      "TargetUnifiedIngredientId": "98e6e257-5267-f335-b8cc-6469e3674019"
+    },
+    {
+      "Id": "89b93ec0-5680-ea38-a3ac-90c2abfd6ee7",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "9d877a18-3d1b-0230-8362-337587209735",
+      "TargetUnifiedIngredientId": "f2be56d6-4778-523e-92a7-f0cde226f258"
+    },
+    {
+      "Id": "8a17c273-9a4c-a230-9b6b-e93056a2f0f0",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "9d877a18-3d1b-0230-8362-337587209735",
+      "TargetUnifiedIngredientId": "807e6106-8519-623b-8670-418fdca9fa9a"
+    },
+    {
+      "Id": "8cd6912f-771f-773a-a868-f834114042bd",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "648b45d8-bdbb-2234-904e-3f7fbafa1ecd",
+      "TargetUnifiedIngredientId": "d438b94e-91b3-6938-9fe8-bf5950ca59e8"
+    },
+    {
+      "Id": "8db9d5f9-2de8-a731-bf12-bf9d05db4030",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "75e4ffb3-7ce9-8b32-868b-cd1378e0d7a2",
+      "TargetUnifiedIngredientId": "70b3a861-6bce-7837-87bc-04ccb3b636c9"
+    },
+    {
+      "Id": "8e107404-3ed2-9d35-9fec-bc5e153f1dd3",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "70b3a861-6bce-7837-87bc-04ccb3b636c9",
+      "TargetUnifiedIngredientId": "35e252af-77bf-4c34-9b6b-3dda8019014d"
+    },
+    {
+      "Id": "8e881fa4-c6e1-3f3d-93d3-ccbf3bf9b583",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "792c2b8f-84f6-8b35-aae1-129ab72a356a",
+      "TargetUnifiedIngredientId": "a45403be-ffb5-7c3b-8533-69ea4b060d63"
+    },
+    {
+      "Id": "9133e376-d384-223c-bf7c-d5b5061fe669",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "23a3a1eb-3140-5b3f-8006-ea60975f7d1a",
+      "TargetUnifiedIngredientId": "70b3a861-6bce-7837-87bc-04ccb3b636c9"
+    },
+    {
+      "Id": "91431b37-32d6-0b3a-a0bb-a00610ee92fe",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "807e6106-8519-623b-8670-418fdca9fa9a",
+      "TargetUnifiedIngredientId": "854d6212-969f-3138-92d7-d24e5344c0f5"
+    },
+    {
+      "Id": "9225c338-0528-6434-99ce-d29ba211ab66",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "a30b67e4-9b72-4a39-a29d-b32e7cc7329d",
+      "TargetUnifiedIngredientId": "a2637111-9568-4131-88df-8bf4a2f12d44"
+    },
+    {
+      "Id": "92328712-c96c-6733-b443-c2fceffea8a9",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "b9e2f0b9-0cc4-883d-96f1-c4b410b60cc9",
+      "TargetUnifiedIngredientId": "a3f8a466-d783-3e31-a227-821451c569c5"
+    },
+    {
+      "Id": "9369267a-a413-3e3d-bc51-c230f7a6b221",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "f2be56d6-4778-523e-92a7-f0cde226f258",
+      "TargetUnifiedIngredientId": "706b1c9e-c87a-d930-be99-6fc6d5d581c9"
+    },
+    {
+      "Id": "93cbb146-853c-0f3a-af07-7b1e007bf77a",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "3de8f393-f5c0-fb37-a0e3-1765edc0fc83",
+      "TargetUnifiedIngredientId": "4601871d-efe9-a635-95b6-844cf1e9fb95"
+    },
+    {
+      "Id": "95a16292-9595-903f-b443-1e0c8f1634b4",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "52bc86ae-4260-dc3e-bbfa-c6a763f11424",
+      "TargetUnifiedIngredientId": "f2be56d6-4778-523e-92a7-f0cde226f258"
+    },
+    {
+      "Id": "96c3c965-878a-fd35-aff8-0c8cd8b5951f",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "f77a13bc-cc23-033d-a98b-2d3b532e2455",
+      "TargetUnifiedIngredientId": "323aea84-e0d4-5834-b0cd-e0b0ddff579f"
+    },
+    {
+      "Id": "9777ea7f-ed22-5130-9311-59b9cb662efd",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "6f18a0a7-7856-7634-a5c5-33efcd75943b",
+      "TargetUnifiedIngredientId": "d438b94e-91b3-6938-9fe8-bf5950ca59e8"
+    },
+    {
+      "Id": "9a493a9a-5855-5a3e-90fa-e37b1af7a1ab",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "8b2bcc4b-4fbf-843f-b795-fc6dfdc5ddef",
+      "TargetUnifiedIngredientId": "ae4594f1-57f5-c739-9b30-05317faacd9d"
+    },
+    {
+      "Id": "9b3a0692-366e-3a39-b12d-968745d5f499",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "680161a6-a2cc-c934-8beb-8dc5eebef20e",
+      "TargetUnifiedIngredientId": "227f1f58-5cfc-f33d-8577-816472baa5dc"
+    },
+    {
+      "Id": "9d7fc1c9-213a-d53f-93f5-e7770d410049",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "2fb9047f-28ff-2434-b512-17837d97a609",
+      "TargetUnifiedIngredientId": "b4dfdedd-e6b4-ca31-a3cc-1870f0ea5786"
+    },
+    {
+      "Id": "9de1e5c9-a153-0c36-bb2c-9df51538f3b2",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "d5b30e90-1e3a-9235-8ee0-70a548281b84",
+      "TargetUnifiedIngredientId": "ae4594f1-57f5-c739-9b30-05317faacd9d"
+    },
+    {
+      "Id": "9e28bbc0-7bc2-ee3d-a97a-dc9dc3d79a1f",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "da893929-2897-6439-94d7-7df688dc3d05",
+      "TargetUnifiedIngredientId": "d438b94e-91b3-6938-9fe8-bf5950ca59e8"
+    },
+    {
+      "Id": "9ee0a515-b0de-e335-b70a-0578bd154833",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "0987af28-8d44-2e30-8ec8-f8b7eb2ed5a3",
+      "TargetUnifiedIngredientId": "b4dfdedd-e6b4-ca31-a3cc-1870f0ea5786"
+    },
+    {
+      "Id": "9ee56b17-745a-7f39-af7d-122309990976",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "a14f1f21-52b9-6a3a-851e-37907e324488",
+      "TargetUnifiedIngredientId": "a2637111-9568-4131-88df-8bf4a2f12d44"
+    },
+    {
+      "Id": "9f0e1319-9cf6-c131-9856-f3017256c64e",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "807e6106-8519-623b-8670-418fdca9fa9a",
+      "TargetUnifiedIngredientId": "52bc86ae-4260-dc3e-bbfa-c6a763f11424"
+    },
+    {
+      "Id": "9f43eb43-ece4-ed34-9ca5-b35897627389",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "a14f1f21-52b9-6a3a-851e-37907e324488",
+      "TargetUnifiedIngredientId": "41a9449b-9c78-3730-9dbc-fd340360764f"
+    },
+    {
+      "Id": "9f58972a-acef-b43c-92f0-b290368e3c10",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "4601871d-efe9-a635-95b6-844cf1e9fb95",
+      "TargetUnifiedIngredientId": "6f18a0a7-7856-7634-a5c5-33efcd75943b"
+    },
+    {
+      "Id": "9fb18d68-bdd8-8c35-9ab6-a51373364c33",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "b4dfdedd-e6b4-ca31-a3cc-1870f0ea5786",
+      "TargetUnifiedIngredientId": "d52afb21-1053-1132-93a1-05ace478d2da"
+    },
+    {
+      "Id": "a3a13057-b03a-f539-966d-be5936af3bca",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "f2be56d6-4778-523e-92a7-f0cde226f258",
+      "TargetUnifiedIngredientId": "807e6106-8519-623b-8670-418fdca9fa9a"
+    },
+    {
+      "Id": "a4509547-c8a7-7b35-aba1-717490668dd6",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "34d4437c-bdc9-3a3e-aeae-269421d7ac5c",
+      "TargetUnifiedIngredientId": "d52afb21-1053-1132-93a1-05ace478d2da"
+    },
+    {
+      "Id": "a4d37180-3d08-0835-b4b4-4ca1c653e5dc",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "35e252af-77bf-4c34-9b6b-3dda8019014d",
+      "TargetUnifiedIngredientId": "70b3a861-6bce-7837-87bc-04ccb3b636c9"
+    },
+    {
+      "Id": "a668d4d1-9189-8a35-8b64-c78a955f044b",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "a45403be-ffb5-7c3b-8533-69ea4b060d63",
+      "TargetUnifiedIngredientId": "792c2b8f-84f6-8b35-aae1-129ab72a356a"
+    },
+    {
+      "Id": "a71970ba-3ce8-cf3b-b488-448df8678dae",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "7ef7a9f1-aa9d-ec34-94dd-135e89526a2e",
+      "TargetUnifiedIngredientId": "04a95f70-6cfa-8b3e-804e-f40504005725"
+    },
+    {
+      "Id": "a84ca4ed-2b46-3339-83d2-3e19d8bf5cab",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "35e252af-77bf-4c34-9b6b-3dda8019014d",
+      "TargetUnifiedIngredientId": "75e4ffb3-7ce9-8b32-868b-cd1378e0d7a2"
+    },
+    {
+      "Id": "a88b3e13-e591-9634-beb0-449f4ebd1f32",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "e79986e1-da7f-c03c-b8dc-7320ec987978",
+      "TargetUnifiedIngredientId": "323aea84-e0d4-5834-b0cd-e0b0ddff579f"
+    },
+    {
+      "Id": "a8e27925-74d4-8037-a330-d31b7fffe75c",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "ef3beda5-74a9-0a30-bcba-3f8589b447fd",
+      "TargetUnifiedIngredientId": "d52afb21-1053-1132-93a1-05ace478d2da"
+    },
+    {
+      "Id": "a9e13341-fc2b-6932-9941-a45f41c20e6c",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "a1ac2374-3bdd-8c3c-9bbd-e9ed4731cf21",
+      "TargetUnifiedIngredientId": "d52afb21-1053-1132-93a1-05ace478d2da"
+    },
+    {
+      "Id": "acc5688d-5287-6b33-b4bd-4fab233d987c",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "854d6212-969f-3138-92d7-d24e5344c0f5",
+      "TargetUnifiedIngredientId": "f2be56d6-4778-523e-92a7-f0cde226f258"
+    },
+    {
+      "Id": "ae9bb289-6fc5-1f3f-8f84-f3007e92cb6c",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "f2be56d6-4778-523e-92a7-f0cde226f258",
+      "TargetUnifiedIngredientId": "52bc86ae-4260-dc3e-bbfa-c6a763f11424"
+    },
+    {
+      "Id": "afa0d1a0-e43f-e338-bd88-5cd5339c6b4d",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "98e6e257-5267-f335-b8cc-6469e3674019",
+      "TargetUnifiedIngredientId": "a45403be-ffb5-7c3b-8533-69ea4b060d63"
+    },
+    {
+      "Id": "b0033470-fc6e-de3a-9c38-781bcf4f02bb",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "c0168c76-aa18-c933-98f3-f6f146897b95",
+      "TargetUnifiedIngredientId": "a1ac2374-3bdd-8c3c-9bbd-e9ed4731cf21"
+    },
+    {
+      "Id": "b2c59faa-ffa3-0039-af36-5622f6feed36",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "46892edc-fff2-3c3d-b22b-92b20b05d945",
+      "TargetUnifiedIngredientId": "b4dfdedd-e6b4-ca31-a3cc-1870f0ea5786"
+    },
+    {
+      "Id": "b3ecb079-ee40-a532-ad08-4f4121c760e5",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "be82e39a-3061-cd3b-9716-c19c7c4b9323",
+      "TargetUnifiedIngredientId": "854d6212-969f-3138-92d7-d24e5344c0f5"
+    },
+    {
+      "Id": "b63cf9eb-d5ef-d63f-9236-c9ddcdfa2e5d",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "227f1f58-5cfc-f33d-8577-816472baa5dc",
+      "TargetUnifiedIngredientId": "b4dfdedd-e6b4-ca31-a3cc-1870f0ea5786"
+    },
+    {
+      "Id": "b9fe78fe-9a18-f432-a3bc-03707755bcd3",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "3de8f393-f5c0-fb37-a0e3-1765edc0fc83",
+      "TargetUnifiedIngredientId": "323aea84-e0d4-5834-b0cd-e0b0ddff579f"
+    },
+    {
+      "Id": "ba3054a4-d222-b434-8519-4387feec506a",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "17354eb2-f356-5032-be72-93e2dbbcc911",
+      "TargetUnifiedIngredientId": "70b3a861-6bce-7837-87bc-04ccb3b636c9"
+    },
+    {
+      "Id": "bad83884-237d-2137-95f4-42b5678ad4c6",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "19119090-ea29-0632-abbb-4eb8f1939c9b",
+      "TargetUnifiedIngredientId": "a3f8a466-d783-3e31-a227-821451c569c5"
+    },
+    {
+      "Id": "bb9d11f1-dce7-aa32-9e00-e3381c875f7e",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "184b07ac-0d43-133e-b1d3-3bdc8a3ee103",
+      "TargetUnifiedIngredientId": "f2be56d6-4778-523e-92a7-f0cde226f258"
+    },
+    {
+      "Id": "be378d7d-0471-083f-9a19-9664f5ad9d30",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "e104596a-8ff1-af30-883b-b8ae93aa2117",
+      "TargetUnifiedIngredientId": "ae4594f1-57f5-c739-9b30-05317faacd9d"
+    },
+    {
+      "Id": "c2d46e96-52b5-353c-a210-097ff8232c16",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "ad3c402f-69ed-ef3c-baa1-043f723c550e",
+      "TargetUnifiedIngredientId": "c137fc2f-0507-3730-8546-8d47823e22b6"
+    },
+    {
+      "Id": "c4230e34-af81-0c3d-8abb-976e324b4de1",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "dff8b025-9957-9d3a-8de8-50616366f9e9",
+      "TargetUnifiedIngredientId": "323aea84-e0d4-5834-b0cd-e0b0ddff579f"
+    },
+    {
+      "Id": "c4f33345-d37d-5e3e-9884-513d061aea34",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "d52afb21-1053-1132-93a1-05ace478d2da",
+      "TargetUnifiedIngredientId": "c137fc2f-0507-3730-8546-8d47823e22b6"
+    },
+    {
+      "Id": "c5a8d8ea-e0fe-ab35-a089-4ac979b361f9",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "184b07ac-0d43-133e-b1d3-3bdc8a3ee103",
+      "TargetUnifiedIngredientId": "52bc86ae-4260-dc3e-bbfa-c6a763f11424"
+    },
+    {
+      "Id": "ca142ae0-c44d-b031-b34c-b9db96f91f35",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "16fdd239-0dd7-b430-97e2-7c64f09ac35f",
+      "TargetUnifiedIngredientId": "b4dfdedd-e6b4-ca31-a3cc-1870f0ea5786"
+    },
+    {
+      "Id": "ca8b3447-4f04-d33c-bf36-072ca2668132",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "3de8f393-f5c0-fb37-a0e3-1765edc0fc83",
+      "TargetUnifiedIngredientId": "04a95f70-6cfa-8b3e-804e-f40504005725"
+    },
+    {
+      "Id": "caf7ec8e-a80f-b53f-9009-e281da2ae69f",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "a1ac2374-3bdd-8c3c-9bbd-e9ed4731cf21",
+      "TargetUnifiedIngredientId": "4601871d-efe9-a635-95b6-844cf1e9fb95"
+    },
+    {
+      "Id": "cc73dc9f-bd88-3834-816e-13b2f3ab8f61",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "a0a77152-1e8b-8538-ba9d-92bc4c9393a4",
+      "TargetUnifiedIngredientId": "8b2bcc4b-4fbf-843f-b795-fc6dfdc5ddef"
+    },
+    {
+      "Id": "ce0b75b9-664d-3d33-860f-b809ea9c94a4",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "98b71565-fc8b-e634-8aa7-2864b8fda10f",
+      "TargetUnifiedIngredientId": "d6ce8a86-539c-8039-9ef7-2faa474a6c57"
+    },
+    {
+      "Id": "cea8d4bb-b854-d23c-adc5-5702f77f5812",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "a3f8a466-d783-3e31-a227-821451c569c5",
+      "TargetUnifiedIngredientId": "d438b94e-91b3-6938-9fe8-bf5950ca59e8"
+    },
+    {
+      "Id": "cf70edee-f113-053e-aa6a-e7bc9fd69429",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "19119090-ea29-0632-abbb-4eb8f1939c9b",
+      "TargetUnifiedIngredientId": "d438b94e-91b3-6938-9fe8-bf5950ca59e8"
+    },
+    {
+      "Id": "d1fd4181-7984-633e-ae18-41098121dcc8",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "0737a4df-f9df-bb30-80a6-c7ceb44efafb",
+      "TargetUnifiedIngredientId": "184b07ac-0d43-133e-b1d3-3bdc8a3ee103"
+    },
+    {
+      "Id": "d27051e6-9584-4a38-9e81-513eeb1ef239",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "e104596a-8ff1-af30-883b-b8ae93aa2117",
+      "TargetUnifiedIngredientId": "a3f8a466-d783-3e31-a227-821451c569c5"
+    },
+    {
+      "Id": "d2f6b748-6f44-af36-8352-8fe473b64e11",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "263279b3-7824-6036-95f5-a49da8bd803a",
+      "TargetUnifiedIngredientId": "8b2bcc4b-4fbf-843f-b795-fc6dfdc5ddef"
+    },
+    {
+      "Id": "d4ae3e20-c053-9b34-b142-b7f512415eba",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "184b07ac-0d43-133e-b1d3-3bdc8a3ee103",
+      "TargetUnifiedIngredientId": "854d6212-969f-3138-92d7-d24e5344c0f5"
+    },
+    {
+      "Id": "d4e6b72d-4b4f-3a34-83e6-514268a4f324",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "1750592b-66aa-8c3c-b328-405f526da701",
+      "TargetUnifiedIngredientId": "323aea84-e0d4-5834-b0cd-e0b0ddff579f"
+    },
+    {
+      "Id": "d50ec110-3ba0-b233-b6ea-bdf285c01183",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "7c650cf6-f9d5-143d-9119-2a49d3f72676",
+      "TargetUnifiedIngredientId": "a45403be-ffb5-7c3b-8533-69ea4b060d63"
+    },
+    {
+      "Id": "d60105b6-4da7-473d-8842-54e1ad272ca1",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "19119090-ea29-0632-abbb-4eb8f1939c9b",
+      "TargetUnifiedIngredientId": "648b45d8-bdbb-2234-904e-3f7fbafa1ecd"
+    },
+    {
+      "Id": "d697cc98-9cb9-213a-8ff1-cab3345b3818",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "7c650cf6-f9d5-143d-9119-2a49d3f72676",
+      "TargetUnifiedIngredientId": "98e6e257-5267-f335-b8cc-6469e3674019"
+    },
+    {
+      "Id": "d6b404da-6f52-5f35-9136-6d427f415c44",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "86fe31ff-9780-dd3d-92e5-e12f633e760a",
+      "TargetUnifiedIngredientId": "d438b94e-91b3-6938-9fe8-bf5950ca59e8"
+    },
+    {
+      "Id": "d9e0609b-0dde-6430-96e1-72feaabc7834",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "e699fdcd-1867-d736-8ebd-a22dedabe529",
+      "TargetUnifiedIngredientId": "b4dfdedd-e6b4-ca31-a3cc-1870f0ea5786"
+    },
+    {
+      "Id": "d9eca0a0-b33a-9034-8515-c9ff2477c9dc",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "75eaa576-5bcb-d235-9808-94132d6e9fec",
+      "TargetUnifiedIngredientId": "d52afb21-1053-1132-93a1-05ace478d2da"
+    },
+    {
+      "Id": "da15bf39-9428-9f38-b223-1cdf1a2b6166",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "d17d93c2-ca21-3834-a318-434018e12a34",
+      "TargetUnifiedIngredientId": "f8ef31ac-9d51-9a35-b218-86f501255a6d"
+    },
+    {
+      "Id": "dced2139-0e7a-1233-9fff-235e7b04e45f",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "ae7ba2ae-591c-7b3b-9991-9cf8dbdc5ed4",
+      "TargetUnifiedIngredientId": "b4dfdedd-e6b4-ca31-a3cc-1870f0ea5786"
+    },
+    {
+      "Id": "def2f534-9621-b037-b78f-61eadbcd2d3c",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "ae7ba2ae-591c-7b3b-9991-9cf8dbdc5ed4",
+      "TargetUnifiedIngredientId": "d52afb21-1053-1132-93a1-05ace478d2da"
+    },
+    {
+      "Id": "e16e969f-ba0e-cd39-aeda-f083edc5f066",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "7a18f4b4-7ddd-9338-97c2-e6559851eba4",
+      "TargetUnifiedIngredientId": "96825f11-a236-a332-830b-e4e69346aa20"
+    },
+    {
+      "Id": "e2394d5d-af49-5433-941e-ef274fb71896",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "35e252af-77bf-4c34-9b6b-3dda8019014d",
+      "TargetUnifiedIngredientId": "8b2bcc4b-4fbf-843f-b795-fc6dfdc5ddef"
+    },
+    {
+      "Id": "e2ba2570-7a7d-bf32-83ed-b1e2651f0d30",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "a30b67e4-9b72-4a39-a29d-b32e7cc7329d",
+      "TargetUnifiedIngredientId": "323aea84-e0d4-5834-b0cd-e0b0ddff579f"
+    },
+    {
+      "Id": "e4666ca2-36b9-203b-b8b9-7dee7eb34034",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "04a95f70-6cfa-8b3e-804e-f40504005725",
+      "TargetUnifiedIngredientId": "3de8f393-f5c0-fb37-a0e3-1765edc0fc83"
+    },
+    {
+      "Id": "e5bbc878-c431-6f3c-995d-3edc849abb37",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "d52afb21-1053-1132-93a1-05ace478d2da",
+      "TargetUnifiedIngredientId": "b4dfdedd-e6b4-ca31-a3cc-1870f0ea5786"
+    },
+    {
+      "Id": "e613bc19-295e-ad3a-8c34-6edfc8386037",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "86fe31ff-9780-dd3d-92e5-e12f633e760a",
+      "TargetUnifiedIngredientId": "a3f8a466-d783-3e31-a227-821451c569c5"
+    },
+    {
+      "Id": "e94419dd-3f40-6e3e-8ce6-f8c328c769be",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "ad57914e-8292-f632-9bb8-771f65b8e910",
+      "TargetUnifiedIngredientId": "a2637111-9568-4131-88df-8bf4a2f12d44"
+    },
+    {
+      "Id": "e99cd542-5b90-e033-9afb-f89ef2fcc98a",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "7a18f4b4-7ddd-9338-97c2-e6559851eba4",
+      "TargetUnifiedIngredientId": "70b3a861-6bce-7837-87bc-04ccb3b636c9"
+    },
+    {
+      "Id": "e9ed0eab-abd3-9a39-a7ef-ad1bb512e141",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "bb4d5ec0-e13c-1130-902a-c4fc1a4eb722",
+      "TargetUnifiedIngredientId": "70b3a861-6bce-7837-87bc-04ccb3b636c9"
+    },
+    {
+      "Id": "ecf3d4bb-b669-d03b-b514-7fe0c956d528",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "e144d03c-95fd-ac33-b555-d6efa9a869c6",
+      "TargetUnifiedIngredientId": "75eaa576-5bcb-d235-9808-94132d6e9fec"
+    },
+    {
+      "Id": "ee4b720c-8759-3e39-bc58-d75dc3f1e36b",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "17354eb2-f356-5032-be72-93e2dbbcc911",
+      "TargetUnifiedIngredientId": "a45403be-ffb5-7c3b-8533-69ea4b060d63"
+    },
+    {
+      "Id": "eebb57e5-6c4c-5c34-9579-6e1142226e68",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "227f1f58-5cfc-f33d-8577-816472baa5dc",
+      "TargetUnifiedIngredientId": "d6ce8a86-539c-8039-9ef7-2faa474a6c57"
+    },
+    {
+      "Id": "f14cf840-b566-5138-917d-9051591125d0",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "2fb9047f-28ff-2434-b512-17837d97a609",
+      "TargetUnifiedIngredientId": "1750592b-66aa-8c3c-b328-405f526da701"
+    },
+    {
+      "Id": "f2ebcfd6-971f-b436-8a41-d2cea3d299ed",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "323aea84-e0d4-5834-b0cd-e0b0ddff579f",
+      "TargetUnifiedIngredientId": "4601871d-efe9-a635-95b6-844cf1e9fb95"
+    },
+    {
+      "Id": "f342ddf9-b4a1-7833-ba28-7935ebdfb10b",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "75eaa576-5bcb-d235-9808-94132d6e9fec",
+      "TargetUnifiedIngredientId": "b4dfdedd-e6b4-ca31-a3cc-1870f0ea5786"
+    },
+    {
+      "Id": "f8f5caa2-0b9a-7331-b69e-55df86358edb",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "227f1f58-5cfc-f33d-8577-816472baa5dc",
+      "TargetUnifiedIngredientId": "d52afb21-1053-1132-93a1-05ace478d2da"
+    },
+    {
+      "Id": "fde45ec5-7d8f-7739-b89d-3982a3e3b8ec",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "34d4437c-bdc9-3a3e-aeae-269421d7ac5c",
+      "TargetUnifiedIngredientId": "b4dfdedd-e6b4-ca31-a3cc-1870f0ea5786"
+    },
+    {
+      "Id": "fe8a83fa-c30e-5d33-a130-0bf7432d7560",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "7a77653d-36dd-3235-9c38-a77953f65318",
+      "TargetUnifiedIngredientId": "b4dfdedd-e6b4-ca31-a3cc-1870f0ea5786"
+    },
+    {
+      "Id": "ff5d4586-df0d-d637-a1f8-d5ac5797f478",
+      "Notes": "Seeded reference substitution",
+      "Ratio": 1.0,
+      "CreatedAtUtc": "2026-01-01T00:00:00+00:00",
+      "SourceUnifiedIngredientId": "28f14281-edc3-2839-a808-010d2156f550",
+      "TargetUnifiedIngredientId": "a45403be-ffb5-7c3b-8533-69ea4b060d63"
+    }
+  ]
+}

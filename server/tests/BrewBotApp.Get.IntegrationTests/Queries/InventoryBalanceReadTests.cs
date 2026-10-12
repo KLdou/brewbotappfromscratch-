@@ -39,15 +39,26 @@ public sealed class InventoryBalanceReadTests : IClassFixture<PersistentGetFixtu
         var itemsA = resultA.Value!.Items;
         Assert.NotEmpty(itemsA);
 
-        // Owner A's Base Malt roll-up includes Pilsner Malt (1000g + 500g + 50g kind-mismatch) and Vienna Malt (200g) = 1750g across 4 packages
+        // Owner A's Vienna Malt (200g) rolls up under RootMalt
         var baseMaltBalance = itemsA.FirstOrDefault(x =>
             x.RootIngredient.CanonicalIngredientId == ReadFixtureIds.RootMalt
             && x.RootIngredient.IngredientKind == "Malt"
         );
         Assert.NotNull(baseMaltBalance);
-        Assert.Equal(1750m, baseMaltBalance.Amount);
-        Assert.Equal(4, baseMaltBalance.PackageCount);
+        Assert.Equal(200m, baseMaltBalance.Amount);
+        Assert.Equal(1, baseMaltBalance.PackageCount);
         Assert.Equal("g", baseMaltBalance.Unit);
+
+        // Pilsner Malt from Unified dictionary has ParentId null and rolls up as its own root: 1550g across 3 packages (1000g, 500g, 50g kind-mismatch)
+        var pilsnerBalance = itemsA.FirstOrDefault(x =>
+            x.RootIngredient.CanonicalIngredientId == ReadFixtureIds.PilsnerMalt
+            && x.RootIngredient.IngredientKind == "Malt"
+        );
+        Assert.NotNull(pilsnerBalance);
+        Assert.Equal(1550m, pilsnerBalance.Amount);
+        Assert.Equal(3, pilsnerBalance.PackageCount);
+        Assert.Equal("g", pilsnerBalance.Unit);
+
         var nestedHopRoot = Assert.Single(
             itemsA,
             x => x.RootIngredient.CanonicalIngredientId == ReadFixtureIds.InactiveNobleHops
@@ -55,7 +66,7 @@ public sealed class InventoryBalanceReadTests : IClassFixture<PersistentGetFixtu
         Assert.Equal(75m, nestedHopRoot.Amount);
         Assert.Equal(1, nestedHopRoot.PackageCount);
 
-        // Query for Owner B directly: exactly 3000g across 1 package
+        // Query for Owner B directly: exactly 3000g across 1 package under PilsnerMalt root
         var queriesB = this.fixture.InventoryQueriesFor(
             ReadFixtureIds.OwnerB,
             out var recorderB,
@@ -69,7 +80,7 @@ public sealed class InventoryBalanceReadTests : IClassFixture<PersistentGetFixtu
         Assert.Empty(contextB.ChangeTracker.Entries());
 
         var pilsnerB = Assert.Single(resultB.Value!.Items);
-        Assert.Equal(ReadFixtureIds.RootMalt, pilsnerB.RootIngredient.CanonicalIngredientId);
+        Assert.Equal(ReadFixtureIds.PilsnerMalt, pilsnerB.RootIngredient.CanonicalIngredientId);
         Assert.Equal(3000m, pilsnerB.Amount);
         Assert.Equal(1, pilsnerB.PackageCount);
     }
@@ -92,10 +103,10 @@ public sealed class InventoryBalanceReadTests : IClassFixture<PersistentGetFixtu
         Assert.Empty(context.ChangeTracker.Entries());
 
         var maltWithoutEmpty = withoutEmpty.Value!.Items.First(x =>
-            x.RootIngredient.CanonicalIngredientId == ReadFixtureIds.RootMalt
+            x.RootIngredient.CanonicalIngredientId == ReadFixtureIds.PilsnerMalt
         );
-        Assert.Equal(4, maltWithoutEmpty.PackageCount);
-        Assert.Equal(1750m, maltWithoutEmpty.Amount);
+        Assert.Equal(3, maltWithoutEmpty.PackageCount);
+        Assert.Equal(1550m, maltWithoutEmpty.Amount);
 
         recorder.Reset();
         var withEmpty = await queries.GetCommonAsync(new InventoryCommonQuery(IncludeEmpty: true));
@@ -105,11 +116,11 @@ public sealed class InventoryBalanceReadTests : IClassFixture<PersistentGetFixtu
         Assert.Empty(context.ChangeTracker.Entries());
 
         var maltWithEmpty = withEmpty.Value!.Items.First(x =>
-            x.RootIngredient.CanonicalIngredientId == ReadFixtureIds.RootMalt
+            x.RootIngredient.CanonicalIngredientId == ReadFixtureIds.PilsnerMalt
         );
         // Empty package increases package count by exactly 1 without changing total amount
-        Assert.Equal(5, maltWithEmpty.PackageCount);
-        Assert.Equal(1750m, maltWithEmpty.Amount);
+        Assert.Equal(4, maltWithEmpty.PackageCount);
+        Assert.Equal(1550m, maltWithEmpty.Amount);
     }
 
     [Fact]
@@ -136,7 +147,7 @@ public sealed class InventoryBalanceReadTests : IClassFixture<PersistentGetFixtu
         // Exactly 1 aggregated balance for Malt Pilsner across 3 packages (1000g, 500g, 50g) = 1550g
         var pilsnerA = Assert.Single(pageA.Items);
         Assert.Null(pilsnerA.InventoryItemId); // Mapped balance has null package ID
-        Assert.Equal("Pilsner", pilsnerA.Name);
+        Assert.Equal("Ячменный солод Pilsner (~3-4 EBC)", pilsnerA.Name);
         Assert.Equal("Malt", pilsnerA.Ingredient.IngredientKind);
         Assert.Equal(ReadFixtureIds.PilsnerMalt, pilsnerA.Ingredient.CanonicalIngredientId);
         Assert.Equal(1550m, pilsnerA.Amount);

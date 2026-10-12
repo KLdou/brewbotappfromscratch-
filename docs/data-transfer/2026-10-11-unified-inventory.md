@@ -155,10 +155,20 @@ Preserve ready databases and their ownership records; do not treat them as dispo
 
 ## Documentation and retention
 
-Update 2026-10-12: persistent GET harness accepted and committed at
-`0cff8f2feb964f07a1ca43a21259f1b1f9cd8a90`; four Ready generations are retained. Dictionary
-import is assigned separately as DATA-UNIFIED-GET-01 under the activated fixture plan.
-The mapping choices above are adopted for that task; no old application write is authorized.
+Update 2026-10-12: task DATA-UNIFIED-GET-01 completed. Loaded all 354 reviewed Unified
+canonical ingredients with 1000 raw alias provenances into source-controlled test fixtures
+(`server/tests/BrewBotApp.TestSupport/Fixtures/Reads/Unified/`). Replaced synthetic Pilsner and
+Magnum with real canonical entities, preserved ambiguous alias search pairs (EXP 06277 / Lotus &
+Sultana, LALLEMAND WIT / Belgian Wit & WIT), and cleanly namespaced synthetic fixtures to avoid
+alias collisions (369 total rows in `read-fixtures.manifest.json`). Executed explicit persistent
+GET database refresh (generation `3c5c2f050b5d6628d2ea6758527f1ffa`), retaining all four prior
+Ready generations, with all 26 targeted GET integration tests passing against real PostgreSQL.
+
+Codex independently accepted the corrected transfer on 2026-10-12: exact source bytes
+and Git checkout preservation, all source/provenance facts, 21 affected pure checks,
+the 26/26 GET TRX and all five retained database identities were verified. See the
+[acceptance report](../superpowers/reports/2026-10-12-unified-get-fixtures-acceptance-codex.md)
+for actual evidence, recovered unrelated edits and the blocked artifact cleanup.
 
 Context7 resolved `/websites/postgresql_18` and queried read-only transactions/selected-table
 dump behavior. Primary references: [transaction isolation](https://www.postgresql.org/docs/18/sql-set-transaction.html),
