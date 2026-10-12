@@ -1,6 +1,8 @@
 # Two independent Application reviews
 
-Date: 2026-10-11. Status: user-authorized follow-up, not started. Execute after stopped,
+Date: 2026-10-11. Status: both isolated reviews and Codex synthesis completed against
+`1afdeef011ccaff850f3aa1f5a4c416d517e6fb7`; the implementation writer has stopped.
+Execute after stopped,
 independently verified and committed APP-INV-SELECT-01 and APP-CAN-01 results. Preserve the
 active Gemini implementation task; do not launch reviewers against partial implementation.
 
@@ -103,16 +105,20 @@ writes remain active, and return the report's absolute path to Codex.
 
 ## Codex synthesis and follow-through
 
-- [ ] Confirm both predecessor tasks are stopped/verified/committed; freeze the review commit.
-- [ ] Spawn both isolated agents with the same brief/commit and their own report path.
-- [ ] Wait for both stopped reports without sharing intermediate findings between them.
-- [ ] Reproduce/check claimed defects against code and accepted decisions, deduplicate findings,
+- [x] Confirm both predecessor tasks are stopped/verified/committed; freeze the review commit.
+- [x] Spawn both isolated agents with the same brief/commit and their own report path.
+- [x] Wait for both stopped reports without sharing intermediate findings between them.
+- [x] Reproduce/check claimed defects against code and accepted decisions, deduplicate findings,
   and distinguish consensus from independently supported single-review findings.
-- [ ] Produce `docs/superpowers/reports/2026-10-11-application-review-codex.md` with each accepted
+- [x] Produce `docs/superpowers/reports/2026-10-11-application-review-codex.md` with each accepted
   finding/proposal, evidence, priority, scope/contract impact and disposition; explain rejected
   suggestions briefly. Do not implement incompatible proposals just because both suggested them.
 - [ ] Resolve material correctness defects through a bounded Gemini task with necessary tests
   and synchronized tool cards, then verify/commit before claiming the feature complete.
   Present optional improvements to the user with concrete tradeoffs; record deferred proposals.
-- [ ] Commit only reviewed reports/plans; preserve unrelated work. Final feature acceptance
+- [x] Commit only reviewed reports/plans; preserve unrelated work. Final feature acceptance
   precedes main integration. No remote changes or publication are authorized.
+
+No material production correctness defect was demonstrated; the remediation item is not
+applicable. Documentation inconsistencies were corrected and optional proposals deferred in
+the Codex synthesis. The reports and corrections are committed separately from GET tooling.

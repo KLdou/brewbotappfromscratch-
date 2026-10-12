@@ -12,8 +12,6 @@ server/src/BrewBotApp.Application/Inventory/
 │   │   ├── InventoryBalanceFilter.cs
 │   │   ├── InventoryPackageFilter.cs
 │   │   └── InventoryReservationFilter.cs
-│   ├── Ingredients/                 # Доменные структуры идентификации и ссылок на ингредиенты
-│   │   └── InventoryIngredientReference.cs
 │   ├── Queries/                     # Входные DTO-запросы для прикладных сценариев
 │   │   ├── InventoryCommonQuery.cs
 │   │   ├── InventoryDetailedQuery.cs
@@ -39,6 +37,10 @@ server/src/BrewBotApp.Application/Inventory/
     └── InventoryReservationQueries.cs
 ```
 
+Общая ссылка на ингредиент находится вне Inventory:
+[Common/Models/Ingredients/IngredientIdentity.cs](../Common/Models/Ingredients/IngredientIdentity.cs).
+Её используют складские и другие прикладные сценарии; локальную копию модели создавать не нужно.
+
 ## Разделение моделей и обработчиков
 
 1. **Поведение vs Входные модели:**
@@ -53,6 +55,6 @@ server/src/BrewBotApp.Application/Inventory/
 
 ## Правило для будущих контрактов
 
-- Все новые inventory DTO должны следовать этой структуре и размещаться строго в `Models/Filters`, `Models/Ingredients`, `Models/Queries` или `Models/Results` с соответствующими пространствами имён.
+- Новые inventory DTO размещаются в `Models/Filters`, `Models/Queries` или `Models/Results` с соответствующими пространствами имён. Общая идентичность ингредиента переиспользуется из `Common/Models/Ingredients`, а не дублируется внутри Inventory.
 - Поведенческие классы и сценарии организуются в тематические папки обработчиков.
 - Любое изменение прикладных контрактов требует обязательной синхронизации с каталогом инструментов агента по правилам [docs/agent-tools/README.md](../../../../docs/agent-tools/README.md#обязательная-синхронизация).

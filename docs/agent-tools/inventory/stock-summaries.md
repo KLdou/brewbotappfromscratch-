@@ -9,7 +9,8 @@
 Основание: [принятый дизайн Application](../../superpowers/specs/2026-10-10-application-inventory-queries-design.md),
 [план реализации списков выбора](../../superpowers/plans/2026-10-11-inventory-ingredient-selections.md)
 и [отчёт приёмки](../../superpowers/reports/2026-10-10-application-inventory-queries-codex.md).
-Карточки приведены в соответствие со структурой контрактов Application (папки Models/Queries, Models/Results, Models/Filters, Models/Ingredients).
+Карточки соответствуют папкам Inventory/Models/Queries, Inventory/Models/Results и
+Inventory/Models/Filters; общая идентичность ингредиента находится в Common/Models/Ingredients.
 
 ## Выбор инструмента
 
