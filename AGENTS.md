@@ -60,7 +60,8 @@
   executor is `antigravity` or `luna`. Keep raw logs/TRX/temporary evidence in ignored `.artifacts/`.
   A report must identify the assignment, changed files, exact commands/results, limitations,
   cleanup and confirmation that writes/commands have stopped. Never claim a gate from checkboxes.
-- Codex prepares the next authorized task after acceptance. Limit each task family to three
+- Codex hands off the next authorized task after acceptance and commit of the current task;
+  preparation may overlap under the test-first pipeline below. Limit each task family to three
   correction rounds; then ask the user. Honor stop requests and `.agent-exchange/STOP`.
 - Keep temporary evidence under ignored `.artifacts/` or `.superpowers/`, never a root `worker/`.
 - Clean up execution artifacts at the end of every step. The implementer removes unneeded
@@ -97,6 +98,16 @@
 - Codex prepares tests while it owns the source. Do not write tests into a shared solution during
   another executor's build or inspect its partial implementation. Explicit parallel work remains
   limited to the authorized disjoint files; wait for stopped handoff before shared builds/tests.
+- The user authorizes a test-first pipeline: while the selected executor implements topic 1,
+  Codex may study requirements, clarify scope and prepare tests for the next authorized topic 2,
+  optionally in a separate Codex preparation thread. Record exact nonoverlapping file ownership
+  before parallel work. Use accepted committed contracts, not topic 1's partial implementation.
+  Keep drafts outside shared build inputs (for example under ignored .artifacts/) while the executor
+  runs; do not modify its files, shared project configuration, HEAD or live assignment. Wait for
+  stopped handoff before integrating tests and running shared builds/RED. Reconcile dependent tests
+  with the accepted contracts. Preparation does not authorize implementation or expand the roadmap.
+  Publish only one executor assignment at a time, after independent acceptance, required gates,
+  cleanup and focused commit of the previous topic. A prepared draft is not verified RED until run.
 - Hand one bounded task to the session's explicitly selected Luna subagent or Antigravity/Gemini
   executor. Include the original objective, authoritative documents, contracts, acceptance criteria,
   prepared tests and RED evidence, exact scope and verification commands. The executor implements
