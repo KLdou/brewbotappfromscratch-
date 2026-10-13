@@ -6,6 +6,7 @@ using BrewBotApp.Application.Canonical.Queries;
 using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Common.Models.Ingredients;
 using BrewBotApp.Application.Common.Queries;
+using BrewBotApp.Application.Common.Validation;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Models.Filters;
 using BrewBotApp.Application.Inventory.Packages;
@@ -126,18 +127,9 @@ public sealed class CanonicalIngredientSearchDatabaseTests(
         }
     }
 
-    private sealed class TestActor(Guid userId, bool canonicalRead = true)
-        : IApplicationActorContext
+    private sealed class TestActor(Guid userId) : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
-
-        public bool HasPermission(ApplicationPermission permission) =>
-            permission switch
-            {
-                ApplicationPermission.CanonicalRead => canonicalRead,
-                ApplicationPermission.InventoryRead => true,
-                _ => false,
-            };
     }
 
     private static void AssertSearchMetrics(CommandRecorder recorder, BrewBotDbContext context)
@@ -288,8 +280,10 @@ public sealed class CanonicalIngredientSearchDatabaseTests(
         var inventoryRepo = scope.ServiceProvider.GetRequiredService<IInventoryRepository>();
 
         var actorA = new TestActor(userA);
-        var queries = new CanonicalIngredientQueries(searchRepo, actorA);
-        var packageQueries = new InventoryPackageQueries(inventoryRepo, actorA);
+        var accessA = new QueryAccessService(actorA);
+        var validatorA = new QueryRequestValidator();
+        var queries = new CanonicalIngredientQueries(searchRepo, accessA, validatorA);
+        var packageQueries = new InventoryPackageQueries(inventoryRepo, accessA, validatorA);
 
         // 1. Direct Name and Cyrillic/Latin Case-Insensitive Matching
         recorder.Reset();

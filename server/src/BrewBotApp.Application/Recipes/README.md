@@ -18,13 +18,15 @@ This namespace contains the public Application contracts, queries, and repositor
 
 ## Explicit Non-Goals & Boundaries
 
+Basic owner read access follows the [accepted decision](../../../../docs/decisions/2026-10-13-basic-read-access.md).
+
 - **No History-List Method**: A separate version-history listing method is explicitly excluded from this scope by user decision. Version history is not browsed via list queries; specific accepted versions are accessed by ID.
-- **Actor Isolation**: Queries never accept an external `UserId`. The actor is sourced exclusively from `IApplicationActorContext` and validated against `ApplicationPermission.RecipesRead`.
+- **Actor Isolation**: Queries never accept an external `UserId`. The actor is sourced exclusively from trusted `IApplicationActorContext` via `IQueryAccessService` and requires an authenticated non-empty `UserId`. Owner reads require no discrete capability permissions.
 - **Domain Mutability**: Read-only queries perform no domain state modifications, calculations, or session adaptations.
 - **Unaccepted Candidates**: Candidate versions (`AcceptedAt == null`) are never exposed through these queries.
 
 ## Specifications & References
 
-- Design Specification: [docs/superpowers/specs/2026-10-12-recipe-read-queries-design.md](../../../../../docs/superpowers/specs/2026-10-12-recipe-read-queries-design.md)
-- Implementation Plan: [docs/superpowers/plans/2026-10-12-recipe-read-queries.md](../../../../../docs/superpowers/plans/2026-10-12-recipe-read-queries.md)
-- Future Agent Tool Cards: [docs/agent-tools/recipes/list-details.md](../../../../../docs/agent-tools/recipes/list-details.md)
+- Design Specification: [docs/superpowers/specs/2026-10-12-recipe-read-queries-design.md](../../../../docs/superpowers/specs/2026-10-12-recipe-read-queries-design.md)
+- Implementation Plan: [docs/superpowers/plans/2026-10-12-recipe-read-queries.md](../../../../docs/superpowers/plans/2026-10-12-recipe-read-queries.md)
+- Future Agent Tool Cards: [docs/agent-tools/recipes/list-details.md](../../../../docs/agent-tools/recipes/list-details.md)

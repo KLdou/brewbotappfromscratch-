@@ -6,23 +6,24 @@ using BrewBotApp.Application.Inventory.Models.Results;
 
 namespace BrewBotApp.Application.Tests.Inventory;
 
-internal sealed class ActorFake(Guid userId, bool inventoryRead) : IApplicationActorContext
+internal sealed class ActorFake : IApplicationActorContext
 {
+    private readonly Guid userId;
+
+    public ActorFake(Guid userId)
+    {
+        this.userId = userId;
+    }
+
     public int UserIdReadCount { get; private set; }
-    public int PermissionCheckCount { get; private set; }
+
     public Guid UserId
     {
         get
         {
-            UserIdReadCount++;
-            return userId;
+            this.UserIdReadCount++;
+            return this.userId;
         }
-    }
-
-    public bool HasPermission(ApplicationPermission permission)
-    {
-        PermissionCheckCount++;
-        return permission == ApplicationPermission.InventoryRead && inventoryRead;
     }
 }
 

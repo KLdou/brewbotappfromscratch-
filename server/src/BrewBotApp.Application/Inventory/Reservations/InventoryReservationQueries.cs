@@ -9,16 +9,21 @@ namespace BrewBotApp.Application.Inventory.Reservations;
 public sealed class InventoryReservationQueries : IInventoryReservationQueries
 {
     private readonly IInventoryRepository inventoryRepository;
-    private readonly IApplicationActorContext actorContext;
+    private readonly IQueryAccessService accessService;
+    private readonly IQueryRequestValidator requestValidator;
 
     public InventoryReservationQueries(
         IInventoryRepository inventoryRepository,
-        IApplicationActorContext actorContext
+        IQueryAccessService accessService,
+        IQueryRequestValidator requestValidator
     )
     {
         this.inventoryRepository =
             inventoryRepository ?? throw new ArgumentNullException(nameof(inventoryRepository));
-        this.actorContext = actorContext ?? throw new ArgumentNullException(nameof(actorContext));
+        this.accessService =
+            accessService ?? throw new ArgumentNullException(nameof(accessService));
+        this.requestValidator =
+            requestValidator ?? throw new ArgumentNullException(nameof(requestValidator));
     }
 
     public async Task<QueryResult<InventoryReservationPage>> ListActiveReservationsAsync(
@@ -26,13 +31,13 @@ public sealed class InventoryReservationQueries : IInventoryReservationQueries
         CancellationToken cancellationToken = default
     )
     {
-        var access = this.CheckAccess(cancellationToken);
+        var access = this.accessService.CheckAccess(cancellationToken);
         if (access.Error is not null)
         {
             return QueryResult<InventoryReservationPage>.Failure(access.Error);
         }
 
-        var (querySnapshot, validation) = ValidateReservationQuery(query);
+        var (querySnapshot, validation) = this.ValidateReservationQuery(query);
         if (validation is not null)
         {
             return QueryResult<InventoryReservationPage>.Failure(validation);
@@ -56,27 +61,9 @@ public sealed class InventoryReservationQueries : IInventoryReservationQueries
         );
     }
 
-    private (Guid UserId, QueryError? Error) CheckAccess(CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        var userId = this.actorContext.UserId;
-        if (userId == Guid.Empty)
-        {
-            return (Guid.Empty, new QueryError(QueryFailureKind.AuthenticationRequired));
-        }
-
-        if (!this.actorContext.HasPermission(ApplicationPermission.InventoryRead))
-        {
-            return (Guid.Empty, new QueryError(QueryFailureKind.PermissionDenied));
-        }
-
-        return (userId, null);
-    }
-
-    private static (
-        InventoryReservationFilter? Snapshot,
-        QueryError? Error
-    ) ValidateReservationQuery(InventoryReservationFilter? query)
+    private (InventoryReservationFilter? Snapshot, QueryError? Error) ValidateReservationQuery(
+        InventoryReservationFilter? query
+    )
     {
         if (query is null)
         {
@@ -91,36 +78,20 @@ public sealed class InventoryReservationQueries : IInventoryReservationQueries
             );
         }
 
-        if (query.Ingredients is not null)
+        var (snapshot, ingredientError) = this.requestValidator.SnapshotIngredients(
+            query.Ingredients
+        );
+        if (ingredientError is not null)
         {
-            if (query.Ingredients.Count > IngredientSelectionValidation.MaxSelections)
-            {
-                return (
-                    null,
-                    new QueryError(QueryFailureKind.InvalidRequest, nameof(query.Ingredients))
-                );
-            }
-
-            var snapshot = query.Ingredients.ToArray();
-            var selectionError = IngredientSelectionValidation.Validate(snapshot);
-            if (selectionError is not null)
-            {
-                return (null, selectionError);
-            }
-
-            query = query with { Ingredients = snapshot };
+            return (null, ingredientError);
         }
 
-        if (query.Offset < 0)
+        var pagingError = this.requestValidator.ValidatePagination(query.Offset, query.Limit);
+        if (pagingError is not null)
         {
-            return (null, new QueryError(QueryFailureKind.InvalidRequest, nameof(query.Offset)));
+            return (null, pagingError);
         }
 
-        if (query.Limit is < 1 or > 200)
-        {
-            return (null, new QueryError(QueryFailureKind.InvalidRequest, nameof(query.Limit)));
-        }
-
-        return (query, null);
+        return (query with { Ingredients = snapshot }, null);
     }
 }

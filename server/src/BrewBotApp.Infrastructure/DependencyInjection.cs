@@ -1,5 +1,7 @@
 using BrewBotApp.Application.Canonical;
 using BrewBotApp.Application.Canonical.Queries;
+using BrewBotApp.Application.Common.Identity;
+using BrewBotApp.Application.Common.Validation;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Packages;
 using BrewBotApp.Application.Inventory.Queries;
@@ -19,6 +21,8 @@ public static class DependencyInjection
     public static IServiceCollection AddBrewBotApplication(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
+        services.AddScoped<IQueryAccessService, QueryAccessService>();
+        services.AddScoped<IQueryRequestValidator, QueryRequestValidator>();
         services.AddScoped<IInventoryQueries, InventoryQueries>();
         services.AddScoped<IInventoryPackageQueries, InventoryPackageQueries>();
         services.AddScoped<IInventoryReservationQueries, InventoryReservationQueries>();

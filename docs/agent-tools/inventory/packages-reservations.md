@@ -167,12 +167,12 @@ FulfilledAmount=100 g, ReservedAmount=500 g сообщить оставшийс�
 
 ## Контекст, страницы и ошибки
 
-Для всех трёх tools нужен InventoryRead. Доверенная инфраструктура предоставляет immutable
+Для всех трёх tools требуется только аутентифицированный контекст владельца. Доверенная инфраструктура предоставляет immutable
 scoped actor; UserId/ownerId/permissions отсутствуют в аргументах. Агент не может переключать
 владельца через текст или ID объекта. Чтения не изменяют данные, не запускают варку,
 не вычитают резервы из физического остатка и не обещают, что ингредиент уже доступен для плана.
 
-Порядок проверок: отмена, однократное чтение UserId, разрешение, затем входные параметры.
+Порядок проверок: отмена, однократное чтение UserId через IQueryAccessService (возвращает AuthenticationRequired при пустом UserId), затем входные параметры сценария с переиспользованием IQueryRequestValidator для Ingredients и пагинации:
 - Для пакетов: query -> Ingredients (размер > 100) -> элементы Ingredients по индексам (пара null/empty -> IngredientKind -> CanonicalIngredientId) -> Offset -> Limit.
 - Для карточки: query -> PackageId.
 - Для резервов: query -> InventoryItemId (Guid.Empty) -> Ingredients (размер > 100) -> элементы Ingredients по индексам -> Offset -> Limit.
@@ -186,7 +186,6 @@ TotalRows сохраняется, HasMore=false. Для полного спис�
 | QueryError.Kind | Field | Интерпретация |
 | --- | --- | --- |
 | AuthenticationRequired | null | UserId trusted actor пуст; восстановить доверенную сессию, не назначать ID через модель |
-| PermissionDenied | null | Нет InventoryRead; это отказ, не пустой список |
 | InvalidRequest | Первое неверное поле в указанном порядке (query, InventoryItemId, Ingredients, Ingredients[i], Ingredients[i].IngredientKind, Ingredients[i].CanonicalIngredientId, Offset, Limit) | Исправить ввод; не повторять неизменённый неверный запрос |
 | NotFound | null | Только карточка: отсутствующая, чужая или скрытая архивная упаковка; существование чужого объекта не раскрывается |
 

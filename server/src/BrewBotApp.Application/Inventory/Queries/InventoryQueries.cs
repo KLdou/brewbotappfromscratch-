@@ -13,19 +13,24 @@ public sealed class InventoryQueries : IInventoryQueries
 {
     private readonly IInventoryRepository inventoryRepository;
     private readonly ICanonicalHierarchyRepository hierarchyRepository;
-    private readonly IApplicationActorContext actorContext;
+    private readonly IQueryAccessService accessService;
+    private readonly IQueryRequestValidator requestValidator;
 
     public InventoryQueries(
         IInventoryRepository inventoryRepository,
         ICanonicalHierarchyRepository hierarchyRepository,
-        IApplicationActorContext actorContext
+        IQueryAccessService accessService,
+        IQueryRequestValidator requestValidator
     )
     {
         this.inventoryRepository =
             inventoryRepository ?? throw new ArgumentNullException(nameof(inventoryRepository));
         this.hierarchyRepository =
             hierarchyRepository ?? throw new ArgumentNullException(nameof(hierarchyRepository));
-        this.actorContext = actorContext ?? throw new ArgumentNullException(nameof(actorContext));
+        this.accessService =
+            accessService ?? throw new ArgumentNullException(nameof(accessService));
+        this.requestValidator =
+            requestValidator ?? throw new ArgumentNullException(nameof(requestValidator));
     }
 
     public async Task<QueryResult<InventoryCommonPage>> GetCommonAsync(
@@ -33,13 +38,13 @@ public sealed class InventoryQueries : IInventoryQueries
         CancellationToken cancellationToken = default
     )
     {
-        var access = this.CheckAccess(cancellationToken);
+        var access = this.accessService.CheckAccess(cancellationToken);
         if (access.Error is not null)
         {
             return QueryResult<InventoryCommonPage>.Failure(access.Error);
         }
 
-        var validation = ValidateCommon(query);
+        var validation = this.ValidateCommon(query);
         if (validation is not null)
         {
             return QueryResult<InventoryCommonPage>.Failure(validation);
@@ -136,13 +141,13 @@ public sealed class InventoryQueries : IInventoryQueries
         CancellationToken cancellationToken = default
     )
     {
-        var access = this.CheckAccess(cancellationToken);
+        var access = this.accessService.CheckAccess(cancellationToken);
         if (access.Error is not null)
         {
             return QueryResult<InventoryDetailedPage>.Failure(access.Error);
         }
 
-        var (querySnapshot, validation) = ValidateDetailed(query);
+        var (querySnapshot, validation) = this.ValidateDetailed(query);
         if (validation is not null)
         {
             return QueryResult<InventoryDetailedPage>.Failure(validation);
@@ -176,44 +181,17 @@ public sealed class InventoryQueries : IInventoryQueries
         );
     }
 
-    private (Guid UserId, QueryError? Error) CheckAccess(CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        var userId = this.actorContext.UserId;
-        if (userId == Guid.Empty)
-        {
-            return (Guid.Empty, new QueryError(QueryFailureKind.AuthenticationRequired));
-        }
-
-        if (!this.actorContext.HasPermission(ApplicationPermission.InventoryRead))
-        {
-            return (Guid.Empty, new QueryError(QueryFailureKind.PermissionDenied));
-        }
-
-        return (userId, null);
-    }
-
-    private static QueryError? ValidateCommon(InventoryCommonQuery? query)
+    private QueryError? ValidateCommon(InventoryCommonQuery? query)
     {
         if (query is null)
         {
             return new QueryError(QueryFailureKind.InvalidRequest, "query");
         }
 
-        if (query.Offset < 0)
-        {
-            return new QueryError(QueryFailureKind.InvalidRequest, nameof(query.Offset));
-        }
-
-        if (query.Limit is < 1 or > 200)
-        {
-            return new QueryError(QueryFailureKind.InvalidRequest, nameof(query.Limit));
-        }
-
-        return null;
+        return this.requestValidator.ValidatePagination(query.Offset, query.Limit);
     }
 
-    private static (InventoryDetailedQuery? Snapshot, QueryError? Error) ValidateDetailed(
+    private (InventoryDetailedQuery? Snapshot, QueryError? Error) ValidateDetailed(
         InventoryDetailedQuery? query
     )
     {
@@ -222,37 +200,21 @@ public sealed class InventoryQueries : IInventoryQueries
             return (null, new QueryError(QueryFailureKind.InvalidRequest, "query"));
         }
 
-        if (query.Ingredients is not null)
+        var (snapshot, ingredientError) = this.requestValidator.SnapshotIngredients(
+            query.Ingredients
+        );
+        if (ingredientError is not null)
         {
-            if (query.Ingredients.Count > IngredientSelectionValidation.MaxSelections)
-            {
-                return (
-                    null,
-                    new QueryError(QueryFailureKind.InvalidRequest, nameof(query.Ingredients))
-                );
-            }
-
-            var snapshot = query.Ingredients.ToArray();
-            var selectionError = IngredientSelectionValidation.Validate(snapshot);
-            if (selectionError is not null)
-            {
-                return (null, selectionError);
-            }
-
-            query = query with { Ingredients = snapshot };
+            return (null, ingredientError);
         }
 
-        if (query.Offset < 0)
+        var pagingError = this.requestValidator.ValidatePagination(query.Offset, query.Limit);
+        if (pagingError is not null)
         {
-            return (null, new QueryError(QueryFailureKind.InvalidRequest, nameof(query.Offset)));
+            return (null, pagingError);
         }
 
-        if (query.Limit is < 1 or > 200)
-        {
-            return (null, new QueryError(QueryFailureKind.InvalidRequest, nameof(query.Limit)));
-        }
-
-        return (query, null);
+        return (query with { Ingredients = snapshot }, null);
     }
 
     private static CanonicalHierarchyNode? ResolveRoot(

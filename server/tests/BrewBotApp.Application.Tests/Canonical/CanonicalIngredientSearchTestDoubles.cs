@@ -8,20 +8,13 @@ namespace BrewBotApp.Application.Tests.Canonical;
 public sealed class CanonicalSearchActorFake : IApplicationActorContext
 {
     private readonly Guid actorId;
-    private readonly HashSet<ApplicationPermission> permissions = [];
 
-    public CanonicalSearchActorFake(Guid actorId, bool canonicalRead = true)
+    public CanonicalSearchActorFake(Guid actorId)
     {
         this.actorId = actorId;
-        if (canonicalRead)
-        {
-            this.permissions.Add(ApplicationPermission.CanonicalRead);
-        }
     }
 
     public int UserIdReadCount { get; private set; }
-
-    public int PermissionCheckCount { get; private set; }
 
     public Guid UserId
     {
@@ -30,12 +23,6 @@ public sealed class CanonicalSearchActorFake : IApplicationActorContext
             this.UserIdReadCount++;
             return this.actorId;
         }
-    }
-
-    public bool HasPermission(ApplicationPermission permission)
-    {
-        this.PermissionCheckCount++;
-        return this.permissions.Contains(permission);
     }
 }
 

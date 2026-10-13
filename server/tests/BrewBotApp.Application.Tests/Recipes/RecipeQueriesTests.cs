@@ -1,4 +1,7 @@
+using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Common.Queries;
+using BrewBotApp.Application.Common.Validation;
+using BrewBotApp.Application.Recipes;
 using BrewBotApp.Application.Recipes.Models.Queries;
 using BrewBotApp.Application.Recipes.Models.Results;
 using BrewBotApp.Application.Recipes.Queries;
@@ -9,12 +12,33 @@ public sealed class RecipeQueriesTests
 {
     private readonly Guid ownerId = Guid.Parse("11111111-1111-1111-1111-111111111111");
 
+    private static RecipeQueries CreateQueries(
+        IRecipeRepository repo,
+        IApplicationActorContext actor
+    )
+    {
+        return new RecipeQueries(repo, new QueryAccessService(actor), new QueryRequestValidator());
+    }
+
+    [Fact]
+    public void Constructor_GuardsAgainstNullDependencies()
+    {
+        var repo = new RecipeRepositoryFake();
+        var actor = new ActorFake(this.ownerId);
+        var access = new QueryAccessService(actor);
+        var validator = new QueryRequestValidator();
+
+        Assert.Throws<ArgumentNullException>(() => new RecipeQueries(null!, access, validator));
+        Assert.Throws<ArgumentNullException>(() => new RecipeQueries(repo, null!, validator));
+        Assert.Throws<ArgumentNullException>(() => new RecipeQueries(repo, access, null!));
+    }
+
     [Fact]
     public async Task ListRecipesAsync_Throws_When_Cancellation_Requested()
     {
         var actor = new ActorFake(this.ownerId);
         var repo = new RecipeRepositoryFake();
-        var queries = new RecipeQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
@@ -29,9 +53,9 @@ public sealed class RecipeQueriesTests
     {
         var actor = new ActorFake(Guid.Empty);
         var repo = new RecipeRepositoryFake();
-        var queries = new RecipeQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
-        var result = await queries.ListRecipesAsync(new RecipeListQuery());
+        var result = await queries.ListRecipesAsync(new RecipeListQuery(Offset: -1));
 
         Assert.False(result.IsSuccess);
         Assert.Equal(QueryFailureKind.AuthenticationRequired, result.Error!.Kind);
@@ -39,17 +63,17 @@ public sealed class RecipeQueriesTests
     }
 
     [Fact]
-    public async Task ListRecipesAsync_Returns_PermissionDenied_When_RecipesRead_Denied()
+    public async Task ListRecipesAsync_Succeeds_When_Authenticated_Without_PermissionCheck()
     {
-        var actor = new ActorFake(this.ownerId, recipesRead: false);
+        var actor = new ActorFake(this.ownerId);
         var repo = new RecipeRepositoryFake();
-        var queries = new RecipeQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.ListRecipesAsync(new RecipeListQuery());
 
-        Assert.False(result.IsSuccess);
-        Assert.Equal(QueryFailureKind.PermissionDenied, result.Error!.Kind);
-        Assert.Equal(0, repo.CallCount);
+        Assert.True(result.IsSuccess);
+        Assert.Equal(1, repo.CallCount);
+        Assert.Equal(this.ownerId, repo.OwnerId);
     }
 
     [Fact]
@@ -57,7 +81,7 @@ public sealed class RecipeQueriesTests
     {
         var actor = new ActorFake(this.ownerId);
         var repo = new RecipeRepositoryFake();
-        var queries = new RecipeQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.ListRecipesAsync(null!);
 
@@ -74,9 +98,11 @@ public sealed class RecipeQueriesTests
     {
         var actor = new ActorFake(this.ownerId);
         var repo = new RecipeRepositoryFake();
-        var queries = new RecipeQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
-        var result = await queries.ListRecipesAsync(new RecipeListQuery(Offset: offset));
+        var result = await queries.ListRecipesAsync(
+            new RecipeListQuery(Text: new string('a', 201), Offset: offset, Limit: 0)
+        );
 
         Assert.False(result.IsSuccess);
         Assert.Equal(QueryFailureKind.InvalidRequest, result.Error!.Kind);
@@ -92,9 +118,11 @@ public sealed class RecipeQueriesTests
     {
         var actor = new ActorFake(this.ownerId);
         var repo = new RecipeRepositoryFake();
-        var queries = new RecipeQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
-        var result = await queries.ListRecipesAsync(new RecipeListQuery(Limit: limit));
+        var result = await queries.ListRecipesAsync(
+            new RecipeListQuery(Text: new string('a', 201), Limit: limit)
+        );
 
         Assert.False(result.IsSuccess);
         Assert.Equal(QueryFailureKind.InvalidRequest, result.Error!.Kind);
@@ -107,7 +135,7 @@ public sealed class RecipeQueriesTests
     {
         var actor = new ActorFake(this.ownerId);
         var repo = new RecipeRepositoryFake();
-        var queries = new RecipeQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
         var longText = "  " + new string('a', 201) + "  ";
 
         var result = await queries.ListRecipesAsync(new RecipeListQuery(Text: longText));
@@ -130,7 +158,7 @@ public sealed class RecipeQueriesTests
     {
         var actor = new ActorFake(this.ownerId);
         var repo = new RecipeRepositoryFake();
-        var queries = new RecipeQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.ListRecipesAsync(
             new RecipeListQuery(Text: input, IncludeArchived: true, Offset: 10, Limit: 25)
@@ -155,7 +183,7 @@ public sealed class RecipeQueriesTests
                 new QueryError(QueryFailureKind.InvalidData, "corrupted")
             ),
         };
-        var queries = new RecipeQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.ListRecipesAsync(new RecipeListQuery());
 
@@ -169,7 +197,7 @@ public sealed class RecipeQueriesTests
     {
         var actor = new ActorFake(this.ownerId);
         var repo = new RecipeRepositoryFake();
-        var queries = new RecipeQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
@@ -184,9 +212,9 @@ public sealed class RecipeQueriesTests
     {
         var actor = new ActorFake(Guid.Empty);
         var repo = new RecipeRepositoryFake();
-        var queries = new RecipeQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
-        var result = await queries.GetVersionAsync(new RecipeVersionQuery(Guid.NewGuid()));
+        var result = await queries.GetVersionAsync(new RecipeVersionQuery(Guid.Empty));
 
         Assert.False(result.IsSuccess);
         Assert.Equal(QueryFailureKind.AuthenticationRequired, result.Error!.Kind);
@@ -194,17 +222,17 @@ public sealed class RecipeQueriesTests
     }
 
     [Fact]
-    public async Task GetVersionAsync_Returns_PermissionDenied_When_RecipesRead_Denied()
+    public async Task GetVersionAsync_AuthenticatedActor_ReachesRepositoryWithoutPermissionCheck()
     {
-        var actor = new ActorFake(this.ownerId, recipesRead: false);
+        var actor = new ActorFake(this.ownerId);
         var repo = new RecipeRepositoryFake();
-        var queries = new RecipeQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.GetVersionAsync(new RecipeVersionQuery(Guid.NewGuid()));
 
-        Assert.False(result.IsSuccess);
-        Assert.Equal(QueryFailureKind.PermissionDenied, result.Error!.Kind);
-        Assert.Equal(0, repo.CallCount);
+        Assert.Equal(QueryFailureKind.NotFound, result.Error!.Kind);
+        Assert.Equal(1, repo.CallCount);
+        Assert.Equal(this.ownerId, repo.OwnerId);
     }
 
     [Fact]
@@ -212,7 +240,7 @@ public sealed class RecipeQueriesTests
     {
         var actor = new ActorFake(this.ownerId);
         var repo = new RecipeRepositoryFake();
-        var queries = new RecipeQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.GetVersionAsync(null!);
 
@@ -227,7 +255,7 @@ public sealed class RecipeQueriesTests
     {
         var actor = new ActorFake(this.ownerId);
         var repo = new RecipeRepositoryFake();
-        var queries = new RecipeQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.GetVersionAsync(new RecipeVersionQuery(Guid.Empty));
 
@@ -242,7 +270,7 @@ public sealed class RecipeQueriesTests
     {
         var actor = new ActorFake(this.ownerId);
         var repo = new RecipeRepositoryFake();
-        var queries = new RecipeQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.GetVersionAsync(
             new RecipeVersionQuery(Guid.NewGuid(), VersionId: Guid.Empty)
@@ -261,7 +289,7 @@ public sealed class RecipeQueriesTests
         var recipeId = Guid.NewGuid();
         var versionId = Guid.NewGuid();
         var repo = new RecipeRepositoryFake();
-        var queries = new RecipeQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var query = new RecipeVersionQuery(recipeId, versionId, IncludeArchived: true);
         var result = await queries.GetVersionAsync(query);
@@ -313,7 +341,7 @@ public sealed class RecipeQueriesTests
         {
             VersionResult = QueryResult<RecipeDetails>.Success(dummyDetails),
         };
-        var queries = new RecipeQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.GetVersionAsync(new RecipeVersionQuery(recipeId));
 

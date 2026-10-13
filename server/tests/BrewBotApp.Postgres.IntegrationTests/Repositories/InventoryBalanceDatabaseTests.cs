@@ -2,6 +2,7 @@ using System.Data.Common;
 using BrewBotApp.Application.Canonical;
 using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Common.Models.Ingredients;
+using BrewBotApp.Application.Common.Validation;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Models.Filters;
 using BrewBotApp.Application.Inventory.Queries;
@@ -24,6 +25,20 @@ public sealed class InventoryBalanceDatabaseTests(
     ITestOutputHelper output
 ) : IClassFixture<OwnedPersistenceFixture>
 {
+    private static InventoryQueries CreateQueries(
+        IInventoryRepository repository,
+        ICanonicalHierarchyRepository hierarchy,
+        Guid userId
+    )
+    {
+        return new InventoryQueries(
+            repository,
+            hierarchy,
+            new QueryAccessService(new TestActor(userId)),
+            new QueryRequestValidator()
+        );
+    }
+
     private sealed class CommandRecorder : DbCommandInterceptor
     {
         private readonly List<string> commands = [];
@@ -72,9 +87,6 @@ public sealed class InventoryBalanceDatabaseTests(
     private sealed class TestActor(Guid userId) : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
-
-        public bool HasPermission(ApplicationPermission permission) =>
-            permission == ApplicationPermission.InventoryRead;
     }
 
     [Fact]
@@ -227,10 +239,10 @@ public sealed class InventoryBalanceDatabaseTests(
         {
             using var provider = CreateRepositoryProvider(context);
             await using var scope = provider.CreateAsyncScope();
-            var queries = new InventoryQueries(
+            var queries = CreateQueries(
                 scope.ServiceProvider.GetRequiredService<IInventoryRepository>(),
                 scope.ServiceProvider.GetRequiredService<ICanonicalHierarchyRepository>(),
-                new TestActor(Guid.NewGuid())
+                Guid.NewGuid()
             );
             var noStock = await queries.GetCommonAsync(new());
             Assert.True(noStock.IsSuccess);
@@ -240,11 +252,12 @@ public sealed class InventoryBalanceDatabaseTests(
             Assert.Equal(0, recorder.WriteCount);
 
             recorder.Reset();
-            var onlyUnmapped = await new InventoryQueries(
-                scope.ServiceProvider.GetRequiredService<IInventoryRepository>(),
-                scope.ServiceProvider.GetRequiredService<ICanonicalHierarchyRepository>(),
-                new TestActor(unmappedGraph.User.Id)
-            ).GetCommonAsync(new());
+            var onlyUnmapped = await CreateQueries(
+                    scope.ServiceProvider.GetRequiredService<IInventoryRepository>(),
+                    scope.ServiceProvider.GetRequiredService<ICanonicalHierarchyRepository>(),
+                    unmappedGraph.User.Id
+                )
+                .GetCommonAsync(new());
             Assert.True(onlyUnmapped.IsSuccess);
             var unmapped = Assert.Single(onlyUnmapped.Value!.Items);
             Assert.Equal("Other", unmapped.RootIngredient.IngredientKind);
@@ -267,7 +280,7 @@ public sealed class InventoryBalanceDatabaseTests(
             var stock = scope.ServiceProvider.GetRequiredService<IInventoryRepository>();
             var hierarchy =
                 scope.ServiceProvider.GetRequiredService<ICanonicalHierarchyRepository>();
-            var queries = new InventoryQueries(stock, hierarchy, new TestActor(graph.User.Id));
+            var queries = CreateQueries(stock, hierarchy, graph.User.Id);
             var detailed = await queries.GetDetailedAsync(new(Ingredients: [new("Malt", null)]));
             Assert.True(detailed.IsSuccess);
             Assert.Equal(2, detailed.Value!.TotalRows);
@@ -406,10 +419,10 @@ public sealed class InventoryBalanceDatabaseTests(
         {
             using var provider = CreateRepositoryProvider(context);
             await using var scope = provider.CreateAsyncScope();
-            var queries = new InventoryQueries(
+            var queries = CreateQueries(
                 scope.ServiceProvider.GetRequiredService<IInventoryRepository>(),
                 scope.ServiceProvider.GetRequiredService<ICanonicalHierarchyRepository>(),
-                new TestActor(graph.User.Id)
+                graph.User.Id
             );
             var common = await queries.GetCommonAsync(new());
 

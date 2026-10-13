@@ -6,24 +6,24 @@ using BrewBotApp.Application.Recipes.Models.Results;
 
 namespace BrewBotApp.Application.Tests.Recipes;
 
-internal sealed class ActorFake(Guid userId, bool recipesRead = true) : IApplicationActorContext
+internal sealed class ActorFake : IApplicationActorContext
 {
+    private readonly Guid userId;
+
+    public ActorFake(Guid userId)
+    {
+        this.userId = userId;
+    }
+
     public int UserIdReadCount { get; private set; }
-    public int PermissionCheckCount { get; private set; }
 
     public Guid UserId
     {
         get
         {
             this.UserIdReadCount++;
-            return userId;
+            return this.userId;
         }
-    }
-
-    public bool HasPermission(ApplicationPermission permission)
-    {
-        this.PermissionCheckCount++;
-        return permission == ApplicationPermission.RecipesRead && recipesRead;
     }
 }
 

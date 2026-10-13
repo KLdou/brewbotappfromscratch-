@@ -20,13 +20,18 @@
 | Склад | [inventory_get_package](inventory/packages-reservations.md#inventory_get_package) | IInventoryPackageQueries.GetPackageAsync | Application реализован и проверен Codex; tool описан, адаптер отложен |
 | Склад | [inventory_list_active_reservations](inventory/packages-reservations.md#inventory_list_active_reservations) | IInventoryReservationQueries.ListActiveReservationsAsync | Application реализован и проверен Codex; tool описан, адаптер отложен |
 | Справочник | [canonical_search_ingredients](canonical/ingredient-search.md#canonical_search_ingredients) | ICanonicalIngredientQueries.SearchAsync | Application реализован и проверен; tool описан, адаптер отложен |
-| Рецепты | [recipe_list](recipes/list-details.md#recipe_list) | IRecipeQueries.ListRecipesAsync | Исходный код Application реализован; независимая приёмка Codex и GET-верификация ожидаются; tool описан, адаптер отложен |
-| Рецепты | [recipe_get_version](recipes/list-details.md#recipe_get_version) | IRecipeQueries.GetVersionAsync | Исходный код Application реализован; независимая приёмка Codex и GET-верификация ожидаются; tool описан, адаптер отложен |
+| Рецепты | [recipe_list](recipes/list-details.md#recipe_list) | IRecipeQueries.ListRecipesAsync | Application реализован и проверен Codex, включая PostgreSQL GET; tool описан, адаптер отложен |
+| Рецепты | [recipe_get_version](recipes/list-details.md#recipe_get_version) | IRecipeQueries.GetVersionAsync | Application реализован и проверен Codex, включая PostgreSQL GET; tool описан, адаптер отложен |
 
 Контракты упаковок и резервов сверены после APP-INV-02-R1; независимые проверки Codex пройдены.
 Общие ссылки на ингредиенты, списки выбора и отдельные common/detailed DTO сверены в
 [APP-INV-SELECT-01 после C1](../superpowers/reports/2026-10-11-inventory-ingredient-selections-codex.md).
 Окончательная пользовательская приёмка feature-ветки и интеграция в main ещё ожидаются.
+Приёмка рецептов зафиксирована в [отчёте](../superpowers/reports/2026-10-13-recipe-read-queries-acceptance-codex.md).
+Все восемь текущих чтений требуют аутентифицированного trusted actor без отдельных read grants:
+[решение о базовом доступе](../decisions/2026-10-13-basic-read-access.md).
+Общие сервисы и это изменение доступа проверены отдельно в
+[APP-QUERY-COMMON-01](../superpowers/reports/2026-10-13-query-common-services-acceptance-codex.md).
 Универсальный запрос данных остаётся
 [отложенной идеей](../planning/2026-10-10-controlled-read-query-idea.md).
 
@@ -57,7 +62,7 @@
 - Проектное имя, область, статус реализации, связанный Application-метод и DTO.
 - Когда вызывать инструмент и какой результат пользователь ожидает.
 - Аргументы, обязательность, значения по умолчанию, допустимые значения и валидацию.
-- Доверенный контекст, требуемое разрешение и наблюдаемые побочные эффекты.
+- Доверенный контекст, требования аутентификации, необходимые разрешения и наблюдаемые побочные эффекты.
 - Смысл успешного ответа: поля, единицы, неизвестные значения, фильтры и пагинация.
 - Ошибки, отмену и правила интерпретации; пустой результат отличается от отказа.
 - Пример запроса, аргументов и ожидаемого результата, а также связанные сценарии.

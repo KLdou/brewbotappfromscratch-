@@ -2,27 +2,50 @@ using BrewBotApp.Application.Canonical;
 using BrewBotApp.Application.Canonical.Models.Queries;
 using BrewBotApp.Application.Canonical.Models.Results;
 using BrewBotApp.Application.Canonical.Queries;
+using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Common.Models.Ingredients;
 using BrewBotApp.Application.Common.Queries;
+using BrewBotApp.Application.Common.Validation;
 
 namespace BrewBotApp.Application.Tests.Canonical;
 
 public sealed class CanonicalIngredientQueriesTests
 {
+    private static CanonicalIngredientQueries CreateQueries(
+        ICanonicalIngredientSearchRepository repository,
+        IApplicationActorContext actor
+    )
+    {
+        return new CanonicalIngredientQueries(
+            repository,
+            new QueryAccessService(actor),
+            new QueryRequestValidator()
+        );
+    }
+
     [Fact]
     public void Constructor_GuardsAgainstNullDependencies()
     {
         var repo = new CanonicalSearchRepositoryFake();
         var actor = new CanonicalSearchActorFake(Guid.NewGuid());
+        var access = new QueryAccessService(actor);
+        var validator = new QueryRequestValidator();
 
-        Assert.Throws<ArgumentNullException>(() => new CanonicalIngredientQueries(null!, actor));
-        Assert.Throws<ArgumentNullException>(() => new CanonicalIngredientQueries(repo, null!));
+        Assert.Throws<ArgumentNullException>(() =>
+            new CanonicalIngredientQueries(null!, access, validator)
+        );
+        Assert.Throws<ArgumentNullException>(() =>
+            new CanonicalIngredientQueries(repo, null!, validator)
+        );
+        Assert.Throws<ArgumentNullException>(() =>
+            new CanonicalIngredientQueries(repo, access, null!)
+        );
     }
 
     [Fact]
     public async Task SearchAsync_PreCancelledToken_ThrowsOperationCanceledException()
     {
-        var queries = new CanonicalIngredientQueries(
+        var queries = CreateQueries(
             new CanonicalSearchRepositoryFake(),
             new CanonicalSearchActorFake(Guid.NewGuid())
         );
@@ -37,9 +60,9 @@ public sealed class CanonicalIngredientQueriesTests
     [Fact]
     public async Task SearchAsync_EmptyActorId_ReturnsAuthenticationRequired()
     {
-        var actor = new CanonicalSearchActorFake(Guid.Empty, canonicalRead: true);
+        var actor = new CanonicalSearchActorFake(Guid.Empty);
         var repo = new CanonicalSearchRepositoryFake();
-        var queries = new CanonicalIngredientQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.SearchAsync(new CanonicalIngredientSearchQuery("Pilsner"));
 
@@ -47,33 +70,29 @@ public sealed class CanonicalIngredientQueriesTests
         Assert.Equal(QueryFailureKind.AuthenticationRequired, result.Error!.Kind);
         Assert.Null(result.Error.Field);
         Assert.Equal(1, actor.UserIdReadCount);
-        Assert.Equal(0, actor.PermissionCheckCount);
         Assert.Empty(repo.CallOrder);
     }
 
     [Fact]
-    public async Task SearchAsync_MissingPermission_ReturnsPermissionDenied()
+    public async Task SearchAsync_AuthenticatedActor_SucceedsWithoutPermissionCheck()
     {
-        var actor = new CanonicalSearchActorFake(Guid.NewGuid(), canonicalRead: false);
-        var repo = new CanonicalSearchRepositoryFake();
-        var queries = new CanonicalIngredientQueries(repo, actor);
+        var actor = new CanonicalSearchActorFake(Guid.NewGuid());
+        var repo = new CanonicalSearchRepositoryFake { TotalRows = 0, Items = [] };
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.SearchAsync(new CanonicalIngredientSearchQuery("Pilsner"));
 
-        Assert.False(result.IsSuccess);
-        Assert.Equal(QueryFailureKind.PermissionDenied, result.Error!.Kind);
-        Assert.Null(result.Error.Field);
+        Assert.True(result.IsSuccess);
         Assert.Equal(1, actor.UserIdReadCount);
-        Assert.Equal(1, actor.PermissionCheckCount);
-        Assert.Empty(repo.CallOrder);
+        Assert.Equal(["Count", "List"], repo.CallOrder);
     }
 
     [Fact]
     public async Task SearchAsync_NullQuery_ReturnsInvalidRequest_query()
     {
-        var actor = new CanonicalSearchActorFake(Guid.NewGuid(), canonicalRead: true);
+        var actor = new CanonicalSearchActorFake(Guid.NewGuid());
         var repo = new CanonicalSearchRepositoryFake();
-        var queries = new CanonicalIngredientQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.SearchAsync(null!);
 
@@ -89,7 +108,7 @@ public sealed class CanonicalIngredientQueriesTests
     [InlineData("   ")]
     public async Task SearchAsync_NullOrWhitespaceText_ReturnsInvalidRequest_Text(string? text)
     {
-        var queries = new CanonicalIngredientQueries(
+        var queries = CreateQueries(
             new CanonicalSearchRepositoryFake(),
             new CanonicalSearchActorFake(Guid.NewGuid())
         );
@@ -104,7 +123,7 @@ public sealed class CanonicalIngredientQueriesTests
     [Fact]
     public async Task SearchAsync_TextLongerThan200CodeUnits_ReturnsInvalidRequest_Text()
     {
-        var queries = new CanonicalIngredientQueries(
+        var queries = CreateQueries(
             new CanonicalSearchRepositoryFake(),
             new CanonicalSearchActorFake(Guid.NewGuid())
         );
@@ -120,7 +139,7 @@ public sealed class CanonicalIngredientQueriesTests
     [Fact]
     public async Task SearchAsync_ValidationPrecedence_TextBeforeIngredientsBeforeOffsetBeforeLimit()
     {
-        var queries = new CanonicalIngredientQueries(
+        var queries = CreateQueries(
             new CanonicalSearchRepositoryFake(),
             new CanonicalSearchActorFake(Guid.NewGuid())
         );
@@ -162,7 +181,7 @@ public sealed class CanonicalIngredientQueriesTests
     [Fact]
     public async Task SearchAsync_IngredientsExceeding100_ReturnsInvalidRequest_Ingredients()
     {
-        var queries = new CanonicalIngredientQueries(
+        var queries = CreateQueries(
             new CanonicalSearchRepositoryFake(),
             new CanonicalSearchActorFake(Guid.NewGuid())
         );
@@ -180,7 +199,7 @@ public sealed class CanonicalIngredientQueriesTests
     [Fact]
     public async Task SearchAsync_IngredientsIndexedValidationErrors()
     {
-        var queries = new CanonicalIngredientQueries(
+        var queries = CreateQueries(
             new CanonicalSearchRepositoryFake(),
             new CanonicalSearchActorFake(Guid.NewGuid())
         );
@@ -204,7 +223,7 @@ public sealed class CanonicalIngredientQueriesTests
     [Fact]
     public async Task SearchAsync_SinglePageItemWithMultipleMatches_RemainsAmbiguous()
     {
-        var actor = new CanonicalSearchActorFake(Guid.NewGuid(), canonicalRead: true);
+        var actor = new CanonicalSearchActorFake(Guid.NewGuid());
         var candidate = new CanonicalIngredientCandidate(
             new IngredientIdentity("Malt", Guid.NewGuid()),
             "Pilsner",
@@ -213,7 +232,7 @@ public sealed class CanonicalIngredientQueriesTests
             true
         );
         var repository = new CanonicalSearchRepositoryFake { TotalRows = 2, Items = [candidate] };
-        var queries = new CanonicalIngredientQueries(repository, actor);
+        var queries = CreateQueries(repository, actor);
         var result = await queries.SearchAsync(
             new CanonicalIngredientSearchQuery(" Пилснер ", Limit: 1)
         );
@@ -224,14 +243,13 @@ public sealed class CanonicalIngredientQueriesTests
         Assert.Equal(2, result.Value.TotalRows);
         Assert.True(result.Value.HasMore);
         Assert.Equal(1, actor.UserIdReadCount);
-        Assert.Equal(1, actor.PermissionCheckCount);
         Assert.Equal(new[] { "Count", "List" }, repository.CallOrder);
     }
 
     [Fact]
     public async Task SearchAsync_NoMatch_ReturnsZeroRowsAndNoMatchStatus()
     {
-        var queries = new CanonicalIngredientQueries(
+        var queries = CreateQueries(
             new CanonicalSearchRepositoryFake { TotalRows = 0, Items = [] },
             new CanonicalSearchActorFake(Guid.NewGuid())
         );
@@ -255,7 +273,7 @@ public sealed class CanonicalIngredientQueriesTests
             "Base Malt",
             true
         );
-        var queries = new CanonicalIngredientQueries(
+        var queries = CreateQueries(
             new CanonicalSearchRepositoryFake { TotalRows = 1, Items = [candidate] },
             new CanonicalSearchActorFake(Guid.NewGuid())
         );
@@ -272,7 +290,7 @@ public sealed class CanonicalIngredientQueriesTests
     [Fact]
     public async Task SearchAsync_BeyondEnd_PreservesMatchStatus_AndHasMoreFalse()
     {
-        var queries = new CanonicalIngredientQueries(
+        var queries = CreateQueries(
             new CanonicalSearchRepositoryFake { TotalRows = 1, Items = [] },
             new CanonicalSearchActorFake(Guid.NewGuid())
         );
@@ -305,10 +323,7 @@ public sealed class CanonicalIngredientQueriesTests
             await proceedCount.Task;
         };
 
-        var queries = new CanonicalIngredientQueries(
-            repo,
-            new CanonicalSearchActorFake(Guid.NewGuid())
-        );
+        var queries = CreateQueries(repo, new CanonicalSearchActorFake(Guid.NewGuid()));
         var mutableList = new List<IngredientIdentity> { new("Hop", null) };
         var query = new CanonicalIngredientSearchQuery("Saaz", mutableList);
 
@@ -337,10 +352,7 @@ public sealed class CanonicalIngredientQueriesTests
     {
         var expectedEx = new InvalidOperationException("DB failed");
         var repo = new CanonicalSearchRepositoryFake { CountException = expectedEx };
-        var queries = new CanonicalIngredientQueries(
-            repo,
-            new CanonicalSearchActorFake(Guid.NewGuid())
-        );
+        var queries = CreateQueries(repo, new CanonicalSearchActorFake(Guid.NewGuid()));
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             queries.SearchAsync(new CanonicalIngredientSearchQuery("Pilsner"))
@@ -355,10 +367,7 @@ public sealed class CanonicalIngredientQueriesTests
     {
         using var cts = new CancellationTokenSource();
         var repo = new CanonicalSearchRepositoryFake { TotalRows = 1 };
-        var queries = new CanonicalIngredientQueries(
-            repo,
-            new CanonicalSearchActorFake(Guid.NewGuid())
-        );
+        var queries = CreateQueries(repo, new CanonicalSearchActorFake(Guid.NewGuid()));
 
         await queries.SearchAsync(new CanonicalIngredientSearchQuery("Pilsner"), cts.Token);
 

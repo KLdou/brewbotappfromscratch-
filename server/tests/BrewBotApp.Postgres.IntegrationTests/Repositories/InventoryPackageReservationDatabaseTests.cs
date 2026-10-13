@@ -2,6 +2,7 @@ using System.Data.Common;
 using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Common.Models.Ingredients;
 using BrewBotApp.Application.Common.Queries;
+using BrewBotApp.Application.Common.Validation;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Models.Filters;
 using BrewBotApp.Application.Inventory.Models.Queries;
@@ -153,9 +154,6 @@ public sealed class InventoryPackageReservationDatabaseTests(
     private sealed class TestActor(Guid userId) : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
-
-        public bool HasPermission(ApplicationPermission permission) =>
-            permission == ApplicationPermission.InventoryRead;
     }
 
     [Fact]
@@ -555,8 +553,11 @@ public sealed class InventoryPackageReservationDatabaseTests(
         await using var scope = provider.CreateAsyncScope();
         var repo = scope.ServiceProvider.GetRequiredService<IInventoryRepository>();
 
-        var packageQueries = new InventoryPackageQueries(repo, new TestActor(ownerA));
-        var reservationQueries = new InventoryReservationQueries(repo, new TestActor(ownerA));
+        var actorA = new TestActor(ownerA);
+        var accessA = new QueryAccessService(actorA);
+        var validatorA = new QueryRequestValidator();
+        var packageQueries = new InventoryPackageQueries(repo, accessA, validatorA);
+        var reservationQueries = new InventoryReservationQueries(repo, accessA, validatorA);
 
         // 1. ListPackagesAsync: Baseline
         recorder.Reset();

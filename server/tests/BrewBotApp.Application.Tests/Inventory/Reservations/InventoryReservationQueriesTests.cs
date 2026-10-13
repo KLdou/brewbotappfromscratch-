@@ -1,6 +1,7 @@
 using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Common.Models.Ingredients;
 using BrewBotApp.Application.Common.Queries;
+using BrewBotApp.Application.Common.Validation;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Models.Filters;
 using BrewBotApp.Application.Inventory.Models.Results;
@@ -11,28 +12,40 @@ namespace BrewBotApp.Application.Tests.Inventory.Reservations;
 
 public sealed class InventoryReservationQueriesTests
 {
+    private static InventoryReservationQueries CreateQueries(
+        IInventoryRepository repo,
+        IApplicationActorContext actor,
+        IQueryRequestValidator? validator = null
+    ) => new(repo, new QueryAccessService(actor), validator ?? new QueryRequestValidator());
+
     [Fact]
     public void Constructor_NullDependencies_ThrowsArgumentNullException()
     {
         var repo = new InventoryReadRepositoryFake();
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
+        var access = new QueryAccessService(actor);
+        var validator = new QueryRequestValidator();
 
         Assert.Throws<ArgumentNullException>(
             "inventoryRepository",
-            () => new InventoryReservationQueries(null!, actor)
+            () => new InventoryReservationQueries(null!, access, validator)
         );
         Assert.Throws<ArgumentNullException>(
-            "actorContext",
-            () => new InventoryReservationQueries(repo, null!)
+            "accessService",
+            () => new InventoryReservationQueries(repo, null!, validator)
+        );
+        Assert.Throws<ArgumentNullException>(
+            "requestValidator",
+            () => new InventoryReservationQueries(repo, access, null!)
         );
     }
 
     [Fact]
     public async Task ListActiveReservationsAsync_PreCancelledToken_ThrowsBeforeActorReadOrRepoCalls()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryReservationQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
@@ -41,16 +54,15 @@ public sealed class InventoryReservationQueriesTests
         );
 
         Assert.Equal(0, actor.UserIdReadCount);
-        Assert.Equal(0, actor.PermissionCheckCount);
         Assert.Empty(repo.CallOrder);
     }
 
     [Fact]
     public async Task ListActiveReservationsAsync_UnauthenticatedActor_ReturnsAuthenticationRequiredWithoutRepoCalls()
     {
-        var actor = new ActorFake(Guid.Empty, inventoryRead: true);
+        var actor = new ActorFake(Guid.Empty);
         var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryReservationQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.ListActiveReservationsAsync(new InventoryReservationFilter());
 
@@ -58,47 +70,43 @@ public sealed class InventoryReservationQueriesTests
         Assert.Equal(QueryFailureKind.AuthenticationRequired, result.Error!.Kind);
         Assert.Null(result.Error.Field);
         Assert.Equal(1, actor.UserIdReadCount);
-        Assert.Equal(0, actor.PermissionCheckCount);
         Assert.Empty(repo.CallOrder);
     }
 
     [Fact]
-    public async Task ListActiveReservationsAsync_PermissionDenied_ReturnsPermissionDeniedWithoutRepoCalls()
+    public async Task ListActiveReservationsAsync_AuthenticatedActor_SucceedsWithoutPermissionCheck()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: false);
+        var actor = new ActorFake(Guid.NewGuid());
         var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryReservationQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.ListActiveReservationsAsync(new InventoryReservationFilter());
 
-        Assert.False(result.IsSuccess);
-        Assert.Equal(QueryFailureKind.PermissionDenied, result.Error!.Kind);
-        Assert.Null(result.Error.Field);
+        Assert.True(result.IsSuccess);
         Assert.Equal(1, actor.UserIdReadCount);
-        Assert.Equal(1, actor.PermissionCheckCount);
-        Assert.Empty(repo.CallOrder);
+        Assert.NotEmpty(repo.CallOrder);
     }
 
     [Fact]
-    public async Task ListActiveReservationsAsync_PermissionDenied_OccursBeforeInputValidation()
+    public async Task ListActiveReservationsAsync_UnauthenticatedActor_OccursBeforeInputValidation()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: false);
+        var actor = new ActorFake(Guid.Empty);
         var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryReservationQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.ListActiveReservationsAsync(null!);
 
         Assert.False(result.IsSuccess);
-        Assert.Equal(QueryFailureKind.PermissionDenied, result.Error!.Kind);
+        Assert.Equal(QueryFailureKind.AuthenticationRequired, result.Error!.Kind);
         Assert.Empty(repo.CallOrder);
     }
 
     [Fact]
     public async Task ListActiveReservationsAsync_NullQuery_ReturnsInvalidRequest()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryReservationQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.ListActiveReservationsAsync(null!);
 
@@ -111,9 +119,9 @@ public sealed class InventoryReservationQueriesTests
     [Fact]
     public async Task ListActiveReservationsAsync_EmptyInventoryItemId_ReturnsInvalidRequest()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryReservationQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.ListActiveReservationsAsync(
             new InventoryReservationFilter(InventoryItemId: Guid.Empty)
@@ -135,9 +143,9 @@ public sealed class InventoryReservationQueriesTests
         string invalidKind
     )
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryReservationQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.ListActiveReservationsAsync(
             new InventoryReservationFilter(Ingredients: [new(invalidKind, null)])
@@ -160,9 +168,9 @@ public sealed class InventoryReservationQueriesTests
         string expectedField
     )
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryReservationQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.ListActiveReservationsAsync(
             new InventoryReservationFilter(Offset: offset, Limit: limit)
@@ -189,9 +197,9 @@ public sealed class InventoryReservationQueriesTests
         ];
         foreach (var kind in validKinds)
         {
-            var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+            var actor = new ActorFake(Guid.NewGuid());
             var repo = new InventoryReadRepositoryFake { ReservationCount = 0, Reservations = [] };
-            var queries = new InventoryReservationQueries(repo, actor);
+            var queries = CreateQueries(repo, actor);
 
             var result = await queries.ListActiveReservationsAsync(
                 new InventoryReservationFilter(Ingredients: [new(kind, null)])
@@ -205,7 +213,7 @@ public sealed class InventoryReservationQueriesTests
     public async Task ListActiveReservationsAsync_SuccessfulQuery_SequentiallyCountsThenListsOnSameOwnerWithQueryEcho()
     {
         var userId = Guid.NewGuid();
-        var actor = new ActorFake(userId, inventoryRead: true);
+        var actor = new ActorFake(userId);
         var res1 = CreateSnapshot(Guid.NewGuid());
         var res2 = CreateSnapshot(Guid.NewGuid());
         var repo = new InventoryReadRepositoryFake
@@ -213,7 +221,7 @@ public sealed class InventoryReservationQueriesTests
             ReservationCount = 4,
             Reservations = [res1, res2],
         };
-        var queries = new InventoryReservationQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
         var filter = new InventoryReservationFilter(
             Ingredients: [new("Hop", null)],
             Offset: 0,
@@ -264,7 +272,7 @@ public sealed class InventoryReservationQueriesTests
         bool expectedHasMore
     )
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var items = Enumerable
             .Range(0, returnedCount)
             .Select(_ => CreateSnapshot(Guid.NewGuid()))
@@ -274,7 +282,7 @@ public sealed class InventoryReservationQueriesTests
             ReservationCount = totalRows,
             Reservations = items,
         };
-        var queries = new InventoryReservationQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
         var query = new InventoryReservationFilter(Offset: offset, Limit: limit);
 
         var result = await queries.ListActiveReservationsAsync(query);
@@ -289,10 +297,10 @@ public sealed class InventoryReservationQueriesTests
     [Fact]
     public async Task ListActiveReservationsAsync_CountFailure_PropagatesExceptionAndPreventsList()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var expectedEx = new InvalidOperationException("Count failed");
         var repo = new InventoryReadRepositoryFake { ReservationCountFailure = expectedEx };
-        var queries = new InventoryReservationQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var actualEx = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             queries.ListActiveReservationsAsync(new InventoryReservationFilter())
@@ -307,14 +315,14 @@ public sealed class InventoryReservationQueriesTests
     [Fact]
     public async Task ListActiveReservationsAsync_ListFailure_PropagatesException()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var expectedEx = new InvalidOperationException("List failed");
         var repo = new InventoryReadRepositoryFake
         {
             ReservationCount = 1,
             ReservationListFailure = expectedEx,
         };
-        var queries = new InventoryReservationQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var actualEx = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             queries.ListActiveReservationsAsync(new InventoryReservationFilter())
@@ -327,9 +335,9 @@ public sealed class InventoryReservationQueriesTests
     [Fact]
     public async Task ListActiveReservationsAsync_SimultaneousInvalidFields_FollowsPrecedenceWithZeroRepoCalls()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryReservationQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         // 1. InventoryItemId empty precedes Ingredients
         var r1 = await queries.ListActiveReservationsAsync(
@@ -374,9 +382,9 @@ public sealed class InventoryReservationQueriesTests
     [Fact]
     public async Task ListActiveReservationsAsync_NullAndEmptyIngredients_BothImposeNoSubjectRestrictionAndEcho()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var repo = new InventoryReadRepositoryFake { ReservationCount = 0, Reservations = [] };
-        var queries = new InventoryReservationQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var nullRes = await queries.ListActiveReservationsAsync(
             new InventoryReservationFilter(Ingredients: null)
@@ -399,9 +407,9 @@ public sealed class InventoryReservationQueriesTests
     [Fact]
     public async Task ListActiveReservationsAsync_Boundary100Passes_101RejectsWithIngredients()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var repo = new InventoryReadRepositoryFake { ReservationCount = 0, Reservations = [] };
-        var queries = new InventoryReservationQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var list100 = Enumerable
             .Range(0, 100)
@@ -427,9 +435,9 @@ public sealed class InventoryReservationQueriesTests
     [Fact]
     public async Task ListActiveReservationsAsync_RejectsInvalidElementsAtNonzeroIndices()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryReservationQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var nullElem = await queries.ListActiveReservationsAsync(
             new(Ingredients: [new("Hop", null), null!])
@@ -457,7 +465,7 @@ public sealed class InventoryReservationQueriesTests
     [Fact]
     public async Task ListActiveReservationsAsync_PreservesMutableListSnapshot()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var repo = new InventoryReadRepositoryFake { ReservationCount = 1, Reservations = [] };
         var countEntered = new TaskCompletionSource<bool>(
             TaskCreationOptions.RunContinuationsAsynchronously
@@ -473,7 +481,7 @@ public sealed class InventoryReservationQueriesTests
             return 1;
         };
 
-        var queries = new InventoryReservationQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
         var mutable = new List<IngredientIdentity> { new("Hop", null) };
         var filter = new InventoryReservationFilter(Ingredients: mutable);
 
@@ -501,28 +509,28 @@ public sealed class InventoryReservationQueriesTests
     [Fact]
     public async Task ListActiveReservationsAsync_AccessFailurePrecedesCollectionEnumeration()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: false);
+        var actor = new ActorFake(Guid.Empty);
         var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryReservationQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var exploding = new ExplodingList();
         var res = await queries.ListActiveReservationsAsync(new(Ingredients: exploding));
 
         Assert.False(res.IsSuccess);
-        Assert.Equal(QueryFailureKind.PermissionDenied, res.Error!.Kind);
+        Assert.Equal(QueryFailureKind.AuthenticationRequired, res.Error!.Kind);
         Assert.Empty(repo.CallOrder);
     }
 
     [Fact]
     public async Task ListActiveReservationsAsync_CountRepositoryCancellation_PropagatesTokenAndPreventsList()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         using var cts = new CancellationTokenSource();
         var repo = new InventoryReadRepositoryFake
         {
             ReservationCountFailure = new OperationCanceledException(cts.Token),
         };
-        var queries = new InventoryReservationQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var ex = await Assert.ThrowsAsync<OperationCanceledException>(() =>
             queries.ListActiveReservationsAsync(new InventoryReservationFilter(), cts.Token)
@@ -537,14 +545,14 @@ public sealed class InventoryReservationQueriesTests
     [Fact]
     public async Task ListActiveReservationsAsync_ListRepositoryCancellation_PropagatesToken()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         using var cts = new CancellationTokenSource();
         var repo = new InventoryReadRepositoryFake
         {
             ReservationCount = 1,
             ReservationListFailure = new OperationCanceledException(cts.Token),
         };
-        var queries = new InventoryReservationQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var ex = await Assert.ThrowsAsync<OperationCanceledException>(() =>
             queries.ListActiveReservationsAsync(new InventoryReservationFilter(), cts.Token)
@@ -559,7 +567,7 @@ public sealed class InventoryReservationQueriesTests
     [Fact]
     public async Task ListActiveReservationsAsync_PreservesCanonicalOnlyIdentityFulfilledReservedAndSeparateUnits()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var canonicalId = Guid.NewGuid();
         var packageId = Guid.NewGuid();
         var brewPlanId = Guid.NewGuid();
@@ -617,7 +625,7 @@ public sealed class InventoryReservationQueriesTests
             ReservationCount = 3,
             Reservations = [res1, res2, res3],
         };
-        var queries = new InventoryReservationQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.ListActiveReservationsAsync(new InventoryReservationFilter());
 

@@ -1,5 +1,6 @@
 using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Common.Queries;
+using BrewBotApp.Application.Common.Validation;
 using BrewBotApp.Application.Recipes.Models.Queries;
 using BrewBotApp.Application.Recipes.Models.Results;
 
@@ -8,13 +9,21 @@ namespace BrewBotApp.Application.Recipes.Queries;
 public sealed class RecipeQueries : IRecipeQueries
 {
     private readonly IRecipeRepository recipeRepository;
-    private readonly IApplicationActorContext actorContext;
+    private readonly IQueryAccessService accessService;
+    private readonly IQueryRequestValidator requestValidator;
 
-    public RecipeQueries(IRecipeRepository recipeRepository, IApplicationActorContext actorContext)
+    public RecipeQueries(
+        IRecipeRepository recipeRepository,
+        IQueryAccessService accessService,
+        IQueryRequestValidator requestValidator
+    )
     {
         this.recipeRepository =
             recipeRepository ?? throw new ArgumentNullException(nameof(recipeRepository));
-        this.actorContext = actorContext ?? throw new ArgumentNullException(nameof(actorContext));
+        this.accessService =
+            accessService ?? throw new ArgumentNullException(nameof(accessService));
+        this.requestValidator =
+            requestValidator ?? throw new ArgumentNullException(nameof(requestValidator));
     }
 
     public async Task<QueryResult<RecipePage>> ListRecipesAsync(
@@ -22,13 +31,13 @@ public sealed class RecipeQueries : IRecipeQueries
         CancellationToken cancellationToken = default
     )
     {
-        var access = this.CheckAccess(cancellationToken);
+        var access = this.accessService.CheckAccess(cancellationToken);
         if (access.Error is not null)
         {
             return QueryResult<RecipePage>.Failure(access.Error);
         }
 
-        var (querySnapshot, validation) = ValidateListQuery(query);
+        var (querySnapshot, validation) = this.ValidateListQuery(query);
         if (validation is not null)
         {
             return QueryResult<RecipePage>.Failure(validation);
@@ -46,7 +55,7 @@ public sealed class RecipeQueries : IRecipeQueries
         CancellationToken cancellationToken = default
     )
     {
-        var access = this.CheckAccess(cancellationToken);
+        var access = this.accessService.CheckAccess(cancellationToken);
         if (access.Error is not null)
         {
             return QueryResult<RecipeDetails>.Failure(access.Error);
@@ -61,40 +70,17 @@ public sealed class RecipeQueries : IRecipeQueries
         return await this.recipeRepository.GetVersionAsync(access.UserId, query, cancellationToken);
     }
 
-    private (Guid UserId, QueryError? Error) CheckAccess(CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        var userId = this.actorContext.UserId;
-        if (userId == Guid.Empty)
-        {
-            return (Guid.Empty, new QueryError(QueryFailureKind.AuthenticationRequired));
-        }
-
-        if (!this.actorContext.HasPermission(ApplicationPermission.RecipesRead))
-        {
-            return (Guid.Empty, new QueryError(QueryFailureKind.PermissionDenied));
-        }
-
-        return (userId, null);
-    }
-
-    private static (RecipeListQuery? Snapshot, QueryError? Error) ValidateListQuery(
-        RecipeListQuery? query
-    )
+    private (RecipeListQuery? Snapshot, QueryError? Error) ValidateListQuery(RecipeListQuery? query)
     {
         if (query is null)
         {
             return (null, new QueryError(QueryFailureKind.InvalidRequest, "query"));
         }
 
-        if (query.Offset < 0)
+        var pagingError = this.requestValidator.ValidatePagination(query.Offset, query.Limit);
+        if (pagingError is not null)
         {
-            return (null, new QueryError(QueryFailureKind.InvalidRequest, nameof(query.Offset)));
-        }
-
-        if (query.Limit is < 1 or > 200)
-        {
-            return (null, new QueryError(QueryFailureKind.InvalidRequest, nameof(query.Limit)));
+            return (null, pagingError);
         }
 
         string? normalizedText = null;

@@ -42,10 +42,7 @@ public sealed class CanonicalIngredientQueriesRegistrationTests
     public async Task Coexisting_scopes_keep_immutable_actors_scoped_handlers_and_instances_isolated()
     {
         var services = new ServiceCollection().AddBrewBotApplication();
-        services.AddScoped<IApplicationActorContext>(_ => new RegistrationActor(
-            Guid.NewGuid(),
-            canRead: true
-        ));
+        services.AddScoped<IApplicationActorContext>(_ => new RegistrationActor(Guid.NewGuid()));
         services.AddScoped<ICanonicalIngredientSearchRepository, FakeScopeSearchRepository>();
 
         using var provider = services.BuildServiceProvider(
@@ -91,13 +88,10 @@ public sealed class CanonicalIngredientQueriesRegistrationTests
     }
 
     [Fact]
-    public async Task Registration_does_not_grant_unintended_permission()
+    public async Task Registration_requires_authenticated_actor_to_query()
     {
         var services = new ServiceCollection().AddBrewBotApplication();
-        services.AddScoped<IApplicationActorContext>(_ => new RegistrationActor(
-            Guid.NewGuid(),
-            canRead: false
-        ));
+        services.AddScoped<IApplicationActorContext>(_ => new RegistrationActor(Guid.Empty));
         services.AddScoped<ICanonicalIngredientSearchRepository, FakeScopeSearchRepository>();
 
         using var provider = services.BuildServiceProvider();
@@ -107,15 +101,12 @@ public sealed class CanonicalIngredientQueriesRegistrationTests
         var result = await query.SearchAsync(new CanonicalIngredientSearchQuery("Pilsner"));
 
         Assert.False(result.IsSuccess);
-        Assert.Equal(QueryFailureKind.PermissionDenied, result.Error!.Kind);
+        Assert.Equal(QueryFailureKind.AuthenticationRequired, result.Error!.Kind);
     }
 
-    private sealed class RegistrationActor(Guid userId, bool canRead) : IApplicationActorContext
+    private sealed class RegistrationActor(Guid userId) : IApplicationActorContext
     {
         public Guid UserId => userId;
-
-        public bool HasPermission(ApplicationPermission permission) =>
-            canRead && permission == ApplicationPermission.CanonicalRead;
     }
 
     private sealed class FakeScopeSearchRepository : ICanonicalIngredientSearchRepository

@@ -146,7 +146,7 @@ Null-элемент или пара с обоими null-полями недоп
 По умолчанию читаются неархивные упаковки с CurrentAmount>0. Неактивный canonical ingredient
 не скрывает имеющийся stock. CancellationToken передаёт host; агент его не назначает.
 UserId, ownerId и permissions не входят в аргументы. Доверенный scoped actor уже установлен
-до вызова, требуется InventoryRead. Ни чтение, ни смена фильтров не меняют этого пользователя.
+до вызова, требуется только аутентифицированный контекст владельца. Ни чтение, ни смена фильтров не меняют этого пользователя.
 Операции не изменяют склад, не резервируют его и не запускают варку.
 
 ## Интерпретация результата и пагинация
@@ -179,15 +179,16 @@ Amount — физический остаток, включая зарезерв�
 
 ## Ошибки и отмена
 
-Порядок Application: проверить отмену, прочитать trusted UserId один раз, проверить
-InventoryRead, затем query, размер списка Ingredients (>100), элементы Ingredients в порядке индексов
+Порядок Application: проверить отмену, прочитать trusted UserId один раз через IQueryAccessService
+(возвращает AuthenticationRequired при пустом UserId), затем проверить
+query, размер списка Ingredients (>100), элементы Ingredients в порядке индексов
 (пара null/empty -> IngredientKind -> CanonicalIngredientId), Offset и Limit.
 При отказе репозитории не вызываются. Наличие чужих упаковок не проверяется и не раскрывается.
+IQueryRequestValidator переиспользуется для пагинации и снимка Ingredients; query проверяет сам сценарий.
 
 | QueryError.Kind | Field | Интерпретация для агента |
 | --- | --- | --- |
 | AuthenticationRequired | null | Trusted actor содержит пустой UserId; не предлагать модели назначить ID, требуется восстановление доверенной сессии |
-| PermissionDenied | null | Нет InventoryRead; отказ в доступе, а не пустой склад |
 | InvalidRequest | query, Ingredients, Ingredients[i], Ingredients[i].IngredientKind, Ingredients[i].CanonicalIngredientId, Offset или Limit | Исправить указанный ввод; не повторять тот же неверный вызов |
 | InvalidData | CanonicalHierarchy | Только common: в используемой цепочке цикл, отсутствующий предок или переход между типами; не выдавать частичные суммы и не исправлять словарь чтением |
 

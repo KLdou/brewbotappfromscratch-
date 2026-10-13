@@ -42,10 +42,7 @@ public sealed class RecipeQueriesRegistrationTests
             .AddBrewBotApplication()
             .AddBrewBotPersistence("Host=localhost;Database=test;Username=test;Password=test");
 
-        services.AddScoped<IApplicationActorContext>(_ => new RegistrationActor(
-            Guid.NewGuid(),
-            canRead: true
-        ));
+        services.AddScoped<IApplicationActorContext>(_ => new RegistrationActor(Guid.NewGuid()));
 
         await using var provider = services.BuildServiceProvider(
             new ServiceProviderOptions { ValidateScopes = true }
@@ -73,12 +70,9 @@ public sealed class RecipeQueriesRegistrationTests
         Assert.NotSame(uowA, uowB);
     }
 
-    private sealed class RegistrationActor(Guid userId, bool canRead) : IApplicationActorContext
+    private sealed class RegistrationActor(Guid userId) : IApplicationActorContext
     {
         public Guid UserId => userId;
-
-        public bool HasPermission(ApplicationPermission permission) =>
-            permission == ApplicationPermission.RecipesRead && canRead;
     }
 
     private sealed class FakeRecipeRepository : IRecipeRepository

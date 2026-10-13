@@ -100,9 +100,6 @@ public sealed class InventoryQueriesRegistrationTests
     private sealed class ImmutableActor(Guid userId) : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
-
-        public bool HasPermission(ApplicationPermission permission) =>
-            permission == ApplicationPermission.InventoryRead;
     }
 
     private class ScopeInventoryRepository : IInventoryRepository

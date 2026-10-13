@@ -1,6 +1,7 @@
 using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Common.Models.Ingredients;
 using BrewBotApp.Application.Common.Queries;
+using BrewBotApp.Application.Common.Validation;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Models.Filters;
 using BrewBotApp.Application.Inventory.Models.Queries;
@@ -12,28 +13,40 @@ namespace BrewBotApp.Application.Tests.Inventory.Packages;
 
 public sealed class InventoryPackageQueriesTests
 {
+    private static InventoryPackageQueries CreateQueries(
+        IInventoryRepository repo,
+        IApplicationActorContext actor,
+        IQueryRequestValidator? validator = null
+    ) => new(repo, new QueryAccessService(actor), validator ?? new QueryRequestValidator());
+
     [Fact]
     public void Constructor_NullDependencies_ThrowsArgumentNullException()
     {
         var repo = new InventoryReadRepositoryFake();
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
+        var access = new QueryAccessService(actor);
+        var validator = new QueryRequestValidator();
 
         Assert.Throws<ArgumentNullException>(
             "inventoryRepository",
-            () => new InventoryPackageQueries(null!, actor)
+            () => new InventoryPackageQueries(null!, access, validator)
         );
         Assert.Throws<ArgumentNullException>(
-            "actorContext",
-            () => new InventoryPackageQueries(repo, null!)
+            "accessService",
+            () => new InventoryPackageQueries(repo, null!, validator)
+        );
+        Assert.Throws<ArgumentNullException>(
+            "requestValidator",
+            () => new InventoryPackageQueries(repo, access, null!)
         );
     }
 
     [Fact]
     public async Task ListPackagesAsync_PreCancelledToken_ThrowsBeforeActorReadOrRepoCalls()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
@@ -42,16 +55,15 @@ public sealed class InventoryPackageQueriesTests
         );
 
         Assert.Equal(0, actor.UserIdReadCount);
-        Assert.Equal(0, actor.PermissionCheckCount);
         Assert.Empty(repo.CallOrder);
     }
 
     [Fact]
     public async Task ListPackagesAsync_UnauthenticatedActor_ReturnsAuthenticationRequiredWithoutRepoCalls()
     {
-        var actor = new ActorFake(Guid.Empty, inventoryRead: true);
+        var actor = new ActorFake(Guid.Empty);
         var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.ListPackagesAsync(new InventoryPackageFilter());
 
@@ -59,47 +71,43 @@ public sealed class InventoryPackageQueriesTests
         Assert.Equal(QueryFailureKind.AuthenticationRequired, result.Error!.Kind);
         Assert.Null(result.Error.Field);
         Assert.Equal(1, actor.UserIdReadCount);
-        Assert.Equal(0, actor.PermissionCheckCount);
         Assert.Empty(repo.CallOrder);
     }
 
     [Fact]
-    public async Task ListPackagesAsync_PermissionDenied_ReturnsPermissionDeniedWithoutRepoCalls()
+    public async Task ListPackagesAsync_AuthenticatedActor_SucceedsWithoutPermissionCheck()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: false);
+        var actor = new ActorFake(Guid.NewGuid());
         var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.ListPackagesAsync(new InventoryPackageFilter());
 
-        Assert.False(result.IsSuccess);
-        Assert.Equal(QueryFailureKind.PermissionDenied, result.Error!.Kind);
-        Assert.Null(result.Error.Field);
+        Assert.True(result.IsSuccess);
         Assert.Equal(1, actor.UserIdReadCount);
-        Assert.Equal(1, actor.PermissionCheckCount);
-        Assert.Empty(repo.CallOrder);
+        Assert.NotEmpty(repo.CallOrder);
     }
 
     [Fact]
-    public async Task ListPackagesAsync_PermissionDenied_OccursBeforeInputValidation()
+    public async Task ListPackagesAsync_UnauthenticatedActor_OccursBeforeInputValidation()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: false);
+        var actor = new ActorFake(Guid.Empty);
         var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.ListPackagesAsync(null!);
 
         Assert.False(result.IsSuccess);
-        Assert.Equal(QueryFailureKind.PermissionDenied, result.Error!.Kind);
+        Assert.Equal(QueryFailureKind.AuthenticationRequired, result.Error!.Kind);
         Assert.Empty(repo.CallOrder);
     }
 
     [Fact]
     public async Task ListPackagesAsync_NullQuery_ReturnsInvalidRequest()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.ListPackagesAsync(null!);
 
@@ -117,9 +125,9 @@ public sealed class InventoryPackageQueriesTests
     [InlineData("   ")]
     public async Task ListPackagesAsync_InvalidKindOrCase_ReturnsInvalidRequest(string invalidKind)
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.ListPackagesAsync(
             new InventoryPackageFilter(Ingredients: [new(invalidKind, null)])
@@ -142,9 +150,9 @@ public sealed class InventoryPackageQueriesTests
         string expectedField
     )
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.ListPackagesAsync(
             new InventoryPackageFilter(Offset: offset, Limit: limit)
@@ -171,9 +179,9 @@ public sealed class InventoryPackageQueriesTests
         ];
         foreach (var kind in validKinds)
         {
-            var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+            var actor = new ActorFake(Guid.NewGuid());
             var repo = new InventoryReadRepositoryFake { PackageCount = 0, Packages = [] };
-            var queries = new InventoryPackageQueries(repo, actor);
+            var queries = CreateQueries(repo, actor);
 
             var result = await queries.ListPackagesAsync(
                 new InventoryPackageFilter(Ingredients: [new(kind, null)])
@@ -187,11 +195,11 @@ public sealed class InventoryPackageQueriesTests
     public async Task ListPackagesAsync_SuccessfulQuery_SequentiallyCountsThenListsOnSameOwnerWithQueryEcho()
     {
         var userId = Guid.NewGuid();
-        var actor = new ActorFake(userId, inventoryRead: true);
+        var actor = new ActorFake(userId);
         var item1 = CreateSummary(Guid.NewGuid(), "Saaz");
         var item2 = CreateSummary(Guid.NewGuid(), "Cascade");
         var repo = new InventoryReadRepositoryFake { PackageCount = 5, Packages = [item1, item2] };
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
         var filter = new InventoryPackageFilter(
             Ingredients: [new("Hop", null)],
             Offset: 0,
@@ -242,13 +250,13 @@ public sealed class InventoryPackageQueriesTests
         bool expectedHasMore
     )
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var items = Enumerable
             .Range(0, returnedCount)
             .Select(_ => CreateSummary(Guid.NewGuid()))
             .ToArray();
         var repo = new InventoryReadRepositoryFake { PackageCount = totalRows, Packages = items };
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
         var query = new InventoryPackageFilter(Offset: offset, Limit: limit);
 
         var result = await queries.ListPackagesAsync(query);
@@ -263,10 +271,10 @@ public sealed class InventoryPackageQueriesTests
     [Fact]
     public async Task ListPackagesAsync_CountFailure_PropagatesExceptionAndPreventsList()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var expectedEx = new InvalidOperationException("Count failed");
         var repo = new InventoryReadRepositoryFake { PackageCountFailure = expectedEx };
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var actualEx = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             queries.ListPackagesAsync(new InventoryPackageFilter())
@@ -281,14 +289,14 @@ public sealed class InventoryPackageQueriesTests
     [Fact]
     public async Task ListPackagesAsync_ListFailure_PropagatesException()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var expectedEx = new InvalidOperationException("List failed");
         var repo = new InventoryReadRepositoryFake
         {
             PackageCount = 1,
             PackageListFailure = expectedEx,
         };
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var actualEx = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             queries.ListPackagesAsync(new InventoryPackageFilter())
@@ -301,9 +309,9 @@ public sealed class InventoryPackageQueriesTests
     [Fact]
     public async Task ListPackagesAsync_NullAndEmptyIngredients_BothImposeNoSubjectRestrictionAndEcho()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var repo = new InventoryReadRepositoryFake { PackageCount = 0, Packages = [] };
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var nullRes = await queries.ListPackagesAsync(
             new InventoryPackageFilter(Ingredients: null)
@@ -324,9 +332,9 @@ public sealed class InventoryPackageQueriesTests
     [Fact]
     public async Task ListPackagesAsync_Boundary100Passes_101RejectsWithIngredients()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var repo = new InventoryReadRepositoryFake { PackageCount = 0, Packages = [] };
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var list100 = Enumerable
             .Range(0, 100)
@@ -352,9 +360,9 @@ public sealed class InventoryPackageQueriesTests
     [Fact]
     public async Task ListPackagesAsync_RejectsInvalidElementsAtNonzeroIndices()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var nullElem = await queries.ListPackagesAsync(new(Ingredients: [new("Hop", null), null!]));
         Assert.Equal("Ingredients[1]", nullElem.Error!.Field);
@@ -380,7 +388,7 @@ public sealed class InventoryPackageQueriesTests
     [Fact]
     public async Task ListPackagesAsync_PreservesMutableListSnapshot()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var repo = new InventoryReadRepositoryFake { PackageCount = 1, Packages = [] };
         var countEntered = new TaskCompletionSource<bool>(
             TaskCreationOptions.RunContinuationsAsynchronously
@@ -396,7 +404,7 @@ public sealed class InventoryPackageQueriesTests
             return 1;
         };
 
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
         var mutable = new List<IngredientIdentity> { new("Hop", null) };
         var filter = new InventoryPackageFilter(Ingredients: mutable);
 
@@ -424,24 +432,24 @@ public sealed class InventoryPackageQueriesTests
     [Fact]
     public async Task ListPackagesAsync_AccessFailurePrecedesCollectionEnumeration()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: false);
+        var actor = new ActorFake(Guid.Empty);
         var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var exploding = new ExplodingList();
         var res = await queries.ListPackagesAsync(new(Ingredients: exploding));
 
         Assert.False(res.IsSuccess);
-        Assert.Equal(QueryFailureKind.PermissionDenied, res.Error!.Kind);
+        Assert.Equal(QueryFailureKind.AuthenticationRequired, res.Error!.Kind);
         Assert.Empty(repo.CallOrder);
     }
 
     [Fact]
     public async Task GetPackageAsync_PreCancelledToken_ThrowsBeforeActorReadOrRepoCalls()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
@@ -456,9 +464,9 @@ public sealed class InventoryPackageQueriesTests
     [Fact]
     public async Task GetPackageAsync_UnauthenticatedActor_ReturnsAuthenticationRequired()
     {
-        var actor = new ActorFake(Guid.Empty, inventoryRead: true);
+        var actor = new ActorFake(Guid.Empty);
         var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.GetPackageAsync(new InventoryPackageQuery(Guid.NewGuid()));
 
@@ -470,25 +478,25 @@ public sealed class InventoryPackageQueriesTests
     }
 
     [Fact]
-    public async Task GetPackageAsync_PermissionDenied_ReturnsPermissionDeniedBeforeInputValidation()
+    public async Task GetPackageAsync_Unauthenticated_ReturnsAuthenticationRequiredBeforeInputValidation()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: false);
+        var actor = new ActorFake(Guid.Empty);
         var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.GetPackageAsync(new InventoryPackageQuery(Guid.Empty));
 
         Assert.False(result.IsSuccess);
-        Assert.Equal(QueryFailureKind.PermissionDenied, result.Error!.Kind);
+        Assert.Equal(QueryFailureKind.AuthenticationRequired, result.Error!.Kind);
         Assert.Empty(repo.CallOrder);
     }
 
     [Fact]
     public async Task GetPackageAsync_NullQuery_ReturnsInvalidRequest()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.GetPackageAsync(null!);
 
@@ -501,9 +509,9 @@ public sealed class InventoryPackageQueriesTests
     [Fact]
     public async Task GetPackageAsync_EmptyPackageId_ReturnsInvalidRequest()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var repo = new InventoryReadRepositoryFake();
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.GetPackageAsync(new InventoryPackageQuery(Guid.Empty));
 
@@ -516,9 +524,9 @@ public sealed class InventoryPackageQueriesTests
     [Fact]
     public async Task GetPackageAsync_NotFoundOrForeign_ReturnsNotFoundWithNullField()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var repo = new InventoryReadRepositoryFake { PackageDetails = null };
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var missing = await queries.GetPackageAsync(new InventoryPackageQuery(Guid.NewGuid()));
 
@@ -534,10 +542,10 @@ public sealed class InventoryPackageQueriesTests
     {
         var userId = Guid.NewGuid();
         var packageId = Guid.NewGuid();
-        var actor = new ActorFake(userId, inventoryRead: true);
+        var actor = new ActorFake(userId);
         var details = CreateDetails(packageId);
         var repo = new InventoryReadRepositoryFake { PackageDetails = details };
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
         using var cts = new CancellationTokenSource();
 
         var result = await queries.GetPackageAsync(
@@ -548,7 +556,6 @@ public sealed class InventoryPackageQueriesTests
         Assert.True(result.IsSuccess);
         Assert.Same(details, result.Value);
         Assert.Equal(1, actor.UserIdReadCount);
-        Assert.Equal(1, actor.PermissionCheckCount);
         Assert.Single(repo.PackageGetCalls);
         Assert.Equal(userId, repo.PackageGetCalls[0].OwnerId);
         Assert.Equal(packageId, repo.PackageGetCalls[0].PackageId);
@@ -559,13 +566,13 @@ public sealed class InventoryPackageQueriesTests
     [Fact]
     public async Task ListPackagesAsync_CountRepositoryCancellation_PropagatesTokenAndPreventsList()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         using var cts = new CancellationTokenSource();
         var repo = new InventoryReadRepositoryFake
         {
             PackageCountFailure = new OperationCanceledException(cts.Token),
         };
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var ex = await Assert.ThrowsAsync<OperationCanceledException>(() =>
             queries.ListPackagesAsync(new InventoryPackageFilter(), cts.Token)
@@ -580,14 +587,14 @@ public sealed class InventoryPackageQueriesTests
     [Fact]
     public async Task ListPackagesAsync_ListRepositoryCancellation_PropagatesToken()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         using var cts = new CancellationTokenSource();
         var repo = new InventoryReadRepositoryFake
         {
             PackageCount = 1,
             PackageListFailure = new OperationCanceledException(cts.Token),
         };
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var ex = await Assert.ThrowsAsync<OperationCanceledException>(() =>
             queries.ListPackagesAsync(new InventoryPackageFilter(), cts.Token)
@@ -602,13 +609,13 @@ public sealed class InventoryPackageQueriesTests
     [Fact]
     public async Task GetPackageAsync_RepositoryCancellation_PropagatesToken()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         using var cts = new CancellationTokenSource();
         var repo = new InventoryReadRepositoryFake
         {
             PackageGetFailure = new OperationCanceledException(cts.Token),
         };
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var ex = await Assert.ThrowsAsync<OperationCanceledException>(() =>
             queries.GetPackageAsync(new InventoryPackageQuery(Guid.NewGuid()), cts.Token)
@@ -622,7 +629,7 @@ public sealed class InventoryPackageQueriesTests
     [Fact]
     public async Task ListPackagesAsync_PreservesNullablePropertiesAndSeparateUnitsWithoutTransformation()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var canonicalId = Guid.NewGuid();
         var openedOn = new DateOnly(2026, 1, 15);
         var bestBefore = new DateOnly(2027, 1, 15);
@@ -681,7 +688,7 @@ public sealed class InventoryPackageQueriesTests
             PackageCount = 3,
             Packages = [item1, item2, item3],
         };
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var result = await queries.ListPackagesAsync(new InventoryPackageFilter());
 
@@ -720,10 +727,10 @@ public sealed class InventoryPackageQueriesTests
     [Fact]
     public async Task GetPackageAsync_RepoFailure_PropagatesException()
     {
-        var actor = new ActorFake(Guid.NewGuid(), inventoryRead: true);
+        var actor = new ActorFake(Guid.NewGuid());
         var expectedEx = new InvalidOperationException("Get failed");
         var repo = new InventoryReadRepositoryFake { PackageGetFailure = expectedEx };
-        var queries = new InventoryPackageQueries(repo, actor);
+        var queries = CreateQueries(repo, actor);
 
         var actualEx = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             queries.GetPackageAsync(new InventoryPackageQuery(Guid.NewGuid()))
