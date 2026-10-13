@@ -59,6 +59,27 @@ internal static class Program
             {
                 return await PrepareGetDatabaseAsync(args);
             }
+            if (
+                args.Length >= 1
+                && (args[0] == "generate-manifest" || args[0] == "--generate-manifest")
+            )
+            {
+                var schemaHash = "599756cee09a973ee69905254b5ec6e2b746f87d5814d904e6abc23dd57be78b";
+                var migrations = new[] { "20261007192548_InitialFullSchema" };
+                var manifest = ReadFixtureData.BuildExpectedManifest(schemaHash, migrations);
+                var targetPath =
+                    args.Length >= 2
+                        ? args[1]
+                        : Path.GetFullPath(
+                            Path.Combine(
+                                AppContext.BaseDirectory,
+                                "../../../Fixtures/Reads/read-fixtures.manifest.json"
+                            )
+                        );
+                File.WriteAllText(targetPath, manifest.ToJson());
+                Console.WriteLine($"Manifest generated: {targetPath}");
+                return 0;
+            }
             Console.Error.WriteLine(
                 "Usage: BrewBotApp.TestSupport.dll cleanup [--report path]|prepare-get-database --settings-file path [--refresh]|hold-maintenance-gate identity|hold-lease|hold-allocation stage"
             );

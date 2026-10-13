@@ -20,6 +20,8 @@
 | Склад | [inventory_get_package](inventory/packages-reservations.md#inventory_get_package) | IInventoryPackageQueries.GetPackageAsync | Application реализован и проверен Codex; tool описан, адаптер отложен |
 | Склад | [inventory_list_active_reservations](inventory/packages-reservations.md#inventory_list_active_reservations) | IInventoryReservationQueries.ListActiveReservationsAsync | Application реализован и проверен Codex; tool описан, адаптер отложен |
 | Справочник | [canonical_search_ingredients](canonical/ingredient-search.md#canonical_search_ingredients) | ICanonicalIngredientQueries.SearchAsync | Application реализован и проверен; tool описан, адаптер отложен |
+| Рецепты | [recipe_list](recipes/list-details.md#recipe_list) | IRecipeQueries.ListRecipesAsync | Исходный код Application реализован; независимая приёмка Codex и GET-верификация ожидаются; tool описан, адаптер отложен |
+| Рецепты | [recipe_get_version](recipes/list-details.md#recipe_get_version) | IRecipeQueries.GetVersionAsync | Исходный код Application реализован; независимая приёмка Codex и GET-верификация ожидаются; tool описан, адаптер отложен |
 
 Контракты упаковок и резервов сверены после APP-INV-02-R1; независимые проверки Codex пройдены.
 Общие ссылки на ингредиенты, списки выбора и отдельные common/detailed DTO сверены в

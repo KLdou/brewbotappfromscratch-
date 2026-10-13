@@ -7,6 +7,8 @@ using BrewBotApp.Application.Inventory.Packages;
 using BrewBotApp.Application.Inventory.Queries;
 using BrewBotApp.Application.Inventory.Reservations;
 using BrewBotApp.Application.Persistence;
+using BrewBotApp.Application.Recipes;
+using BrewBotApp.Application.Recipes.Queries;
 using BrewBotApp.Get.IntegrationTests.Queries;
 using BrewBotApp.Infrastructure;
 using BrewBotApp.Infrastructure.Persistence;
@@ -93,6 +95,7 @@ public sealed class PersistentGetFixture : IAsyncLifetime
             ICanonicalIngredientSearchRepository,
             CanonicalIngredientSearchRepository
         >();
+        services.AddScoped<IRecipeRepository, RecipeRepository>();
         services.AddScoped<IApplicationActorContext>(_ => actor);
 
         var provider = services.BuildServiceProvider(
@@ -187,5 +190,24 @@ public sealed class PersistentGetFixture : IAsyncLifetime
         recorder = rec;
         context = session.Context;
         return session.GetRequiredService<ICanonicalIngredientQueries>();
+    }
+
+    public IRecipeQueries RecipeQueriesFor(Guid userId, ReadCommandRecorder? recorder = null)
+    {
+        var session = this.CreateSession(new TestActor(userId), recorder);
+        return session.GetRequiredService<IRecipeQueries>();
+    }
+
+    public IRecipeQueries RecipeQueriesFor(
+        Guid userId,
+        out ReadCommandRecorder recorder,
+        out BrewBotDbContext context
+    )
+    {
+        var rec = new ReadCommandRecorder();
+        var session = this.CreateSession(new TestActor(userId), rec);
+        recorder = rec;
+        context = session.Context;
+        return session.GetRequiredService<IRecipeQueries>();
     }
 }

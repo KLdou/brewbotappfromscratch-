@@ -112,27 +112,33 @@ $testCases = @(
     },
     @{
         Name = 'ValidArrayMultiSelection'
-        Command = "& '$verifyScript' -Scenarios @('inventory.packages', 'inventory.summary') -ReadEnvFile 'nonexistent_test_env_123.env'"
+        Command = "& '$verifyScript' -Scenarios @('inventory.packages', 'inventory.summary') -ReadEnvFile 'nonexistent_test_env_123.env' -NoBuild"
         ExpectedExit = 1
         ExpectedOutputMatch = 'Normalized GET scenarios: inventory\.packages, inventory\.summary'
     },
     @{
         Name = 'ValidCommaSeparatedNormalizes'
-        Command = "& '$verifyScript' -Scenarios 'inventory.packages,inventory.summary' -ReadEnvFile 'nonexistent_test_env_123.env'"
+        Command = "& '$verifyScript' -Scenarios 'inventory.packages,inventory.summary' -ReadEnvFile 'nonexistent_test_env_123.env' -NoBuild"
         ExpectedExit = 1
         ExpectedOutputMatch = 'Normalized GET scenarios: inventory\.packages, inventory\.summary'
     },
     @{
         Name = 'ValidAliasesNormalize'
-        Command = "& '$verifyScript' -GetScenarios 'inventory.packages,inventory.summary' -EnvFile 'nonexistent_test_env_123.env'"
+        Command = "& '$verifyScript' -GetScenarios 'inventory.packages,inventory.summary' -EnvFile 'nonexistent_test_env_123.env' -NoBuild"
         ExpectedExit = 1
         ExpectedOutputMatch = 'Normalized GET scenarios: inventory\.packages, inventory\.summary'
     },
     @{
         Name = 'CliFileInvocationCommaSeparated'
-        Command = "powershell -NoProfile -File '$verifyScript' -Scenarios 'inventory.packages,inventory.reservations' -ReadEnvFile 'nonexistent_test_env_456.env'"
+        Command = "powershell -NoProfile -File '$verifyScript' -Scenarios 'inventory.packages,inventory.reservations' -ReadEnvFile 'nonexistent_test_env_456.env' -NoBuild"
         ExpectedExit = 1
         ExpectedOutputMatch = 'Normalized GET scenarios: inventory\.packages, inventory\.reservations'
+    },
+    @{
+        Name = 'RedactedLogHelperPureBehavior'
+        Command = "& { `$p = Join-Path '$guardArtifactsDir' 'synthetic-secret.log'; [IO.File]::WriteAllText(`$p, ('password=mysecretpassword' + [char]10 + 'username=myuser' + [char]10 + 'BREWBOT_TEST_ADMIN_CONNECTION: Host=localhost;Password=secretpass' + [char]10 + 'normal log line')); try { `$content = Get-Content -LiteralPath '$verifyScript' -Raw; `$fn = [regex]::Match(`$content, '(?s)function Write-RedactedLog\([^\)]*\)\s*\{.*?\n\}').Value; Invoke-Expression `$fn; Write-RedactedLog `$p } finally { Remove-Item `$p -Force -ErrorAction SilentlyContinue } }"
+        ExpectedExit = 0
+        ExpectedOutputMatch = '(?s)password=\[REDACTED\].*username=\[REDACTED\].*BREWBOT_TEST_ADMIN_CONNECTION:\s*\[REDACTED\]'
     }
 )
 
@@ -203,7 +209,8 @@ try {
             '-Scenarios',
             'inventory.summary',
             '-ReadEnvFile',
-            'nonexistent_catalog_guard.env'
+            'nonexistent_catalog_guard.env',
+            '-NoBuild'
         ) -NoNewWindow -PassThru -Wait -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
         $stdout = if (Test-Path -LiteralPath $stdoutPath) { Get-Content -LiteralPath $stdoutPath -Raw } else { '' }
         $stderr = if (Test-Path -LiteralPath $stderrPath) { Get-Content -LiteralPath $stderrPath -Raw } else { '' }

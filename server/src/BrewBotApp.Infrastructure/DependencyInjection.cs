@@ -5,6 +5,8 @@ using BrewBotApp.Application.Inventory.Packages;
 using BrewBotApp.Application.Inventory.Queries;
 using BrewBotApp.Application.Inventory.Reservations;
 using BrewBotApp.Application.Persistence;
+using BrewBotApp.Application.Recipes;
+using BrewBotApp.Application.Recipes.Queries;
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
@@ -21,6 +23,7 @@ public static class DependencyInjection
         services.AddScoped<IInventoryPackageQueries, InventoryPackageQueries>();
         services.AddScoped<IInventoryReservationQueries, InventoryReservationQueries>();
         services.AddScoped<ICanonicalIngredientQueries, CanonicalIngredientQueries>();
+        services.AddScoped<IRecipeQueries, RecipeQueries>();
         return services;
     }
 
@@ -40,6 +43,7 @@ public static class DependencyInjection
             ICanonicalIngredientSearchRepository,
             CanonicalIngredientSearchRepository
         >();
+        services.AddScoped<IRecipeRepository, RecipeRepository>();
         return services;
     }
 }

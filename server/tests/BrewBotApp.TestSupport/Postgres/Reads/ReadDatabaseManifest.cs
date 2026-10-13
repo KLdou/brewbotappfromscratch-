@@ -96,6 +96,15 @@ public sealed record ReadDatabaseManifest(
                     "BrewBotApp.TestSupport",
                     "Fixtures",
                     "Reads",
+                    "RecipeReadFixtureData.cs"
+                ),
+                Path.Combine(
+                    root,
+                    "server",
+                    "tests",
+                    "BrewBotApp.TestSupport",
+                    "Fixtures",
+                    "Reads",
                     "Unified",
                     "UnifiedDictionaryFixtureLoader.cs"
                 ),

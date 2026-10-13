@@ -98,4 +98,71 @@ public static class ReadFixtureIds
 
     // Reservations for OwnerB
     public static readonly Guid OwnerBReservation = new("00000005-0000-0000-0000-000000000010");
+
+    // Beer Styles
+    public static readonly Guid BohemianPilsnerStyle = new("00000007-0000-0000-0000-000000000001");
+    public static readonly Guid AmericanIpaStyle = new("00000007-0000-0000-0000-000000000002");
+
+    // Recipe Versions
+    public static readonly Guid OwnerAOlderAcceptedVersion = new(
+        "00000007-0000-0000-0000-000000000010"
+    );
+    public static readonly Guid OwnerANewerCandidateVersion = new(
+        "00000007-0000-0000-0000-000000000012"
+    );
+    public static readonly Guid OwnerAArchivedRecipeVersion = new(
+        "00000007-0000-0000-0000-000000000021"
+    );
+    public static readonly Guid OwnerAProposedRecipeVersion = new(
+        "00000007-0000-0000-0000-000000000031"
+    );
+    public static readonly Guid OwnerATiedTimeVersion1 = new(
+        "00000007-0000-0000-0000-000000000041"
+    );
+    public static readonly Guid OwnerATiedTimeVersion2 = new(
+        "00000007-0000-0000-0000-000000000051"
+    );
+    public static readonly Guid OwnerAPunctuationVersion = new(
+        "00000007-0000-0000-0000-000000000061"
+    );
+    public static readonly Guid OwnerAUnknownTargetsVersion = new(
+        "00000007-0000-0000-0000-000000000071"
+    );
+    public static readonly Guid OwnerACorruptedCandidateVersion = new(
+        "00000007-0000-0000-0000-000000000081"
+    );
+
+    // Recipes
+    public static readonly Guid OwnerAArchivedRecipe = new("00000007-0000-0000-0000-000000000020");
+    public static readonly Guid OwnerAProposedRecipe = new("00000007-0000-0000-0000-000000000030");
+    public static readonly Guid OwnerATiedTimeRecipe1 = new("00000007-0000-0000-0000-000000000040");
+    public static readonly Guid OwnerATiedTimeRecipe2 = new("00000007-0000-0000-0000-000000000050");
+    public static readonly Guid OwnerAPunctuationRecipe = new(
+        "00000007-0000-0000-0000-000000000060"
+    );
+    public static readonly Guid OwnerAUnknownTargetsRecipe = new(
+        "00000007-0000-0000-0000-000000000070"
+    );
+    public static readonly Guid OwnerACorruptedCurrentRecipe = new(
+        "00000007-0000-0000-0000-000000000080"
+    );
+
+    // Recipe Ingredients
+    public static readonly Guid OwnerAIngredient1 = new("00000008-0000-0000-0000-000000000001");
+    public static readonly Guid OwnerAIngredient2 = new("00000008-0000-0000-0000-000000000002");
+    public static readonly Guid OwnerAIngredient3 = new("00000008-0000-0000-0000-000000000003");
+    public static readonly Guid OwnerAIngredient4 = new("00000008-0000-0000-0000-000000000004");
+    public static readonly Guid OwnerAOlderIngredient = new("00000008-0000-0000-0000-000000000010");
+    public static readonly Guid OwnerBIngredient = new("00000008-0000-0000-0000-000000000020");
+    public static readonly Guid OwnerAUnknownTargetsIngredient = new(
+        "00000008-0000-0000-0000-000000000030"
+    );
+
+    // Recipe Steps
+    public static readonly Guid OwnerAStep1 = new("00000009-0000-0000-0000-000000000001");
+    public static readonly Guid OwnerAStep2 = new("00000009-0000-0000-0000-000000000002");
+    public static readonly Guid OwnerAStep3 = new("00000009-0000-0000-0000-000000000003");
+    public static readonly Guid OwnerAStep4 = new("00000009-0000-0000-0000-000000000004");
+    public static readonly Guid OwnerAOlderStep = new("00000009-0000-0000-0000-000000000010");
+    public static readonly Guid OwnerBStep = new("00000009-0000-0000-0000-000000000020");
 }

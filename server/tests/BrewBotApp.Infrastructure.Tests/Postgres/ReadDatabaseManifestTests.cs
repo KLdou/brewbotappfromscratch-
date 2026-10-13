@@ -226,7 +226,7 @@ public sealed class ReadDatabaseManifestTests
             ["20261007192548_InitialFullSchema"]
         );
         Assert.NotNull(manifest);
-        Assert.Equal(10, manifest.Tables.Count);
+        Assert.Equal(13, manifest.Tables.Count);
         Assert.Equal(
             "599756cee09a973ee69905254b5ec6e2b746f87d5814d904e6abc23dd57be78b",
             manifest.SchemaSha256
@@ -234,7 +234,6 @@ public sealed class ReadDatabaseManifestTests
         Assert.Single(manifest.Migrations);
         Assert.Equal("20261007192548_InitialFullSchema", manifest.Migrations[0]);
 
-        this.output.WriteLine(manifest.ToJson());
         var manifestPath = Path.Combine(
             AppContext.BaseDirectory,
             "Fixtures",

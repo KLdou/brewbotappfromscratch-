@@ -38,7 +38,7 @@ powershell -File artifacts/reusable/prepare-get-database.ps1 -EnvFile .env -NoBu
 - **Inviolable Ready stores**: Once a database generation reaches `Stage = "Ready"`, it is NEVER deleted by cleanup or subsequent test runs.
 - **Cross-process lifecycle lock**: Protects registry operations, recovery, and provisioning from race conditions.
 - **Dedicated non-owner reader role**: Role `bbgetr_<gen>` is created with `NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS LOGIN` and `default_transaction_read_only = on`. The database is owned by the admin user, NOT the reader role.
-- **Explicit table-by-table grants**: Grants `SELECT` only on the 10 fixture tables in `brew` and `__EFMigrationsHistory` in `public`. Zero privileges on sequences, zero write privileges, and no default wide grants. Prohibited `INSERT` probes have been completely removed.
+- **Explicit table-by-table grants**: Grants `SELECT` only on the 13 fixture tables in `brew` and `__EFMigrationsHistory` in `public`. Zero privileges on sequences, zero write privileges, and no default wide grants. Prohibited `INSERT` probes have been completely removed.
 - **Origin marker**: Comment `BrewBotAppRead:v1:<gen>:<nonce>` stamped on the database.
 - **Atomic configuration publication**: Settings file is validated for repo root containment and written via temporary file with atomic replacement.
 
@@ -76,6 +76,8 @@ powershell -File artifacts/reusable/verify-get-queries.ps1
 | `inventory.packages` | `inventory.packages` | Package card, package list, filters, and owner scoping |
 | `inventory.reservations` | `inventory.reservations` | Reservation card, reservation list, status filters, and owner scoping |
 | `canonical.search` | `canonical.search` | Canonical exact name, alias lookup, disambiguation, and SQL literal handling |
+| `recipes.list` | `recipes.list` | Owner recipe listing, paging, search and target projections |
+| `recipes.detail` | `recipes.detail` | Owner recipe version details, ingredients, steps, and candidate/corrupt pointer handling |
 
 ### Reader preflight validation
 Before executing tests, `PersistentGetFixture` validates the persistent store via a 14-step SELECT-only preflight:
@@ -87,7 +89,7 @@ Before executing tests, `PersistentGetFixture` validates the persistent store vi
 6. Ownership comment marker match.
 7. Database privileges: `CONNECT` only, zero `CREATE` or `TEMP`.
 8. Schema privileges: `brew` `USAGE` only.
-9. Table privileges: `SELECT` only on the 10 fixture tables.
+9. Table privileges: `SELECT` only on the 13 fixture tables.
 10. Zero write privileges on any table in `brew`.
 11. Zero privileges on sequences in `brew`.
 12. Zero executable `SECURITY DEFINER` routines in `brew`.

@@ -69,59 +69,19 @@ public static class ReadFixtureData
             },
         ];
 
-    public static IReadOnlyList<RecipeRow> CreateRecipes() =>
-        [
-            new()
-            {
-                Id = ReadFixtureIds.OwnerARecipe,
-                UserId = ReadFixtureIds.OwnerA,
-                CurrentVersionId = ReadFixtureIds.OwnerARecipeVersion,
-                Name = "Owner A Bohemian Pilsner",
-                State = "Saved",
-                Visibility = "Private",
-                CreatedAt = fixedTime,
-                UpdatedAt = fixedTime,
-                ConcurrencyVersion = 1,
-            },
-            new()
-            {
-                Id = ReadFixtureIds.OwnerBRecipe,
-                UserId = ReadFixtureIds.OwnerB,
-                CurrentVersionId = ReadFixtureIds.OwnerBRecipeVersion,
-                Name = "Owner B House Ale",
-                State = "Saved",
-                Visibility = "Private",
-                CreatedAt = fixedTime,
-                UpdatedAt = fixedTime,
-                ConcurrencyVersion = 1,
-            },
-        ];
+    public static IReadOnlyList<BeerStyleRow> CreateBeerStyles() =>
+        RecipeReadFixtureData.CreateBeerStyles();
+
+    public static IReadOnlyList<RecipeRow> CreateRecipes() => RecipeReadFixtureData.CreateRecipes();
 
     public static IReadOnlyList<RecipeVersionRow> CreateRecipeVersions() =>
-        [
-            new()
-            {
-                Id = ReadFixtureIds.OwnerARecipeVersion,
-                UserId = ReadFixtureIds.OwnerA,
-                RecipeId = ReadFixtureIds.OwnerARecipe,
-                RevisionNumber = 1,
-                NameSnapshot = "Owner A Bohemian Pilsner v1",
-                SourceKind = "Manual",
-                ProposalOperationId = OwnerAOperationId,
-                CreatedAt = fixedTime,
-            },
-            new()
-            {
-                Id = ReadFixtureIds.OwnerBRecipeVersion,
-                UserId = ReadFixtureIds.OwnerB,
-                RecipeId = ReadFixtureIds.OwnerBRecipe,
-                RevisionNumber = 1,
-                NameSnapshot = "Owner B House Ale v1",
-                SourceKind = "Manual",
-                ProposalOperationId = OwnerBOperationId,
-                CreatedAt = fixedTime,
-            },
-        ];
+        RecipeReadFixtureData.CreateRecipeVersions();
+
+    public static IReadOnlyList<RecipeIngredientRow> CreateRecipeIngredients() =>
+        RecipeReadFixtureData.CreateRecipeIngredients();
+
+    public static IReadOnlyList<RecipeStepRow> CreateRecipeSteps() =>
+        RecipeReadFixtureData.CreateRecipeSteps();
 
     public static IReadOnlyList<BrewPlanRow> CreateBrewPlans() =>
         [
@@ -807,8 +767,11 @@ public static class ReadFixtureData
     {
         var users = CreateUsers();
         var operations = CreateOperations();
+        var beerStyles = CreateBeerStyles();
         var recipes = CreateRecipes();
         var recipeVersions = CreateRecipeVersions();
+        var recipeIngredients = CreateRecipeIngredients();
+        var recipeSteps = CreateRecipeSteps();
         var brewPlans = CreateBrewPlans();
         var revisions = CreateBrewPlanRevisions();
         var canonical = CreateCanonicalIngredients();
@@ -819,6 +782,17 @@ public static class ReadFixtureData
         await using var tx = await context.Database.BeginTransactionAsync(cancellationToken);
 
         // 1. Independent roots
+        var recipesToRestore = recipes
+            .Select(r => new
+            {
+                r.Id,
+                r.State,
+                r.CurrentVersionId,
+                r.UpdatedAt,
+                r.ConcurrencyVersion,
+            })
+            .ToList();
+
         foreach (var recipe in recipes)
         {
             recipe.State = "Proposed";
@@ -827,22 +801,27 @@ public static class ReadFixtureData
 
         context.AppUsers.AddRange(users);
         context.Set<DomainOperationRow>().AddRange(operations);
+        context.Set<BeerStyleRow>().AddRange(beerStyles);
         context.Set<RecipeRow>().AddRange(recipes);
         context.Set<CanonicalIngredientRow>().AddRange(canonical);
         await context.SaveChangesAsync(cancellationToken);
 
         context.Set<RecipeVersionRow>().AddRange(recipeVersions);
+        context.Set<RecipeIngredientRow>().AddRange(recipeIngredients);
+        context.Set<RecipeStepRow>().AddRange(recipeSteps);
         await context.SaveChangesAsync(cancellationToken);
 
-        // Link current version to recipe and mark Saved with fixed deterministic time and version
-        await context.Database.ExecuteSqlInterpolatedAsync(
-            $"UPDATE \"brew\".\"recipe\" SET \"current_version_id\" = {ReadFixtureIds.OwnerARecipeVersion}, \"state\" = 'Saved', \"updated_at\" = {fixedTime}, \"concurrency_version\" = 1 WHERE \"id\" = {ReadFixtureIds.OwnerARecipe}",
-            cancellationToken
-        );
-        await context.Database.ExecuteSqlInterpolatedAsync(
-            $"UPDATE \"brew\".\"recipe\" SET \"current_version_id\" = {ReadFixtureIds.OwnerBRecipeVersion}, \"state\" = 'Saved', \"updated_at\" = {fixedTime}, \"concurrency_version\" = 1 WHERE \"id\" = {ReadFixtureIds.OwnerBRecipe}",
-            cancellationToken
-        );
+        // Link current versions to recipes and restore state/concurrency:
+        foreach (var original in recipesToRestore)
+        {
+            if (original.CurrentVersionId != null || original.State != "Proposed")
+            {
+                await context.Database.ExecuteSqlInterpolatedAsync(
+                    $"UPDATE \"brew\".\"recipe\" SET \"current_version_id\" = {original.CurrentVersionId}, \"state\" = {original.State}, \"updated_at\" = {original.UpdatedAt}, \"concurrency_version\" = {original.ConcurrencyVersion} WHERE \"id\" = {original.Id}",
+                    cancellationToken
+                );
+            }
+        }
 
         // 2. Plans and Revisions (sequential saves in transaction satisfy deferred FK)
         context.BrewPlans.AddRange(brewPlans);
@@ -867,8 +846,11 @@ public static class ReadFixtureData
     {
         var users = CreateUsers();
         var operations = CreateOperations();
+        var beerStyles = CreateBeerStyles();
         var recipes = CreateRecipes();
         var recipeVersions = CreateRecipeVersions();
+        var recipeIngredients = CreateRecipeIngredients();
+        var recipeSteps = CreateRecipeSteps();
         var brewPlans = CreateBrewPlans();
         var revisions = CreateBrewPlanRevisions();
         var canonical = CreateCanonicalIngredients();
@@ -908,37 +890,19 @@ public static class ReadFixtureData
                     )
                 )
             ),
-            ComputeManifest(
-                "recipe",
-                recipes.Select(r =>
-                    DeterministicRowEncoder.EncodeRow(
-                        r.Id,
-                        r.UserId,
-                        r.Name,
-                        r.State,
-                        r.Visibility,
-                        r.CurrentVersionId,
-                        r.CreatedAt,
-                        r.UpdatedAt,
-                        r.ConcurrencyVersion
-                    )
-                )
-            ),
+            ComputeManifest("beer_style", beerStyles.Select(RecipeReadFixtureData.EncodeBeerStyle)),
+            ComputeManifest("recipe", recipes.Select(RecipeReadFixtureData.EncodeRecipe)),
             ComputeManifest(
                 "recipe_version",
-                recipeVersions.Select(rv =>
-                    DeterministicRowEncoder.EncodeRow(
-                        rv.Id,
-                        rv.UserId,
-                        rv.RecipeId,
-                        rv.RevisionNumber,
-                        rv.ParentVersionId,
-                        rv.NameSnapshot,
-                        rv.SourceKind,
-                        rv.ProposalOperationId,
-                        rv.CreatedAt
-                    )
-                )
+                recipeVersions.Select(RecipeReadFixtureData.EncodeRecipeVersion)
+            ),
+            ComputeManifest(
+                "recipe_ingredient",
+                recipeIngredients.Select(RecipeReadFixtureData.EncodeRecipeIngredient)
+            ),
+            ComputeManifest(
+                "recipe_step",
+                recipeSteps.Select(RecipeReadFixtureData.EncodeRecipeStep)
             ),
             ComputeManifest(
                 "brew_plan",
@@ -1181,77 +1145,26 @@ public static class ReadFixtureData
             }
         }
 
-        var recipes = new List<string>();
-        await using (
-            var cmd = new NpgsqlCommand(
-                "SELECT \"id\", \"user_id\", \"name\", \"state\", \"visibility\", \"current_version_id\", \"created_at\", \"updated_at\", \"concurrency_version\" FROM \"brew\".\"recipe\"",
-                connection
-            )
-        )
-        await using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
-        {
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                var id = reader.GetGuid(0);
-                var userId = reader.GetGuid(1);
-                var name = reader.GetString(2);
-                var state = reader.GetString(3);
-                var visibility = reader.GetString(4);
-                var currentVersionId = reader.IsDBNull(5) ? (Guid?)null : reader.GetGuid(5);
-                var createdAt = reader.GetFieldValue<DateTimeOffset>(6);
-                var updatedAt = reader.GetFieldValue<DateTimeOffset>(7);
-                var concurrencyVersion = reader.GetInt64(8);
-                recipes.Add(
-                    DeterministicRowEncoder.EncodeRow(
-                        id,
-                        userId,
-                        name,
-                        state,
-                        visibility,
-                        currentVersionId,
-                        createdAt,
-                        updatedAt,
-                        concurrencyVersion
-                    )
-                );
-            }
-        }
-
-        var recipeVersions = new List<string>();
-        await using (
-            var cmd = new NpgsqlCommand(
-                "SELECT \"id\", \"user_id\", \"recipe_id\", \"revision_number\", \"parent_version_id\", \"name_snapshot\", \"source_kind\", \"proposal_operation_id\", \"created_at\" FROM \"brew\".\"recipe_version\"",
-                connection
-            )
-        )
-        await using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
-        {
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                var id = reader.GetGuid(0);
-                var userId = reader.GetGuid(1);
-                var recipeId = reader.GetGuid(2);
-                var rev = reader.GetInt32(3);
-                var parentVersionId = reader.IsDBNull(4) ? (Guid?)null : reader.GetGuid(4);
-                var nameSnapshot = reader.GetString(5);
-                var sourceKind = reader.GetString(6);
-                var proposalOperationId = reader.GetGuid(7);
-                var createdAt = reader.GetFieldValue<DateTimeOffset>(8);
-                recipeVersions.Add(
-                    DeterministicRowEncoder.EncodeRow(
-                        id,
-                        userId,
-                        recipeId,
-                        rev,
-                        parentVersionId,
-                        nameSnapshot,
-                        sourceKind,
-                        proposalOperationId,
-                        createdAt
-                    )
-                );
-            }
-        }
+        var beerStyles = await RecipeReadFixtureData.ComputeLiveBeerStylesAsync(
+            connection,
+            cancellationToken
+        );
+        var recipes = await RecipeReadFixtureData.ComputeLiveRecipesAsync(
+            connection,
+            cancellationToken
+        );
+        var recipeVersions = await RecipeReadFixtureData.ComputeLiveRecipeVersionsAsync(
+            connection,
+            cancellationToken
+        );
+        var recipeIngredients = await RecipeReadFixtureData.ComputeLiveRecipeIngredientsAsync(
+            connection,
+            cancellationToken
+        );
+        var recipeSteps = await RecipeReadFixtureData.ComputeLiveRecipeStepsAsync(
+            connection,
+            cancellationToken
+        );
 
         var brewPlans = new List<string>();
         await using (
@@ -1571,8 +1484,11 @@ public static class ReadFixtureData
         [
             ComputeManifest("app_user", users),
             ComputeManifest("domain_operation", operations),
+            ComputeManifest("beer_style", beerStyles),
             ComputeManifest("recipe", recipes),
             ComputeManifest("recipe_version", recipeVersions),
+            ComputeManifest("recipe_ingredient", recipeIngredients),
+            ComputeManifest("recipe_step", recipeSteps),
             ComputeManifest("brew_plan", brewPlans),
             ComputeManifest("brew_plan_revision", revisions),
             ComputeManifest("canonical_ingredient", canonical),

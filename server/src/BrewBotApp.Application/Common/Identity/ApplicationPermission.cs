@@ -4,4 +4,5 @@ public enum ApplicationPermission
 {
     InventoryRead,
     CanonicalRead,
+    RecipesRead,
 }

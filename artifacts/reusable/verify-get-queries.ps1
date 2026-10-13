@@ -37,6 +37,16 @@ foreach ($catalogId in $knownScenarios) {
     }
 }
 
+function Write-RedactedLog([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    Get-Content -LiteralPath $Path | ForEach-Object {
+        $line = $_ -replace '(?i)(password\s*=\s*)[^;\s]+', '$1[REDACTED]'
+        $line = $line -replace '(?i)(username\s*=\s*)[^;\s]+', '$1[REDACTED]'
+        $line = $line -replace '(?i)(BREWBOT_TEST_(ADMIN|RUNTIME)_CONNECTION\s*[:=]\s*)[^\r\n]+', '$1[REDACTED]'
+        Write-Output $line
+    }
+}
+
 # 1. Empty selection: documented no-integration selection without opening PG or test host
 if ($null -eq $Scenarios -or $Scenarios.Count -eq 0) {
     Write-Output "No GET scenarios selected. Under the targeted integration policy (2026-10-11), no database read path is tested. Zero database connections opened."
