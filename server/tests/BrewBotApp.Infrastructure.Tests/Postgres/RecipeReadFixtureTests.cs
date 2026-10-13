@@ -43,10 +43,10 @@ public sealed class RecipeReadFixtureTests
     };
 
     [Fact]
-    public void Expected_manifest_contains_all_thirteen_tables_including_five_recipe_tables()
+    public void Expected_manifest_contains_all_sixteen_tables_including_five_recipe_and_three_equipment_tables()
     {
         var tables = ReadFixtureData.ComputeTableManifests();
-        Assert.Equal(13, tables.Count);
+        Assert.Equal(16, tables.Count);
 
         var tableNames = tables.Select(t => t.TableName).ToHashSet(StringComparer.Ordinal);
         var expectedNames = new[]
@@ -64,6 +64,9 @@ public sealed class RecipeReadFixtureTests
             "brew_plan_ingredient",
             "inventory_item",
             "inventory_reservation",
+            "equipment",
+            "equipment_power",
+            "measurement_device",
         };
 
         foreach (var expectedName in expectedNames)

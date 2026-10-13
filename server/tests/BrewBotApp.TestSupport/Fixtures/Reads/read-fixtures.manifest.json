@@ -4,7 +4,7 @@
   "migrations": [
     "20261007192548_InitialFullSchema"
   ],
-  "fixtureSha256": "96612d3f949a0a14cc707e4ae3d6b1cb898c38e45008c4c06cc361359c8221c9",
+  "fixtureSha256": "13f7248254f9df5d72ed3da0b165aec02c025051985a25760a2c05f5209890b8",
   "tables": [
     {
       "tableName": "app_user",
@@ -42,6 +42,16 @@
       "contentSha256": "deefdbf6ffa322b247c974acad663ce35392035de0e35c37de8410f3c153ea11"
     },
     {
+      "tableName": "equipment",
+      "rowCount": 12,
+      "contentSha256": "8b1839e13057a312742c8e6621b4dccc11401d8b130d9d32dd727a4820b40c08"
+    },
+    {
+      "tableName": "equipment_power",
+      "rowCount": 6,
+      "contentSha256": "7ec57d4e87a15472bc633f733e0db349a30194eda3cb3e0a2de10afe92522223"
+    },
+    {
       "tableName": "inventory_item",
       "rowCount": 10,
       "contentSha256": "324e0226400943e775c584e3dcbc5db6177ca683853e4afd5d67d353d0742cb4"
@@ -50,6 +60,11 @@
       "tableName": "inventory_reservation",
       "rowCount": 6,
       "contentSha256": "b23442d132a8efe7fceb59a50e6bc9f87fc71e045c79b30bf8f9455c204e6d46"
+    },
+    {
+      "tableName": "measurement_device",
+      "rowCount": 3,
+      "contentSha256": "a78f753a625d279b0b019fb695a77255c8b2afe791dd4292e80d16c1b3a6a71c"
     },
     {
       "tableName": "recipe",
@@ -73,5 +88,5 @@
     }
   ],
   "migrationSourceSha256": "b7f28b204ae12a3955d6296b5783777312a6ac81de9f4129f3cefb060aec3892",
-  "fixtureSourceSha256": "ff1a62fdf1a7926d4899f22343d5bff5d57b47a0ad1866dbd4eda9b23edf42a2"
+  "fixtureSourceSha256": "8bcc622f84bb7b462f8ff23afb5e0f06191043356021cbe0504cd98abdb8946b"
 }

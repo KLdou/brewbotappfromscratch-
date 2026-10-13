@@ -78,6 +78,15 @@ public sealed record ReadDatabaseManifest(
                     "BrewBotApp.TestSupport",
                     "Fixtures",
                     "Reads",
+                    "EquipmentReadFixtureData.cs"
+                ),
+                Path.Combine(
+                    root,
+                    "server",
+                    "tests",
+                    "BrewBotApp.TestSupport",
+                    "Fixtures",
+                    "Reads",
                     "ReadFixtureData.cs"
                 ),
                 Path.Combine(
@@ -267,6 +276,53 @@ public sealed record ReadDatabaseManifest(
 
         throw new FileNotFoundException(
             "Could not find default read-fixtures.manifest.json in search locations."
+        );
+    }
+
+    public static ReadDatabaseManifest LoadPredecessor()
+    {
+        var candidates = new[]
+        {
+            Path.Combine(
+                AppContext.BaseDirectory,
+                "Fixtures",
+                "Reads",
+                "equipment-fixtures.predecessor.manifest.json"
+            ),
+            Path.Combine(AppContext.BaseDirectory, "equipment-fixtures.predecessor.manifest.json"),
+            Path.Combine(
+                AppContext.BaseDirectory,
+                "..",
+                "..",
+                "..",
+                "..",
+                "BrewBotApp.TestSupport",
+                "Fixtures",
+                "Reads",
+                "equipment-fixtures.predecessor.manifest.json"
+            ),
+            Path.Combine(
+                Directory.GetCurrentDirectory(),
+                "server",
+                "tests",
+                "BrewBotApp.TestSupport",
+                "Fixtures",
+                "Reads",
+                "equipment-fixtures.predecessor.manifest.json"
+            ),
+        };
+
+        foreach (var path in candidates)
+        {
+            if (File.Exists(path))
+            {
+                var json = File.ReadAllText(path);
+                return FromJson(json);
+            }
+        }
+
+        throw new FileNotFoundException(
+            "Could not find default equipment-fixtures.predecessor.manifest.json in search locations."
         );
     }
 

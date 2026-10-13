@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
+using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
 using BrewBotApp.Infrastructure.Persistence.Models.Identity;
 using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
@@ -82,6 +83,15 @@ public static class ReadFixtureData
 
     public static IReadOnlyList<RecipeStepRow> CreateRecipeSteps() =>
         RecipeReadFixtureData.CreateRecipeSteps();
+
+    public static IReadOnlyList<EquipmentRow> CreateEquipment() =>
+        EquipmentReadFixtureData.CreateEquipment();
+
+    public static IReadOnlyList<EquipmentPowerRow> CreateEquipmentPowers() =>
+        EquipmentReadFixtureData.CreateEquipmentPowers();
+
+    public static IReadOnlyList<MeasurementDeviceRow> CreateMeasurementDevices() =>
+        EquipmentReadFixtureData.CreateMeasurementDevices();
 
     public static IReadOnlyList<BrewPlanRow> CreateBrewPlans() =>
         [
@@ -839,6 +849,18 @@ public static class ReadFixtureData
         context.Set<InventoryReservationRow>().AddRange(reservations);
         await context.SaveChangesAsync(cancellationToken);
 
+        // 5. Equipment, Powers, and Measurement Devices
+        var equipment = CreateEquipment();
+        var powers = CreateEquipmentPowers();
+        var devices = CreateMeasurementDevices();
+
+        context.Set<EquipmentRow>().AddRange(equipment);
+        await context.SaveChangesAsync(cancellationToken);
+
+        context.Set<EquipmentPowerRow>().AddRange(powers);
+        context.Set<MeasurementDeviceRow>().AddRange(devices);
+        await context.SaveChangesAsync(cancellationToken);
+
         await tx.CommitAsync(cancellationToken);
     }
 
@@ -857,6 +879,9 @@ public static class ReadFixtureData
         var planIngredients = CreateBrewPlanIngredients();
         var items = CreateInventoryItems();
         var reservations = CreateReservations();
+        var equipment = CreateEquipment();
+        var powers = CreateEquipmentPowers();
+        var devices = CreateMeasurementDevices();
 
         return
         [
@@ -1041,6 +1066,18 @@ public static class ReadFixtureData
                         r.ConcurrencyVersion
                     )
                 )
+            ),
+            ComputeManifest(
+                "equipment",
+                equipment.Select(EquipmentReadFixtureData.EncodeEquipment)
+            ),
+            ComputeManifest(
+                "equipment_power",
+                powers.Select(EquipmentReadFixtureData.EncodeEquipmentPower)
+            ),
+            ComputeManifest(
+                "measurement_device",
+                devices.Select(EquipmentReadFixtureData.EncodeMeasurementDevice)
             ),
         ];
     }
@@ -1480,6 +1517,19 @@ public static class ReadFixtureData
             }
         }
 
+        var liveEquipment = await EquipmentReadFixtureData.ComputeLiveEquipmentAsync(
+            connection,
+            cancellationToken
+        );
+        var livePowers = await EquipmentReadFixtureData.ComputeLiveEquipmentPowersAsync(
+            connection,
+            cancellationToken
+        );
+        var liveDevices = await EquipmentReadFixtureData.ComputeLiveMeasurementDevicesAsync(
+            connection,
+            cancellationToken
+        );
+
         return
         [
             ComputeManifest("app_user", users),
@@ -1495,6 +1545,9 @@ public static class ReadFixtureData
             ComputeManifest("brew_plan_ingredient", planIngredients),
             ComputeManifest("inventory_item", items),
             ComputeManifest("inventory_reservation", reservations),
+            ComputeManifest("equipment", liveEquipment),
+            ComputeManifest("equipment_power", livePowers),
+            ComputeManifest("measurement_device", liveDevices),
         ];
     }
 }

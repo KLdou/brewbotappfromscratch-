@@ -1,0 +1,77 @@
+{
+  "manifestVersion": 1,
+  "schemaSha256": "599756cee09a973ee69905254b5ec6e2b746f87d5814d904e6abc23dd57be78b",
+  "migrations": [
+    "20261007192548_InitialFullSchema"
+  ],
+  "fixtureSha256": "96612d3f949a0a14cc707e4ae3d6b1cb898c38e45008c4c06cc361359c8221c9",
+  "tables": [
+    {
+      "tableName": "app_user",
+      "rowCount": 2,
+      "contentSha256": "15e489a271b82ad4c35daaa6fe4cc1c9d32e5e8c72d7da4dbb3cb5b2ba6d8f90"
+    },
+    {
+      "tableName": "beer_style",
+      "rowCount": 2,
+      "contentSha256": "eac2ab160f3a2b2fa0b7b6f788717bfab236ac6a66cf9847256b961709ceb342"
+    },
+    {
+      "tableName": "brew_plan",
+      "rowCount": 2,
+      "contentSha256": "e76f3724b6cd11a56844266ceddfaebbd6178b96ea2f50cb6e1e206fa517b187"
+    },
+    {
+      "tableName": "brew_plan_ingredient",
+      "rowCount": 6,
+      "contentSha256": "49fa345de4c59ceb5ad942f79142a8b60038926d2ba130d299f8d0c26b80739a"
+    },
+    {
+      "tableName": "brew_plan_revision",
+      "rowCount": 2,
+      "contentSha256": "fd50e262362d118b6287ee1c071aa4cbcee5aa66fbfb2b93098f9a5e0b465680"
+    },
+    {
+      "tableName": "canonical_ingredient",
+      "rowCount": 369,
+      "contentSha256": "16ef86ea42ac48c5258e75254c96254206581016426e61439ec456ba21a311e7"
+    },
+    {
+      "tableName": "domain_operation",
+      "rowCount": 2,
+      "contentSha256": "deefdbf6ffa322b247c974acad663ce35392035de0e35c37de8410f3c153ea11"
+    },
+    {
+      "tableName": "inventory_item",
+      "rowCount": 10,
+      "contentSha256": "324e0226400943e775c584e3dcbc5db6177ca683853e4afd5d67d353d0742cb4"
+    },
+    {
+      "tableName": "inventory_reservation",
+      "rowCount": 6,
+      "contentSha256": "b23442d132a8efe7fceb59a50e6bc9f87fc71e045c79b30bf8f9455c204e6d46"
+    },
+    {
+      "tableName": "recipe",
+      "rowCount": 9,
+      "contentSha256": "f2e25c888613abe2f3504cc1e774b15aa866d21377074758821182667dcebd62"
+    },
+    {
+      "tableName": "recipe_ingredient",
+      "rowCount": 7,
+      "contentSha256": "6d7c372cd811818ca664974fe8df99d9efc121bfab9dcd43875a8a5f6a878145"
+    },
+    {
+      "tableName": "recipe_step",
+      "rowCount": 6,
+      "contentSha256": "4dce554c458068c60f7def4cac001ec5441b0816aafb97cbc377969b65289028"
+    },
+    {
+      "tableName": "recipe_version",
+      "rowCount": 11,
+      "contentSha256": "a9e04e024913b2585c7d80b521a84229fc55a55fa16de7b0326f4dd0228aef47"
+    }
+  ],
+  "migrationSourceSha256": "b7f28b204ae12a3955d6296b5783777312a6ac81de9f4129f3cefb060aec3892",
+  "fixtureSourceSha256": "ff1a62fdf1a7926d4899f22343d5bff5d57b47a0ad1866dbd4eda9b23edf42a2"
+}

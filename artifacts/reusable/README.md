@@ -131,3 +131,30 @@ The persistent GET read store incorporates the 354 global canonical ingredients 
 - **Provenance Manifest:** `unified-provenance.manifest.json` (LF line endings, verified transfer provenance, counts, and ambiguous alias pairings).
 - **When Refresh is Required:** An explicit database refresh (`prepare-get-database.ps1 -Refresh`) is required **only** when fixture table row content hashes or database migrations change. Routine metadata, documentation, or test assertion edits that do not alter fixture table contents reuse the active Ready generation.
 - **Ready Store Preservation:** When a refresh does occur, all prior Ready generations in the registry are strictly preserved (zero deletion of verified Ready generations).
+
+
+## Equipment fixtures in the existing GET generation
+
+The user authorized updating the existing `bbget_3569b40545ab702eed6149f26a7fb217` generation,
+not `-Refresh` (which creates another generation). Codex accepted the bounded maintenance and executed
+it successfully on 2026-10-13. See
+[maintenance plan](../../docs/superpowers/plans/2026-10-13-equipment-get-fixtures.md) and
+[current-generation decision](../../docs/decisions/2026-10-13-update-current-get-equipment-fixtures.md).
+
+The separately authorized command used ignored admin settings and the exact archived predecessor
+manifest. Gemini ran no database commands. Independent reader verification confirmed
+12 equipment, 6 power rows and 3 measurement devices, and SELECT grants for
+those tables, while preserving original 13 table contents, schema, generation, roles/OIDs, credentials
+and every other registry generation. No database/role create/drop, migrations or broad cleanup.
+GET verification remains SELECT-only with existing reader credentials and no fallback.
+The accepted fixture hash is `13f7248254f9df5d72ed3da0b165aec02c025051985a25760a2c05f5209890b8`.
+This historical authorization is not permission to mutate another generation or refresh fixtures again.
+
+```powershell
+dotnet exec server/tests/BrewBotApp.TestSupport/bin/Release/net10.0/BrewBotApp.TestSupport.dll update-equipment-get-fixtures --env-file .env --settings-file .env.get-tests.local --previous-manifest server/tests/BrewBotApp.TestSupport/Fixtures/Reads/equipment-fixtures.predecessor.manifest.json --evidence-directory <absolute-unique-step-owned-path>
+```
+
+An unresolved recovery marker blocks normal maintenance. Preserve its exact old/new archived files
+and use `--recover` only after independently reviewed recovery and target identity/content checks.
+Do not clear or overwrite marker/evidence to bypass a failure. Persistent Ready generations survive
+all test runs and are excluded from disposable-database cleanup. Never print settings/secrets.

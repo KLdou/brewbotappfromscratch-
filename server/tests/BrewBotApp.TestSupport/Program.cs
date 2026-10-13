@@ -59,6 +59,10 @@ internal static class Program
             {
                 return await PrepareGetDatabaseAsync(args);
             }
+            if (args.Length >= 1 && args[0] == "update-equipment-get-fixtures")
+            {
+                return await UpdateEquipmentGetFixturesAsync(args);
+            }
             if (
                 args.Length >= 1
                 && (args[0] == "generate-manifest" || args[0] == "--generate-manifest")
@@ -81,7 +85,7 @@ internal static class Program
                 return 0;
             }
             Console.Error.WriteLine(
-                "Usage: BrewBotApp.TestSupport.dll cleanup [--report path]|prepare-get-database --settings-file path [--refresh]|hold-maintenance-gate identity|hold-lease|hold-allocation stage"
+                "Usage: BrewBotApp.TestSupport.dll cleanup [--report path]|prepare-get-database --settings-file path [--refresh]|update-equipment-get-fixtures --settings-file path --env-file path --previous-manifest path --evidence-directory path [--registry-dir path] [--recover]|hold-maintenance-gate identity|hold-lease|hold-allocation stage"
             );
             return 2;
         }
@@ -344,5 +348,133 @@ internal static class Program
             Console.Error.WriteLine($"prepare-get-database failed: {ex}");
             return 1;
         }
+    }
+
+    private static async Task<int> UpdateEquipmentGetFixturesAsync(string[] args)
+    {
+        string? settingsFile = null;
+        string? envFile = null;
+        string? previousManifest = null;
+        string? evidenceDir = null;
+        string? registryDir = null;
+        var recover = false;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        for (var i = 1; i < args.Length; i++)
+        {
+            var flag = args[i];
+            if (!seen.Add(flag))
+            {
+                Console.Error.WriteLine($"Error: duplicate argument '{flag}'.");
+                return 2;
+            }
+
+            switch (flag)
+            {
+                case "--settings-file":
+                    if (i + 1 >= args.Length || args[i + 1].StartsWith("--"))
+                    {
+                        Console.Error.WriteLine("Error: missing value for --settings-file.");
+                        return 2;
+                    }
+                    settingsFile = args[++i];
+                    break;
+                case "--env-file":
+                    if (i + 1 >= args.Length || args[i + 1].StartsWith("--"))
+                    {
+                        Console.Error.WriteLine("Error: missing value for --env-file.");
+                        return 2;
+                    }
+                    envFile = args[++i];
+                    break;
+                case "--previous-manifest":
+                    if (i + 1 >= args.Length || args[i + 1].StartsWith("--"))
+                    {
+                        Console.Error.WriteLine("Error: missing value for --previous-manifest.");
+                        return 2;
+                    }
+                    previousManifest = args[++i];
+                    break;
+                case "--evidence-directory":
+                    if (i + 1 >= args.Length || args[i + 1].StartsWith("--"))
+                    {
+                        Console.Error.WriteLine("Error: missing value for --evidence-directory.");
+                        return 2;
+                    }
+                    evidenceDir = args[++i];
+                    break;
+                case "--registry-dir":
+                    if (i + 1 >= args.Length || args[i + 1].StartsWith("--"))
+                    {
+                        Console.Error.WriteLine("Error: missing value for --registry-dir.");
+                        return 2;
+                    }
+                    registryDir = args[++i];
+                    break;
+                case "--recover":
+                    recover = true;
+                    break;
+                default:
+                    Console.Error.WriteLine($"Error: unknown argument '{flag}'.");
+                    return 2;
+            }
+        }
+
+        if (
+            string.IsNullOrWhiteSpace(settingsFile)
+            || string.IsNullOrWhiteSpace(envFile)
+            || string.IsNullOrWhiteSpace(previousManifest)
+            || string.IsNullOrWhiteSpace(evidenceDir)
+        )
+        {
+            Console.Error.WriteLine(
+                "Error: --settings-file, --env-file, --previous-manifest, and --evidence-directory are required for update-equipment-get-fixtures."
+            );
+            return 2;
+        }
+
+        try
+        {
+            var options = new EquipmentFixtureUpdateOptions(
+                EnvFile: envFile,
+                SettingsFile: settingsFile,
+                PreviousManifestPath: previousManifest,
+                EvidenceDirectory: evidenceDir,
+                RegistryDirectory: registryDir,
+                Recover: recover
+            );
+
+            var metadataStore = new EquipmentFixtureMetadataStore();
+            var updater = new EquipmentReadFixtureUpdater(metadataStore);
+            var result = await updater.UpdateAsync(options);
+
+            Console.WriteLine(
+                $"Equipment GET fixtures updated: database={result.DatabaseName} generation={result.Generation} reader={result.ReaderRoleName} fixtureSha={result.NewFixtureSha256} equipment={result.EquipmentCount} power={result.PowerCount} device={result.DeviceCount} alreadyCurrent={result.AlreadyCurrent} recovered={result.Recovered}"
+            );
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            var sanitizedMessage = SanitizeCliErrorMessage(ex);
+            Console.Error.WriteLine(
+                $"update-equipment-get-fixtures failed ({ex.GetType().Name}): {sanitizedMessage}"
+            );
+            return 1;
+        }
+    }
+
+    private static string SanitizeCliErrorMessage(Exception ex)
+    {
+        var msg = ex.Message;
+        if (
+            msg.Contains("Password", StringComparison.OrdinalIgnoreCase)
+            || msg.Contains("Host=", StringComparison.OrdinalIgnoreCase)
+            || msg.Contains("User Id=", StringComparison.OrdinalIgnoreCase)
+            || msg.Contains("Username=", StringComparison.OrdinalIgnoreCase)
+        )
+        {
+            return "Connection or configuration error (details redacted).";
+        }
+        return msg;
     }
 }

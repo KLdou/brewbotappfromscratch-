@@ -165,4 +165,57 @@ public static class ReadFixtureIds
     public static readonly Guid OwnerAStep4 = new("00000009-0000-0000-0000-000000000004");
     public static readonly Guid OwnerAOlderStep = new("00000009-0000-0000-0000-000000000010");
     public static readonly Guid OwnerBStep = new("00000009-0000-0000-0000-000000000020");
+
+    // Equipment Roots
+    public static readonly Guid OwnerAEquipmentKettleA = new(
+        "0000000c-0000-0000-0000-000000000001"
+    );
+    public static readonly Guid OwnerAEquipmentKettleUnknown = new(
+        "0000000c-0000-0000-0000-000000000002"
+    );
+    public static readonly Guid OwnerAEquipmentFermenter = new(
+        "0000000c-0000-0000-0000-000000000003"
+    );
+    public static readonly Guid OwnerAEquipmentMill = new("0000000c-0000-0000-0000-000000000004");
+    public static readonly Guid OwnerAEquipmentChiller = new(
+        "0000000c-0000-0000-0000-000000000005"
+    );
+    public static readonly Guid OwnerAEquipmentController = new(
+        "0000000c-0000-0000-0000-000000000006"
+    );
+    public static readonly Guid OwnerAEquipmentRefractometer = new(
+        "0000000c-0000-0000-0000-000000000007"
+    );
+    public static readonly Guid OwnerAEquipmentArchivedDevice = new(
+        "0000000c-0000-0000-0000-000000000008"
+    );
+    public static readonly Guid OwnerAEquipmentLiteralOther = new(
+        "0000000c-0000-0000-0000-000000000009"
+    );
+    public static readonly Guid OwnerAEquipmentArchivedKettle = new(
+        "0000000c-0000-0000-0000-000000000010"
+    );
+    public static readonly Guid OwnerBEquipmentKettleA = new(
+        "0000000c-0000-0000-0000-000000000011"
+    );
+    public static readonly Guid OwnerBEquipmentMeter = new("0000000c-0000-0000-0000-000000000012");
+
+    // Equipment Powers
+    public static readonly Guid OwnerAEquipmentPower1 = new("0000000d-0000-0000-0000-000000000001");
+    public static readonly Guid OwnerAEquipmentPower2 = new("0000000d-0000-0000-0000-000000000002");
+    public static readonly Guid OwnerAEquipmentPower3 = new("0000000d-0000-0000-0000-000000000003");
+    public static readonly Guid OwnerAEquipmentPower4 = new("0000000d-0000-0000-0000-000000000004");
+    public static readonly Guid OwnerAEquipmentPower5 = new("0000000d-0000-0000-0000-000000000005");
+    public static readonly Guid OwnerBEquipmentPower1 = new("0000000d-0000-0000-0000-000000000006");
+
+    // Equipment Measurement Devices
+    public static readonly Guid OwnerAEquipmentDeviceRefractometer = new(
+        "0000000e-0000-0000-0000-000000000001"
+    );
+    public static readonly Guid OwnerAEquipmentDeviceArchived = new(
+        "0000000e-0000-0000-0000-000000000002"
+    );
+    public static readonly Guid OwnerBEquipmentDeviceMeter = new(
+        "0000000e-0000-0000-0000-000000000003"
+    );
 }
