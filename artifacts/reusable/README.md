@@ -78,6 +78,8 @@ powershell -File artifacts/reusable/verify-get-queries.ps1
 | `canonical.search` | `canonical.search` | Canonical exact name, alias lookup, disambiguation, and SQL literal handling |
 | `recipes.list` | `recipes.list` | Owner recipe listing, paging, search and target projections |
 | `recipes.detail` | `recipes.detail` | Owner recipe version details, ingredients, steps, and candidate/corrupt pointer handling |
+| `equipment.list` | `equipment.list` | Owner equipment list, pagination, filters, status and capacity projections |
+| `equipment.detail` | `equipment.detail` | Owner equipment details, physical power rows and optional measurement device |
 
 ### Reader preflight validation
 Before executing tests, `PersistentGetFixture` validates the persistent store via a 14-step SELECT-only preflight:

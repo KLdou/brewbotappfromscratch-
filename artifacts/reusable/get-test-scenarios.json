@@ -88,6 +88,36 @@
         "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Nullable_unknown_targets_and_style_are_preserved",
         "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.OwnerB_magnum_null_recipe_alpha_acid_is_not_filled_from_stock"
       ]
+    },
+    "equipment.list": {
+      "traitValue": "equipment.list",
+      "description": "Owner equipment list/detail, archive, exact saved values and SELECT budgets",
+      "methods": [
+        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentListReadTests.Owner_list_has_exact_visibility_and_stable_order",
+        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentListReadTests.Other_owner_same_name_is_isolated_and_empty_owner_has_empty_page",
+        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentListReadTests.Kind_filters_use_canonical_spelling_and_exact_groups",
+        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentListReadTests.Technical_status_is_independent_of_archive",
+        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentListReadTests.Name_search_is_case_insensitive_literal_and_does_not_search_notes",
+        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentListReadTests.Filters_combine_with_and_and_archive_inclusion",
+        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentListReadTests.Paging_preserves_count_tie_order_and_overflow_safe_has_more",
+        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentListReadTests.Summary_preserves_saved_precise_capacities_and_unknowns"
+      ]
+    },
+    "equipment.detail": {
+      "traitValue": "equipment.detail",
+      "description": "Owner equipment list/detail, archive, exact saved values and SELECT budgets",
+      "methods": [
+        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Kettle_detail_preserves_fields_and_orders_visible_power_rows",
+        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Unknown_kettle_has_null_optionals_and_empty_children",
+        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Stored_zero_and_fault_note_are_not_replaced_by_defaults",
+        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Active_refractometer_preserves_raw_saved_calibration",
+        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Archived_device_is_optional_without_hiding_active_root",
+        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Other_owner_device_retains_zero_offset_and_unknown_unit",
+        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Archived_root_is_available_only_when_included_with_its_children",
+        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Foreign_and_missing_roots_have_identical_not_found_errors",
+        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Empty_owner_repository_guard_and_cancellation_execute_no_sql",
+        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentProjectionReadTests.Default_detail_filters_all_three_archive_levels_before_materialization"
+      ]
     }
   }
 }

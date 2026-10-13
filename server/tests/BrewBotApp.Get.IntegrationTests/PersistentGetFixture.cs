@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 using BrewBotApp.Application.Canonical;
 using BrewBotApp.Application.Canonical.Queries;
 using BrewBotApp.Application.Common.Identity;
+using BrewBotApp.Application.Equipment;
+using BrewBotApp.Application.Equipment.Queries;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Packages;
 using BrewBotApp.Application.Inventory.Queries;
@@ -51,6 +53,7 @@ public sealed class PersistentGetFixture : IAsyncLifetime
         var settings = ReadTestDatabaseSettings.Load(envPath);
         this.database = new ReadTestDatabase(settings);
         this.Identity = await this.database.ValidateAsync();
+        Console.WriteLine($"DOTNET_WORKER_PROCESSOR_COUNT={Environment.ProcessorCount}");
     }
 
     public async Task DisposeAsync()
@@ -96,6 +99,7 @@ public sealed class PersistentGetFixture : IAsyncLifetime
             CanonicalIngredientSearchRepository
         >();
         services.AddScoped<IRecipeRepository, RecipeRepository>();
+        services.AddScoped<IEquipmentRepository, EquipmentRepository>();
         services.AddScoped<IApplicationActorContext>(_ => actor);
 
         var provider = services.BuildServiceProvider(
@@ -196,6 +200,19 @@ public sealed class PersistentGetFixture : IAsyncLifetime
     {
         var session = this.CreateSession(new TestActor(userId), recorder);
         return session.GetRequiredService<IRecipeQueries>();
+    }
+
+    public IEquipmentQueries EquipmentQueriesFor(
+        Guid userId,
+        out ReadCommandRecorder recorder,
+        out BrewBotDbContext context
+    )
+    {
+        var rec = new ReadCommandRecorder();
+        var session = this.CreateSession(new TestActor(userId), rec);
+        recorder = rec;
+        context = session.Context;
+        return session.GetRequiredService<IEquipmentQueries>();
     }
 
     public IRecipeQueries RecipeQueriesFor(

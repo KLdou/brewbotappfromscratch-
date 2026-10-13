@@ -91,7 +91,12 @@ MeasurementDevice с Kind/RawOffset/OffsetUnit/CalibrationTemperatureC/WortCorre
 - MeasurementDevice.Kind: Hydrometer, Refractometer, PhMeter, Thermometer, Other.
 
 Предложение child-архивации: IncludeArchived управляет корнем и power-записями одинаково;
-это нужно явно закрепить в окончательном контракте. MeasurementDevice не имеет ArchivedAt.
+это нужно явно закрепить в окончательном контракте. У MeasurementDevice тоже есть ArchivedAt;
+ошибка первоначального предложения исправлена после сверки EF row/configuration и словаря колонок.
+Конкретный контракт APP-EQUIP-GET-01 закреплён в
+[дизайне оборудования](../specs/2026-10-13-equipment-queries-design.md) и
+[ограниченном плане](2026-10-13-equipment-queries.md). Подготовка недостающих GET-фикстур —
+[отдельный шаг](2026-10-13-equipment-get-fixtures.md), без неявного обновления текущей базы.
 Не подставлять B40PRO, типовые объёмы/мощности или неизвестную производительность из старого UI.
 Equipment.Metadata не выдавать сырым JSON; пока достаточно существующих typed-полей и Notes.
 EquipmentPerformance — последующий отдельный сценарий предложений, не незаметная подмена свойств.
