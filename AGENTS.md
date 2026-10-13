@@ -73,6 +73,48 @@
   documented beside them. Keep reusable tools in Git; their generated logs/output remain temporary.
   Do not move existing maintained tooling solely to follow this convention.
 
+## Requirement-driven test-first handoff
+
+- Before each new implementation step, Codex studies its original task, requirements, accepted
+  decisions, relevant architecture/UI contracts and existing models. Resolve contradictions and
+  define observable acceptance criteria before writing tests or assigning implementation.
+- If the intended product behavior or step boundaries remain unclear, ask the user and decide
+  together before fixing those expectations in tests or handing off dependent implementation.
+  Continue independent preparation while waiting; use judgment for routine technical choices.
+- For each planned feature with unclear requirements, Codex may use a short "grill me" clarification:
+  ask a few focused questions, challenge consequential assumptions and resolve contradictions with
+  the user. Cover the main scenario, relevant edge cases, expected results and exclusions as needed.
+  Record the agreed answers in the feature contract/plan before deriving tests. Keep this lightweight;
+  clear requirements do not require a ceremonial interview or repeated confirmation.
+- Codex writes meaningful behavioral tests from those requirements before the selected executor
+  implements the new behavior. Cover the required successful result, negative and boundary cases,
+  ownership and unknown values where applicable. Derive expected values independently from the
+  specification and reviewed examples, not from the implementation being tested.
+- Confirm RED by running the selected tests and recording the actual expected behavioral failures.
+  Compilation errors, broken setup, missing database configuration and zero discovered tests do not
+  prove RED. Minimal contract scaffolding may be needed to compile tests; it must not implement the
+  intended behavior or be accepted as completed functionality.
+- Codex prepares tests while it owns the source. Do not write tests into a shared solution during
+  another executor's build or inspect its partial implementation. Explicit parallel work remains
+  limited to the authorized disjoint files; wait for stopped handoff before shared builds/tests.
+- Hand one bounded task to the session's explicitly selected Luna subagent or Antigravity/Gemini
+  executor. Include the original objective, authoritative documents, contracts, acceptance criteria,
+  prepared tests and RED evidence, exact scope and verification commands. The executor implements
+  the requested functionality so these tests pass and may add tests for uncovered requirements.
+- Green tests are necessary evidence, not the definition of the task. Do not hard-code fixture
+  answers, bypass real behavior, weaken assertions, remove/skip tests or change expectations merely
+  to obtain GREEN. If a test contradicts a requirement, report the conflict to Codex; Codex reviews
+  and corrects it against the authoritative requirement with a recorded reason.
+- After the executor stops, Codex independently compares the actual implementation with the original
+  task and requirements, checks whether the tests protect the required behavior, and runs the relevant
+  gates. Verify real persistence when selected by the integration policy; mock success is not proof
+  of correct SQL, ownership or database behavior. A function that passes tests but fails its intended
+  purpose is not accepted. Missing behavior requires correction and additional tests where needed.
+- RED is an intermediate working state, not task acceptance or permission to merge placeholders.
+  Keep the focused implementation commit until functionality, relevant tests and independent review
+  pass. This workflow applies to subsequent assignments; it does not retroactively change an active
+  executor's bounded task. Documentation-only and trivial changes still use proportionate checks.
+
 ## Architecture
 
 - Preserve Domain, Application, Infrastructure and API boundaries; the API and AI adapters
