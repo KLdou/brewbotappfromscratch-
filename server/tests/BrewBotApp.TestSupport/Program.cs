@@ -68,18 +68,82 @@ internal static class Program
                 && (args[0] == "generate-manifest" || args[0] == "--generate-manifest")
             )
             {
-                var schemaHash = "599756cee09a973ee69905254b5ec6e2b746f87d5814d904e6abc23dd57be78b";
-                var migrations = new[] { "20261007192548_InitialFullSchema" };
-                var manifest = ReadFixtureData.BuildExpectedManifest(schemaHash, migrations);
-                var targetPath =
-                    args.Length >= 2
-                        ? args[1]
-                        : Path.GetFullPath(
-                            Path.Combine(
-                                AppContext.BaseDirectory,
-                                "../../../Fixtures/Reads/read-fixtures.manifest.json"
-                            )
+                string? targetPath = null;
+                string? profileId = null;
+                var targetProvided = false;
+                for (var index = 1; index < args.Length; index++)
+                {
+                    if (args[index] == "--fixture-profile")
+                    {
+                        if (
+                            profileId is not null
+                            || index + 1 >= args.Length
+                            || args[index + 1].StartsWith("--")
+                        )
+                        {
+                            throw new InvalidOperationException(
+                                "Manifest generator arguments are invalid."
+                            );
+                        }
+                        profileId = args[++index];
+                    }
+                    else if (args[index].StartsWith("--") || targetProvided)
+                    {
+                        throw new InvalidOperationException(
+                            "Manifest generator arguments are invalid."
                         );
+                    }
+                    else
+                    {
+                        targetPath = args[index];
+                        targetProvided = true;
+                    }
+                }
+                var profile = ReadFixtureProfiles.Resolve(profileId);
+                var expectedFileName = ReadFixtureProfiles.GetManifestFileName(profile.Id);
+                var targetFileName = targetPath is null ? null : Path.GetFileName(targetPath);
+                if (
+                    targetProvided
+                    && profile.Id == ReadFixtureProfiles.BrewPlanId
+                    && !string.Equals(targetFileName, expectedFileName, StringComparison.Ordinal)
+                )
+                {
+                    throw new InvalidOperationException(
+                        "Manifest target filename does not match the selected profile."
+                    );
+                }
+                if (
+                    targetProvided
+                    && profile.Id == ReadFixtureProfiles.BaselineId
+                    && (
+                        string.Equals(
+                            targetFileName,
+                            "brew-plan-fixtures.manifest.json",
+                            StringComparison.OrdinalIgnoreCase
+                        )
+                        || string.Equals(
+                            targetFileName,
+                            "equipment-fixtures.predecessor.manifest.json",
+                            StringComparison.OrdinalIgnoreCase
+                        )
+                    )
+                )
+                {
+                    throw new InvalidOperationException(
+                        "Protected fixture manifest targets cannot be overwritten."
+                    );
+                }
+                if (targetPath is null)
+                {
+                    targetPath = Path.GetFullPath(
+                        Path.Combine(
+                            AppContext.BaseDirectory,
+                            "../../../Fixtures/Reads",
+                            expectedFileName
+                        )
+                    );
+                }
+                var manifest = ReadFixtureProfiles.GenerateExpectedManifest(profile.Id);
                 File.WriteAllText(targetPath, manifest.ToJson());
                 Console.WriteLine($"Manifest generated: {targetPath}");
                 return 0;

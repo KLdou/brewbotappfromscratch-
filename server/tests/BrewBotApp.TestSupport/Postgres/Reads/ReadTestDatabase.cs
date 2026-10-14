@@ -9,15 +9,34 @@ public sealed class ReadTestDatabase : IReadTestDatabase
 {
     private readonly ReadTestDatabaseSettings settings;
     private readonly ReadDatabaseManifest expectedManifest;
+    private readonly IReadFixtureProfile fixtureProfile;
     private readonly NpgsqlDataSource dataSource;
 
     public ReadTestDatabase(
         ReadTestDatabaseSettings settings,
-        ReadDatabaseManifest? expectedManifest = null
+        ReadDatabaseManifest? expectedManifest = null,
+        IReadFixtureProfile? fixtureProfile = null
     )
     {
         this.settings = settings ?? throw new ArgumentNullException(nameof(settings));
-        this.expectedManifest = expectedManifest ?? ReadDatabaseManifest.LoadDefault();
+        this.fixtureProfile =
+            fixtureProfile ?? ReadFixtureProfiles.Resolve(this.settings.FixtureProfileId);
+        var configuredProfile = ReadFixtureProfiles.Resolve(this.settings.FixtureProfileId);
+        if (!string.Equals(this.fixtureProfile.Id, configuredProfile.Id, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                "Read fixture profile does not match the selected settings profile."
+            );
+        }
+        _ = ReadFixtureProfiles.Resolve(this.fixtureProfile.Id);
+        var fixedManifest = this.fixtureProfile.LoadExpectedManifest();
+        if (expectedManifest is not null && !fixedManifest.Matches(expectedManifest, out _))
+        {
+            throw new InvalidOperationException(
+                "Expected read manifest does not match the selected fixture profile."
+            );
+        }
+        this.expectedManifest = expectedManifest ?? fixedManifest;
         this.dataSource = NpgsqlDataSource.Create(this.settings.ReadConnectionString);
     }
 
@@ -424,19 +443,16 @@ public sealed class ReadTestDatabase : IReadTestDatabase
         }
 
         // 14. Fixture content verification: live fixture SHA is independently computed
-        var liveTables = await ReadFixtureData.ComputeLiveTableManifestsAsync(
+        var liveTables = await this.fixtureProfile.ComputeLiveTableManifestsAsync(
             connection,
             cancellationToken
         );
-        var liveFixtureSha = ReadDatabaseManifest.ComputeFixtureSha256(liveTables);
-        var liveManifest = ReadDatabaseManifest.CreateCurrent(
+        var liveManifest = this.fixtureProfile.CreateCurrentManifest(
             snapshot.StructuralSha256,
-            liveFixtureSha,
+            liveMigrations.OrderBy(value => value, StringComparer.Ordinal),
             liveTables
-        ) with
-        {
-            Migrations = liveMigrations.OrderBy(value => value, StringComparer.Ordinal).ToArray(),
-        };
+        );
+        var liveFixtureSha = liveManifest.FixtureSha256;
 
         if (!this.expectedManifest.Matches(liveManifest, out var driftReason))
         {

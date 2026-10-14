@@ -1,0 +1,62 @@
+using BrewBotApp.TestSupport.Postgres.Reads;
+using Xunit;
+
+namespace BrewBotApp.Get.IntegrationTests.Queries;
+
+public sealed class ReadFixtureProfileReadTests
+{
+    [Fact]
+    [Trait("GetScenario", "fixture.profile")]
+    public async Task Unselected_profile_refuses_the_active_generation_using_only_reader_preflight()
+    {
+        var configured = ReadTestDatabaseSettings.Load(FindReaderEnv());
+        var unselectedProfile =
+            configured.FixtureProfileId == ReadFixtureProfiles.BaselineId
+                ? ReadFixtureProfiles.BrewPlanId
+                : ReadFixtureProfiles.BaselineId;
+        var candidateSettings = ReadTestDatabaseSettings.Create(
+            configured.ReadConnectionString,
+            configured.Generation,
+            configured.ExpectedDatabaseOid,
+            configured.ExpectedReaderRoleOid,
+            configured.ExpectedServerIdentity,
+            configured.ExpectedOwnershipNonce,
+            fixtureProfileId: unselectedProfile
+        );
+        await using var candidate = new ReadTestDatabase(candidateSettings);
+        var error = await Record.ExceptionAsync(() => candidate.ValidateAsync());
+        Assert.IsType<InvalidOperationException>(error);
+        Assert.DoesNotContain(
+            configured.ReadConnectionString,
+            error!.Message,
+            StringComparison.Ordinal
+        );
+        Assert.True(
+            error.Message.Contains("privileges", StringComparison.OrdinalIgnoreCase)
+                || error.Message.Contains("drift", StringComparison.OrdinalIgnoreCase),
+            error.Message
+        );
+    }
+
+    private static string FindReaderEnv()
+    {
+        var explicitPath =
+            Environment.GetEnvironmentVariable("BREWBOT_TEST_READ_ENV_FILE")
+            ?? Environment.GetEnvironmentVariable("BREWBOT_TEST_GET_ENV_FILE");
+        if (!string.IsNullOrWhiteSpace(explicitPath))
+        {
+            return explicitPath;
+        }
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null)
+        {
+            var path = Path.Combine(directory.FullName, ".env.get-tests.local");
+            if (File.Exists(path))
+            {
+                return path;
+            }
+            directory = directory.Parent;
+        }
+        throw new InvalidOperationException("Required persistent reader configuration is missing");
+    }
+}

@@ -16,6 +16,7 @@ public sealed class ReadTestDatabaseSettings
     private readonly uint? expectedReaderRoleOid;
     private readonly string? expectedServerIdentity;
     private readonly string? expectedOwnershipNonce;
+    private readonly string fixtureProfileId;
 
     private ReadTestDatabaseSettings(
         string readConnectionString,
@@ -26,7 +27,8 @@ public sealed class ReadTestDatabaseSettings
         uint? expectedDatabaseOid = null,
         uint? expectedReaderRoleOid = null,
         string? expectedServerIdentity = null,
-        string? expectedOwnershipNonce = null
+        string? expectedOwnershipNonce = null,
+        string fixtureProfileId = ReadFixtureProfiles.BaselineId
     )
     {
         this.readConnectionString = readConnectionString;
@@ -38,6 +40,7 @@ public sealed class ReadTestDatabaseSettings
         this.expectedReaderRoleOid = expectedReaderRoleOid;
         this.expectedServerIdentity = expectedServerIdentity;
         this.expectedOwnershipNonce = expectedOwnershipNonce;
+        this.fixtureProfileId = fixtureProfileId;
     }
 
     public string ReadConnectionString => this.readConnectionString;
@@ -49,6 +52,7 @@ public sealed class ReadTestDatabaseSettings
     public uint? ExpectedReaderRoleOid => this.expectedReaderRoleOid;
     public string? ExpectedServerIdentity => this.expectedServerIdentity;
     public string? ExpectedOwnershipNonce => this.expectedOwnershipNonce;
+    public string FixtureProfileId => this.fixtureProfileId;
 
     public override string ToString() => $"PostgreSQL read settings ({this.redactedDescription})";
 
@@ -58,9 +62,11 @@ public sealed class ReadTestDatabaseSettings
         uint? expectedDatabaseOid = null,
         uint? expectedReaderRoleOid = null,
         string? expectedServerIdentity = null,
-        string? expectedOwnershipNonce = null
+        string? expectedOwnershipNonce = null,
+        string? fixtureProfileId = null
     )
     {
+        var selectedProfile = ReadFixtureProfiles.Resolve(fixtureProfileId).Id;
         var builder = new NpgsqlConnectionStringBuilder(readConnectionString);
         var dbName = builder.Database ?? $"bbget_{generation}";
         var roleName = builder.Username ?? $"bbgetr_{generation}";
@@ -81,7 +87,8 @@ public sealed class ReadTestDatabaseSettings
             expectedDatabaseOid,
             expectedReaderRoleOid,
             expectedServerIdentity,
-            expectedOwnershipNonce
+            expectedOwnershipNonce,
+            selectedProfile
         );
     }
 
@@ -104,6 +111,14 @@ public sealed class ReadTestDatabaseSettings
             "BREWBOT_TEST_READ_GENERATION",
             EnvironmentVariableTarget.User
         );
+        var processProfile = Environment.GetEnvironmentVariable(
+            "BREWBOT_TEST_READ_FIXTURE_PROFILE",
+            EnvironmentVariableTarget.Process
+        );
+        var userProfile = Environment.GetEnvironmentVariable(
+            "BREWBOT_TEST_READ_FIXTURE_PROFILE",
+            EnvironmentVariableTarget.User
+        );
 
         var selectedEnvFile =
             envFilePath
@@ -119,21 +134,24 @@ public sealed class ReadTestDatabaseSettings
         var conn = FirstNonBlank(processConn, userConn);
         var gen = FirstNonBlank(processGen, userGen);
 
-        return FromSources(conn, gen, selectedEnvFile);
+        return FromSources(conn, gen, selectedEnvFile, processProfile ?? userProfile);
     }
 
     public static ReadTestDatabaseSettings FromSources(
         string? connectionString,
         string? generation,
-        string? envFilePath = null
+        string? envFilePath = null,
+        string? fixtureProfileId = null
     )
     {
+        var explicitProfile = fixtureProfileId;
         var conn = connectionString?.Trim();
         var gen = generation?.Trim();
         uint? expDbOid = null;
         uint? expRoleOid = null;
         string? expServerId = null;
         string? expNonce = null;
+        string? fileProfile = null;
 
         if (!string.IsNullOrWhiteSpace(envFilePath) && File.Exists(envFilePath))
         {
@@ -144,7 +162,10 @@ public sealed class ReadTestDatabaseSettings
             expRoleOid = parsed.RoleOid;
             expServerId = parsed.ServerIdentity;
             expNonce = parsed.Nonce;
+            fileProfile = parsed.FixtureProfileId;
         }
+
+        var selectedProfile = ReadFixtureProfiles.Resolve(explicitProfile ?? fileProfile).Id;
 
         if (string.IsNullOrWhiteSpace(conn))
         {
@@ -258,7 +279,8 @@ public sealed class ReadTestDatabaseSettings
             expDbOid,
             expRoleOid,
             expServerId,
-            expNonce
+            expNonce,
+            selectedProfile
         );
     }
 
@@ -268,12 +290,13 @@ public sealed class ReadTestDatabaseSettings
         uint? DatabaseOid,
         uint? RoleOid,
         string? ServerIdentity,
-        string? Nonce
+        string? Nonce,
+        string? FixtureProfileId
     ) ReadEnvFile(string path)
     {
         if (!File.Exists(path))
         {
-            return (null, null, null, null, null, null);
+            return (null, null, null, null, null, null, null);
         }
 
         string? conn = null;
@@ -282,6 +305,7 @@ public sealed class ReadTestDatabaseSettings
         uint? roleOid = null;
         string? serverId = null;
         string? nonce = null;
+        string? fixtureProfileId = null;
 
         foreach (var rawLine in File.ReadAllLines(path))
         {
@@ -301,13 +325,22 @@ public sealed class ReadTestDatabaseSettings
 
             var key = line[..separator].Trim();
             var val = line[(separator + 1)..].Trim();
+            var isProfileKey = string.Equals(
+                key,
+                "BREWBOT_TEST_READ_FIXTURE_PROFILE",
+                StringComparison.OrdinalIgnoreCase
+            );
 
             if (
                 (val.StartsWith('"') && val.EndsWith('"') && val.Length >= 2)
                 || (val.StartsWith('\'') && val.EndsWith('\'') && val.Length >= 2)
             )
             {
-                val = val[1..^1].Trim();
+                val = val[1..^1];
+                if (!isProfileKey)
+                {
+                    val = val.Trim();
+                }
             }
 
             if (
@@ -390,6 +423,20 @@ public sealed class ReadTestDatabaseSettings
                 }
                 nonce = val;
             }
+            else if (
+                string.Equals(
+                    key,
+                    "BREWBOT_TEST_READ_FIXTURE_PROFILE",
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
+            {
+                if (fixtureProfileId is not null)
+                {
+                    throw new InvalidOperationException("Read settings contain duplicate keys.");
+                }
+                fixtureProfileId = val;
+            }
             else
             {
                 throw new InvalidOperationException(
@@ -410,7 +457,12 @@ public sealed class ReadTestDatabaseSettings
             );
         }
 
-        return (conn, gen, dbOid, roleOid, serverId, nonce);
+        if (fixtureProfileId is not null)
+        {
+            _ = ReadFixtureProfiles.Resolve(fixtureProfileId);
+        }
+
+        return (conn, gen, dbOid, roleOid, serverId, nonce, fixtureProfileId);
     }
 
     private static string? FirstNonBlank(string? a, string? b)

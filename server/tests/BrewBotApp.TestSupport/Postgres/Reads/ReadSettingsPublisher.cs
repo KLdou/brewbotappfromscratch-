@@ -139,6 +139,7 @@ public static class ReadSettingsPublisher
                     "BREWBOT_TEST_READ_ROLE_OID",
                     "BREWBOT_TEST_READ_SERVER_IDENTITY",
                     "BREWBOT_TEST_READ_NONCE",
+                    "BREWBOT_TEST_READ_FIXTURE_PROFILE",
                 };
                 if (
                     content
@@ -164,9 +165,11 @@ public static class ReadSettingsPublisher
         uint roleOid,
         string serverIdentity,
         string ownershipNonce,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default,
+        string? fixtureProfileId = null
     )
     {
+        var selectedProfile = ReadFixtureProfiles.Resolve(fixtureProfileId).Id;
         ValidateTargetFilePath(settingsFilePath, FindRepoRoot());
         var dir = Path.GetDirectoryName(settingsFilePath);
         if (!string.IsNullOrEmpty(dir))
@@ -180,7 +183,12 @@ public static class ReadSettingsPublisher
             + $"BREWBOT_TEST_READ_DATABASE_OID=\"{databaseOid}\"\n"
             + $"BREWBOT_TEST_READ_ROLE_OID=\"{roleOid}\"\n"
             + $"BREWBOT_TEST_READ_SERVER_IDENTITY=\"{serverIdentity}\"\n"
-            + $"BREWBOT_TEST_READ_NONCE=\"{ownershipNonce}\"\n";
+            + $"BREWBOT_TEST_READ_NONCE=\"{ownershipNonce}\"\n"
+            + (
+                selectedProfile == ReadFixtureProfiles.BrewPlanId
+                    ? $"BREWBOT_TEST_READ_FIXTURE_PROFILE=\"{selectedProfile}\"\n"
+                    : ""
+            );
 
         var tempFilePath = $"{settingsFilePath}.{Guid.NewGuid():N}.tmp";
         var backupFilePath = $"{settingsFilePath}.{Guid.NewGuid():N}.bak";

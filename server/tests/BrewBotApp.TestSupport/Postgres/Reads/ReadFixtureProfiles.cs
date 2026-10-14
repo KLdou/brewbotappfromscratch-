@@ -1,0 +1,42 @@
+using BrewBotApp.TestSupport.Fixtures.Reads;
+
+namespace BrewBotApp.TestSupport.Postgres.Reads;
+
+/// <summary>Closed composition entry point for persistent GET fixture profiles.</summary>
+public static class ReadFixtureProfiles
+{
+    public const string BaselineId = "baseline-v1";
+    public const string BrewPlanId = "brew-plan-v1";
+
+    public static IReadFixtureProfile Resolve(string? id = null)
+    {
+        var selected = id ?? BaselineId;
+        if (string.Equals(selected, BaselineId, StringComparison.Ordinal))
+        {
+            return new BaselineReadFixtureProfile();
+        }
+        if (string.Equals(selected, BrewPlanId, StringComparison.Ordinal))
+        {
+            return new BrewPlanReadFixtureProfile();
+        }
+        throw new InvalidOperationException("The requested read fixture profile is unsupported.");
+    }
+
+    public static ReadDatabaseManifest GenerateExpectedManifest(string? id = null) =>
+        Resolve(id) switch
+        {
+            BaselineReadFixtureProfile => ReadFixtureData.BuildExpectedManifest(
+                ReadDatabaseManifest.LoadDefault().SchemaSha256,
+                ReadDatabaseManifest.LoadDefault().Migrations
+            ),
+            BrewPlanReadFixtureProfile profile => profile.GenerateCurrentExpectedManifest(),
+            _ => throw new InvalidOperationException(
+                "The requested read fixture profile is unsupported."
+            ),
+        };
+
+    public static string GetManifestFileName(string? id = null) =>
+        Resolve(id) is BrewPlanReadFixtureProfile
+            ? "brew-plan-fixtures.manifest.json"
+            : "read-fixtures.manifest.json";
+}
