@@ -40,8 +40,9 @@
   in [the file protocol](docs/agent-file-protocol.md#scripted-wait). Do not spawn a model
   merely to poll unchanged files. A timeout continues waiting; stopped IDE sessions
   require supported resumption, which a file watcher alone cannot guarantee.
-- Luna uses native Codex subagent tools with an explicit `gpt-6-luna` model, `medium` reasoning
-  by default for implementation tasks and an isolated context. Check the live tool allowlist;
+- Luna uses native Codex subagent tools with an explicit `gpt-6-luna` model, `high` reasoning
+  by default across all working sessions, unless the user explicitly changes it, and an isolated
+  context. Check the live tool allowlist;
   never silently substitute a model or fall back from Antigravity to Luna. If tools/model
   are unavailable, ask the user.
 - Assign one bounded task at a time with exact paths, contracts, exclusions, checks and report path.
