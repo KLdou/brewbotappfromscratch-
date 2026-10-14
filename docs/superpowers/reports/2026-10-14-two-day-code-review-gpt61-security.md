@@ -87,3 +87,45 @@ Only this dated follow-up was appended to the review report. Original findings a
 Read only the two protected-name comparisons and the newly added four generator regression cases after root's stopped trivial fix. Both protected basenames now use `StringComparison.OrdinalIgnoreCase`, closing the Windows filename-casing bypass. The new pure-generator theory covers lowercase/uppercase candidate and predecessor targets, asserts rejection and preserves the existing marker content. **F4 is resolved in source.** F1/F2 remain resolved as reviewed above; no unresolved C source finding remains from this reviewer. F3 remains pending the separate equipment safety task.
 
 Root reports the original four-case RED as two uppercase behavioral failures and two lowercase controls, with zero skipped; post-edit style/build passed with zero warnings/errors. This reviewer did not execute those checks or tests. Only this disposition was appended; no source/build/test/DB operations or temporary artifacts. All reviewer commands and writes have stopped.
+
+## AUDIT-GET-SAFETY-01 focused recheck — 2026-10-14
+
+Read the audit plan, actual RED report, stopped Luna report, implementation diff, frozen filesystem tests and actual helper-extraction PowerShell tests. No source edits/builds/tests/database commands were performed. Earlier cleanup-rejected resources were not touched.
+
+**F3 resolved in source for the accepted pre-existing-link scope.** The evidence guard retains lexical ownership checks and now checks each existing ancestor and the target for `ReparsePoint`. For an existing evidence tree it inspects each child's attributes before deciding whether to recurse, rejecting linked directories/files without entering their targets. A nonexistent owned fresh path is validated without creating it. The updater still calls the guard before loading settings or opening a database, for both normal and recovery invocations. Frozen tests exercise real isolated ancestor/target/preimages junctions and an ordinary-path control, with link cleanup preceding owned directory cleanup. No claim of protection against concurrent filesystem replacement is made; that race is explicitly excluded by the approved audit plan.
+
+### F5 — P2: redaction still prints ambiguous quoted-value suffixes and named-setting continuations
+
+Location: `artifacts/reusable/verify-get-queries.ps1:112`; related named connection-setting replacement at line 71.
+
+The new scanner handles ordinary quotes/embedded semicolons/doubled escapes and raw multiline credential values. However, after finding a closing quote, it sets `$remaining` to every subsequent character and continues ordinary output scanning without checking whether the value actually ended at an accepted delimiter. For the synthetic ambiguous diagnostic `Password="syntheticAlpha"syntheticBeta;Database=synthetic`, the helper hides `syntheticAlpha` but prints `syntheticBeta;Database=synthetic`. The same suffix leak applies to quoted Username. This contradicts the audit contract that ambiguous credential syntax must redact conservatively instead of printing a suffix. A quote followed by additional credential characters should keep the whole uncertain value hidden through its delimiter/end, rather than classifying the suffix as benign diagnostics.
+
+The named connection-setting replacement also removes the opening quoted value before the scanner can establish continuation state. A synthetic two-line diagnostic `BREWBOT_TEST_READ_CONNECTION="Host=synthetic;Password='syntheticAlpha` followed by `syntheticBeta';Database=synthetic"` hides the first line but prints the second line's secret fragment, because `$continuationQuote` remains zero. Admin/runtime setting lines have the same path. This is a continuation of a quoted diagnostic, not a request to support multiline environment files. Apply conservative continuation handling to named settings as well as raw password/username entries, or conservatively suppress an ambiguous named-setting block. Ordinary one-line diagnostics should remain visible.
+
+These are code-path deductions, not newly executed RED. The frozen 13 synthetic tests cover ordinary and unterminated quoted values but neither quote-closed ambiguous suffixes nor named-setting multiline continuations; their passing result does not exclude these scenarios. Add synthetic tests for both paths and benign trailing diagnostics without using actual credentials. No raw real log was inspected.
+
+Evidence: Luna reports 194 Infrastructure tests, 13 redaction cases and 18 selection cases passing with 0 skipped, and Release build 0 warnings/errors; root independent gates were pending when this review started. These are attributed report results, not reviewer executions. No database read path changed and no integration run is needed to prove this correction's required behavior.
+
+Only this recheck was appended to the report. No temporary artifacts or links were created, no existing evidence was cleaned and no source was edited. All reviewer commands and writes have stopped. The filesystem finding is closed; the redaction finding above requires a bounded follow-up before full audit acceptance.
+
+### AUDIT C1 disposition — 2026-10-14
+
+Read the current helper and seven added permanent synthetic cases after stopped correction. F5's inline/continuation quoted suffix leaks are fixed by validating a delimiter/end boundary after closing quotes; named setting values are inspected for unclosed quotes before masking and now retain continuation state. The new cases cover all three named settings across multiline values, ambiguous password/username suffixes, ambiguous multiline closing suffixes and benign trailing fields. **F5's originally reported cases are resolved in source.** F3 remains resolved and the guard was unchanged in this correction.
+
+### F6 — P2: early named-setting return exposes credentials preceding the setting
+
+Location: `artifacts/reusable/verify-get-queries.ps1`, the `$connectionSetting.Success` branch's `Write-Output ($line.Substring(0, $valueStart) + '[REDACTED]')`.
+
+The named-setting matcher is unanchored and can find a setting anywhere on the line. The new early return outputs everything preceding the setting value verbatim and skips the generic credential scanner. A synthetic diagnostic `Password=syntheticAlpha; BREWBOT_TEST_READ_CONNECTION=Host=synthetic;Password=syntheticBeta` now prints `syntheticAlpha` in that prefix. A Username prefix or either other named setting has the same behavior. The previous mask-then-scan structure did scan prefixes, so this is an introduced regression. Required password/username redaction applies to the whole diagnostic, not only text following a named setting.
+
+Redact the prefix before returning, or conservatively mask the entire line containing a named connection setting. Add a synthetic case with a credential preceding the named key (including username as appropriate), asserting no prefix or setting-value secret fragment survives. This finding is deduced directly from the unconditional substring output; no real logs were read or new tests run by this reviewer.
+
+Root reports fresh independent 194 Infrastructure / 20 redaction / 18 selection passes and Release 0 warnings/errors; added-case RED was six failures and fourteen controls. These results establish the exercised scenarios, not F6, which is absent from those inputs. No other concrete issue was found in the focused recheck. Only this disposition was appended. All reviewer commands and writes have stopped; no source/build/test/DB operations or artifact cleanup were performed.
+
+### AUDIT final F6 disposition — 2026-10-14
+
+Read the two corrected named-setting branch lines and four added permanent cases after root's stopped fixes. Output now contains only the matched recognized setting key/delimiter and `[REDACTED]`, so an unprocessed prefix cannot expose earlier credentials. Continuation quote state is computed from the entire suppressed line, covering a named token inside an already-open multiline password. The added cases cover password/read, username/admin, multiple credentials/runtime, and that nested-token multiline scenario. **F6 is resolved in source.** F3/F5 remain resolved; no concrete unresolved audit finding remains from this reviewer.
+
+Root reports actual independent final 24 PowerShell redaction cases, 194 Infrastructure tests and 18 selection cases passing, and Release build 0 warnings/errors. Root's new RED evidence was three prefix failures with twenty controls, then one nested-token failure with twenty-three controls. No test expectation was weakened. These executions belong to root, not this reviewer.
+
+Only this final disposition was appended, preserving the earlier failed review states. No source edits, builds, tests, DB access, artifact reads/cleanup or temporary resources. All reviewer commands and writes have stopped.

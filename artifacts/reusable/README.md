@@ -110,7 +110,26 @@ powershell -File artifacts/reusable/check-get-test-selection.ps1
 
 ---
 
-## 4. Multi-layer inventory verification: `verify-inventory-queries.ps1`
+## 4. Pure GET log redaction guard: `check-get-log-redaction.ps1`
+
+Checks the runner's actual `Write-RedactedLog` function against synthetic credential diagnostics,
+including quoted and escaped values, incomplete quotes, connection-setting lines, and an ordinary
+diagnostic. It parses the function from `verify-get-queries.ps1` and does not run the GET runner,
+build a project, open a database connection, or read environment files. The cases contain only
+synthetic values.
+
+```powershell
+powershell -NoProfile -NonInteractive -File artifacts/reusable/check-get-log-redaction.ps1
+```
+
+Prerequisites: Windows PowerShell 5.1 or PowerShell 7+ and the standard PowerShell language parser.
+Run from any directory; the script resolves the repository root from its own location. Keep this
+guard alongside changes to `Write-RedactedLog` so credential fragments are not exposed by failure
+diagnostics.
+
+---
+
+## 5. Multi-layer inventory verification: `verify-inventory-queries.ps1`
 
 Verifies code style, builds the solution, runs pure Application and Infrastructure tests, and optionally invokes GET scenarios (passing scenarios safely across PowerShell 5.1 CLI child processes) or legacy mutating integration tests.
 
@@ -124,7 +143,7 @@ powershell -File artifacts/reusable/verify-inventory-queries.ps1 -EnvFile .env -
 
 ---
 
-## 5. Unified catalog dataset and fixture refresh
+## 6. Unified catalog dataset and fixture refresh
 
 The persistent GET read store incorporates the 354 global canonical ingredients from the Unified dictionary along with 15 synthetic scenario rows (369 canonical rows total in `read-fixtures.manifest.json`).
 

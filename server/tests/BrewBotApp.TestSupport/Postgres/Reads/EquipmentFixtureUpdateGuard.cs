@@ -649,6 +649,92 @@ public static class EquipmentFixtureUpdateGuard
                 $"Evidence directory '{evidenceDirectory}' must be a dedicated subdirectory inside '{allowedParent}' and cannot be the baseline folder."
             );
         }
+
+        ValidateNoEvidenceReparsePoints(fullRepo, fullEvidence);
+    }
+
+    private static void ValidateNoEvidenceReparsePoints(
+        string repositoryRoot,
+        string evidenceDirectory
+    )
+    {
+        var relativePath = Path.GetRelativePath(repositoryRoot, evidenceDirectory);
+        var cursor = repositoryRoot;
+        foreach (
+            var segment in relativePath.Split(
+                Path.DirectorySeparatorChar,
+                Path.AltDirectorySeparatorChar
+            )
+        )
+        {
+            if (segment is "" or ".")
+            {
+                continue;
+            }
+
+            cursor = Path.Combine(cursor, segment);
+            if (!TryGetAttributes(cursor, out var attributes))
+            {
+                return;
+            }
+
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new InvalidOperationException(
+                    $"Evidence path '{cursor}' cannot be a reparse point."
+                );
+            }
+
+            if (string.Equals(cursor, evidenceDirectory, StringComparison.OrdinalIgnoreCase))
+            {
+                if ((attributes & FileAttributes.Directory) == 0)
+                {
+                    throw new InvalidOperationException(
+                        $"Evidence path '{evidenceDirectory}' must be a directory."
+                    );
+                }
+
+                ValidateEvidenceTree(cursor);
+            }
+        }
+    }
+
+    private static void ValidateEvidenceTree(string directoryPath)
+    {
+        foreach (var childPath in Directory.EnumerateFileSystemEntries(directoryPath))
+        {
+            var attributes = File.GetAttributes(childPath);
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new InvalidOperationException(
+                    $"Evidence tree entry '{childPath}' cannot be a reparse point."
+                );
+            }
+
+            if ((attributes & FileAttributes.Directory) != 0)
+            {
+                ValidateEvidenceTree(childPath);
+            }
+        }
+    }
+
+    private static bool TryGetAttributes(string path, out FileAttributes attributes)
+    {
+        try
+        {
+            attributes = File.GetAttributes(path);
+            return true;
+        }
+        catch (FileNotFoundException)
+        {
+            attributes = default;
+            return false;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            attributes = default;
+            return false;
+        }
     }
 
     public static void ValidatePreviousManifest(

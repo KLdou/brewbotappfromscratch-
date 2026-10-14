@@ -191,3 +191,123 @@ source edits, environment mutation or subprocess launch were performed.
 
 Cleanup: no temporary review artifacts created. All reviewer writes and commands have stopped;
 no background task remains running.
+
+## AUDIT-GET-SAFETY-01 focused recheck — 2026-10-14
+
+Reviewed the stopped actual helper/evidence-guard diff, bounded audit plan, RED record, frozen
+PowerShell/filesystem tests and implementer report. **R3 is only partially corrected and remains
+open.** The helper now handles the frozen 13 cases, doubled quote escapes and ordinary multiline
+quoted password/username values, but the following concrete source paths still disclose suffixes.
+
+### R3a — P2: a closed quote is accepted without validating the following credential boundary
+
+Location: `artifacts/reusable/verify-get-queries.ps1:112`; equivalent continuation behavior at `:66`.
+
+Synthetic single-line trigger: `Password="syntheticAlpha"syntheticBeta;Database=synthetic`.
+The scanner treats the first nondoubled quote as a completed value, then copies the remaining text
+because it contains no second password/username key. The resulting output contains
+`Password=[REDACTED]syntheticBeta;Database=synthetic`. Although this is malformed connection-string
+syntax, the accepted audit requirement explicitly says ambiguous credential diagnostics must hide
+the remainder conservatively. The current implementation instead assumes an arbitrary suffix is
+ordinary diagnostic text. The same issue occurs when the closing quote appears on a continuation
+line. A backslash-escaped quote in an ambiguously formatted diagnostic reaches this same problem.
+
+Validate the boundary after a closed credential quote before returning to ordinary diagnostic
+printing; where syntax is ambiguous, suppress the remainder. Add single-line and multiline
+closed-quote-plus-nondelimiter synthetic cases. These findings come from source tracing, not from
+running a test or examining a real password.
+
+### R3b — P2: masking named connection lines erases information needed to hide later lines
+
+Location: `artifacts/reusable/verify-get-queries.ps1:69`–`:73`.
+
+Synthetic two-line diagnostic:
+
+```text
+BREWBOT_TEST_READ_CONNECTION="Host=synthetic;Password='syntheticAlpha
+syntheticBeta';Database=synthetic"
+```
+
+The whole-setting replacement removes the first line's entire value before credential scanning.
+No continuation state is established, so the second line is printed unchanged, including
+`syntheticBeta`. ADMIN/RUNTIME use the same path. Inline quoted credentials can establish
+continuation state, but named connection-setting lines cannot. This defeats full hiding of a
+quoted multiline connection diagnostic despite the implementation report's general multiline
+claim. A connection assignment whose value starts on a following line has the analogous issue.
+
+Retain enough original-line parsing state before whole-setting replacement to suppress the complete
+multiline value, or use a conservative multiline policy when the assignment is incomplete. Add
+synthetic multiline READ/ADMIN/RUNTIME connection-setting cases; current durable 13 cases are all
+single-line and do not cover this branch interaction.
+
+### Evidence guard and verification limits
+
+The evidence guard now walks existing components from the trusted repository root, checks attributes
+before descending, rejects a target link or non-directory target, and inspects every existing tree
+child before recursion. Fresh missing paths remain valid without creating anything. This satisfies
+the bounded requirement to reject pre-existing links before reading recovery evidence; no concrete
+remaining guard defect was found. Synchronous inspection is appropriate for this small, explicitly
+scoped admin-evidence tree. This does not establish protection against concurrent filesystem changes,
+which the accepted plan explicitly excludes.
+
+The implementer reports 194 Infrastructure tests, 13 synthetic redaction cases, 18 selection cases
+and an additional ordinary multiline control passing. Root's independent fresh gates were still
+pending at this recheck. Those cases do not protect the two suffix scenarios above, so acceptance
+should wait for correction and meaningful synthetic regressions. No database read path changed;
+the plan correctly selects no integration suite.
+
+No tests/builds/database operations or source edits were performed by this reviewer. Only this
+assigned report was appended; no temporary artifacts were created. All reviewer writes and commands
+have stopped; no background task remains running.
+
+## AUDIT-GET-SAFETY-01 C1 final R3 disposition — 2026-10-14
+
+Reviewed the stopped corrected helper against the audit correction plan and expanded frozen
+20-case synthetic test. **R3, including R3a and R3b, is corrected in the reviewed source.**
+
+Named READ/ADMIN/RUNTIME connection assignments are now recognized before masking their value;
+the helper determines unmatched quote state from the original value rather than the redacted
+replacement. Continuation lines remain suppressed until the quote closes. An assignment with no
+same-line value separately suppresses its next value line and establishes any required quote state.
+Single/double quotes and doubled quote escapes remain handled. Existing credential parsing resumes
+only after an acceptable closing boundary.
+
+Both the ordinary quoted-value branch and the multiline continuation branch now require whitespace
+followed by a semicolon or end of line after the closing quote. Ambiguous suffixes are discarded
+instead of printed. This directly closes the previously reported single-line and continuation
+suffix disclosures while preserving the valid two-field multiline control and ordinary diagnostics.
+Source inspection also covers the interaction of an outer quoted named connection value and a
+multiline inner credential: the outer continuation remains hidden through its closing quote.
+
+The frozen expansion adds READ/ADMIN/RUNTIME multiline cases, password/username ambiguous suffixes,
+a multiline ambiguous suffix and a valid multiline two-field control. Root supplied independent
+RED evidence of six failures and 14 controls before this correction, then fresh GREEN evidence:
+194 Infrastructure / 20 synthetic redaction / 18 selection cases, plus Release build with zero
+warnings/errors. These results are root's verification, not this reviewer's execution. The protected
+evidence guard is unchanged from the prior focused review.
+
+No concrete remaining defect was found in this bounded correction. Historical findings remain in
+this report as the audit record; this disposition supersedes their pending status. Candidate
+BrewPlan real-database materialization remains a separate previously documented rollout limitation.
+
+Review was read-only except this report append. No source edits, builds/tests, database operations
+or temporary review artifacts. All reviewer writes and commands have stopped; no background task
+remains running.
+
+## Final named-setting prefix recheck — 2026-10-14
+
+Inspected the root's final two-line helper amendment and four additional frozen synthetic cases.
+The named-setting branch now prints only the matched public setting key plus `[REDACTED]`, so an
+earlier password/username diagnostic prefix is not emitted. Quote continuation state is computed
+from the entire suppressed original line, including any opening quote preceding a setting-like
+token. This closes the security reviewer's F6 prefix disclosure and protects the multiline case
+where the named token occurs inside a credential. The four new cases cover password, username,
+multiple credential prefixes and that multiline embedded-token interaction.
+
+No concrete remaining defect was found in this final bounded amendment; R3's corrected disposition
+stands. Root supplied fresh 24/24 redaction, 194 Infrastructure and 18 selection passes plus Release
+zero warnings/errors, after independently reproduced RED stages of 3/24 and then 1/24 failures.
+This reviewer performed source inspection only and did not execute those checks.
+
+Only this assigned report append was written. No source edits, builds/tests, database operations
+or temporary artifacts. All reviewer writes and commands have stopped; no background task remains.
