@@ -7,6 +7,7 @@ public static class ReadFixtureProfiles
 {
     public const string BaselineId = "baseline-v1";
     public const string BrewPlanId = "brew-plan-v1";
+    public const string BrewPlanResourcesId = "brew-plan-resources-v1";
 
     public static IReadFixtureProfile Resolve(string? id = null)
     {
@@ -19,6 +20,10 @@ public static class ReadFixtureProfiles
         {
             return new BrewPlanReadFixtureProfile();
         }
+        if (string.Equals(selected, BrewPlanResourcesId, StringComparison.Ordinal))
+        {
+            return new BrewPlanResourcesReadFixtureProfile();
+        }
         throw new InvalidOperationException("The requested read fixture profile is unsupported.");
     }
 
@@ -30,13 +35,18 @@ public static class ReadFixtureProfiles
                 ReadDatabaseManifest.LoadDefault().Migrations
             ),
             BrewPlanReadFixtureProfile profile => profile.GenerateCurrentExpectedManifest(),
+            BrewPlanResourcesReadFixtureProfile profile =>
+                profile.GenerateCurrentExpectedManifest(),
             _ => throw new InvalidOperationException(
                 "The requested read fixture profile is unsupported."
             ),
         };
 
     public static string GetManifestFileName(string? id = null) =>
-        Resolve(id) is BrewPlanReadFixtureProfile
-            ? "brew-plan-fixtures.manifest.json"
-            : "read-fixtures.manifest.json";
+        Resolve(id) switch
+        {
+            BrewPlanReadFixtureProfile => "brew-plan-fixtures.manifest.json",
+            BrewPlanResourcesReadFixtureProfile => "brew-plan-resources-fixtures.manifest.json",
+            _ => "read-fixtures.manifest.json",
+        };
 }

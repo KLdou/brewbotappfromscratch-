@@ -119,6 +119,14 @@
         "BrewBotApp.Get.IntegrationTests.Queries.EquipmentProjectionReadTests.Default_detail_filters_all_three_archive_levels_before_materialization"
       ]
     },
+    "fixture.profile": {
+      "traitValue": "fixture.profile",
+      "description": "SELECT-only refusal of unselected fixture profiles on the current persistent store",
+      "methods": [
+        "BrewBotApp.Get.IntegrationTests.Queries.ReadFixtureProfileReadTests.Unselected_profile_refuses_the_active_generation_using_only_reader_preflight",
+        "BrewBotApp.Get.IntegrationTests.Queries.ReadFixtureProfileReadTests.Resource_profile_and_predecessor_are_not_interchangeable_on_the_active_store"
+      ]
+    },
     "plans.list": {
       "traitValue": "plans.list",
       "description": "Owned BrewPlan list, current revision summaries, literal search, statuses and paging",

@@ -185,7 +185,7 @@ public static class ReadSettingsPublisher
             + $"BREWBOT_TEST_READ_SERVER_IDENTITY=\"{serverIdentity}\"\n"
             + $"BREWBOT_TEST_READ_NONCE=\"{ownershipNonce}\"\n"
             + (
-                selectedProfile == ReadFixtureProfiles.BrewPlanId
+                selectedProfile != ReadFixtureProfiles.BaselineId
                     ? $"BREWBOT_TEST_READ_FIXTURE_PROFILE=\"{selectedProfile}\"\n"
                     : ""
             );

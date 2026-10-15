@@ -14,6 +14,28 @@ public sealed class ReadFixtureProfileReadTests
             configured.FixtureProfileId == ReadFixtureProfiles.BaselineId
                 ? ReadFixtureProfiles.BrewPlanId
                 : ReadFixtureProfiles.BaselineId;
+        await AssertProfileRefusedAsync(configured, unselectedProfile);
+    }
+
+    [Fact]
+    [Trait("GetScenario", "fixture.profile")]
+    public async Task Resource_profile_and_predecessor_are_not_interchangeable_on_the_active_store()
+    {
+        const string resourceProfile = "brew-plan-resources-v1";
+        Assert.Null(Record.Exception(() => ReadFixtureProfiles.Resolve(resourceProfile)));
+        var configured = ReadTestDatabaseSettings.Load(FindReaderEnv());
+        var unselectedProfile =
+            configured.FixtureProfileId == resourceProfile
+                ? ReadFixtureProfiles.BrewPlanId
+                : resourceProfile;
+        await AssertProfileRefusedAsync(configured, unselectedProfile);
+    }
+
+    private static async Task AssertProfileRefusedAsync(
+        ReadTestDatabaseSettings configured,
+        string unselectedProfile
+    )
+    {
         var candidateSettings = ReadTestDatabaseSettings.Create(
             configured.ReadConnectionString,
             configured.Generation,

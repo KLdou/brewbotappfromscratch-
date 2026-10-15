@@ -6,17 +6,24 @@ namespace BrewBotApp.Infrastructure.Tests.Postgres;
 public sealed class ReadFixtureSourceDriftTests
 {
     [Theory]
-    [InlineData("baseline", "fixture")]
-    [InlineData("candidate", "fixture")]
-    [InlineData("migration", "migration")]
+    [InlineData("baseline", "fixture", "brew-plan-v1")]
+    [InlineData("candidate", "fixture", "brew-plan-v1")]
+    [InlineData("migration", "migration", "brew-plan-v1")]
+    [InlineData("resources", "fixture", "brew-plan-resources-v1")]
+    [InlineData("resource-query", "fixture", "brew-plan-resources-v1")]
     public async Task Candidate_generation_detects_source_drift_without_changing_fixture_data(
         string source,
-        string fingerprint
+        string fingerprint,
+        string profileId
     )
     {
         using var mirror = new SourceMirror();
-        var target = Path.Combine(mirror.Directory, "brew-plan-fixtures.manifest.json");
-        var initial = await mirror.Generate(target, ReadFixtureProfiles.BrewPlanId);
+        var fileName =
+            profileId == "brew-plan-resources-v1"
+                ? "brew-plan-resources-fixtures.manifest.json"
+                : "brew-plan-fixtures.manifest.json";
+        var target = Path.Combine(mirror.Directory, fileName);
+        var initial = await mirror.Generate(target, profileId);
         Assert.Equal(0, initial.ExitCode);
         var before = ReadDatabaseManifest.FromJson(File.ReadAllText(target));
         var changedPath = source switch
@@ -27,10 +34,18 @@ public sealed class ReadFixtureSourceDriftTests
                 "Postgres/Reads/BrewPlanFixtureQueries.cs"
             ),
             "migration" => System.IO.Directory.GetFiles(mirror.MigrationsRoot, "*.cs")[0],
+            "resources" => Path.Combine(
+                mirror.SupportRoot,
+                "Fixtures/Reads/BrewPlanResourcesFixtureData.cs"
+            ),
+            "resource-query" => Path.Combine(
+                mirror.SupportRoot,
+                "Postgres/Reads/BrewPlanResourcesFixtureQueries.cs"
+            ),
             _ => throw new ArgumentException("Unknown test source.", nameof(source)),
         };
         File.AppendAllText(changedPath, "\n// isolated behavioral source-drift probe\n");
-        var changed = await mirror.Generate(target, ReadFixtureProfiles.BrewPlanId);
+        var changed = await mirror.Generate(target, profileId);
         Assert.Equal(0, changed.ExitCode);
         var after = ReadDatabaseManifest.FromJson(File.ReadAllText(target));
         Assert.Equal(before.FixtureSha256, after.FixtureSha256);
@@ -60,10 +75,30 @@ public sealed class ReadFixtureSourceDriftTests
     }
 
     [Theory]
+    [InlineData("brew-plan-v1", "arbitrary-manifest.json")]
+    [InlineData("brew-plan-v1", "BREW-PLAN-FIXTURES.MANIFEST.JSON")]
+    [InlineData("brew-plan-resources-v1", "arbitrary-manifest.json")]
+    [InlineData("brew-plan-resources-v1", "BREW-PLAN-RESOURCES-FIXTURES.MANIFEST.JSON")]
+    public async Task Nonbaseline_generator_requires_exact_selected_profile_filename(
+        string profileId,
+        string fileName
+    )
+    {
+        using var mirror = new SourceMirror();
+        var target = Path.Combine(mirror.Directory, fileName);
+        File.WriteAllText(target, "owned explicit output marker");
+        var result = await mirror.Generate(target, profileId);
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Equal("owned explicit output marker", File.ReadAllText(target));
+    }
+
+    [Theory]
     [InlineData("brew-plan-fixtures.manifest.json")]
     [InlineData("BREW-PLAN-FIXTURES.MANIFEST.JSON")]
     [InlineData("equipment-fixtures.predecessor.manifest.json")]
     [InlineData("EQUIPMENT-FIXTURES.PREDECESSOR.MANIFEST.JSON")]
+    [InlineData("BREW-PLAN-RESOURCES-FIXTURES.MANIFEST.JSON")]
+    [InlineData("BREW-PLAN-FIXTURES.PRE-RESOURCES.MANIFEST.JSON")]
     public async Task Baseline_generator_cannot_overwrite_protected_assets_using_filename_casing(
         string fileName
     )

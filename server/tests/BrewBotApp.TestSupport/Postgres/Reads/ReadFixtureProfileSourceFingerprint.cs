@@ -6,7 +6,7 @@ namespace BrewBotApp.TestSupport.Postgres.Reads;
 
 public static class ReadFixtureProfileSourceFingerprint
 {
-    private static readonly string[] candidatePaths =
+    private static readonly string[] brewPlanSourcePaths =
     [
         "Fixtures/Reads/BrewPlanFixtureIds.cs",
         "Fixtures/Reads/BrewPlanReadFixtureData.cs",
@@ -16,6 +16,16 @@ public static class ReadFixtureProfileSourceFingerprint
         "Postgres/Reads/BrewPlanReadFixtureProfile.cs",
         "Postgres/Reads/BrewPlanFixtureQueries.cs",
         "Postgres/Reads/ReadFixtureProfileSourceFingerprint.cs",
+    ];
+
+    private static readonly string[] brewPlanResourcesSourcePaths =
+    [
+        .. brewPlanSourcePaths,
+        "Fixtures/Reads/BrewPlanResourcesFixtureIds.cs",
+        "Fixtures/Reads/BrewPlanResourcesFixtureData.cs",
+        "Fixtures/Reads/BrewPlanResourcesFixtureProfileData.cs",
+        "Postgres/Reads/BrewPlanResourcesFixtureQueries.cs",
+        "Postgres/Reads/BrewPlanResourcesReadFixtureProfile.cs",
     ];
 
     public static string Compute(
@@ -58,9 +68,23 @@ public static class ReadFixtureProfileSourceFingerprint
 
     internal static string ComputeCurrent(string baselineSourceSha256)
     {
+        return ComputeCurrent(ReadFixtureProfiles.BrewPlanId, baselineSourceSha256);
+    }
+
+    internal static string ComputeCurrent(string profileId, string baselineSourceSha256)
+    {
+        var profile = ReadFixtureProfiles.Resolve(profileId);
+        var paths = profile switch
+        {
+            BrewPlanReadFixtureProfile => brewPlanSourcePaths,
+            BrewPlanResourcesReadFixtureProfile => brewPlanResourcesSourcePaths,
+            _ => throw new InvalidOperationException(
+                "The requested read fixture profile has no candidate source fingerprint."
+            ),
+        };
         var root = FindRepositoryRoot();
         var supportRoot = Path.Combine(root, "server", "tests", "BrewBotApp.TestSupport");
-        var sources = candidatePaths.ToDictionary(
+        var sources = paths.ToDictionary(
             path => path,
             path =>
                 File.ReadAllBytes(
@@ -68,7 +92,7 @@ public static class ReadFixtureProfileSourceFingerprint
                 ),
             StringComparer.Ordinal
         );
-        return Compute(ReadFixtureProfiles.BrewPlanId, baselineSourceSha256, sources);
+        return Compute(profile.Id, baselineSourceSha256, sources);
     }
 
     private static string FindRepositoryRoot()

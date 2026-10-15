@@ -108,7 +108,7 @@ internal static class Program
                 var targetFileName = targetPath is null ? null : Path.GetFileName(targetPath);
                 if (
                     targetProvided
-                    && profile.Id == ReadFixtureProfiles.BrewPlanId
+                    && profile.Id != ReadFixtureProfiles.BaselineId
                     && !string.Equals(targetFileName, expectedFileName, StringComparison.Ordinal)
                 )
                 {
@@ -116,19 +116,22 @@ internal static class Program
                         "Manifest target filename does not match the selected profile."
                     );
                 }
+                string[] protectedManifestFileNames =
+                [
+                    "read-fixtures.manifest.json",
+                    "brew-plan-fixtures.manifest.json",
+                    "equipment-fixtures.predecessor.manifest.json",
+                    "brew-plan-fixtures.pre-resources.manifest.json",
+                    "brew-plan-resources-fixtures.manifest.json",
+                ];
                 if (
                     targetProvided
-                    && profile.Id == ReadFixtureProfiles.BaselineId
-                    && (
-                        string.Equals(
+                    && protectedManifestFileNames.Any(fileName =>
+                        string.Equals(targetFileName, fileName, StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(
                             targetFileName,
-                            "brew-plan-fixtures.manifest.json",
-                            StringComparison.OrdinalIgnoreCase
-                        )
-                        || string.Equals(
-                            targetFileName,
-                            "equipment-fixtures.predecessor.manifest.json",
-                            StringComparison.OrdinalIgnoreCase
+                            expectedFileName,
+                            StringComparison.Ordinal
                         )
                     )
                 )
