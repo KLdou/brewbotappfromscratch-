@@ -63,6 +63,10 @@ internal static class Program
             {
                 return await UpdateEquipmentGetFixturesAsync(args);
             }
+            if (args.Length >= 1 && args[0] == "update-brew-plan-get-fixtures")
+            {
+                return await UpdateBrewPlanGetFixturesAsync(args);
+            }
             if (
                 args.Length >= 1
                 && (args[0] == "generate-manifest" || args[0] == "--generate-manifest")
@@ -149,7 +153,7 @@ internal static class Program
                 return 0;
             }
             Console.Error.WriteLine(
-                "Usage: BrewBotApp.TestSupport.dll cleanup [--report path]|prepare-get-database --settings-file path [--refresh]|update-equipment-get-fixtures --settings-file path --env-file path --previous-manifest path --evidence-directory path [--registry-dir path] [--recover]|hold-maintenance-gate identity|hold-lease|hold-allocation stage"
+                "Usage: BrewBotApp.TestSupport.dll cleanup [--report path]|prepare-get-database --settings-file path [--refresh]|update-equipment-get-fixtures --settings-file path --env-file path --previous-manifest path --evidence-directory path [--registry-dir path] [--recover]|update-brew-plan-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|hold-maintenance-gate identity|hold-lease|hold-allocation stage"
             );
             return 2;
         }
@@ -522,6 +526,116 @@ internal static class Program
             var sanitizedMessage = SanitizeCliErrorMessage(ex);
             Console.Error.WriteLine(
                 $"update-equipment-get-fixtures failed ({ex.GetType().Name}): {sanitizedMessage}"
+            );
+            return 1;
+        }
+    }
+
+    private static async Task<int> UpdateBrewPlanGetFixturesAsync(string[] args)
+    {
+        string? settingsFile = null;
+        string? envFile = null;
+        string? evidenceDirectory = null;
+        string? registryDirectory = null;
+        var recover = false;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var index = 1; index < args.Length; index++)
+        {
+            var flag = args[index];
+            if (!seen.Add(flag))
+            {
+                Console.Error.WriteLine("Invalid BrewPlan maintenance arguments.");
+                return 2;
+            }
+            switch (flag)
+            {
+                case "--settings-file":
+                case "--env-file":
+                case "--evidence-directory":
+                case "--registry-dir":
+                    if (
+                        index + 1 >= args.Length
+                        || args[index + 1].StartsWith("--", StringComparison.Ordinal)
+                    )
+                    {
+                        Console.Error.WriteLine("Invalid BrewPlan maintenance arguments.");
+                        return 2;
+                    }
+                    var value = args[++index];
+                    if (flag == "--settings-file")
+                    {
+                        settingsFile = value;
+                    }
+                    else if (flag == "--env-file")
+                    {
+                        envFile = value;
+                    }
+                    else if (flag == "--evidence-directory")
+                    {
+                        evidenceDirectory = value;
+                    }
+                    else
+                    {
+                        registryDirectory = value;
+                    }
+
+                    break;
+                case "--recover":
+                    recover = true;
+                    break;
+                default:
+                    Console.Error.WriteLine("Invalid BrewPlan maintenance arguments.");
+                    return 2;
+            }
+        }
+        if (
+            string.IsNullOrWhiteSpace(settingsFile)
+            || string.IsNullOrWhiteSpace(envFile)
+            || string.IsNullOrWhiteSpace(evidenceDirectory)
+        )
+        {
+            Console.Error.WriteLine("Required BrewPlan maintenance arguments are missing.");
+            return 2;
+        }
+        try
+        {
+            var defaultRegistry = Path.GetFullPath(ReadDatabaseRegistry.DefaultRegistryDirectory);
+            if (
+                registryDirectory is not null
+                && !string.Equals(
+                    Path.GetFullPath(registryDirectory),
+                    defaultRegistry,
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
+            {
+                Console.Error.WriteLine(
+                    "BrewPlan maintenance failed (InvalidOperationException): Registry path is not the repository-owned default."
+                );
+                return 1;
+            }
+            var updater = new BrewPlanReadFixtureUpdater(
+                new BrewPlanFixtureRecoveryStore(),
+                new BrewPlanFixtureBatchFactory()
+            );
+            var result = await updater.UpdateAsync(
+                new BrewPlanFixtureUpdateOptions(
+                    settingsFile,
+                    envFile,
+                    evidenceDirectory,
+                    defaultRegistry,
+                    recover
+                )
+            );
+            Console.WriteLine(
+                $"BrewPlan GET fixture maintenance completed: database={result.DatabaseName} generation={result.Generation} reader={result.ReaderRoleName} fixtureSha={result.FixtureSha256} recovered={result.Recovered}"
+            );
+            return 0;
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine(
+                $"BrewPlan maintenance failed ({exception.GetType().Name}): Operation rejected or could not be completed; inspect protected local evidence."
             );
             return 1;
         }
