@@ -24,6 +24,8 @@
 | Рецепты | [recipe_get_version](recipes/list-details.md#recipe_get_version) | IRecipeQueries.GetVersionAsync | Application реализован и проверен Codex, включая PostgreSQL GET; tool описан, адаптер отложен |
 | Оборудование | [list_equipment](equipment-queries.md#list_equipment) | IEquipmentQueries.ListEquipmentAsync | Application реализован и проверен Codex, включая PostgreSQL GET; tool описан, адаптер отложен |
 | Оборудование | [get_equipment](equipment-queries.md#get_equipment) | IEquipmentQueries.GetEquipmentAsync | Application реализован и проверен Codex, включая PostgreSQL GET; tool описан, адаптер отложен |
+| Планы варки | [brew_plan_list](plans/list.md) | IBrewPlanQueries.ListPlansAsync | Application реализован и проверен Codex, включая PostgreSQL GET; tool описан, адаптер отложен |
+| Планы варки | [brew_plan_get](plans/detail.md) | IBrewPlanQueries.GetPlanAsync | Application реализован и проверен Codex, включая PostgreSQL GET; tool описан, адаптер отложен |
 
 Контракты упаковок и резервов сверены после APP-INV-02-R1; независимые проверки Codex пройдены.
 Общие ссылки на ингредиенты, списки выбора и отдельные common/detailed DTO сверены в
@@ -31,7 +33,8 @@
 Окончательная пользовательская приёмка feature-ветки и интеграция в main ещё ожидаются.
 Приёмка рецептов зафиксирована в [отчёте](../superpowers/reports/2026-10-13-recipe-read-queries-acceptance-codex.md).
 Приёмка оборудования зафиксирована в [отчёте](../superpowers/reports/2026-10-13-equipment-queries-acceptance-codex.md).
-Все десять текущих чтений требуют аутентифицированного trusted actor без отдельных read grants:
+Приёмка планов варки зафиксирована в [отчёте](../superpowers/reports/2026-10-15-brew-plan-queries-acceptance-codex.md).
+Все текущие чтения требуют аутентифицированного trusted actor без отдельных read grants:
 [решение о базовом доступе](../decisions/2026-10-13-basic-read-access.md).
 Общие сервисы и это изменение доступа проверены отдельно в
 [APP-QUERY-COMMON-01](../superpowers/reports/2026-10-13-query-common-services-acceptance-codex.md).
