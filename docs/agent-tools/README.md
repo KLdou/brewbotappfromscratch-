@@ -26,6 +26,7 @@
 | Оборудование | [get_equipment](equipment-queries.md#get_equipment) | IEquipmentQueries.GetEquipmentAsync | Application реализован и проверен Codex, включая PostgreSQL GET; tool описан, адаптер отложен |
 | Планы варки | [brew_plan_list](plans/list.md) | IBrewPlanQueries.ListPlansAsync | Application реализован и проверен Codex, включая PostgreSQL GET; tool описан, адаптер отложен |
 | Планы варки | [brew_plan_get](plans/detail.md) | IBrewPlanQueries.GetPlanAsync | Application реализован и проверен Codex, включая PostgreSQL GET; tool описан, адаптер отложен |
+| Планы варки | [brew_plan_get_resources](plans/resources.md) | IBrewPlanResourcesQueries.GetResourcesAsync | Application реализован и проверен Codex, включая PostgreSQL GET; tool описан, адаптер отложен |
 
 Контракты упаковок и резервов сверены после APP-INV-02-R1; независимые проверки Codex пройдены.
 Общие ссылки на ингредиенты, списки выбора и отдельные common/detailed DTO сверены в

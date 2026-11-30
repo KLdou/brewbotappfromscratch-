@@ -34,6 +34,7 @@ public static class DependencyInjection
         services.AddScoped<IRecipeQueries, RecipeQueries>();
         services.AddScoped<IEquipmentQueries, EquipmentQueries>();
         services.AddScoped<IBrewPlanQueries, BrewPlanQueries>();
+        services.AddScoped<IBrewPlanResourcesQueries, BrewPlanResourcesQueries>();
         return services;
     }
 
@@ -56,6 +57,7 @@ public static class DependencyInjection
         services.AddScoped<IRecipeRepository, RecipeRepository>();
         services.AddScoped<IEquipmentRepository, EquipmentRepository>();
         services.AddScoped<IBrewPlanRepository, BrewPlanRepository>();
+        services.AddScoped<IBrewPlanResourcesRepository, BrewPlanResourcesRepository>();
         return services;
     }
 }

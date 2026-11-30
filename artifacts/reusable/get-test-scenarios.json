@@ -139,6 +139,20 @@
         "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanListReadTests.Invalid_auth_and_cancelled_inputs_execute_no_sql"
       ]
     },
+    "plans.resources": {
+      "traitValue": "plans.resources",
+      "description": "Owned plan revision equipment and water snapshots, linked treatment ingredients, and SELECT-only access guards",
+      "methods": [
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Current_and_explicit_old_revision_have_exact_context_and_equipment_snapshots",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Sources_targets_and_predictions_preserve_saved_ions_partial_ranges_and_nulls",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Additions_preserve_the_exact_linked_ingredient_for_each_group_and_revision",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Frozen_current_and_unfrozen_old_resources_keep_archived_source_snapshots_and_known_zero",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Revision_with_no_resources_returns_known_empty_collections",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Archived_plan_visibility_and_other_owner_follow_the_trusted_context",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Missing_foreign_hidden_and_wrong_revision_selectors_are_the_same_not_found",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Invalid_auth_and_cancelled_calls_execute_no_sql"
+      ]
+    },
     "plans.detail": {
       "traitValue": "plans.detail",
       "description": "Owned current or explicitly selected historical BrewPlan revision snapshots and session reference",

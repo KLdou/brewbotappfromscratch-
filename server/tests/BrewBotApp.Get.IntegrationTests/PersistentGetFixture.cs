@@ -102,6 +102,7 @@ public sealed class PersistentGetFixture : IAsyncLifetime
         services.AddScoped<IRecipeRepository, RecipeRepository>();
         services.AddScoped<IEquipmentRepository, EquipmentRepository>();
         services.AddScoped<IBrewPlanRepository, BrewPlanRepository>();
+        services.AddScoped<IBrewPlanResourcesRepository, BrewPlanResourcesRepository>();
         services.AddScoped<IApplicationActorContext>(_ => actor);
 
         var provider = services.BuildServiceProvider(
