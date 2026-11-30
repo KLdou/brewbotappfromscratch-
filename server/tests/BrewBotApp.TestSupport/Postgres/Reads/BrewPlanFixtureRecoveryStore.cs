@@ -6,6 +6,17 @@ namespace BrewBotApp.TestSupport.Postgres.Reads;
 
 public sealed class BrewPlanFixtureRecoveryStore : IBrewPlanFixtureRecoveryStore
 {
+    private readonly BrewPlanFixtureTransitionDefinition definition;
+
+    public BrewPlanFixtureRecoveryStore()
+        : this(BrewPlanFixtureTransitionDefinition.Legacy) { }
+
+    internal BrewPlanFixtureRecoveryStore(BrewPlanFixtureTransitionDefinition definition)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        this.definition = definition;
+    }
+
     private static readonly string[] imageNames =
     [
         "journal.before.json",
@@ -58,7 +69,8 @@ public sealed class BrewPlanFixtureRecoveryStore : IBrewPlanFixtureRecoveryStore
         var settings = ReadTestDatabaseSettings.FromSources(null, null, paths.Settings);
         if (
             journal != baseline
-            || settings.FixtureProfileId != ReadFixtureProfiles.BaselineId
+            || baseline.FixtureSha256 != this.definition.BaselineHash
+            || settings.FixtureProfileId != this.definition.BaselineProfileId
             || !SettingsMatchBaseline(settings, baseline)
         )
         {
@@ -67,11 +79,11 @@ public sealed class BrewPlanFixtureRecoveryStore : IBrewPlanFixtureRecoveryStore
             );
         }
         ValidateRegistry(entries, baseline);
-        var after = baseline with { FixtureSha256 = BrewPlanFixtureUpdateGuard.CandidateHash };
+        var after = baseline with { FixtureSha256 = this.definition.CandidateHash };
         var afterEntries = entries
             .Select(entry => entry.Generation == baseline.Generation ? after : entry)
             .ToList();
-        var afterSettings = BuildSettingsAfter(beforeSettings, settings);
+        var afterSettings = this.BuildSettingsAfter(beforeSettings);
         var images = new Dictionary<string, byte[]>(StringComparer.Ordinal)
         {
             [imageNames[0]] = beforeJournal,
@@ -81,7 +93,7 @@ public sealed class BrewPlanFixtureRecoveryStore : IBrewPlanFixtureRecoveryStore
             [imageNames[4]] = JsonSerializer.SerializeToUtf8Bytes(afterEntries, jsonOptions),
             [imageNames[5]] = afterSettings,
         };
-        ValidateTransition(paths, baseline, images);
+        this.ValidateTransition(paths, baseline, images);
         foreach (var name in imageNames)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -93,7 +105,7 @@ public sealed class BrewPlanFixtureRecoveryStore : IBrewPlanFixtureRecoveryStore
         }
         var record = new BrewPlanFixtureRecoveryRecord(
             baseline,
-            BrewPlanFixtureUpdateGuard.CandidateHash,
+            this.definition.CandidateHash,
             paths.Evidence,
             true,
             images.ToDictionary(pair => pair.Key, pair => Hash(pair.Value), StringComparer.Ordinal)
@@ -128,7 +140,7 @@ public sealed class BrewPlanFixtureRecoveryStore : IBrewPlanFixtureRecoveryStore
         var record = Deserialize<BrewPlanFixtureRecoveryRecord>(
             await File.ReadAllBytesAsync(paths.Marker, cancellationToken)
         );
-        ValidateRecord(record, paths);
+        this.ValidateRecord(record, paths);
         var images = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         foreach (var name in imageNames)
         {
@@ -148,7 +160,7 @@ public sealed class BrewPlanFixtureRecoveryStore : IBrewPlanFixtureRecoveryStore
             }
             images.Add(name, bytes);
         }
-        ValidateTransition(paths, record.Baseline, images);
+        this.ValidateTransition(paths, record.Baseline, images);
         foreach (
             var live in new[]
             {
@@ -337,22 +349,234 @@ public sealed class BrewPlanFixtureRecoveryStore : IBrewPlanFixtureRecoveryStore
         stream.Flush(true);
     }
 
-    private static byte[] BuildSettingsAfter(byte[] before, ReadTestDatabaseSettings settings)
+    private byte[] BuildSettingsAfter(byte[] before)
     {
-        var text = Encoding.UTF8.GetString(before);
-        if (text.Contains("BREWBOT_TEST_READ_FIXTURE_PROFILE", StringComparison.Ordinal))
+        if (ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.Legacy))
         {
-            throw new InvalidOperationException(
-                "Baseline settings unexpectedly include a fixture profile."
+            var text = Encoding.UTF8.GetString(before);
+            if (text.Contains("BREWBOT_TEST_READ_FIXTURE_PROFILE", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    "Baseline settings unexpectedly include a fixture profile."
+                );
+            }
+
+            return Encoding.UTF8.GetBytes(
+                text.TrimEnd('\r', '\n')
+                    + "\nBREWBOT_TEST_READ_FIXTURE_PROFILE=\""
+                    + this.definition.CandidateProfileId
+                    + "\"\n"
             );
         }
 
-        return Encoding.UTF8.GetBytes(
-            text.TrimEnd('\r', '\n') + "\nBREWBOT_TEST_READ_FIXTURE_PROFILE=\"brew-plan-v1\"\n"
+        if (ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.Resources))
+        {
+            return ReplaceSettingsProfileValue(
+                before,
+                this.definition.BaselineProfileId,
+                this.definition.CandidateProfileId
+            );
+        }
+
+        throw new InvalidOperationException("Unsupported BrewPlan fixture transition definition.");
+    }
+
+    private static byte[] ReplaceSettingsProfileValue(
+        byte[] before,
+        string expectedProfileId,
+        string replacementProfileId
+    )
+    {
+        var (encoding, preambleLength) = DetectSettingsEncoding(before);
+        var text = encoding.GetString(before.AsSpan(preambleLength));
+        var found = false;
+        var replaceStart = 0;
+        var replaceLength = 0;
+        var pos = 0;
+
+        while (pos < text.Length)
+        {
+            var lineStart = pos;
+            var lineEnd = lineStart;
+            while (lineEnd < text.Length && text[lineEnd] != '\r' && text[lineEnd] != '\n')
+            {
+                lineEnd++;
+            }
+
+            pos = lineEnd;
+            if (pos < text.Length)
+            {
+                if (text[pos] == '\r' && pos + 1 < text.Length && text[pos + 1] == '\n')
+                {
+                    pos += 2;
+                }
+                else
+                {
+                    pos += 1;
+                }
+            }
+
+            var rawLine = text.AsSpan(lineStart, lineEnd - lineStart);
+            var trimmed = rawLine.Trim();
+            if (trimmed.IsEmpty || trimmed[0] == '#')
+            {
+                continue;
+            }
+
+            var separator = rawLine.IndexOf('=');
+            if (separator < 0 || rawLine[..separator].Trim().IsEmpty)
+            {
+                throw new InvalidOperationException(
+                    "Read settings file contains an unrecognized line."
+                );
+            }
+
+            var key = rawLine[..separator].Trim();
+            if (
+                !key.Equals("BREWBOT_TEST_READ_FIXTURE_PROFILE", StringComparison.OrdinalIgnoreCase)
+            )
+            {
+                continue;
+            }
+
+            if (found)
+            {
+                throw new InvalidOperationException(
+                    "Baseline settings contain duplicate fixture profile keys."
+                );
+            }
+
+            var valueStart = lineStart + separator + 1;
+            var valueEnd = lineEnd;
+            while (valueStart < valueEnd && char.IsWhiteSpace(text[valueStart]))
+            {
+                valueStart++;
+            }
+            while (valueEnd > valueStart && char.IsWhiteSpace(text[valueEnd - 1]))
+            {
+                valueEnd--;
+            }
+
+            var innerStart = valueStart;
+            var innerEnd = valueEnd;
+            if (
+                valueEnd - valueStart >= 2
+                && (
+                    (text[valueStart] == '"' && text[valueEnd - 1] == '"')
+                    || (text[valueStart] == '\'' && text[valueEnd - 1] == '\'')
+                )
+            )
+            {
+                innerStart = valueStart + 1;
+                innerEnd = valueEnd - 1;
+            }
+
+            if (
+                !text.AsSpan(innerStart, innerEnd - innerStart)
+                    .Equals(expectedProfileId, StringComparison.Ordinal)
+            )
+            {
+                throw new InvalidOperationException(
+                    "Baseline settings fixture profile does not match the selected transition."
+                );
+            }
+
+            found = true;
+            replaceStart = innerStart;
+            replaceLength = innerEnd - innerStart;
+        }
+
+        if (!found)
+        {
+            throw new InvalidOperationException(
+                "Baseline settings do not contain the required explicit fixture profile key."
+            );
+        }
+
+        var updatedText = string.Concat(
+            text.AsSpan(0, replaceStart),
+            replacementProfileId,
+            text.AsSpan(replaceStart + replaceLength)
+        );
+        var updatedBytes = encoding.GetBytes(updatedText);
+        if (preambleLength == 0)
+        {
+            return updatedBytes;
+        }
+
+        byte[] result = new byte[preambleLength + updatedBytes.Length];
+        before.AsSpan(0, preambleLength).CopyTo(result);
+        updatedBytes.AsSpan().CopyTo(result.AsSpan(preambleLength));
+        return result;
+    }
+
+    private static (Encoding Encoding, int PreambleLength) DetectSettingsEncoding(
+        ReadOnlySpan<byte> bytes
+    )
+    {
+        if (bytes.StartsWith([(byte)0xFF, (byte)0xFE, (byte)0x00, (byte)0x00]))
+        {
+            return (
+                new UTF32Encoding(
+                    bigEndian: false,
+                    byteOrderMark: true,
+                    throwOnInvalidCharacters: true
+                ),
+                4
+            );
+        }
+
+        if (bytes.StartsWith([(byte)0x00, (byte)0x00, (byte)0xFE, (byte)0xFF]))
+        {
+            return (
+                new UTF32Encoding(
+                    bigEndian: true,
+                    byteOrderMark: true,
+                    throwOnInvalidCharacters: true
+                ),
+                4
+            );
+        }
+
+        if (bytes.StartsWith([(byte)0xEF, (byte)0xBB, (byte)0xBF]))
+        {
+            return (
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: true, throwOnInvalidBytes: true),
+                3
+            );
+        }
+
+        if (bytes.StartsWith([(byte)0xFF, (byte)0xFE]))
+        {
+            return (
+                new UnicodeEncoding(
+                    bigEndian: false,
+                    byteOrderMark: true,
+                    throwOnInvalidBytes: true
+                ),
+                2
+            );
+        }
+
+        if (bytes.StartsWith([(byte)0xFE, (byte)0xFF]))
+        {
+            return (
+                new UnicodeEncoding(
+                    bigEndian: true,
+                    byteOrderMark: true,
+                    throwOnInvalidBytes: true
+                ),
+                2
+            );
+        }
+
+        return (
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true),
+            0
         );
     }
 
-    private static void ValidateTransition(
+    private void ValidateTransition(
         Paths paths,
         ReadDatabaseRegistryEntry baseline,
         IReadOnlyDictionary<string, byte[]> images
@@ -381,14 +605,11 @@ public sealed class BrewPlanFixtureRecoveryStore : IBrewPlanFixtureRecoveryStore
             );
             var afterSettings = ReadTestDatabaseSettings.FromSources(null, null, tempAfterSettings);
             if (
-                beforeJournal != baseline
-                || beforeSettings.FixtureProfileId != ReadFixtureProfiles.BaselineId
-                || afterJournal
-                    != baseline with
-                    {
-                        FixtureSha256 = BrewPlanFixtureUpdateGuard.CandidateHash,
-                    }
-                || afterSettings.FixtureProfileId != ReadFixtureProfiles.BrewPlanId
+                baseline.FixtureSha256 != this.definition.BaselineHash
+                || beforeJournal != baseline
+                || beforeSettings.FixtureProfileId != this.definition.BaselineProfileId
+                || afterJournal != baseline with { FixtureSha256 = this.definition.CandidateHash }
+                || afterSettings.FixtureProfileId != this.definition.CandidateProfileId
                 || afterSettings.ReadConnectionString != beforeSettings.ReadConnectionString
                 || afterSettings.Generation != beforeSettings.Generation
                 || afterSettings.ExpectedDatabaseOid != beforeSettings.ExpectedDatabaseOid
@@ -397,6 +618,8 @@ public sealed class BrewPlanFixtureRecoveryStore : IBrewPlanFixtureRecoveryStore
                 || afterSettings.ExpectedOwnershipNonce != beforeSettings.ExpectedOwnershipNonce
                 || !SettingsMatchBaseline(beforeSettings, baseline)
                 || !SettingsMatchBaseline(afterSettings, baseline)
+                || !images[imageNames[5]]
+                    .SequenceEqual(this.BuildSettingsAfter(images[imageNames[2]]))
             )
             {
                 throw new InvalidOperationException(
@@ -408,7 +631,7 @@ public sealed class BrewPlanFixtureRecoveryStore : IBrewPlanFixtureRecoveryStore
                 afterRegistry,
                 baseline with
                 {
-                    FixtureSha256 = BrewPlanFixtureUpdateGuard.CandidateHash,
+                    FixtureSha256 = this.definition.CandidateHash,
                 }
             );
             if (beforeRegistry.Count != afterRegistry.Count)
@@ -445,12 +668,12 @@ public sealed class BrewPlanFixtureRecoveryStore : IBrewPlanFixtureRecoveryStore
         }
     }
 
-    private static void ValidateRecord(BrewPlanFixtureRecoveryRecord record, Paths paths)
+    private void ValidateRecord(BrewPlanFixtureRecoveryRecord record, Paths paths)
     {
         if (
             record.Baseline.Generation != BrewPlanFixtureUpdateGuard.Generation
-            || record.Baseline.FixtureSha256 != BrewPlanFixtureUpdateGuard.BaselineHash
-            || record.TargetFixtureSha256 != BrewPlanFixtureUpdateGuard.CandidateHash
+            || record.Baseline.FixtureSha256 != this.definition.BaselineHash
+            || record.TargetFixtureSha256 != this.definition.CandidateHash
             || !record.OriginalReaderCanLogin
             || record.EvidenceDirectory != paths.Evidence
             || record.ImageSha256.Count != imageNames.Length

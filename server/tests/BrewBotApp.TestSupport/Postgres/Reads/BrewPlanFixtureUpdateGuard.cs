@@ -6,6 +6,163 @@ namespace BrewBotApp.TestSupport.Postgres.Reads;
 
 public static class BrewPlanFixtureUpdateGuard
 {
+    internal static void ValidateBaseline(
+        ReadTestDatabaseSettings settings,
+        ReadDatabaseRegistryEntry entry,
+        EquipmentFixtureOwnershipSnapshot ownership,
+        string liveSchemaSha256,
+        BrewPlanFixtureTransitionDefinition definition
+    )
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(entry);
+        ArgumentNullException.ThrowIfNull(ownership);
+        ArgumentNullException.ThrowIfNull(definition);
+        if (
+            settings.ExpectedDatabaseOid is null or 0
+            || settings.ExpectedReaderRoleOid is null or 0
+            || string.IsNullOrWhiteSpace(settings.ExpectedServerIdentity)
+            || string.IsNullOrWhiteSpace(settings.ExpectedOwnershipNonce)
+            || !System.Text.RegularExpressions.Regex.IsMatch(
+                settings.ExpectedOwnershipNonce,
+                "^[0-9a-f]{48}$"
+            )
+        )
+        {
+            throw new InvalidOperationException(
+                "Independent read database identity is incomplete or malformed."
+            );
+        }
+        if (
+            settings.FixtureProfileId != definition.BaselineProfileId
+            || settings.Generation != Generation
+            || settings.DatabaseName != DatabaseName
+            || settings.ReaderRoleName != ReaderRoleName
+            || entry.Generation != Generation
+            || entry.DatabaseName != DatabaseName
+            || entry.ReaderRoleName != ReaderRoleName
+            || entry.DatabaseOid != settings.ExpectedDatabaseOid.Value
+            || entry.ReaderRoleOid != settings.ExpectedReaderRoleOid.Value
+            || entry.ServerIdentity != settings.ExpectedServerIdentity
+            || entry.OwnershipNonce != settings.ExpectedOwnershipNonce
+            || entry.Stage != "Ready"
+            || entry.CleanedUpAtUtc is not null
+            || entry.SchemaSha256 != schemaHash
+            || entry.FixtureSha256 != definition.BaselineHash
+            || liveSchemaSha256 != schemaHash
+        )
+        {
+            throw new InvalidOperationException(
+                "Configured, registered, or live baseline identity does not match the authorized BrewPlan transition."
+            );
+        }
+        EquipmentFixtureUpdateGuard.ValidateLoginRestoration(settings, entry, ownership);
+    }
+
+    internal static void ValidateManifests(
+        ReadDatabaseManifest baseline,
+        ReadDatabaseManifest candidate,
+        BrewPlanFixtureTransitionDefinition definition
+    )
+    {
+        ArgumentNullException.ThrowIfNull(baseline);
+        ArgumentNullException.ThrowIfNull(candidate);
+        ArgumentNullException.ThrowIfNull(definition);
+        var acceptedBaseline = ReadFixtureProfiles
+            .Resolve(definition.BaselineProfileId)
+            .LoadExpectedManifest();
+        var acceptedCandidate = ReadFixtureProfiles
+            .Resolve(definition.CandidateProfileId)
+            .LoadExpectedManifest();
+        var currentBaseline = ReadFixtureProfiles.GenerateExpectedManifest(
+            definition.BaselineProfileId
+        );
+        var currentCandidate = ReadFixtureProfiles.GenerateExpectedManifest(
+            definition.CandidateProfileId
+        );
+        if (!baseline.Matches(acceptedBaseline, out var baselineReason))
+        {
+            throw new InvalidOperationException(
+                "Accepted baseline manifest mismatch: " + baselineReason
+            );
+        }
+        if (!candidate.Matches(acceptedCandidate, out var candidateReason))
+        {
+            throw new InvalidOperationException(
+                "Accepted candidate manifest mismatch: " + candidateReason
+            );
+        }
+        if (!baseline.Matches(currentBaseline, out var currentBaselineReason))
+        {
+            throw new InvalidOperationException(
+                "Current baseline source fingerprint mismatch: " + currentBaselineReason
+            );
+        }
+        if (!candidate.Matches(currentCandidate, out var currentCandidateReason))
+        {
+            throw new InvalidOperationException(
+                "Current candidate source fingerprint mismatch: " + currentCandidateReason
+            );
+        }
+        var expectedBaselineTables = IsResources(definition) ? 18 : 16;
+        var expectedCandidateTables = IsResources(definition) ? 22 : 18;
+        if (
+            baseline.FixtureSha256 != definition.BaselineHash
+            || candidate.FixtureSha256 != definition.CandidateHash
+            || baseline.Tables.Count != expectedBaselineTables
+            || candidate.Tables.Count != expectedCandidateTables
+        )
+        {
+            throw new InvalidOperationException(
+                $"Pinned BrewPlan transition manifests do not match (baseline={baseline.FixtureSha256}/{baseline.Tables.Count}, candidate={candidate.FixtureSha256}/{candidate.Tables.Count})."
+            );
+        }
+    }
+
+    internal static BrewPlanFixtureDataState ClassifyData(
+        IReadOnlyList<ReadTableManifest> tables,
+        BrewPlanFixtureTransitionDefinition definition
+    )
+    {
+        ArgumentNullException.ThrowIfNull(tables);
+        ArgumentNullException.ThrowIfNull(definition);
+        var isResources = IsResources(definition);
+        var expectedTableCount = isResources ? 22 : 18;
+        var candidate = ReadFixtureProfiles
+            .Resolve(definition.CandidateProfileId)
+            .LoadExpectedManifest();
+        if (Matches(tables, candidate.Tables, expectedTableCount))
+        {
+            return BrewPlanFixtureDataState.Candidate;
+        }
+        var baseline = isResources
+            ? BuildResourcesBaselineTables(definition)
+            : BuildLegacyBaselineTables(definition);
+        if (Matches(tables, baseline, expectedTableCount))
+        {
+            return BrewPlanFixtureDataState.Baseline;
+        }
+        throw new InvalidOperationException(
+            "Live BrewPlan rows are neither the exact full baseline nor the accepted candidate."
+        );
+    }
+
+    internal static void ValidateAffectedRows(
+        IEnumerable<int> rows,
+        BrewPlanFixtureTransitionDefinition definition
+    )
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        ArgumentNullException.ThrowIfNull(definition);
+        var values = rows.ToArray();
+        if (values.Length != definition.CommandCount || values.Any(value => value != 1))
+        {
+            throw new InvalidOperationException(
+                $"The accepted BrewPlan batch must affect exactly one row in each of {definition.CommandCount} commands."
+            );
+        }
+    }
+
     public static void ValidateSettingsPath(string path, string repositoryRoot)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -78,160 +235,25 @@ public static class BrewPlanFixtureUpdateGuard
         ReadDatabaseRegistryEntry entry,
         EquipmentFixtureOwnershipSnapshot ownership,
         string liveSchemaSha256
-    )
-    {
-        ArgumentNullException.ThrowIfNull(settings);
-        ArgumentNullException.ThrowIfNull(entry);
-        ArgumentNullException.ThrowIfNull(ownership);
-        if (
-            settings.ExpectedDatabaseOid is null or 0
-            || settings.ExpectedReaderRoleOid is null or 0
-            || string.IsNullOrWhiteSpace(settings.ExpectedServerIdentity)
-            || string.IsNullOrWhiteSpace(settings.ExpectedOwnershipNonce)
-            || !System.Text.RegularExpressions.Regex.IsMatch(
-                settings.ExpectedOwnershipNonce,
-                "^[0-9a-f]{48}$"
-            )
-        )
-        {
-            throw new InvalidOperationException(
-                "Independent read database identity is incomplete or malformed."
-            );
-        }
-        if (
-            settings.FixtureProfileId != ReadFixtureProfiles.BaselineId
-            || settings.Generation != Generation
-            || settings.DatabaseName != DatabaseName
-            || settings.ReaderRoleName != ReaderRoleName
-            || entry.Generation != Generation
-            || entry.DatabaseName != DatabaseName
-            || entry.ReaderRoleName != ReaderRoleName
-            || entry.DatabaseOid != settings.ExpectedDatabaseOid.Value
-            || entry.ReaderRoleOid != settings.ExpectedReaderRoleOid.Value
-            || entry.ServerIdentity != settings.ExpectedServerIdentity
-            || entry.OwnershipNonce != settings.ExpectedOwnershipNonce
-            || entry.Stage != "Ready"
-            || entry.CleanedUpAtUtc is not null
-            || entry.SchemaSha256 != schemaHash
-            || entry.FixtureSha256 != BaselineHash
-            || liveSchemaSha256 != schemaHash
-        )
-        {
-            throw new InvalidOperationException(
-                "Configured, registered, or live baseline identity does not match the authorized BrewPlan transition."
-            );
-        }
-        EquipmentFixtureUpdateGuard.ValidateLoginRestoration(settings, entry, ownership);
-    }
+    ) =>
+        ValidateBaseline(
+            settings,
+            entry,
+            ownership,
+            liveSchemaSha256,
+            BrewPlanFixtureTransitionDefinition.Legacy
+        );
 
     public static void ValidateManifests(
         ReadDatabaseManifest baseline,
         ReadDatabaseManifest candidate
-    )
-    {
-        ArgumentNullException.ThrowIfNull(baseline);
-        ArgumentNullException.ThrowIfNull(candidate);
-        var acceptedBaseline = ReadDatabaseManifest.LoadDefault();
-        var acceptedCandidate = new BrewPlanReadFixtureProfile().LoadExpectedManifest();
-        var currentBaseline = ReadFixtureProfiles.GenerateExpectedManifest(
-            ReadFixtureProfiles.BaselineId
-        );
-        var currentCandidate = new BrewPlanReadFixtureProfile().GenerateCurrentExpectedManifest();
-        if (!baseline.Matches(acceptedBaseline, out var baselineReason))
-        {
-            throw new InvalidOperationException(
-                "Accepted baseline manifest mismatch: " + baselineReason
-            );
-        }
-        if (!candidate.Matches(acceptedCandidate, out var candidateReason))
-        {
-            throw new InvalidOperationException(
-                "Accepted candidate manifest mismatch: " + candidateReason
-            );
-        }
-        if (!baseline.Matches(currentBaseline, out var currentBaselineReason))
-        {
-            throw new InvalidOperationException(
-                "Current baseline source fingerprint mismatch: " + currentBaselineReason
-            );
-        }
-        if (!candidate.Matches(currentCandidate, out var currentCandidateReason))
-        {
-            throw new InvalidOperationException(
-                "Current candidate source fingerprint mismatch: " + currentCandidateReason
-            );
-        }
-        if (
-            baseline.FixtureSha256 != BaselineHash
-            || candidate.FixtureSha256 != CandidateHash
-            || baseline.Tables.Count != 16
-            || candidate.Tables.Count != 18
-        )
-        {
-            throw new InvalidOperationException(
-                $"Pinned BrewPlan transition manifests do not match (baseline={baseline.FixtureSha256}/{baseline.Tables.Count}, candidate={candidate.FixtureSha256}/{candidate.Tables.Count})."
-            );
-        }
-    }
+    ) => ValidateManifests(baseline, candidate, BrewPlanFixtureTransitionDefinition.Legacy);
 
-    public static BrewPlanFixtureDataState ClassifyData(IReadOnlyList<ReadTableManifest> tables)
-    {
-        ArgumentNullException.ThrowIfNull(tables);
-        var candidate = new BrewPlanReadFixtureProfile().LoadExpectedManifest();
-        if (Matches(tables, candidate.Tables))
-        {
-            return BrewPlanFixtureDataState.Candidate;
-        }
-        var unchanged = ReadDatabaseManifest
-            .LoadDefault()
-            .Tables.Where(table =>
-                table.TableName
-                    is not "brew_plan"
-                        and not "brew_plan_revision"
-                        and not "brew_plan_ingredient"
-            );
-        var baseline = unchanged
-            .Concat([
-                Table(
-                    "brew_plan",
-                    ReadFixtureData.CreateBrewPlans().Select(BrewPlanReadFixtureData.EncodeBrewPlan)
-                ),
-                Table(
-                    "brew_plan_revision",
-                    ReadFixtureData
-                        .CreateBrewPlanRevisions()
-                        .Select(BrewPlanReadFixtureData.EncodeBrewPlanRevision)
-                ),
-                Table(
-                    "brew_plan_ingredient",
-                    ReadFixtureData
-                        .CreateBrewPlanIngredients()
-                        .Select(BrewPlanReadFixtureData.EncodeBrewPlanIngredient)
-                ),
-                Table("brew_plan_step", []),
-                Table("brew_session", []),
-            ])
-            .ToArray();
-        if (Matches(tables, baseline))
-        {
-            return BrewPlanFixtureDataState.Baseline;
-        }
-        throw new InvalidOperationException(
-            "Live BrewPlan rows are neither the exact full baseline nor the accepted candidate."
-        );
-    }
+    public static BrewPlanFixtureDataState ClassifyData(IReadOnlyList<ReadTableManifest> tables) =>
+        ClassifyData(tables, BrewPlanFixtureTransitionDefinition.Legacy);
 
-    public static void ValidateAffectedRows(IEnumerable<int> rows)
-    {
-        ArgumentNullException.ThrowIfNull(rows);
-        var values = rows.ToArray();
-        if (values.Length != 48 || values.Any(value => value != 1))
-        {
-            throw new InvalidOperationException(
-                "The accepted BrewPlan batch must affect exactly one row in each of 48 commands."
-            );
-        }
-    }
+    public static void ValidateAffectedRows(IEnumerable<int> rows) =>
+        ValidateAffectedRows(rows, BrewPlanFixtureTransitionDefinition.Legacy);
 
     public static void ValidateEvidenceDirectory(string path, string repositoryRoot, bool recover)
     {
@@ -316,16 +338,77 @@ public static class BrewPlanFixtureUpdateGuard
         }
     }
 
+    private static bool IsResources(BrewPlanFixtureTransitionDefinition definition)
+    {
+        if (ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Resources))
+        {
+            return true;
+        }
+        if (ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Legacy))
+        {
+            return false;
+        }
+        throw new ArgumentOutOfRangeException(
+            nameof(definition),
+            "Unsupported BrewPlan fixture transition definition."
+        );
+    }
+
+    private static IReadOnlyList<ReadTableManifest> BuildLegacyBaselineTables(
+        BrewPlanFixtureTransitionDefinition definition
+    )
+    {
+        var unchanged = ReadDatabaseManifest
+            .LoadDefault()
+            .Tables.Where(table =>
+                table.TableName
+                    is not "brew_plan"
+                        and not "brew_plan_revision"
+                        and not "brew_plan_ingredient"
+            );
+        return unchanged
+            .Concat([
+                Table(
+                    "brew_plan",
+                    ReadFixtureData.CreateBrewPlans().Select(BrewPlanReadFixtureData.EncodeBrewPlan)
+                ),
+                Table(
+                    "brew_plan_revision",
+                    ReadFixtureData
+                        .CreateBrewPlanRevisions()
+                        .Select(BrewPlanReadFixtureData.EncodeBrewPlanRevision)
+                ),
+                Table(
+                    "brew_plan_ingredient",
+                    ReadFixtureData
+                        .CreateBrewPlanIngredients()
+                        .Select(BrewPlanReadFixtureData.EncodeBrewPlanIngredient)
+                ),
+            ])
+            .Concat(definition.AdditionalTableNames.Select(name => Table(name, [])))
+            .ToArray();
+    }
+
+    private static IReadOnlyList<ReadTableManifest> BuildResourcesBaselineTables(
+        BrewPlanFixtureTransitionDefinition definition
+    ) =>
+        ReadFixtureProfiles
+            .Resolve(definition.BaselineProfileId)
+            .LoadExpectedManifest()
+            .Tables.Concat(definition.AdditionalTableNames.Select(name => Table(name, [])))
+            .ToArray();
+
     private static bool Matches(
         IReadOnlyList<ReadTableManifest> actual,
-        IReadOnlyList<ReadTableManifest> expected
+        IReadOnlyList<ReadTableManifest> expected,
+        int expectedTableCount
     )
     {
         if (
-            actual.Count != 18
-            || expected.Count != 18
+            actual.Count != expectedTableCount
+            || expected.Count != expectedTableCount
             || actual.Select(value => value.TableName).Distinct(StringComparer.Ordinal).Count()
-                != 18
+                != expectedTableCount
         )
         {
             return false;
