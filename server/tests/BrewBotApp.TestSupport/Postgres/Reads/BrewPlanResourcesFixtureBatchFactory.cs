@@ -5,7 +5,9 @@ using NpgsqlTypes;
 
 namespace BrewBotApp.TestSupport.Postgres.Reads;
 
-public sealed class BrewPlanResourcesFixtureBatchFactory : IBrewPlanResourcesFixtureBatchFactory
+public sealed class BrewPlanResourcesFixtureBatchFactory
+    : IBrewPlanResourcesFixtureBatchFactory,
+        IBrewPlanFixtureBatchFactory
 {
     private static readonly string[] waterProfileColumns =
     [

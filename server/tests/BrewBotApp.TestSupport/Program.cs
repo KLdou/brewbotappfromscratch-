@@ -8,7 +8,7 @@ namespace BrewBotApp.TestSupport;
 
 internal static class Program
 {
-    private static async Task<int> Main(string[] args)
+    internal static async Task<int> Main(string[] args)
     {
         if (args.Length >= 1 && args[0] == "cleanup")
         {
@@ -63,9 +63,18 @@ internal static class Program
             {
                 return await UpdateEquipmentGetFixturesAsync(args);
             }
-            if (args.Length >= 1 && args[0] == "update-brew-plan-get-fixtures")
+            if (
+                args.Length >= 1
+                && (
+                    args[0] == "update-brew-plan-get-fixtures"
+                    || args[0] == "update-brew-plan-resources-get-fixtures"
+                )
+            )
             {
-                return await UpdateBrewPlanGetFixturesAsync(args);
+                return await RunBrewPlanMaintenanceAsync(
+                    args,
+                    BrewPlanReadFixtureUpdater.CreateForTransition
+                );
             }
             if (
                 args.Length >= 1
@@ -156,7 +165,7 @@ internal static class Program
                 return 0;
             }
             Console.Error.WriteLine(
-                "Usage: BrewBotApp.TestSupport.dll cleanup [--report path]|prepare-get-database --settings-file path [--refresh]|update-equipment-get-fixtures --settings-file path --env-file path --previous-manifest path --evidence-directory path [--registry-dir path] [--recover]|update-brew-plan-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|hold-maintenance-gate identity|hold-lease|hold-allocation stage"
+                "Usage: BrewBotApp.TestSupport.dll cleanup [--report path]|prepare-get-database --settings-file path [--refresh]|update-equipment-get-fixtures --settings-file path --env-file path --previous-manifest path --evidence-directory path [--registry-dir path] [--recover]|update-brew-plan-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|update-brew-plan-resources-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|hold-maintenance-gate identity|hold-lease|hold-allocation stage"
             );
             return 2;
         }
@@ -534,8 +543,30 @@ internal static class Program
         }
     }
 
-    private static async Task<int> UpdateBrewPlanGetFixturesAsync(string[] args)
+    internal static async Task<int> RunBrewPlanMaintenanceAsync(
+        string[] args,
+        Func<BrewPlanFixtureTransitionDefinition, IBrewPlanReadFixtureUpdater> createUpdater
+    )
     {
+        ArgumentNullException.ThrowIfNull(args);
+        ArgumentNullException.ThrowIfNull(createUpdater);
+
+        BrewPlanFixtureTransitionDefinition? definition =
+            args.Length >= 1
+                ? args[0] switch
+                {
+                    "update-brew-plan-get-fixtures" => BrewPlanFixtureTransitionDefinition.Legacy,
+                    "update-brew-plan-resources-get-fixtures" =>
+                        BrewPlanFixtureTransitionDefinition.Resources,
+                    _ => null,
+                }
+                : null;
+        if (definition is null)
+        {
+            Console.Error.WriteLine("Invalid BrewPlan maintenance command.");
+            return 2;
+        }
+
         string? settingsFile = null;
         string? envFile = null;
         string? evidenceDirectory = null;
@@ -559,6 +590,7 @@ internal static class Program
                     if (
                         index + 1 >= args.Length
                         || args[index + 1].StartsWith("--", StringComparison.Ordinal)
+                        || string.IsNullOrWhiteSpace(args[index + 1])
                     )
                     {
                         Console.Error.WriteLine("Invalid BrewPlan maintenance arguments.");
@@ -617,10 +649,7 @@ internal static class Program
                 );
                 return 1;
             }
-            var updater = new BrewPlanReadFixtureUpdater(
-                new BrewPlanFixtureRecoveryStore(),
-                new BrewPlanFixtureBatchFactory()
-            );
+            var updater = createUpdater(definition);
             var result = await updater.UpdateAsync(
                 new BrewPlanFixtureUpdateOptions(
                     settingsFile,

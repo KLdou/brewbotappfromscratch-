@@ -4,6 +4,7 @@ using BrewBotApp.Application.BrewPlans.Models.Results;
 using BrewBotApp.Application.BrewPlans.Queries;
 using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.TestSupport.Fixtures.Reads;
+using BrewBotApp.TestSupport.Postgres.Reads;
 using Xunit;
 using static BrewBotApp.Get.IntegrationTests.Queries.BrewPlanReadTestSupport;
 
@@ -12,7 +13,19 @@ namespace BrewBotApp.Get.IntegrationTests.Queries;
 public sealed class BrewPlanDetailReadTests(PersistentGetFixture fixture)
     : IClassFixture<PersistentGetFixture>
 {
+    private const string resourcesFixtureSha =
+        "a3911c7e96d325e781cc95c1e277951673c25c45ebd4b1cc238497bc0d7f5367";
     private readonly PersistentGetFixture fixture = fixture;
+
+    private bool HasResourcesFixture =>
+        this.fixture.Identity?.FixtureSha256 switch
+        {
+            BrewPlanFixtureUpdateGuard.CandidateHash => false,
+            resourcesFixtureSha => true,
+            _ => throw new InvalidOperationException(
+                "A verified BrewPlan fixture profile is required."
+            ),
+        };
 
     [Fact, Trait("GetScenario", "plans.detail")]
     public async Task Current_and_explicit_old_revision_have_exact_separate_snapshots()
@@ -37,8 +50,20 @@ public sealed class BrewPlanDetailReadTests(PersistentGetFixture fixture)
         Assert.Equal("Saved Owner A Source", current.Metadata.SourceRecipeName);
         Assert.Equal(ReadFixtureIds.OwnerARecipeVersion, current.Metadata.SourceRecipeVersionId);
         Assert.Equal(ReadFixtureIds.OwnerARecipeVersion, old.Revision.SourceRecipeVersionId);
-        Assert.Equal(new[] { I(3), I(4) }, current.Ingredients.Select(x => x.IngredientId));
-        Assert.Equal(new[] { I(1), I(2) }, old.Ingredients.Select(x => x.IngredientId));
+        Guid[] currentIngredients = this.HasResourcesFixture
+            ?
+            [
+                I(3),
+                I(4),
+                BrewPlanResourcesFixtureIds.Ingredient2,
+                BrewPlanResourcesFixtureIds.Ingredient3,
+            ]
+            : [I(3), I(4)];
+        Guid[] oldIngredients = this.HasResourcesFixture
+            ? [I(1), I(2), BrewPlanResourcesFixtureIds.Ingredient1]
+            : [I(1), I(2)];
+        Assert.Equal(currentIngredients, current.Ingredients.Select(x => x.IngredientId));
+        Assert.Equal(oldIngredients, old.Ingredients.Select(x => x.IngredientId));
         Assert.Equal(new[] { S(3), S(4) }, current.Steps.Select(x => x.StepId));
         Assert.Equal(new[] { S(1), S(2) }, old.Steps.Select(x => x.StepId));
         Assert.Equal(
@@ -192,7 +217,10 @@ public sealed class BrewPlanDetailReadTests(PersistentGetFixture fixture)
         Assert.True(current.IsFrozen);
         Assert.False(old.IsCurrent);
         Assert.False(old.IsFrozen);
-        Assert.Equal(new[] { I(7), I(8) }, current.Ingredients.Select(x => x.IngredientId));
+        Guid[] currentIngredients = this.HasResourcesFixture
+            ? [I(7), I(8), BrewPlanResourcesFixtureIds.Ingredient4]
+            : [I(7), I(8)];
+        Assert.Equal(currentIngredients, current.Ingredients.Select(x => x.IngredientId));
         Assert.Equal(new[] { I(5), I(6) }, old.Ingredients.Select(x => x.IngredientId));
         Assert.Equal(new[] { S(5), S(6) }, old.Steps.Select(x => x.StepId));
         Assert.Equal(R(4), old.Revision.RevisionId);
@@ -262,7 +290,10 @@ public sealed class BrewPlanDetailReadTests(PersistentGetFixture fixture)
     public async Task Other_owner_unknown_properties_and_small_positive_amount_remain_unknown()
     {
         var detail = await DetailAsync(this.fixture, 8, owner: ReadFixtureIds.OwnerB);
-        Assert.Equal(new[] { I(9), I(10) }, detail.Ingredients.Select(x => x.IngredientId));
+        Guid[] ingredients = this.HasResourcesFixture
+            ? [I(9), I(10), BrewPlanResourcesFixtureIds.Ingredient5]
+            : [I(9), I(10)];
+        Assert.Equal(ingredients, detail.Ingredients.Select(x => x.IngredientId));
         var unknown = detail.Ingredients[1];
         Assert.Equal(0.125m, unknown.Amount);
         Assert.Equal("g", unknown.Unit);

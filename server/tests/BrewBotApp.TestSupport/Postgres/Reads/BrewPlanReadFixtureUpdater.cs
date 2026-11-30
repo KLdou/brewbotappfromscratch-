@@ -2,6 +2,7 @@ using System.Data;
 using BrewBotApp.TestSupport.Fixtures.Reads;
 using BrewBotApp.TestSupport.Schema;
 using Npgsql;
+using NpgsqlTypes;
 
 namespace BrewBotApp.TestSupport.Postgres.Reads;
 
@@ -9,16 +10,96 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
 {
     private readonly IBrewPlanFixtureRecoveryStore recoveryStore;
     private readonly IBrewPlanFixtureBatchFactory batchFactory;
+    private readonly BrewPlanFixtureTransitionDefinition definition;
 
     public BrewPlanReadFixtureUpdater(
         IBrewPlanFixtureRecoveryStore recoveryStore,
         IBrewPlanFixtureBatchFactory batchFactory
     )
+        : this(recoveryStore, batchFactory, BrewPlanFixtureTransitionDefinition.Legacy) { }
+
+    private BrewPlanReadFixtureUpdater(
+        IBrewPlanFixtureRecoveryStore recoveryStore,
+        IBrewPlanFixtureBatchFactory batchFactory,
+        BrewPlanFixtureTransitionDefinition definition
+    )
     {
         this.recoveryStore =
             recoveryStore ?? throw new ArgumentNullException(nameof(recoveryStore));
         this.batchFactory = batchFactory ?? throw new ArgumentNullException(nameof(batchFactory));
+        this.definition = definition ?? throw new ArgumentNullException(nameof(definition));
     }
+
+    internal static BrewPlanReadFixtureUpdater CreateForTransition(
+        BrewPlanFixtureTransitionDefinition definition
+    )
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        IBrewPlanFixtureBatchFactory factory =
+            ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Resources)
+                ? new BrewPlanResourcesFixtureBatchFactory()
+            : ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Legacy)
+                ? new BrewPlanFixtureBatchFactory()
+            : throw new ArgumentOutOfRangeException(
+                nameof(definition),
+                "Unsupported BrewPlan fixture transition definition."
+            );
+        return new BrewPlanReadFixtureUpdater(
+            new BrewPlanFixtureRecoveryStore(definition),
+            factory,
+            definition
+        );
+    }
+
+    internal NpgsqlBatch CreateBatch() => this.batchFactory.CreateBatch();
+
+    internal bool UsesResourceGrantChecks =>
+        ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.Resources);
+
+    internal static void ValidateResourceGrantInspection(
+        string table,
+        bool expectSelect,
+        bool hasTableSelect,
+        bool hasAnyColumnSelect,
+        bool hasNonSelectPrivilege
+    )
+    {
+        if (hasNonSelectPrivilege)
+        {
+            throw new InvalidOperationException(
+                $"Target table '{table}' has disallowed non-read or grant privileges."
+            );
+        }
+
+        if (
+            expectSelect
+                ? (!hasTableSelect || !hasAnyColumnSelect)
+                : (hasTableSelect || hasAnyColumnSelect)
+        )
+        {
+            throw new InvalidOperationException(
+                $"Target table '{table}' privilege state (TableSELECT={hasTableSelect}, AnyColumnSELECT={hasAnyColumnSelect}) does not match expected SELECT={expectSelect}."
+            );
+        }
+    }
+
+    internal IReadOnlyList<string> GetTransitionTableNames() =>
+        ReadFixtureProfiles
+            .Resolve(this.definition.CandidateProfileId)
+            .LoadExpectedManifest()
+            .Tables.Select(table => table.TableName)
+            .ToArray();
+
+    internal string CreateGrantSql() =>
+        "GRANT SELECT ON TABLE "
+        + string.Join(
+            ", ",
+            this.definition.AdditionalTableNames.Select(table =>
+                QuoteIdentifier("brew") + "." + QuoteIdentifier(table)
+            )
+        )
+        + " TO "
+        + QuoteIdentifier(BrewPlanFixtureUpdateGuard.ReaderRoleName);
 
     public async Task<BrewPlanFixtureUpdateResult> UpdateAsync(
         BrewPlanFixtureUpdateOptions options,
@@ -69,8 +150,9 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
         );
         var admin = TestDatabaseSettings.FromSources(null, null, options.EnvFile);
         BrewPlanFixtureUpdateGuard.ValidateManifests(
-            ReadDatabaseManifest.LoadDefault(),
-            new BrewPlanReadFixtureProfile().LoadExpectedManifest()
+            ReadFixtureProfiles.Resolve(this.definition.BaselineProfileId).LoadExpectedManifest(),
+            ReadFixtureProfiles.Resolve(this.definition.CandidateProfileId).LoadExpectedManifest(),
+            this.definition
         );
         if (options.Recover)
         {
@@ -117,7 +199,8 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
                     settings,
                     recoveryBaseline,
                     ownership,
-                    recoverySchema
+                    recoverySchema,
+                    this.definition
                 );
                 if (
                     await HasCompetingSessionsAsync(
@@ -140,7 +223,7 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
                     new NpgsqlFixtureSessionFactory(admin, settings),
                     async token =>
                     {
-                        state = await ClassifyLockedAsync(admin, settings, token);
+                        state = await this.ClassifyLockedAsync(admin, settings, token);
                     },
                     cancellationToken
                 );
@@ -148,16 +231,26 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
                 var selectedSettings = CreateReaderSettings(
                     settings,
                     state == BrewPlanFixtureDataState.Candidate
-                        ? ReadFixtureProfiles.BrewPlanId
-                        : ReadFixtureProfiles.BaselineId
+                        ? this.definition.CandidateProfileId
+                        : this.definition.BaselineProfileId
                 );
                 await ValidateReaderAsync(selectedSettings, cancellationToken);
                 if (state == BrewPlanFixtureDataState.Baseline)
                 {
-                    await ValidateBaselineReaderHasNoPlanGrantsAsync(
-                        selectedSettings,
-                        cancellationToken
-                    );
+                    if (this.UsesResourceGrantChecks)
+                    {
+                        await this.ValidateResourceReaderBaselineGrantsAsync(
+                            selectedSettings,
+                            cancellationToken
+                        );
+                    }
+                    else
+                    {
+                        await ValidateBaselineReaderHasNoPlanGrantsAsync(
+                            selectedSettings,
+                            cancellationToken
+                        );
+                    }
                 }
                 await this.recoveryStore.PublishAsync(
                     options.SettingsFile,
@@ -175,7 +268,7 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
                 );
                 return Result(
                     state == BrewPlanFixtureDataState.Baseline
-                        ? BrewPlanFixtureUpdateGuard.BaselineHash
+                        ? this.definition.BaselineHash
                         : record.TargetFixtureSha256,
                     true
                 );
@@ -216,7 +309,13 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
                 await PostgresCatalogExporter.ExportAsync(source, "brew", cancellationToken)
             ).StructuralSha256;
         }
-        BrewPlanFixtureUpdateGuard.ValidateBaseline(settings, baseline, liveOwnership, schemaHash);
+        BrewPlanFixtureUpdateGuard.ValidateBaseline(
+            settings,
+            baseline,
+            liveOwnership,
+            schemaHash,
+            this.definition
+        );
         if (
             !await ScalarBoolAsync(
                 maintenanceConnection,
@@ -240,10 +339,18 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
                 "Competing target database connections are active before maintenance."
             );
         }
-        await ValidateReaderAsync(
-            CreateReaderSettings(settings, ReadFixtureProfiles.BaselineId),
-            cancellationToken
+        var baselineReaderSettings = CreateReaderSettings(
+            settings,
+            this.definition.BaselineProfileId
         );
+        await ValidateReaderAsync(baselineReaderSettings, cancellationToken);
+        if (this.UsesResourceGrantChecks)
+        {
+            await this.ValidateResourceReaderBaselineGrantsAsync(
+                baselineReaderSettings,
+                cancellationToken
+            );
+        }
         _ = await this.recoveryStore.PrepareAsync(
             options.SettingsFile,
             registryDirectory,
@@ -284,36 +391,40 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
                     "SET LOCAL lock_timeout = '10s'; SET LOCAL statement_timeout = '120s'",
                     token
                 );
-                var tableNames = new BrewPlanReadFixtureProfile()
-                    .LoadExpectedManifest()
-                    .Tables.Select(table => table.TableName)
-                    .ToArray();
-                await ExecuteAsync(
-                    target,
-                    transaction,
-                    "LOCK TABLE "
-                        + string.Join(", ", tableNames.Select(name => "\"brew\".\"" + name + "\""))
-                        + " IN ACCESS EXCLUSIVE MODE",
-                    token
-                );
-                var before = await ClassifyAsync(target, token);
+                await this.LockAllTablesAsync(target, transaction, token);
+                var before = await this.ClassifyAsync(target, token);
                 if (before != BrewPlanFixtureDataState.Baseline)
                 {
                     throw new InvalidOperationException(
                         "Locked target data changed from the exact baseline before mutation."
                     );
                 }
+                if (this.UsesResourceGrantChecks)
+                {
+                    await this.ValidateResourceAddedGrantsAsync(
+                        target,
+                        transaction,
+                        settings.ReaderRoleName,
+                        expectSelect: false,
+                        token
+                    );
+                }
 
-                var affected = await ExecuteBatchAsync(target, transaction, token);
-                BrewPlanFixtureUpdateGuard.ValidateAffectedRows(affected);
-                await ExecuteAsync(
-                    target,
-                    transaction,
-                    "GRANT SELECT ON TABLE brew.brew_plan_step, brew.brew_session TO \"bbgetr_3569b40545ab702eed6149f26a7fb217\"",
-                    token
-                );
+                var affected = await this.ExecuteBatchAsync(target, transaction, token);
+                BrewPlanFixtureUpdateGuard.ValidateAffectedRows(affected, this.definition);
+                await ExecuteAsync(target, transaction, this.CreateGrantSql(), token);
+                if (this.UsesResourceGrantChecks)
+                {
+                    await this.ValidateResourceAddedGrantsAsync(
+                        target,
+                        transaction,
+                        settings.ReaderRoleName,
+                        expectSelect: true,
+                        token
+                    );
+                }
                 await ExecuteAsync(target, transaction, "SET CONSTRAINTS ALL IMMEDIATE", token);
-                if (await ClassifyAsync(target, token) != BrewPlanFixtureDataState.Candidate)
+                if (await this.ClassifyAsync(target, token) != BrewPlanFixtureDataState.Candidate)
                 {
                     throw new InvalidOperationException(
                         "Committed transaction candidate verification failed."
@@ -325,7 +436,7 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
             cancellationToken
         );
 
-        var candidateSettings = CreateReaderSettings(settings, ReadFixtureProfiles.BrewPlanId);
+        var candidateSettings = CreateReaderSettings(settings, this.definition.CandidateProfileId);
         await ValidateReaderAsync(candidateSettings, cancellationToken);
         await this.recoveryStore.PublishAsync(
             options.SettingsFile,
@@ -341,7 +452,7 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
             BrewPlanFixtureDataState.Candidate,
             cancellationToken
         );
-        return Result(BrewPlanFixtureUpdateGuard.CandidateHash, false);
+        return Result(this.definition.CandidateHash, false);
 
         BrewPlanFixtureUpdateResult Result(string hash, bool recovered) =>
             new(
@@ -372,19 +483,18 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
         return affected;
     }
 
-    private static async Task<BrewPlanFixtureDataState> ClassifyAsync(
+    private async Task<BrewPlanFixtureDataState> ClassifyAsync(
         NpgsqlConnection connection,
         CancellationToken token
     )
     {
-        var tables = await new BrewPlanReadFixtureProfile().ComputeLiveTableManifestsAsync(
-            connection,
-            token
-        );
-        return BrewPlanFixtureUpdateGuard.ClassifyData(tables);
+        var tables = await ReadFixtureProfiles
+            .Resolve(this.definition.CandidateProfileId)
+            .ComputeLiveTableManifestsAsync(connection, token);
+        return BrewPlanFixtureUpdateGuard.ClassifyData(tables, this.definition);
     }
 
-    private static async Task<BrewPlanFixtureDataState> ClassifyLockedAsync(
+    private async Task<BrewPlanFixtureDataState> ClassifyLockedAsync(
         TestDatabaseSettings admin,
         ReadTestDatabaseSettings settings,
         CancellationToken token
@@ -407,27 +517,37 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
             "SET LOCAL lock_timeout = '10s'; SET LOCAL statement_timeout = '120s'",
             token
         );
-        await LockAllTablesAsync(connection, transaction, token);
-        var state = await ClassifyAsync(connection, token);
+        await this.LockAllTablesAsync(connection, transaction, token);
+        var state = await this.ClassifyAsync(connection, token);
+        if (this.UsesResourceGrantChecks)
+        {
+            await this.ValidateResourceAddedGrantsAsync(
+                connection,
+                transaction,
+                settings.ReaderRoleName,
+                expectSelect: state == BrewPlanFixtureDataState.Candidate,
+                token
+            );
+        }
         await transaction.CommitAsync(token);
         return state;
     }
 
-    private static async Task LockAllTablesAsync(
+    private async Task LockAllTablesAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         CancellationToken token
     )
     {
-        var tableNames = new BrewPlanReadFixtureProfile()
-            .LoadExpectedManifest()
-            .Tables.Select(table => table.TableName)
-            .ToArray();
+        var tableNames = this.GetTransitionTableNames();
         await ExecuteAsync(
             connection,
             transaction,
             "LOCK TABLE "
-                + string.Join(", ", tableNames.Select(name => "\"brew\".\"" + name + "\""))
+                + string.Join(
+                    ", ",
+                    tableNames.Select(name => QuoteIdentifier("brew") + "." + QuoteIdentifier(name))
+                )
                 + " IN ACCESS EXCLUSIVE MODE",
             token
         );
@@ -469,7 +589,13 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
         CancellationToken token
     )
     {
-        await using var connection = new NpgsqlConnection(settings.ReadConnectionString);
+        var builder = new NpgsqlConnectionStringBuilder(settings.ReadConnectionString)
+        {
+            Pooling = false,
+            Timeout = 10,
+            CommandTimeout = 120,
+        };
+        await using var connection = new NpgsqlConnection(builder.ConnectionString);
         await connection.OpenAsync(token);
         await using var command = new NpgsqlCommand(
             "SELECT has_table_privilege(current_user, 'brew.brew_plan_step', 'SELECT') OR has_table_privilege(current_user, 'brew.brew_session', 'SELECT')",
@@ -482,6 +608,96 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
             );
         }
     }
+
+    private async Task ValidateResourceReaderBaselineGrantsAsync(
+        ReadTestDatabaseSettings settings,
+        CancellationToken token
+    )
+    {
+        var builder = new NpgsqlConnectionStringBuilder(settings.ReadConnectionString)
+        {
+            Pooling = false,
+            Timeout = 10,
+            CommandTimeout = 120,
+        };
+        await using var connection = new NpgsqlConnection(builder.ConnectionString);
+        await connection.OpenAsync(token);
+        await this.ValidateResourceAddedGrantsAsync(
+            connection,
+            transaction: null,
+            settings.ReaderRoleName,
+            expectSelect: false,
+            token
+        );
+    }
+
+    private async Task ValidateResourceAddedGrantsAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction? transaction,
+        string readerRoleName,
+        bool expectSelect,
+        CancellationToken token
+    )
+    {
+        foreach (var table in this.definition.AdditionalTableNames)
+        {
+            await using var command = new NpgsqlCommand(
+                "SELECT has_table_privilege(@role::name, @table, 'SELECT'), "
+                    + "has_any_column_privilege(@role::name, @table, 'SELECT'), "
+                    + "has_table_privilege(@role::name, @table, 'INSERT') "
+                    + "OR has_table_privilege(@role::name, @table, 'UPDATE') "
+                    + "OR has_table_privilege(@role::name, @table, 'DELETE') "
+                    + "OR has_table_privilege(@role::name, @table, 'TRUNCATE') "
+                    + "OR has_table_privilege(@role::name, @table, 'REFERENCES') "
+                    + "OR has_table_privilege(@role::name, @table, 'TRIGGER') "
+                    + "OR has_table_privilege(@role::name, @table, 'MAINTAIN') "
+                    + "OR has_table_privilege(@role::name, @table, 'SELECT WITH GRANT OPTION') "
+                    + "OR has_any_column_privilege(@role::name, @table, 'INSERT') "
+                    + "OR has_any_column_privilege(@role::name, @table, 'UPDATE') "
+                    + "OR has_any_column_privilege(@role::name, @table, 'REFERENCES') "
+                    + "OR has_any_column_privilege(@role::name, @table, 'SELECT WITH GRANT OPTION')",
+                connection,
+                transaction
+            )
+            {
+                CommandTimeout = 20,
+            };
+            command.Parameters.Add(
+                new NpgsqlParameter
+                {
+                    ParameterName = "role",
+                    NpgsqlDbType = NpgsqlDbType.Name,
+                    Value = readerRoleName,
+                }
+            );
+            command.Parameters.Add(
+                new NpgsqlParameter
+                {
+                    ParameterName = "table",
+                    NpgsqlDbType = NpgsqlDbType.Text,
+                    Value = QuoteIdentifier("brew") + "." + QuoteIdentifier(table),
+                }
+            );
+            await using var reader = await command.ExecuteReaderAsync(token);
+            if (!await reader.ReadAsync(token))
+            {
+                throw new InvalidOperationException(
+                    $"Failed to inspect privileges on target table '{table}'."
+                );
+            }
+
+            ValidateResourceGrantInspection(
+                table,
+                expectSelect,
+                hasTableSelect: reader.GetBoolean(0),
+                hasAnyColumnSelect: reader.GetBoolean(1),
+                hasNonSelectPrivilege: reader.GetBoolean(2)
+            );
+        }
+    }
+
+    private static string QuoteIdentifier(string identifier) =>
+        "\"" + identifier.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
 
     private static async Task VerifyReaderAsync(
         ReadTestDatabaseSettings settings,
@@ -746,7 +962,9 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
         public Task SetCanLoginAsync(bool canLogin, CancellationToken cancellationToken) =>
             ExecuteAsync(
                 connection,
-                "ALTER ROLE \"bbgetr_3569b40545ab702eed6149f26a7fb217\" "
+                "ALTER ROLE "
+                    + QuoteIdentifier(settings.ReaderRoleName)
+                    + " "
                     + (canLogin ? "LOGIN" : "NOLOGIN"),
                 cancellationToken
             );
