@@ -1,5 +1,7 @@
 using BrewBotApp.Application.BrewPlans;
 using BrewBotApp.Application.BrewPlans.Queries;
+using BrewBotApp.Application.BrewSessions;
+using BrewBotApp.Application.BrewSessions.Queries;
 using BrewBotApp.Application.Canonical;
 using BrewBotApp.Application.Canonical.Queries;
 using BrewBotApp.Application.Common.Identity;
@@ -35,6 +37,7 @@ public static class DependencyInjection
         services.AddScoped<IEquipmentQueries, EquipmentQueries>();
         services.AddScoped<IBrewPlanQueries, BrewPlanQueries>();
         services.AddScoped<IBrewPlanResourcesQueries, BrewPlanResourcesQueries>();
+        services.AddScoped<IBrewSessionQueries, BrewSessionQueries>();
         return services;
     }
 
@@ -58,6 +61,7 @@ public static class DependencyInjection
         services.AddScoped<IEquipmentRepository, EquipmentRepository>();
         services.AddScoped<IBrewPlanRepository, BrewPlanRepository>();
         services.AddScoped<IBrewPlanResourcesRepository, BrewPlanResourcesRepository>();
+        services.AddScoped<IBrewSessionRepository, BrewSessionRepository>();
         return services;
     }
 }

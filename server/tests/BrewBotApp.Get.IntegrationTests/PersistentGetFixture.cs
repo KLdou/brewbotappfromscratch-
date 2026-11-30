@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using BrewBotApp.Application.BrewPlans;
+using BrewBotApp.Application.BrewSessions;
 using BrewBotApp.Application.Canonical;
 using BrewBotApp.Application.Canonical.Queries;
 using BrewBotApp.Application.Common.Identity;
@@ -103,6 +104,7 @@ public sealed class PersistentGetFixture : IAsyncLifetime
         services.AddScoped<IEquipmentRepository, EquipmentRepository>();
         services.AddScoped<IBrewPlanRepository, BrewPlanRepository>();
         services.AddScoped<IBrewPlanResourcesRepository, BrewPlanResourcesRepository>();
+        services.AddScoped<IBrewSessionRepository, BrewSessionRepository>();
         services.AddScoped<IApplicationActorContext>(_ => actor);
 
         var provider = services.BuildServiceProvider(

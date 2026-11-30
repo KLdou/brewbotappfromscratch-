@@ -153,6 +153,18 @@
         "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Invalid_auth_and_cancelled_calls_execute_no_sql"
       ]
     },
+    "sessions.list": {
+      "traitValue": "sessions.list",
+      "description": "Owned actual brew sessions, archive and status filters, stable pagination, and frozen plan references",
+      "methods": [
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionListReadTests.Default_page_preserves_the_frozen_revision_and_stored_terminal_values",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionListReadTests.Session_archive_filter_is_independent_of_status_and_the_source_plan_archive",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionListReadTests.Multiple_statuses_compose_with_plan_and_archive_filters",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionListReadTests.Other_owner_and_nonmatching_plan_filters_yield_empty_pages",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionListReadTests.Paging_keeps_tied_start_time_order_and_the_filtered_total",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionListReadTests.Invalid_unauthenticated_and_cancelled_calls_execute_no_sql"
+      ]
+    },
     "plans.detail": {
       "traitValue": "plans.detail",
       "description": "Owned current or explicitly selected historical BrewPlan revision snapshots and session reference",
