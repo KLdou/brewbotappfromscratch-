@@ -188,9 +188,11 @@ BrewSessionDetailsQuery(Guid BrewSessionId, bool IncludeArchived = false);
 Деталь: SessionMetadata, FrozenPlanReference, ActualIngredients, ActualSteps, Internal/PublicNotes.
 Состав читается через BrewIngredientUsage.CurrentRevisionId и конкретный BrewUsageRevision,
 со snapshot именем/свойствами, количеством/единицей, временем/unknown временем, пакетной/плановой
-связью и StockMode. Состав отменённой варки не исчезает автоматически. Перед реализацией отдельно
-закрепить показ IsVoid и nullable/malformed CurrentRevisionId; нулевой расход нельзя подставлять
-вместо отсутствующей или повреждённой текущей ревизии. Валютные расчёты/стоимость здесь не вводить.
+связью и StockMode. Состав отменённой варки сохраняется. По решению пользователя от 2026-11-30
+расход с текущей ревизией `IsVoid` доступен только в истории. В карточку не попадает и прежняя
+действующая ревизия такого расхода. До реализации карточки определить обработку nullable и
+повреждённого CurrentRevisionId. Нулевой расход нельзя подставлять вместо отсутствующей или
+повреждённой текущей ревизии. Валютные расчёты и стоимость вне этого шага.
 
 Шаги: фактические статусы, ActualStartAt/ActualEndAt/ConfirmedAt, сохранённые EstimateStart/End
 (в DTO назвать согласованно с существующими EstimatedStartAt/EstimatedEndAt), ссылки на PlanStep,
