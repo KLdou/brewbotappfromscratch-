@@ -9,6 +9,8 @@ internal sealed class BrewPlanFixtureTransitionDefinition
         "a3911c7e96d325e781cc95c1e277951673c25c45ebd4b1cc238497bc0d7f5367";
     private const string sessionDetailCandidateHash =
         "60d0ce8119aa3a02241e1a0522ab97671d063191c421dd72cbe7aee451c42b6c";
+    private const string measurementCandidateHash =
+        "ea1ea896af7f25f9d47515c43242a37ed977830c007d7d662713ed9ab89ee53a";
 
     private BrewPlanFixtureTransitionDefinition(
         string baselineProfileId,
@@ -70,6 +72,23 @@ internal sealed class BrewPlanFixtureTransitionDefinition
             22,
             25,
             Array.AsReadOnly(["brew_ingredient_usage", "brew_session_step", "brew_usage_revision"])
+        );
+
+    internal static BrewPlanFixtureTransitionDefinition Measurement { get; } =
+        new(
+            ReadFixtureProfiles.BrewSessionDetailId,
+            ReadFixtureProfiles.BrewMeasurementId,
+            sessionDetailCandidateHash,
+            measurementCandidateHash,
+            51,
+            25,
+            29,
+            Array.AsReadOnly([
+                "brew_measurement",
+                "brew_measurement_selection",
+                "measurement_correction",
+                "measurement_revision",
+            ])
         );
 
     internal string BaselineProfileId { get; }

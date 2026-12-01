@@ -1,0 +1,74 @@
+# PREP-MEASURE-GET-01D — Brew measurement fixture maintenance report
+
+- **Task:** `PREP-MEASURE-GET-01D` ([plan](file:///d:/Projects/brewbotappfromscratch/docs/superpowers/plans/2026-12-01-brew-measurement-maintenance.md))
+- **Executor:** Antigravity / Gemini
+- **Repository & branch:** `D:\Projects\brewbotappfromscratch` on `feat/application` at baseline commit `6a8a178d968d782a351b2e29bd72e88ea5401526`
+- **Date:** `2026-12-01`
+
+## Changed and added files
+
+All changes stayed strictly within the plan's exact write allowlist (no frozen batch SQL/bindings/order, fixture data, profile code, manifests, archives, schema, migrations, API/Application/AI contracts, live settings/registry, or user-owned dirty/untracked files such as `Calculators/` were altered; nothing was staged, committed, merged, or pushed):
+
+- [BrewPlanFixtureTransitionDefinition.cs](file:///d:/Projects/brewbotappfromscratch/server/tests/BrewBotApp.TestSupport/Postgres/Reads/BrewPlanFixtureTransitionDefinition.cs) — added closed `Measurement` singleton (`brew-session-detail-v1` -> `brew-measurement-v1`, baseline hash `60d0ce8119aa3a02241e1a0522ab97671d063191c421dd72cbe7aee451c42b6c`, candidate hash `ea1ea896af7f25f9d47515c43242a37ed977830c007d7d662713ed9ab89ee53a`, `51` commands, `25` baseline tables, `29` candidate tables, ordinal added tables `brew_measurement`, `brew_measurement_selection`, `measurement_correction`, `measurement_revision`) while keeping `Legacy`, `Resources`, and `SessionDetail` intact.
+- [BrewMeasurementFixtureBatchFactory.cs](file:///d:/Projects/brewbotappfromscratch/server/tests/BrewBotApp.TestSupport/Postgres/Reads/BrewMeasurementFixtureBatchFactory.cs) — implemented `IBrewPlanFixtureBatchFactory` alongside `IBrewMeasurementFixtureBatchFactory` with the existing `CreateBatch()` and zero changes to SQL, column bindings, parameter types, or command order.
+- [BrewPlanFixtureUpdateGuard.cs](file:///d:/Projects/brewbotappfromscratch/server/tests/BrewBotApp.TestSupport/Postgres/Reads/BrewPlanFixtureUpdateGuard.cs) — wired `Measurement` into `EnsureSupported` and `BuildBaselineTables` via shared `BuildSourceWithEmptyAdditionalTables`, classifying the locked source using the unchanged 25 `brew-session-detail-v1` table tuples (including eight `domain_operation` rows in the 22-field format, digest `843ab87047a173ae793c9f379a74163bd598572fbac5815d2f4e3fe3bfc181d3`) and four empty added tables (`0` rows, `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`).
+- [BrewPlanFixtureRecoveryStore.cs](file:///d:/Projects/brewbotappfromscratch/server/tests/BrewBotApp.TestSupport/Postgres/Reads/BrewPlanFixtureRecoveryStore.cs) — wired `Measurement` in `BuildSettingsAfter` to use `ReplaceSettingsProfileValue`, preserving encoding/BOM, quoting, comments, whitespace, trailing newline state, and credentials.
+- [BrewPlanReadFixtureUpdater.cs](file:///d:/Projects/brewbotappfromscratch/server/tests/BrewBotApp.TestSupport/Postgres/Reads/BrewPlanReadFixtureUpdater.cs) — wired `Measurement` into `CreateForTransition` (`BrewMeasurementFixtureBatchFactory`) and `UsesResourceGrantChecks` (strict added-table ACL checks across pre-lock, locked, post-grant, and recovery paths), and extracted `VerifiesCandidateReaderAddedGrants` (`SessionDetail` and `Measurement`) so both normal candidate proof and `--recover` candidate proof confirm all four added-table `SELECT`-only ACLs through fresh reader connections.
+- [Program.cs](file:///d:/Projects/brewbotappfromscratch/server/tests/BrewBotApp.TestSupport/Program.cs) — routed `update-brew-measurement-get-fixtures` through `Program.Main`, usage output, and `Program.RunBrewPlanMaintenanceAsync` (`BrewPlanFixtureTransitionDefinition.Measurement`), preserving validation, exit codes, and error redaction.
+- [BrewMeasurementMaintenance.md](file:///d:/Projects/brewbotappfromscratch/server/tests/BrewBotApp.TestSupport/Fixtures/Reads/BrewMeasurementMaintenance.md) — documented CLI shape, prerequisites, 29-table lock/ACL/51-command invariants, both outcomes, `--recover` handling, unresolved-state guidance without discarding evidence, and the separate live authorization boundary.
+- [BrewMeasurementMaintenanceWiringTests.cs](file:///d:/Projects/brewbotappfromscratch/server/tests/BrewBotApp.Infrastructure.Tests/Postgres/BrewMeasurementMaintenanceWiringTests.cs) — `26` tests covering CLI dispatch, help output, option forwarding, invalid-arg exit `2` before updater construction, error redaction, disconnected 51-command batch composition (14 operation inserts, 10 headers, 11 revisions, 9 guarded `current_revision_id` updates, 4 corrections, 3 selections), 29-table lock inventory, exact 4-table `GRANT SELECT` SQL, `UsesResourceGrantChecks`, `VerifiesCandidateReaderAddedGrants`, and prior-transition regressions.
+- [BrewMeasurementTransitionTests.cs](file:///d:/Projects/brewbotappfromscratch/server/tests/BrewBotApp.Infrastructure.Tests/Postgres/BrewMeasurementTransitionTests.cs) — `103` tests covering closed definition, archive preservation (`brew-session-detail-fixtures.pre-measurement.manifest.json` SHA-256 `5a003ce9022cc28a4b43a62f651898ae613fc1c264eb90e634597fa4c72b0312`), identity/ownership/manifest/source-drift checks, unchanged 25-table source + 4 empty tables baseline classification, full 22-field operation field drift, order-independent baseline/candidate classification, missing/duplicate/extra/partial rejections, `51` ones vs aggregate-sum-`51` failure vector, and strict ACL checks across all four added tables.
+- [BrewMeasurementRecoveryTests.cs](file:///d:/Projects/brewbotappfromscratch/server/tests/BrewBotApp.Infrastructure.Tests/Postgres/BrewMeasurementRecoveryTests.cs) — `45` tests covering synthetic pre/post images, BOM/multibyte/quoting/comment/newline preservation, invalid profile key rejection, registry membership/order preservation, partial metadata convergence and replay safety for `Baseline` and `Candidate`, wrong-transition/missing/tampered/rehashed/foreign rejections, marker retention, and failed/cancelled vs successful fresh reader proof via `CompleteRecoveryFromClassifiedStateAsync`.
+- [2026-12-01-brew-measurement-maintenance-antigravity.md](file:///d:/Projects/brewbotappfromscratch/docs/superpowers/reports/2026-12-01-brew-measurement-maintenance-antigravity.md) — this report.
+
+## Recovery branch and frozen asset inspection
+
+- Independent inspection of [BrewPlanReadFixtureUpdater.cs](file:///d:/Projects/brewbotappfromscratch/server/tests/BrewBotApp.TestSupport/Postgres/Reads/BrewPlanReadFixtureUpdater.cs#L220-L304):
+  - `if (options.Recover)` enters at line `220` and unconditionally returns at lines `294-302` (`return await this.CompleteRecoveryFromClassifiedStateAsync(...)`).
+  - Inside that branch it executes `recoveryStore.ReadValidatedAsync`, `OpenMaintenanceAsync`, `SampleOwnershipAsync`, `PostgresCatalogExporter.ExportAsync`, `ValidateBaseline`, `HasCompetingSessionsAsync`, `BrewPlanFixtureReaderGate.RunAsync` -> `ClassifyLockedAsync` (which locks all 29 tables, classifies via `ClassifyAsync`, and runs `ValidateResourceAddedGrantsAsync` with `expectSelect: state == BrewPlanFixtureDataState.Candidate`), and `CompleteRecoveryFromClassifiedStateAsync` (`ProveRecoveredReaderAsync` -> `PublishAsync` -> `CompleteAsync`).
+  - No execution path from `if (options.Recover)` can reach `ExecuteBatchAsync`, `this.batchFactory.CreateBatch()`, or `this.CreateGrantSql()`.
+- Frozen asset SHA-256 verification:
+  - `brew-session-detail-fixtures.pre-measurement.manifest.json`: `5a003ce9022cc28a4b43a62f651898ae613fc1c264eb90e634597fa4c72b0312`
+  - `brew-session-detail-fixtures.manifest.json`: `75352eef122b87754c6b77b7015b6a68d28e91645261d997f1cee4c4901c0407`
+  - `brew-measurement-fixtures.manifest.json`: `d090321137eb4fde4d9299388e07040c0cb89c2fdd48dfebd2d63d475f175ad4`
+
+## Behavioral RED and GREEN verification
+
+Environment: Windows, `.NET SDK 10.0.401`, `net10.0` `Release`, `16` logical processors (`[Environment]::ProcessorCount`), VSTest/xUnit `-- RunConfiguration.MaxCpuCount=0 xUnit.MaxParallelThreads=0` (sequential runs for the two test filters).
+
+### 1. RED stage (minimal compiling `Measurement` stub only)
+
+- Build: `dotnet build server/BrewBotApp.slnx -c Release -m` — Exit `0` (`0` warnings, `0` errors, `22.03s`).
+- Test command: `dotnet test server/tests/BrewBotApp.Infrastructure.Tests/BrewBotApp.Infrastructure.Tests.csproj -c Release -f net10.0 --no-build --no-restore --filter 'FullyQualifiedName~BrewMeasurement|FullyQualifiedName~BrewSessionDetail|FullyQualifiedName~BrewPlanResources|FullyQualifiedName~BrewPlanFixtureMaintenance|FullyQualifiedName~BrewPlanFixtureRecoveryStoreTests|FullyQualifiedName~BrewPlanFixtureReaderGateTests|FullyQualifiedName~BrewPlanFixtureBatchFactoryTests' --results-directory .artifacts/brew-measurement-maintenance-antigravity --logger 'trx;LogFileName=red.trx' -- RunConfiguration.MaxCpuCount=0 xUnit.MaxParallelThreads=0`
+- Result: Exit `1` (`73` failed, `892` passed, `0` skipped, `965` total, `20 s` test host duration; TRX SHA-256 `ff02e5a3141dc8e26fe93079f77e940525dfcfd5ad94e81e690b5da122463568`):
+  - `BrewMeasurementMaintenanceWiringTests`: `10` failed (`Entry_point_recognizes_named_transition_and_refuses_foreign_registry`, `Entry_point_help_documents_measurement_command_and_preserves_prior_commands`, `Shared_CLI_path_forwards_only_the_named_transition_and_exact_options` x2, `Shared_CLI_path_returns_one_and_redacts_runtime_exception_messages`, `Measurement_composition_uses_exact_disconnected_51_command_batch`, `Lock_inventory_contains_the_full_29_target_table_set_and_preserves_predecessors`, `Grants_are_limited_to_exact_four_measurement_tables_and_pinned_reader`, `Strict_acl_checks_are_enabled_for_measurement_and_preserved_for_prior_transitions`, `Measurement_updater_rejects_null_options_and_non_default_registry_before_db_access`), `16` passed (invalid-arg and prior-command controls).
+  - `BrewMeasurementTransitionTests`: `24` failed (stub `Measurement` definition mismatch, `Exact_session_detail_identity_and_manifests`, `Lock_time_baseline`, `Complete_live_candidate`, `ClassifyData` throwing `ArgumentOutOfRangeException` instead of `InvalidOperationException`, `ValidateAffectedRows` 51-command checks), `79` passed.
+  - `BrewMeasurementRecoveryTests`: `39` failed (unimplemented `Measurement` transition in `BrewPlanFixtureRecoveryStore` and `CreateForTransition`), `6` passed.
+  - Existing controls (`BrewMeasurementFixture*`, `BrewMeasurementReadFixtureProfileTests`, `BrewSessionDetail*`, `BrewPlanResources*`, `BrewPlanFixture*`): all `791` passed.
+
+### 2. Final GREEN verification (after final edits)
+
+| Step | Command | Result / Timing |
+| --- | --- | --- |
+| Tool restore | `dotnet tool restore` | Exit `0`, `0.446 s` |
+| Style format (`server/`) | `dotnet format style server/BrewBotApp.slnx --diagnostics IDE0011 IDE0009 IDE1006 --no-restore` | Exit `0`, `20.861 s` |
+| CSharpier format (`server/`) | `dotnet csharpier format server` | Exit `0`, `543` files formatted in `835 ms` (`1.351 s` command) |
+| Root style script | `powershell -NoProfile -NonInteractive -File scripts/check-code-style.ps1` | Exit `1`, `26.234 s`: `dotnet format style` exited `0`; `dotnet csharpier check .` (`668` files in `2737 ms`) flagged only files inside the separate untracked `Calculators/` folder |
+| Solution diagnostics verify | `dotnet format style server/BrewBotApp.slnx --diagnostics IDE0011 IDE0009 IDE1006 --verify-no-changes --no-restore` | Exit `0`, `23.681 s` |
+| Server CSharpier verify | `dotnet csharpier check server` | Exit `0`, `543` files checked in `2572 ms` (`3.097 s` command) |
+| Whitespace check | `git diff --check` | Exit `0` |
+| Solution Release build | `dotnet build server/BrewBotApp.slnx -c Release -m` | Exit `0`, `0` warnings, `0` errors, `17.99 s` MSBuild (`18.46 s` command) |
+| Maintenance & BrewMeasurement filter | `dotnet test server/tests/BrewBotApp.Infrastructure.Tests/BrewBotApp.Infrastructure.Tests.csproj -c Release -f net10.0 --no-build --no-restore --filter 'FullyQualifiedName~BrewMeasurement\|FullyQualifiedName~BrewSessionDetail\|FullyQualifiedName~BrewPlanResources\|FullyQualifiedName~BrewPlanFixtureMaintenance\|FullyQualifiedName~BrewPlanFixtureRecoveryStoreTests\|FullyQualifiedName~BrewPlanFixtureReaderGateTests\|FullyQualifiedName~BrewPlanFixtureBatchFactoryTests' --results-directory .artifacts/brew-measurement-maintenance-antigravity --logger 'trx;LogFileName=maintenance-all.trx' -- RunConfiguration.MaxCpuCount=0 xUnit.MaxParallelThreads=0` | Exit `0`: `965` passed, `0` failed, `0` skipped, `20 s` test host duration (`23.869 s` command; TRX SHA-256 `bbc59c48f0263f298db2df70e1fdb73f48dfda861db1c4f76d6defd4eae78b3a`). Counts: `BrewMeasurementMaintenanceWiringTests` (`26`), `BrewMeasurementTransitionTests` (`103`), `BrewMeasurementRecoveryTests` (`45`), `BrewMeasurementFixtureBatchTests` (`9`), `BrewMeasurementFixtureDataTests` (`8`), `BrewMeasurementFixtureProfileDataTests` (`20`), `BrewMeasurementReadFixtureProfileTests` (`18`), plus all `BrewSessionDetail*`, `BrewPlanResources*`, and `BrewPlanFixture*` tests (`736`). |
+| Source-drift filter (sequential) | `dotnet test server/tests/BrewBotApp.Infrastructure.Tests/BrewBotApp.Infrastructure.Tests.csproj -c Release -f net10.0 --no-build --no-restore --filter 'FullyQualifiedName~ReadFixtureSourceDriftTests' --results-directory .artifacts/brew-measurement-maintenance-antigravity --logger 'trx;LogFileName=drift-isolated.trx' -- RunConfiguration.MaxCpuCount=0 xUnit.MaxParallelThreads=0` | Exit `0`: `56` passed, `0` failed, `0` skipped, `57 s` test host duration (`60.05 s` command; TRX SHA-256 `a58c6d4f134baf3383c474f94fb1ba5a55953a45608422252f8c0abed6f5de4c`). |
+
+## Targeted database policy & limitations
+
+- Scope changes the maintenance command only prior to separately authorized live rollout; zero GET and zero mutating integration scenarios were selected.
+- Zero live PostgreSQL connections were opened, no administrator credentials were read, and no settings, registry, or maintenance commands were executed against the persistent GET store.
+- Live PostgreSQL execution of `update-brew-measurement-get-fixtures` (29-table `ACCESS EXCLUSIVE` locking, 51 individual `RecordsAffected == 1` checks, live `GRANT SELECT`, and positive `brew-measurement-v1` reader proof) remains deferred to separately authorized live rollout.
+
+## Cleanup and completion confirmation
+
+- Removed the empty `.artifacts/brew-measurement-recovery-tests/` directory created by `BrewMeasurementRecoveryTests.SyntheticFiles`.
+- Retained `.artifacts/brew-measurement-maintenance-antigravity/` (`red.trx`, `maintenance-all.trx`, `drift-isolated.trx`) for independent Codex review.
+- No files were staged, committed, merged, or pushed. All task commands and file writes have stopped.

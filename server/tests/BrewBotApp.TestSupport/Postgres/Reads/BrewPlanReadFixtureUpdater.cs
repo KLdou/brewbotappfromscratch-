@@ -36,7 +36,9 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
     {
         ArgumentNullException.ThrowIfNull(definition);
         IBrewPlanFixtureBatchFactory factory =
-            ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.SessionDetail)
+            ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Measurement)
+                ? new BrewMeasurementFixtureBatchFactory()
+            : ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.SessionDetail)
                 ? new BrewSessionDetailFixtureBatchFactory()
             : ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Resources)
                 ? new BrewPlanResourcesFixtureBatchFactory()
@@ -57,7 +59,12 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
 
     internal bool UsesResourceGrantChecks =>
         ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.Resources)
-        || ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.SessionDetail);
+        || ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.SessionDetail)
+        || ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.Measurement);
+
+    internal bool VerifiesCandidateReaderAddedGrants =>
+        ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.SessionDetail)
+        || ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.Measurement);
 
     internal async Task<BrewPlanFixtureUpdateResult> CompleteRecoveryFromClassifiedStateAsync(
         BrewPlanFixtureUpdateOptions options,
@@ -460,7 +467,7 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
 
         var candidateSettings = CreateReaderSettings(settings, this.definition.CandidateProfileId);
         await ValidateReaderAsync(candidateSettings, cancellationToken);
-        if (ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.SessionDetail))
+        if (this.VerifiesCandidateReaderAddedGrants)
         {
             await this.ValidateResourceReaderAddedGrantsAsync(
                 candidateSettings,
@@ -664,9 +671,7 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
                 );
             }
         }
-        else if (
-            ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.SessionDetail)
-        )
+        else if (this.VerifiesCandidateReaderAddedGrants)
         {
             await this.ValidateResourceReaderAddedGrantsAsync(
                 selectedSettings,

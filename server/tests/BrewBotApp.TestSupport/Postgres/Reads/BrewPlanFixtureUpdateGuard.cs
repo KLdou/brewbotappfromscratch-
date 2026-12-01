@@ -343,6 +343,7 @@ public static class BrewPlanFixtureUpdateGuard
             !ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Legacy)
             && !ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Resources)
             && !ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.SessionDetail)
+            && !ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Measurement)
         )
         {
             throw new ArgumentOutOfRangeException(
@@ -358,7 +359,8 @@ public static class BrewPlanFixtureUpdateGuard
         ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Legacy)
             ? BuildLegacyBaselineTables(definition)
         : ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Resources)
-            ? BuildResourcesBaselineTables(definition)
+        || ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Measurement)
+            ? BuildSourceWithEmptyAdditionalTables(definition)
         : ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.SessionDetail)
             ? BuildSessionDetailBaselineTables(definition)
         : throw new ArgumentOutOfRangeException(
@@ -401,7 +403,7 @@ public static class BrewPlanFixtureUpdateGuard
             .ToArray();
     }
 
-    private static IReadOnlyList<ReadTableManifest> BuildResourcesBaselineTables(
+    private static IReadOnlyList<ReadTableManifest> BuildSourceWithEmptyAdditionalTables(
         BrewPlanFixtureTransitionDefinition definition
     ) =>
         ReadFixtureProfiles
