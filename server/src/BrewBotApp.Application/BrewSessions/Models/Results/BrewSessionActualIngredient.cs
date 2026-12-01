@@ -1,0 +1,31 @@
+namespace BrewBotApp.Application.BrewSessions.Models.Results;
+
+public sealed record BrewSessionActualIngredient(
+    Guid UsageId,
+    Guid RevisionId,
+    int RevisionNumber,
+    Guid? PlanIngredientId,
+    Guid? InventoryItemId,
+    string StockMode,
+    string OriginalName,
+    Guid? CanonicalAtUseId,
+    decimal Amount,
+    string Unit,
+    string? IngredientKind,
+    string? ManufacturerName,
+    string? CountryOfOrigin,
+    string? Form,
+    int? CropYear,
+    decimal? AlphaAcidPercent,
+    decimal? ColorEbc,
+    decimal? ExtractPercent,
+    string? ExtractBasis,
+    decimal? MoisturePercent,
+    decimal? ConcentrationPercent,
+    string? ConcentrationBasis,
+    decimal? DensityGPerMl,
+    string? GrainState,
+    DateTimeOffset? OccurredAt,
+    DateTimeOffset RevisionCreatedAt,
+    string? Notes
+);

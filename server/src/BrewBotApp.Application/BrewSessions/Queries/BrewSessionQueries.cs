@@ -122,4 +122,34 @@ public sealed class BrewSessionQueries : IBrewSessionQueries
             cancellationToken
         );
     }
+
+    public async Task<QueryResult<BrewSessionDetails>> GetSessionAsync(
+        BrewSessionDetailsQuery query,
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var access = this.accessService.CheckAccess(cancellationToken);
+        if (access.Error is not null)
+        {
+            return QueryResult<BrewSessionDetails>.Failure(access.Error);
+        }
+
+        if (query is null)
+        {
+            return QueryResult<BrewSessionDetails>.Failure(
+                new QueryError(QueryFailureKind.InvalidRequest, "query")
+            );
+        }
+
+        if (query.BrewSessionId == Guid.Empty)
+        {
+            return QueryResult<BrewSessionDetails>.Failure(
+                new QueryError(QueryFailureKind.InvalidRequest, "BrewSessionId")
+            );
+        }
+
+        return await this.repository.GetSessionAsync(access.UserId, query, cancellationToken);
+    }
 }

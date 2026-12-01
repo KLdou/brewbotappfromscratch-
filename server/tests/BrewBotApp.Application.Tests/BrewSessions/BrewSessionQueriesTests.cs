@@ -159,5 +159,14 @@ public sealed class BrewSessionQueriesTests
             this.Calls.Add((ownerId, query, cancellationToken));
             return Task.FromResult(this.Result);
         }
+
+        public Task<QueryResult<BrewSessionDetails>> GetSessionAsync(
+            Guid ownerId,
+            BrewSessionDetailsQuery query,
+            CancellationToken cancellationToken = default
+        ) =>
+            Task.FromResult(
+                QueryResult<BrewSessionDetails>.Failure(new QueryError(QueryFailureKind.NotFound))
+            );
     }
 }

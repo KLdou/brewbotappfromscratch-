@@ -166,6 +166,18 @@
         "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionListReadTests.Invalid_unauthenticated_and_cancelled_calls_execute_no_sql"
       ]
     },
+    "sessions.detail": {
+      "traitValue": "sessions.detail",
+      "description": "Owned actual brew session details, frozen plan reference, effective ingredient usage without voided rows, and actual steps",
+      "methods": [
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionDetailReadTests.Session1_returns_frozen_plan_reference_effective_usages_without_void_and_ordered_steps",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionDetailReadTests.Sessions_with_unset_usage_or_no_children_return_empty_collections",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionDetailReadTests.Archived_session_is_hidden_by_default_and_visible_when_included",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionDetailReadTests.Cancelled_session_on_archived_plan_remains_visible_with_effective_usage_and_step",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionDetailReadTests.Unknown_and_foreign_sessions_return_not_found_in_one_select",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionDetailReadTests.Invalid_unauthenticated_owner_guard_and_cancelled_calls_execute_no_sql"
+      ]
+    },
     "plans.detail": {
       "traitValue": "plans.detail",
       "description": "Owned current or explicitly selected historical BrewPlan revision snapshots and session reference",

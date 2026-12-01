@@ -11,4 +11,10 @@ public interface IBrewSessionRepository
         BrewSessionListQuery query,
         CancellationToken cancellationToken = default
     );
+
+    Task<QueryResult<BrewSessionDetails>> GetSessionAsync(
+        Guid ownerId,
+        BrewSessionDetailsQuery query,
+        CancellationToken cancellationToken = default
+    );
 }
