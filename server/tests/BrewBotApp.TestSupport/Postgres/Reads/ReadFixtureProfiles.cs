@@ -8,6 +8,7 @@ public static class ReadFixtureProfiles
     public const string BaselineId = "baseline-v1";
     public const string BrewPlanId = "brew-plan-v1";
     public const string BrewPlanResourcesId = "brew-plan-resources-v1";
+    public const string BrewSessionDetailId = "brew-session-detail-v1";
 
     public static IReadFixtureProfile Resolve(string? id = null)
     {
@@ -24,6 +25,10 @@ public static class ReadFixtureProfiles
         {
             return new BrewPlanResourcesReadFixtureProfile();
         }
+        if (string.Equals(selected, BrewSessionDetailId, StringComparison.Ordinal))
+        {
+            return new BrewSessionDetailReadFixtureProfile();
+        }
         throw new InvalidOperationException("The requested read fixture profile is unsupported.");
     }
 
@@ -37,6 +42,8 @@ public static class ReadFixtureProfiles
             BrewPlanReadFixtureProfile profile => profile.GenerateCurrentExpectedManifest(),
             BrewPlanResourcesReadFixtureProfile profile =>
                 profile.GenerateCurrentExpectedManifest(),
+            BrewSessionDetailReadFixtureProfile profile =>
+                profile.GenerateCurrentExpectedManifest(),
             _ => throw new InvalidOperationException(
                 "The requested read fixture profile is unsupported."
             ),
@@ -47,6 +54,7 @@ public static class ReadFixtureProfiles
         {
             BrewPlanReadFixtureProfile => "brew-plan-fixtures.manifest.json",
             BrewPlanResourcesReadFixtureProfile => "brew-plan-resources-fixtures.manifest.json",
+            BrewSessionDetailReadFixtureProfile => "brew-session-detail-fixtures.manifest.json",
             _ => "read-fixtures.manifest.json",
         };
 }

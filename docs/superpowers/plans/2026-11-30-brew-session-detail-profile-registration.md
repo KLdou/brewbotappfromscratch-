@@ -1,0 +1,37 @@
+# Brew session detail profile registration plan
+
+**Goal** — register the closed candidate `brew-session-detail-v1` and its fixed 25-table manifest. Keep the current persistent `brew-plan-resources-v1` reader usable until a separately authorized rollout.
+
+**Baseline** — `078959ad81f37751f9d05d14e63caf86a4ec0658` on `feat/application`. Antigravity uses the active file session. Codex owns test-first preparation, acceptance and commit.
+
+[Accepted data and projections](2026-11-30-brew-session-detail-profile-data.md) · [Prior profile registration](2026-10-15-plan-resources-fixture-profile.md) · [GET policy](../../decisions/2026-10-11-targeted-integration-tests.md)
+
+## PREP-BREW-DETAIL-01D
+
+- Register only exact ID `brew-session-detail-v1` in `ReadFixtureProfiles.Resolve`, `GetManifestFileName` and `GenerateExpectedManifest`. The canonical filename is `brew-session-detail-fixtures.manifest.json`. The baseline default and strict nonbaseline ID matching are preserved. `ReadTestDatabaseSettings` and `ReadSettingsPublisher` already use the registry and support any registered nonbaseline ID. Their behavior is regression tested without changing these files.
+- Create the internal sealed `BrewSessionDetailReadFixtureProfile : IReadFixtureProfile`. Follow the existing resource profile convention. Expected manifest uses the accepted `BrewSessionDetailFixtureProfileData.ComputeTableManifests()`, schema and migrations from the accepted baseline, and the new source fingerprint. `CreateCurrentManifest` hashes the supplied observed tables and retains supplied schema and migrations. Loading the expected manifest compares the fixed checked-in asset against current expected generation and fails closed on source/data/schema drift. Use output asset and repository fallback like the existing profile. Copy candidate and archived resource predecessor assets to output in `BrewBotApp.TestSupport.csproj`.
+- `ComputeLiveTableManifestsAsync` checks cancellation, then null connection. Reuse the caller-owned open connection and await the existing resource profile's live inventory. Execute its own four full, untracked scalar queries from the accepted `BrewSessionDetailFixtureQueries`, then call the accepted `Compose` with their observed rows. Recompute the complete `domain_operation` digest, replacing the predecessor partial digest. Return actual counts and all 25 manifests. Do not open a second connection, seed, migrate or mutate any data. Caller retains connection ownership. The selected old profile's normal read path stays functional.
+- Extend `ReadFixtureProfileSourceFingerprint` by appending five literal paths to the 13-path resource closure: `Fixtures/Reads/BrewSessionDetailFixtureData.cs`, `Fixtures/Reads/BrewSessionDetailFixtureEncoder.cs`, `Fixtures/Reads/BrewSessionDetailFixtureProfileData.cs`, `Postgres/Reads/BrewSessionDetailFixtureQueries.cs`, and `Postgres/Reads/BrewSessionDetailReadFixtureProfile.cs`. Use the existing baseline source and SHA-256 framing algorithm. The command batch is separate from expected and observed inventory generation.
+- The registry and fingerprint classes are included in the source closures of both predecessor profiles. Refresh **only** `fixtureSourceSha256` in `brew-plan-fixtures.manifest.json` and `brew-plan-resources-fixtures.manifest.json` from final formatted source. Preserve all other bytes. Earlier data hashes remain `885f2d73bd307dba92074c7b368c3e7788a4fd99a84d895aed350673b23a2189` and `a3911c7e96d325e781cc95c1e277951673c25c45ebd4b1cc238497bc0d7f5367`. The schema hash remains `599756cee09a973ee69905254b5ec6e2b746f87d5814d904e6abc23dd57be78b`. The exact before-image of the active resource manifest is frozen as `brew-plan-resources-fixtures.pre-session-detail.manifest.json`, SHA-256 `677c9f6f8e9c33a545780deec578af1791b5d2e087996e969be636439f9ef33e`. The baseline and older archived manifests are frozen.
+- Add the new current/archived names to the protected list in `Program.cs`'s `generate-manifest` branch. Keep old generator behavior, including an explicit custom baseline filename and refusal of case variants of protected filenames. Test only isolated mirror paths. Generate the new candidate from final source bytes and verify it is reproducible. Existing maintenance and provisioning command branches are outside scope.
+
+## Antigravity write scope
+
+- `server/tests/BrewBotApp.TestSupport/Postgres/Reads/BrewSessionDetailReadFixtureProfile.cs`
+- `server/tests/BrewBotApp.TestSupport/Postgres/Reads/ReadFixtureProfiles.cs`
+- `server/tests/BrewBotApp.TestSupport/Postgres/Reads/ReadFixtureProfileSourceFingerprint.cs`
+- `server/tests/BrewBotApp.TestSupport/BrewBotApp.TestSupport.csproj`
+- `server/tests/BrewBotApp.TestSupport/Program.cs` (protected manifest list only)
+- `server/tests/BrewBotApp.TestSupport/Fixtures/Reads/brew-session-detail-fixtures.manifest.json`
+- `server/tests/BrewBotApp.TestSupport/Fixtures/Reads/brew-plan-fixtures.manifest.json` and `brew-plan-resources-fixtures.manifest.json` (source hash fields only)
+- `docs/superpowers/reports/2026-12-01-brew-session-detail-profile-registration-antigravity.md`
+
+The tests, scenario registry and exact predecessor archive are Codex-owned and frozen. Use only the existing reader on the persistent `brew-plan-resources-v1` test database. No fixture writes, migrations, privileged connection, CLI maintenance, settings/registry replacement, integration round-trips or staging/commit/merge/push. The future candidate must be refused on the active database by reader preflight until its separately authorized data rollout.
+
+## Verification
+
+1. Codex freezes the archive, candidate registry/manifest tests and protected-path/source-drift mirror cases, plus the live profile mismatch GET case (`fixture.profile`). Record meaningful RED against the existing registry and generator. Validate read-only configuration without printing its values. [Confirmed RED](../reports/2026-11-30-brew-session-detail-profile-registration-red-codex.md).
+2. After final edits run `dotnet tool restore`, `dotnet format style server/BrewBotApp.slnx --diagnostics IDE0011 IDE0009 IDE1006 --no-restore`, `dotnet csharpier format .`, `powershell -File scripts/check-code-style.ps1`, and `dotnet build server/BrewBotApp.slnx -c Release -m`.
+3. Run `dotnet test server/tests/BrewBotApp.Infrastructure.Tests -c Release --no-build --no-restore --filter 'FullyQualifiedName~BrewSessionDetailReadFixtureProfileTests|FullyQualifiedName~BrewSessionDetailFixtureProfileDataTests|FullyQualifiedName~BrewPlanResourcesFixtureProfileTests|FullyQualifiedName~ReadFixtureSourceDriftTests|FullyQualifiedName~ReadFixtureProfileTests' -- RunConfiguration.MaxCpuCount=0 xUnit.MaxParallelThreads=0`.
+4. Run the shared preflight compatibility selection, all currently catalogued GET readers, using `powershell -File artifacts/reusable/verify-get-queries.ps1 -Scenarios 'inventory.summary,inventory.detailed,inventory.packages,inventory.reservations,canonical.search,recipes.list,recipes.detail,equipment.list,equipment.detail,fixture.profile,plans.list,plans.resources,sessions.list,plans.detail' -EnvFile .env.get-tests.local -NoBuild`. Check execution count against the catalog and assert settings bytes unchanged. Candidate refusal is a negative case. Positive live execution of candidate projections will be verified after rollout.
+5. Record exact commands, CPU, concurrency, results/timings, scope and cleanup. Save the assigned report, stop writes and commands, publish RESULT and enter the scripted wait.

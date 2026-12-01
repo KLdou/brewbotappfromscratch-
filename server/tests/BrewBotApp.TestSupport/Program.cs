@@ -132,6 +132,8 @@ internal static class Program
                     "equipment-fixtures.predecessor.manifest.json",
                     "brew-plan-fixtures.pre-resources.manifest.json",
                     "brew-plan-resources-fixtures.manifest.json",
+                    "brew-plan-resources-fixtures.pre-session-detail.manifest.json",
+                    "brew-session-detail-fixtures.manifest.json",
                 ];
                 if (
                     targetProvided

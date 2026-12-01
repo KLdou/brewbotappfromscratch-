@@ -2,3 +2,9 @@
 docs/requirements/ai_first_homebrewing_architecture_spec.md -text whitespace=-blank-at-eol
 server/tests/BrewBotApp.TestSupport/Fixtures/Reads/Unified/unified-dictionary.source.json -text whitespace=cr-at-eol
 server/tests/BrewBotApp.TestSupport/Fixtures/Reads/equipment-fixtures.predecessor.manifest.json -text whitespace=cr-at-eol
+# Preserve the exact approved bytes used by fixture provenance and recovery checks.
+server/tests/BrewBotApp.TestSupport/Fixtures/Reads/brew-plan-fixtures.manifest.json -text whitespace=cr-at-eol
+server/tests/BrewBotApp.TestSupport/Fixtures/Reads/brew-plan-fixtures.pre-resources.manifest.json -text whitespace=cr-at-eol
+server/tests/BrewBotApp.TestSupport/Fixtures/Reads/brew-plan-resources-fixtures.manifest.json -text whitespace=cr-at-eol
+server/tests/BrewBotApp.TestSupport/Fixtures/Reads/brew-plan-resources-fixtures.pre-session-detail.manifest.json -text whitespace=cr-at-eol
+server/tests/BrewBotApp.TestSupport/Fixtures/Reads/brew-session-detail-fixtures.manifest.json -text whitespace=cr-at-eol

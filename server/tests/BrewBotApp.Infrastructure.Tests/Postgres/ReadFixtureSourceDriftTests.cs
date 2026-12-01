@@ -11,6 +11,8 @@ public sealed class ReadFixtureSourceDriftTests
     [InlineData("migration", "migration", "brew-plan-v1")]
     [InlineData("resources", "fixture", "brew-plan-resources-v1")]
     [InlineData("resource-query", "fixture", "brew-plan-resources-v1")]
+    [InlineData("detail-encoder", "fixture", "brew-session-detail-v1")]
+    [InlineData("detail-query", "fixture", "brew-session-detail-v1")]
     public async Task Candidate_generation_detects_source_drift_without_changing_fixture_data(
         string source,
         string fingerprint,
@@ -18,10 +20,12 @@ public sealed class ReadFixtureSourceDriftTests
     )
     {
         using var mirror = new SourceMirror();
-        var fileName =
-            profileId == "brew-plan-resources-v1"
-                ? "brew-plan-resources-fixtures.manifest.json"
-                : "brew-plan-fixtures.manifest.json";
+        var fileName = profileId switch
+        {
+            "brew-plan-resources-v1" => "brew-plan-resources-fixtures.manifest.json",
+            "brew-session-detail-v1" => "brew-session-detail-fixtures.manifest.json",
+            _ => "brew-plan-fixtures.manifest.json",
+        };
         var target = Path.Combine(mirror.Directory, fileName);
         var initial = await mirror.Generate(target, profileId);
         Assert.Equal(0, initial.ExitCode);
@@ -41,6 +45,14 @@ public sealed class ReadFixtureSourceDriftTests
             "resource-query" => Path.Combine(
                 mirror.SupportRoot,
                 "Postgres/Reads/BrewPlanResourcesFixtureQueries.cs"
+            ),
+            "detail-encoder" => Path.Combine(
+                mirror.SupportRoot,
+                "Fixtures/Reads/BrewSessionDetailFixtureEncoder.cs"
+            ),
+            "detail-query" => Path.Combine(
+                mirror.SupportRoot,
+                "Postgres/Reads/BrewSessionDetailFixtureQueries.cs"
             ),
             _ => throw new ArgumentException("Unknown test source.", nameof(source)),
         };
@@ -79,6 +91,8 @@ public sealed class ReadFixtureSourceDriftTests
     [InlineData("brew-plan-v1", "BREW-PLAN-FIXTURES.MANIFEST.JSON")]
     [InlineData("brew-plan-resources-v1", "arbitrary-manifest.json")]
     [InlineData("brew-plan-resources-v1", "BREW-PLAN-RESOURCES-FIXTURES.MANIFEST.JSON")]
+    [InlineData("brew-session-detail-v1", "arbitrary-manifest.json")]
+    [InlineData("brew-session-detail-v1", "BREW-SESSION-DETAIL-FIXTURES.MANIFEST.JSON")]
     public async Task Nonbaseline_generator_requires_exact_selected_profile_filename(
         string profileId,
         string fileName
@@ -99,6 +113,9 @@ public sealed class ReadFixtureSourceDriftTests
     [InlineData("EQUIPMENT-FIXTURES.PREDECESSOR.MANIFEST.JSON")]
     [InlineData("BREW-PLAN-RESOURCES-FIXTURES.MANIFEST.JSON")]
     [InlineData("BREW-PLAN-FIXTURES.PRE-RESOURCES.MANIFEST.JSON")]
+    [InlineData("brew-session-detail-fixtures.manifest.json")]
+    [InlineData("BREW-SESSION-DETAIL-FIXTURES.MANIFEST.JSON")]
+    [InlineData("BREW-PLAN-RESOURCES-FIXTURES.PRE-SESSION-DETAIL.MANIFEST.JSON")]
     public async Task Baseline_generator_cannot_overwrite_protected_assets_using_filename_casing(
         string fileName
     )
