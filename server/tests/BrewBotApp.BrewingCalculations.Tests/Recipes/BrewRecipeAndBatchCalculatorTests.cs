@@ -1,0 +1,1455 @@
+using System;
+using BrewBotApp.BrewingCalculations.Common;
+using BrewBotApp.BrewingCalculations.Recipes;
+using Xunit;
+
+namespace BrewBotApp.BrewingCalculations.Tests.Recipes;
+
+public sealed class BrewRecipeAndBatchCalculatorTests
+{
+    private readonly BrewRecipeAndBatchCalculator calculator = new();
+
+    [Fact]
+    public void NullRequests_ThrowArgumentNullException()
+    {
+        Assert.Throws<ArgumentNullException>(() => this.calculator.CalculateOriginalGravity(null!));
+        Assert.Throws<ArgumentNullException>(() =>
+            this.calculator.RecalculateBatchForGrainBillChange(null!)
+        );
+        Assert.Throws<ArgumentNullException>(() => this.calculator.CalculateBitterness(null!));
+        Assert.Throws<ArgumentNullException>(() => this.calculator.CalculateColor(null!));
+        Assert.Throws<ArgumentNullException>(() =>
+            this.calculator.CalculateFermentationAndAlcohol(null!)
+        );
+        Assert.Throws<ArgumentNullException>(() => this.calculator.SubstituteHop(null!));
+        Assert.Throws<ArgumentNullException>(() => this.calculator.SubstituteFermentable(null!));
+        Assert.Throws<ArgumentNullException>(() => this.calculator.CalculateRecipeSummary(null!));
+    }
+
+    // Reference: Metric extract mass balance in °Plato (ASBC / Kunze)
+    // 5000 g malt @ 80% AsIs, 75% IntoFermenter efficiency, 20000 ml -> 3000 g extract, 14.183 °P, 1.05762 SG
+    [Fact]
+    public void CalculateOriginalGravity_AsIsMalt_MatchesMetricReference()
+    {
+        OriginalGravityRequest request = new(
+            TargetVolumeMl: 20000m,
+            Fermentables:
+            [
+                new FermentableInput(
+                    "pils",
+                    "Pilsner Malt",
+                    5000m,
+                    80.0m,
+                    ExtractBasis.AsIs,
+                    null,
+                    3.5m,
+                    true
+                ),
+            ],
+            EfficiencyPercent: 75.0m,
+            EfficiencyBasis: EfficiencyBasis.IntoFermenter,
+            EfficiencySource: AssumptionSource.ExplicitInput
+        );
+
+        CalculationResult<OriginalGravityData> result = this.calculator.CalculateOriginalGravity(
+            request
+        );
+
+        Assert.Equal(CalculationStatus.Success, result.Status);
+        Assert.Empty(result.Errors);
+        Assert.Empty(result.MissingInputs);
+        Assert.NotNull(result.Data);
+
+        Assert.Equal(3000.00m, result.Data.TotalExtractG.Value);
+        Assert.Equal(14.183m, result.Data.OriginalGravityPlato.Value);
+        Assert.Equal(1.05762m, result.Data.OriginalGravitySg.Value);
+        Assert.Equal(14.185m, result.Data.OriginalGravityBrix.Value);
+        Assert.Equal(EfficiencyBasis.IntoFermenter, result.Data.EfficiencyBasis);
+        Assert.Equal(AssumptionSource.ExplicitInput, result.Data.EfficiencySource);
+        Assert.Empty(result.Data.ExcludedFermentableIds);
+        Assert.Contains(
+            result.FormulasUsed,
+            f => f.FormulaKey == "og_metric_extract" && f.FormulaVersion == "1.0.0"
+        );
+    }
+
+    // Reference: DryBasis conversion e_asIs = (E / 100) * (1 - M / 100)
+    // 5000 g @ 82% DryBasis, 4% moisture -> 78.72% AsIs -> 2952 g @ 75% efficiency
+    [Fact]
+    public void CalculateOriginalGravity_DryBasisWithMoisture_AppliesMoistureConversion()
+    {
+        OriginalGravityRequest request = new(
+            TargetVolumeMl: 20000m,
+            Fermentables:
+            [
+                new FermentableInput(
+                    "pale",
+                    "Pale Ale Malt",
+                    5000m,
+                    82.0m,
+                    ExtractBasis.DryBasis,
+                    4.0m,
+                    5.0m,
+                    true
+                ),
+            ],
+            EfficiencyPercent: 75.0m,
+            EfficiencyBasis: EfficiencyBasis.IntoFermenter
+        );
+
+        CalculationResult<OriginalGravityData> result = this.calculator.CalculateOriginalGravity(
+            request
+        );
+
+        Assert.Equal(CalculationStatus.Success, result.Status);
+        Assert.NotNull(result.Data);
+        Assert.Equal(2952.00m, result.Data.TotalExtractG.Value);
+        Assert.Equal(13.968m, result.Data.OriginalGravityPlato.Value);
+        Assert.Equal(1.05671m, result.Data.OriginalGravitySg.Value);
+    }
+
+    [Fact]
+    public void CalculateOriginalGravity_MissingEfficiencyForMashedGrain_ReturnsUnavailableWithoutHiddenDefault()
+    {
+        OriginalGravityRequest request = new(
+            TargetVolumeMl: 20000m,
+            Fermentables:
+            [
+                new FermentableInput(
+                    "pils",
+                    "Pilsner Malt",
+                    5000m,
+                    80.0m,
+                    ExtractBasis.AsIs,
+                    null,
+                    3.5m,
+                    true
+                ),
+            ],
+            EfficiencyPercent: null
+        );
+
+        CalculationResult<OriginalGravityData> result = this.calculator.CalculateOriginalGravity(
+            request
+        );
+
+        Assert.Equal(CalculationStatus.Unavailable, result.Status);
+        Assert.Empty(result.Errors);
+        Assert.Contains(result.MissingInputs, m => m.Code == DiagnosticCodes.MissingEfficiency);
+        Assert.NotNull(result.Data);
+        Assert.Null(result.Data.OriginalGravitySg.Value);
+        Assert.Equal(AssumptionSource.Unknown, result.Data.EfficiencySource);
+    }
+
+    [Fact]
+    public void CalculateOriginalGravity_DirectSugarOnlyWithoutEfficiency_Succeeds()
+    {
+        OriginalGravityRequest request = new(
+            TargetVolumeMl: 20000m,
+            Fermentables:
+            [
+                new FermentableInput(
+                    "dme",
+                    "Light DME",
+                    3000m,
+                    100.0m,
+                    ExtractBasis.AsIs,
+                    null,
+                    6.0m,
+                    AffectedByMashEfficiency: false
+                ),
+            ],
+            EfficiencyPercent: null
+        );
+
+        CalculationResult<OriginalGravityData> result = this.calculator.CalculateOriginalGravity(
+            request
+        );
+
+        Assert.Equal(CalculationStatus.Success, result.Status);
+        Assert.NotNull(result.Data);
+        Assert.Equal(3000.00m, result.Data.TotalExtractG.Value);
+        Assert.Equal(1.05762m, result.Data.OriginalGravitySg.Value);
+    }
+
+    [Fact]
+    public void CalculateOriginalGravity_OneFermentableMissingExtractOrMoisture_ReturnsPartialWithExcludedId()
+    {
+        OriginalGravityRequest request = new(
+            TargetVolumeMl: 20000m,
+            Fermentables:
+            [
+                new FermentableInput(
+                    "pils",
+                    "Pilsner Malt",
+                    4000m,
+                    80.0m,
+                    ExtractBasis.AsIs,
+                    null,
+                    3.5m,
+                    true
+                ),
+                new FermentableInput(
+                    "mystery",
+                    "Unknown Caramel",
+                    500m,
+                    null,
+                    ExtractBasis.AsIs,
+                    null,
+                    120m,
+                    true
+                ),
+                new FermentableInput(
+                    "dry-no-m",
+                    "Munich Dry",
+                    500m,
+                    80.0m,
+                    ExtractBasis.DryBasis,
+                    null,
+                    15m,
+                    true
+                ),
+            ],
+            EfficiencyPercent: 75.0m
+        );
+
+        CalculationResult<OriginalGravityData> result = this.calculator.CalculateOriginalGravity(
+            request
+        );
+
+        Assert.Equal(CalculationStatus.Partial, result.Status);
+        Assert.NotNull(result.Data);
+        Assert.Equal(MetricStatus.Partial, result.Data.OriginalGravitySg.Status);
+        Assert.Equal(2400.00m, result.Data.TotalExtractG.Value);
+        Assert.Equal(["mystery", "dry-no-m"], result.Data.ExcludedFermentableIds);
+        Assert.Contains(
+            result.MissingInputs,
+            m => m.Code == DiagnosticCodes.MissingFermentableExtract && m.TargetId == "mystery"
+        );
+        Assert.Contains(
+            result.MissingInputs,
+            m => m.Code == DiagnosticCodes.MissingFermentableMoisture && m.TargetId == "dry-no-m"
+        );
+    }
+
+    // Reference: Grain bill reduced from 5000 g to 4000 g preserving target OG = 14.183 °Brix -> ~16000 ml
+    [Fact]
+    public void RecalculateBatchForGrainBillChange_LessMaltPreservesTargetOgByScalingVolume()
+    {
+        BatchRecalculationRequest request = new(
+            ActualFermentables:
+            [
+                new FermentableInput(
+                    "pils",
+                    "Pilsner Malt",
+                    4000m,
+                    80.0m,
+                    ExtractBasis.AsIs,
+                    null,
+                    3.5m,
+                    true
+                ),
+            ],
+            TargetOgBrix: 14.183m,
+            OriginalTargetVolumeMl: 20000m,
+            EfficiencyPercent: 75.0m,
+            EfficiencyBasis: EfficiencyBasis.IntoFermenter
+        );
+
+        CalculationResult<BatchRecalculationData> result =
+            this.calculator.RecalculateBatchForGrainBillChange(request);
+
+        Assert.Equal(CalculationStatus.Success, result.Status);
+        Assert.NotNull(result.Data);
+        Assert.Equal(2400.00m, result.Data.TotalExtractG.Value);
+        Assert.Equal(15999.68m, result.Data.PredictedIntoFermenterMl.Value);
+        Assert.Equal(-4000.32m, result.Data.VolumeDeltaMl.Value);
+        Assert.Equal(1.04616m, result.Data.OgAtOriginalVolumeSg.Value);
+        Assert.Contains(
+            result.FormulasUsed,
+            f => f.FormulaKey == "batch_volume_for_target_og" && f.FormulaVersion == "1.0.0"
+        );
+    }
+
+    [Fact]
+    public void RecalculateBatchForGrainBillChange_MashExtractionWithKettleLoss_SeparatesPostBoilAndFermenterVolumes()
+    {
+        BatchRecalculationRequest request = new(
+            ActualFermentables:
+            [
+                new FermentableInput(
+                    "pils",
+                    "Pilsner Malt",
+                    5000m,
+                    80.0m,
+                    ExtractBasis.AsIs,
+                    null,
+                    3.5m,
+                    true
+                ),
+            ],
+            TargetOgBrix: 14.183m,
+            EfficiencyPercent: 80.0m,
+            EfficiencyBasis: EfficiencyBasis.MashExtraction,
+            KettleLossMl: 2000m
+        );
+
+        CalculationResult<BatchRecalculationData> result =
+            this.calculator.RecalculateBatchForGrainBillChange(request);
+
+        Assert.Equal(CalculationStatus.Success, result.Status);
+        Assert.NotNull(result.Data);
+        Assert.Equal(21332.91m, result.Data.PredictedPostBoilMl.Value);
+        Assert.Equal(19332.91m, result.Data.PredictedIntoFermenterMl.Value);
+    }
+
+    // Reference: Glenn Tinseth (1997), 30 g @ 12% AA, 60 min, 1.050 SG, 20000 ml
+    // WholeLeaf (1.00x) -> U=0.23066, 41.52 IBU; Plug (1.02x) -> 42.35 IBU; Pellet (1.10x) -> 45.67 IBU
+    [Theory]
+    [InlineData(HopForm.WholeLeaf, 1.00, 0.23066, 41.52)]
+    [InlineData(HopForm.Plug, 1.02, 0.23528, 42.35)]
+    [InlineData(HopForm.Pellet, 1.10, 0.25373, 45.67)]
+    public void CalculateBitterness_TinsethReferenceByHopForm_MatchesExpectedIbuAndRecordsAssumption(
+        HopForm hopForm,
+        double expectedMultDouble,
+        double expectedUtilDouble,
+        double expectedIbuDouble
+    )
+    {
+        BitternessRequest request = new(
+            BatchVolumeMl: 20000m,
+            HopAdditions:
+            [
+                new HopAdditionInput("h1", "Magnum", 30m, 12.0m, TimeSpan.FromMinutes(60), hopForm),
+            ],
+            BoilGravitySg: 1.050m
+        );
+
+        CalculationResult<BitternessData> result = this.calculator.CalculateBitterness(request);
+
+        Assert.Equal(CalculationStatus.Success, result.Status);
+        Assert.Empty(result.MissingInputs);
+        Assert.NotNull(result.Data);
+        Assert.Equal((decimal)expectedIbuDouble, result.Data.TotalIbu.Value);
+
+        HopBitternessContribution addition = Assert.Single(result.Data.Additions);
+        Assert.Equal((decimal)expectedUtilDouble, addition.Utilization.Value);
+        Assert.Equal((decimal)expectedMultDouble, addition.AppliedFormMultiplier);
+        Assert.Contains(result.Assumptions, a => a.ParameterName == "HopUtilizationMultiplier[h1]");
+        Assert.Contains(
+            result.FormulasUsed,
+            f => f.FormulaKey == "tinseth_ibu" && f.FormulaVersion == "1.0.0"
+        );
+    }
+
+    [Fact]
+    public void CalculateBitterness_MissingHopAlphaAcidOnOneHop_ReturnsPartialWithSpecificMissingInput()
+    {
+        BitternessRequest request = new(
+            BatchVolumeMl: 20000m,
+            HopAdditions:
+            [
+                new HopAdditionInput(
+                    "bittering",
+                    "Magnum",
+                    30m,
+                    12.0m,
+                    TimeSpan.FromMinutes(60),
+                    HopForm.WholeLeaf
+                ),
+                new HopAdditionInput(
+                    "aroma",
+                    "Cascade Mystery",
+                    25m,
+                    null,
+                    TimeSpan.FromMinutes(15),
+                    HopForm.Pellet
+                ),
+            ],
+            BoilGravitySg: 1.050m
+        );
+
+        CalculationResult<BitternessData> result = this.calculator.CalculateBitterness(request);
+
+        Assert.Equal(CalculationStatus.Partial, result.Status);
+        Assert.Empty(result.Errors);
+        Assert.NotNull(result.Data);
+        Assert.Equal(MetricStatus.Partial, result.Data.TotalIbu.Status);
+        Assert.Equal(41.52m, result.Data.TotalIbu.Value);
+        Assert.Equal(["aroma"], result.Data.ExcludedHopIds);
+        Assert.False(string.IsNullOrWhiteSpace(result.Data.TotalIbu.CompletenessNote));
+
+        CalculationDiagnostic missing = Assert.Single(result.MissingInputs);
+        Assert.Equal(DiagnosticCodes.MissingHopAlphaAcid, missing.Code);
+        Assert.Equal("aroma", missing.TargetId);
+        Assert.False(string.IsNullOrWhiteSpace(missing.RecommendedQuestion));
+    }
+
+    [Fact]
+    public void CalculateBitterness_MissingHopFormWithoutCustomMultiplier_DoesNotDefaultToPellet()
+    {
+        BitternessRequest request = new(
+            BatchVolumeMl: 20000m,
+            HopAdditions:
+            [
+                new HopAdditionInput(
+                    "h1",
+                    "Magnum",
+                    30m,
+                    12.0m,
+                    TimeSpan.FromMinutes(60),
+                    HopForm: null
+                ),
+            ],
+            BoilGravitySg: 1.050m
+        );
+
+        CalculationResult<BitternessData> result = this.calculator.CalculateBitterness(request);
+
+        Assert.Equal(CalculationStatus.Unavailable, result.Status);
+        Assert.NotNull(result.Data);
+        Assert.Null(result.Data.TotalIbu.Value);
+
+        CalculationDiagnostic missing = Assert.Single(result.MissingInputs);
+        Assert.Equal(DiagnosticCodes.MissingHopForm, missing.Code);
+        Assert.Equal("h1", missing.TargetId);
+        Assert.NotNull(missing.AllowedValues);
+        Assert.Contains("Pellet", missing.AllowedValues);
+        Assert.Contains("WholeLeaf", missing.AllowedValues);
+    }
+
+    [Fact]
+    public void CalculateBitterness_CustomUtilizationMultiplierOverridesNullHopForm()
+    {
+        BitternessRequest request = new(
+            BatchVolumeMl: 20000m,
+            HopAdditions:
+            [
+                new HopAdditionInput(
+                    "h1",
+                    "Magnum",
+                    30m,
+                    12.0m,
+                    TimeSpan.FromMinutes(60),
+                    HopForm: null,
+                    CustomUtilizationMultiplier: 1.00m
+                ),
+            ],
+            BoilGravitySg: 1.050m
+        );
+
+        CalculationResult<BitternessData> result = this.calculator.CalculateBitterness(request);
+
+        Assert.Equal(CalculationStatus.Success, result.Status);
+        Assert.NotNull(result.Data);
+        Assert.Equal(41.52m, result.Data.TotalIbu.Value);
+        Assert.Contains(
+            result.Assumptions,
+            a =>
+                a.Source == AssumptionSource.ExplicitInput
+                && a.ParameterName == "HopUtilizationMultiplier[h1]"
+        );
+    }
+
+    [Fact]
+    public void CalculateBitterness_FlameoutAndEmptyHops_HandleZeroWithoutRequiringBoilGravity()
+    {
+        CalculationResult<BitternessData> emptyResult = this.calculator.CalculateBitterness(
+            new BitternessRequest(20000m, [], BoilGravitySg: null)
+        );
+        Assert.Equal(CalculationStatus.Success, emptyResult.Status);
+        Assert.Empty(emptyResult.MissingInputs);
+        Assert.Equal(0.00m, emptyResult.Data!.TotalIbu.Value);
+
+        CalculationResult<BitternessData> flameoutResult = this.calculator.CalculateBitterness(
+            new BitternessRequest(
+                20000m,
+                [new HopAdditionInput("fo", "Citra", 50m, 13.0m, TimeSpan.Zero, HopForm.Pellet)],
+                BoilGravitySg: null
+            )
+        );
+        Assert.Equal(CalculationStatus.Success, flameoutResult.Status);
+        Assert.Equal(0.00m, flameoutResult.Data!.TotalIbu.Value);
+        Assert.Contains(
+            flameoutResult.Warnings,
+            w => w.Code == DiagnosticCodes.FlameoutHopNotModeledWarning
+        );
+    }
+
+    // Reference: Dan Morey (1998) MCU -> SRM -> EBC (5000 g @ 5.0 EBC in 20000 ml -> MCU=5.2953, SRM=4.68, EBC=9.22)
+    [Fact]
+    public void CalculateColor_MoreyReference_MatchesMcuSrmEbc()
+    {
+        ColorRequest request = new(
+            BatchVolumeMl: 20000m,
+            Fermentables: [new FermentableInput("pale", "Pale Malt", 5000m, ColorEbc: 5.0m)]
+        );
+
+        CalculationResult<ColorData> result = this.calculator.CalculateColor(request);
+
+        Assert.Equal(CalculationStatus.Success, result.Status);
+        Assert.Empty(result.Warnings);
+        Assert.NotNull(result.Data);
+        Assert.Equal(5.2953m, result.Data.Mcu.Value);
+        Assert.Equal(4.68m, result.Data.Srm.Value);
+        Assert.Equal(9.22m, result.Data.Ebc.Value);
+        Assert.Contains(
+            result.FormulasUsed,
+            f => f.FormulaKey == "morey_color_ebc" && f.FormulaVersion == "1.0.0"
+        );
+    }
+
+    [Fact]
+    public void CalculateColor_ImperialStoutAbove50Srm_EmitsMoreyUpperRangeWarning()
+    {
+        ColorRequest request = new(
+            BatchVolumeMl: 20000m,
+            Fermentables:
+            [
+                new FermentableInput("pale", "Pale Malt", 4500m, ColorEbc: 5.0m),
+                new FermentableInput("roast", "Roasted Barley", 1000m, ColorEbc: 1200.0m),
+            ]
+        );
+
+        CalculationResult<ColorData> result = this.calculator.CalculateColor(request);
+
+        Assert.Equal(CalculationStatus.Success, result.Status);
+        Assert.NotNull(result.Data);
+        Assert.Equal(67.46m, result.Data.Srm.Value);
+        Assert.Equal(132.89m, result.Data.Ebc.Value);
+        Assert.Contains(result.Warnings, w => w.Code == DiagnosticCodes.MoreyUpperRangeWarning);
+    }
+
+    // Reference: Balling (1843) / ASBC Beer-6: OG=1.050, FG=1.010 -> AA=79.33%, RE=4.337 °P, RA=64.99%, ABW=4.16%, ABV=5.32%
+    [Fact]
+    public void CalculateFermentationAndAlcohol_MeasuredOgAndFg_MatchesBallingAsbcReference()
+    {
+        FermentationAndAlcoholRequest request = new(
+            OriginalGravitySg: 1.050m,
+            MeasuredFinalGravitySg: 1.010m
+        );
+
+        CalculationResult<FermentationAndAlcoholData> result =
+            this.calculator.CalculateFermentationAndAlcohol(request);
+
+        Assert.Equal(CalculationStatus.Success, result.Status);
+        Assert.NotNull(result.Data);
+        Assert.True(result.Data.IsAlcoholFromMeasuredFg);
+        Assert.Equal(79.33m, result.Data.ApparentAttenuationPercent.Value);
+        Assert.Equal(4.337m, result.Data.RealExtractPlato.Value);
+        Assert.Equal(64.99m, result.Data.RealAttenuationPercent.Value);
+        Assert.Equal(4.16m, result.Data.AbwPercent.Value);
+        Assert.Equal(5.32m, result.Data.AbvPercent.Value);
+        Assert.Equal(46.12m, result.Data.CaloriesKcalPer100Ml.Value);
+        Assert.Equal(230.6m, result.Data.CaloriesKcalPer500Ml.Value);
+        Assert.Equal(4.28m, result.Data.CarbohydratesGPer100Ml.Value);
+        Assert.Contains(
+            result.FormulasUsed,
+            f => f.FormulaKey == "asbc_balling_abv" && f.FormulaVersion == "1.0.0"
+        );
+        Assert.Contains(
+            result.FormulasUsed,
+            f => f.FormulaKey == "asbc_beer33_calories" && f.FormulaVersion == "1.0.0"
+        );
+    }
+
+    [Fact]
+    public void CalculateFermentationAndAlcohol_PredictedFromYeastAttenuation_ForecastsFgAndAbv()
+    {
+        FermentationAndAlcoholRequest request = new(
+            OriginalGravitySg: 1.050m,
+            YeastApparentAttenuationPercent: 75.0m
+        );
+
+        CalculationResult<FermentationAndAlcoholData> result =
+            this.calculator.CalculateFermentationAndAlcohol(request);
+
+        Assert.Equal(CalculationStatus.Success, result.Status);
+        Assert.NotNull(result.Data);
+        Assert.False(result.Data.IsAlcoholFromMeasuredFg);
+        Assert.Equal(1.01210m, result.Data.PredictedFinalGravitySg.Value);
+        Assert.Equal(5.04m, result.Data.AbvPercent.Value);
+        Assert.Equal(MetricStatus.Unavailable, result.Data.MeasuredFinalGravitySg.Status);
+    }
+
+    [Fact]
+    public void CalculateFermentationAndAlcohol_FinalGravityHigherThanOriginal_ReturnsInvalidInput()
+    {
+        FermentationAndAlcoholRequest request = new(
+            OriginalGravitySg: 1.045m,
+            MeasuredFinalGravitySg: 1.052m
+        );
+
+        CalculationResult<FermentationAndAlcoholData> result =
+            this.calculator.CalculateFermentationAndAlcohol(request);
+
+        Assert.Equal(CalculationStatus.InvalidInput, result.Status);
+        Assert.Contains(
+            result.Errors,
+            e => e.Code == DiagnosticCodes.FinalGravityExceedsOriginalGravity
+        );
+    }
+
+    // Reference: IBU-preserving hop substitution (Magnum 30 g @ 12.0% -> 14.2% = 25.35 g)
+    [Fact]
+    public void SubstituteHop_AlphaAcidFormAndBoilTimeChanges_MatchesTinsethRatio()
+    {
+        CalculationResult<HopSubstitutionData> aaOnly = this.calculator.SubstituteHop(
+            new HopSubstitutionRequest(30m, 12.0m, 14.2m)
+        );
+
+        Assert.Equal(CalculationStatus.Success, aaOnly.Status);
+        Assert.Equal(25.35m, aaOnly.Data!.ReplacementMassG.Value);
+
+        CalculationResult<HopSubstitutionData> leafToPellet = this.calculator.SubstituteHop(
+            new HopSubstitutionRequest(
+                OriginalMassG: 30m,
+                OriginalAlphaAcidPercent: 12.0m,
+                ReplacementAlphaAcidPercent: 14.2m,
+                OriginalHopForm: HopForm.WholeLeaf,
+                ReplacementHopForm: HopForm.Pellet
+            )
+        );
+
+        Assert.Equal(CalculationStatus.Success, leafToPellet.Status);
+        Assert.Equal(23.05m, leafToPellet.Data!.ReplacementMassG.Value);
+
+        CalculationResult<HopSubstitutionData> boilTimeChange = this.calculator.SubstituteHop(
+            new HopSubstitutionRequest(
+                OriginalMassG: 30m,
+                OriginalAlphaAcidPercent: 12.0m,
+                ReplacementAlphaAcidPercent: 12.0m,
+                OriginalBoilTime: TimeSpan.FromMinutes(60),
+                ReplacementBoilTime: TimeSpan.FromMinutes(30)
+            )
+        );
+
+        Assert.Equal(CalculationStatus.Success, boilTimeChange.Status);
+        Assert.Equal(39.04m, boilTimeChange.Data!.ReplacementMassG.Value);
+    }
+
+    [Fact]
+    public void SubstituteHop_MissingAlphaAcidOrOneSidedForm_ReturnsUnavailableWithoutHiddenDefaults()
+    {
+        CalculationResult<HopSubstitutionData> missingAa = this.calculator.SubstituteHop(
+            new HopSubstitutionRequest(30m, 12.0m, null)
+        );
+        Assert.Equal(CalculationStatus.Unavailable, missingAa.Status);
+        Assert.Contains(
+            missingAa.MissingInputs,
+            m => m.Code == DiagnosticCodes.MissingHopAlphaAcid
+        );
+
+        CalculationResult<HopSubstitutionData> oneSidedForm = this.calculator.SubstituteHop(
+            new HopSubstitutionRequest(
+                30m,
+                12.0m,
+                14.0m,
+                OriginalHopForm: HopForm.WholeLeaf,
+                ReplacementHopForm: null
+            )
+        );
+        Assert.Equal(CalculationStatus.Unavailable, oneSidedForm.Status);
+        Assert.Contains(oneSidedForm.MissingInputs, m => m.Code == DiagnosticCodes.MissingHopForm);
+    }
+
+    [Fact]
+    public void SubstituteFermentable_SameBasisAndCrossMashToDme_PreservesExtract()
+    {
+        CalculationResult<FermentableSubstitutionData> maltToMalt =
+            this.calculator.SubstituteFermentable(
+                new FermentableSubstitutionRequest(
+                    OriginalMassG: 5000m,
+                    OriginalExtractPercent: 80.0m,
+                    OriginalExtractBasis: ExtractBasis.AsIs,
+                    OriginalMoisturePercent: null,
+                    ReplacementExtractPercent: 75.0m,
+                    ReplacementExtractBasis: ExtractBasis.AsIs,
+                    ReplacementMoisturePercent: null
+                )
+            );
+
+        Assert.Equal(CalculationStatus.Success, maltToMalt.Status);
+        Assert.Equal(5333.33m, maltToMalt.Data!.ReplacementMassG.Value);
+        Assert.Equal(MetricStatus.Unavailable, maltToMalt.Data.PreservedExtractG.Status);
+
+        CalculationResult<FermentableSubstitutionData> maltToDme =
+            this.calculator.SubstituteFermentable(
+                new FermentableSubstitutionRequest(
+                    OriginalMassG: 5000m,
+                    OriginalExtractPercent: 82.0m,
+                    OriginalExtractBasis: ExtractBasis.DryBasis,
+                    OriginalMoisturePercent: 4.0m,
+                    ReplacementExtractPercent: 95.0m,
+                    ReplacementExtractBasis: ExtractBasis.AsIs,
+                    ReplacementMoisturePercent: null,
+                    OriginalAffectedByMashEfficiency: true,
+                    ReplacementAffectedByMashEfficiency: false,
+                    EfficiencyPercent: 75.0m
+                )
+            );
+
+        Assert.Equal(CalculationStatus.Success, maltToDme.Status);
+        Assert.Equal(3107.37m, maltToDme.Data!.ReplacementMassG.Value);
+        Assert.Equal(2952.00m, maltToDme.Data.PreservedExtractG.Value);
+    }
+
+    [Fact]
+    public void CalculateRecipeSummary_UnknownHopAlpha_StillCalculatesExactOgColorAndAbvWhileBitternessIsPartial()
+    {
+        RecipeSummaryRequest request = new(
+            TargetVolumeMl: 20000m,
+            Fermentables:
+            [
+                new FermentableInput(
+                    "pale",
+                    "Pale Malt",
+                    5000m,
+                    80.0m,
+                    ExtractBasis.AsIs,
+                    null,
+                    5.0m,
+                    true
+                ),
+            ],
+            HopAdditions:
+            [
+                new HopAdditionInput(
+                    "h1",
+                    "Magnum",
+                    30m,
+                    12.0m,
+                    TimeSpan.FromMinutes(60),
+                    HopForm.WholeLeaf
+                ),
+                new HopAdditionInput(
+                    "h2",
+                    "Unknown Aroma",
+                    20m,
+                    null,
+                    TimeSpan.FromMinutes(10),
+                    HopForm.Pellet
+                ),
+            ],
+            EfficiencyPercent: 75.0m,
+            BoilGravitySg: 1.050m,
+            YeastApparentAttenuationPercent: 75.0m
+        );
+
+        CalculationResult<RecipeSummaryData> result = this.calculator.CalculateRecipeSummary(
+            request
+        );
+
+        Assert.Equal(CalculationStatus.Partial, result.Status);
+        Assert.Empty(result.Errors);
+        Assert.NotNull(result.Data);
+
+        Assert.Equal(
+            MetricStatus.Calculated,
+            result.Data.OriginalGravity!.OriginalGravitySg.Status
+        );
+        Assert.Equal(1.05762m, result.Data.OriginalGravity.OriginalGravitySg.Value);
+
+        Assert.Equal(MetricStatus.Calculated, result.Data.Color!.Ebc.Status);
+        Assert.Equal(9.22m, result.Data.Color.Ebc.Value);
+
+        Assert.Equal(
+            MetricStatus.Calculated,
+            result.Data.FermentationAndAlcohol!.AbvPercent.Status
+        );
+        Assert.NotNull(result.Data.FermentationAndAlcohol.AbvPercent.Value);
+
+        Assert.Equal(MetricStatus.Partial, result.Data.Bitterness!.TotalIbu.Status);
+        Assert.Equal(41.52m, result.Data.Bitterness.TotalIbu.Value);
+        Assert.Contains(
+            result.MissingInputs,
+            m => m.Code == DiagnosticCodes.MissingHopAlphaAcid && m.TargetId == "h2"
+        );
+    }
+
+    [Fact]
+    public void CalculateRecipeSummary_NonPositiveTargetVolume_ReturnsSingleNonPositiveVolumeError()
+    {
+        RecipeSummaryRequest request = new(
+            TargetVolumeMl: 0m,
+            Fermentables:
+            [
+                new FermentableInput(
+                    "pale",
+                    "Pale Malt",
+                    5000m,
+                    80.0m,
+                    ExtractBasis.AsIs,
+                    null,
+                    5.0m,
+                    true
+                ),
+            ],
+            HopAdditions:
+            [
+                new HopAdditionInput(
+                    "h1",
+                    "Magnum",
+                    30m,
+                    12.0m,
+                    TimeSpan.FromMinutes(60),
+                    HopForm.Pellet
+                ),
+            ],
+            EfficiencyPercent: 75.0m,
+            BoilGravitySg: 1.050m
+        );
+
+        CalculationResult<RecipeSummaryData> result = this.calculator.CalculateRecipeSummary(
+            request
+        );
+
+        Assert.Equal(CalculationStatus.InvalidInput, result.Status);
+        Assert.Null(result.Data);
+        CalculationDiagnostic error = Assert.Single(result.Errors);
+        Assert.Equal(DiagnosticCodes.NonPositiveVolume, error.Code);
+        Assert.Equal(nameof(RecipeSummaryRequest.TargetVolumeMl), error.Field);
+    }
+
+    [Fact]
+    public void CalculateRecipeSummary_PartialExtractWithPreBoilVolume_DoesNotDeriveExactBoilGravityForBitterness()
+    {
+        RecipeSummaryRequest request = new(
+            TargetVolumeMl: 20000m,
+            Fermentables:
+            [
+                new FermentableInput(
+                    "pale",
+                    "Pale Malt",
+                    4000m,
+                    80.0m,
+                    ExtractBasis.AsIs,
+                    null,
+                    5.0m,
+                    true
+                ),
+                new FermentableInput(
+                    "mystery",
+                    "Unknown Adjunct",
+                    1000m,
+                    null,
+                    ExtractBasis.AsIs,
+                    null,
+                    10.0m,
+                    true
+                ),
+            ],
+            HopAdditions:
+            [
+                new HopAdditionInput(
+                    "h1",
+                    "Magnum",
+                    30m,
+                    12.0m,
+                    TimeSpan.FromMinutes(60),
+                    HopForm.WholeLeaf
+                ),
+            ],
+            EfficiencyPercent: 75.0m,
+            PreBoilVolumeMl: 24000m
+        );
+
+        CalculationResult<RecipeSummaryData> result = this.calculator.CalculateRecipeSummary(
+            request
+        );
+
+        Assert.Equal(CalculationStatus.Partial, result.Status);
+        Assert.NotNull(result.Data);
+        Assert.Equal(MetricStatus.Partial, result.Data.OriginalGravity!.TotalExtractG.Status);
+        Assert.Equal(MetricStatus.Unavailable, result.Data.Bitterness!.TotalIbu.Status);
+        Assert.Null(result.Data.Bitterness.TotalIbu.Value);
+        Assert.Contains(result.MissingInputs, m => m.Code == DiagnosticCodes.MissingBoilGravity);
+    }
+
+    // Reference: Tinseth + Malowicki (2005) Arrhenius equivalent minutes (Ea/R=9773K):
+    // 30 g 12% Pellet, 20 min @ 80 C -> effMin = 4.538 min -> U = 0.04632 -> 8.34 IBU
+    [Fact]
+    public void CalculateBitterness_WhirlpoolHopStand_MatchesMalowickiArrheniusReference()
+    {
+        BitternessRequest request = new(
+            BatchVolumeMl: 20000m,
+            HopAdditions:
+            [
+                new HopAdditionInput(
+                    "wp1",
+                    "Citra Whirlpool",
+                    30m,
+                    12.0m,
+                    TimeSpan.Zero,
+                    HopForm.Pellet,
+                    WhirlpoolTime: TimeSpan.FromMinutes(20),
+                    WhirlpoolTemperatureC: 80.0m
+                ),
+            ],
+            BoilGravitySg: 1.050m
+        );
+
+        CalculationResult<BitternessData> result = this.calculator.CalculateBitterness(request);
+
+        Assert.Equal(CalculationStatus.Success, result.Status);
+        Assert.Empty(result.Warnings);
+        Assert.NotNull(result.Data);
+        Assert.Equal(8.34m, result.Data.TotalIbu.Value);
+        HopBitternessContribution item = Assert.Single(result.Data.Additions);
+        Assert.Equal(0.04632m, item.Utilization.Value);
+        Assert.Contains(
+            result.FormulasUsed,
+            f => f.FormulaKey == "tinseth_malowicki_whirlpool_ibu" && f.FormulaVersion == "1.0.0"
+        );
+    }
+
+    // Reference: Combined 60 min boil + 30 min whirlpool @ 95 C (WholeLeaf, 30 g, 12% AA, 1.050 SG, 20 L)
+    // Equivalent time = 60 + 30 * 0.7007 = 81.02 min -> f_T = 0.23153 < 1/4.15 (0.24096), U = 0.24375, IBU = 43.88
+    [Fact]
+    public void CalculateBitterness_CombinedBoilAndWhirlpool_RespectsTinsethAsymptote()
+    {
+        BitternessRequest request = new(
+            BatchVolumeMl: 20000m,
+            HopAdditions:
+            [
+                new HopAdditionInput(
+                    "comb1",
+                    "Magnum Boil Plus Steep",
+                    30m,
+                    12.0m,
+                    TimeSpan.FromMinutes(60),
+                    HopForm.WholeLeaf,
+                    WhirlpoolTime: TimeSpan.FromMinutes(30),
+                    WhirlpoolTemperatureC: 95.0m
+                ),
+            ],
+            BoilGravitySg: 1.050m
+        );
+
+        CalculationResult<BitternessData> result = this.calculator.CalculateBitterness(request);
+
+        Assert.Equal(CalculationStatus.Success, result.Status);
+        Assert.NotNull(result.Data);
+        Assert.Equal(43.88m, result.Data.TotalIbu.Value);
+        HopBitternessContribution item = Assert.Single(result.Data.Additions);
+        Assert.Equal(0.24375m, item.Utilization.Value);
+        // Must stay strictly below Tinseth asymptotic ceiling: bignessFactor(1.050) * (1 / 4.15) = 0.25368
+        Assert.True(item.Utilization.Value < 0.25368m);
+        Assert.Contains(
+            result.FormulasUsed,
+            f => f.FormulaKey == "tinseth_malowicki_whirlpool_ibu" && f.FormulaVersion == "1.0.0"
+        );
+    }
+
+    [Fact]
+    public void CalculateBitterness_WhirlpoolMissingTemperature_ReturnsUnavailableWithDiagnostic()
+    {
+        BitternessRequest request = new(
+            BatchVolumeMl: 20000m,
+            HopAdditions:
+            [
+                new HopAdditionInput(
+                    "wp1",
+                    "Mosaic",
+                    40m,
+                    12.5m,
+                    TimeSpan.Zero,
+                    HopForm.Pellet,
+                    WhirlpoolTime: TimeSpan.FromMinutes(20),
+                    WhirlpoolTemperatureC: null
+                ),
+            ],
+            BoilGravitySg: 1.050m
+        );
+
+        CalculationResult<BitternessData> result = this.calculator.CalculateBitterness(request);
+
+        Assert.Equal(CalculationStatus.Unavailable, result.Status);
+        Assert.Contains(
+            result.MissingInputs,
+            m => m.Code == DiagnosticCodes.MissingWhirlpoolTemperature && m.TargetId == "wp1"
+        );
+    }
+
+    // Reference: Mark Garetz (1994) hop aging model
+    [Theory]
+    [InlineData(6.0, 50.0, 20.0, 182.5, HopPackagingType.LooseOpen, 3.00, 50.0)]
+    [InlineData(6.0, 50.0, -10.0, 365.0, HopPackagingType.VacuumMylar, 5.05, 84.1)]
+    [InlineData(12.0, 20.0, 5.0, 365.0, HopPackagingType.VacuumMylar, 10.73, 89.4)]
+    public void CalculateAgedHopAlphaAcid_GaretzReference_MatchesExpectedRemainingAlphaAcid(
+        double initialAa,
+        double hsi,
+        double storageTempC,
+        double ageDays,
+        HopPackagingType packaging,
+        double expectedAa,
+        double expectedRetainedPct
+    )
+    {
+        HopAgingRequest request = new(
+            InitialAlphaAcidPercent: (decimal)initialAa,
+            HopStorageIndexPercent: (decimal)hsi,
+            StorageTempC: (decimal)storageTempC,
+            AgeDays: (decimal)ageDays,
+            PackagingType: packaging
+        );
+
+        CalculationResult<HopAgingData> result = this.calculator.CalculateAgedHopAlphaAcid(request);
+
+        Assert.Equal(CalculationStatus.Success, result.Status);
+        Assert.NotNull(result.Data);
+        Assert.Equal((decimal)expectedAa, result.Data.RemainingAlphaAcidPercent.Value);
+        Assert.Equal((decimal)expectedRetainedPct, result.Data.RetainedPercent.Value);
+        Assert.Contains(
+            result.FormulasUsed,
+            f => f.FormulaKey == "garetz_hop_aging" && f.FormulaVersion == "1.0.0"
+        );
+    }
+
+    [Fact]
+    public void CalculateAgedHopAlphaAcid_MissingHsiAndPackaging_ReturnsUnavailableWithoutHiddenDefaults()
+    {
+        HopAgingRequest request = new(
+            InitialAlphaAcidPercent: 12.0m,
+            HopStorageIndexPercent: null,
+            StorageTempC: 4.0m,
+            AgeDays: 180m,
+            PackagingType: null
+        );
+
+        CalculationResult<HopAgingData> result = this.calculator.CalculateAgedHopAlphaAcid(request);
+
+        Assert.Equal(CalculationStatus.Unavailable, result.Status);
+        Assert.Contains(
+            result.MissingInputs,
+            m => m.Code == DiagnosticCodes.MissingHopStorageIndex
+        );
+        Assert.Contains(result.MissingInputs, m => m.Code == DiagnosticCodes.MissingHopPackaging);
+    }
+
+    // Reference: Jackie Rager (1990) Zymurgy: 30 g @ 12% AA, 60 min, 20 L
+    // 1.050 WholeLeaf -> U=0.30820, 55.48 IBU; 1.050 Pellet -> U=0.33901, 61.02 IBU; 1.070 WholeLeaf (GA=0.1) -> U=0.28018, 50.43 IBU
+    [Theory]
+    [InlineData(1.050, HopForm.WholeLeaf, 0.30820, 55.48)]
+    [InlineData(1.050, HopForm.Pellet, 0.33901, 61.02)]
+    [InlineData(1.070, HopForm.WholeLeaf, 0.28018, 50.43)]
+    public void CalculateBitterness_RagerMethod_MatchesReferenceUtilizationAndGravityAdjustment(
+        double boilSg,
+        HopForm hopForm,
+        double expectedUtil,
+        double expectedIbu
+    )
+    {
+        BitternessRequest request = new(
+            BatchVolumeMl: 20000m,
+            HopAdditions:
+            [
+                new HopAdditionInput("h1", "Magnum", 30m, 12.0m, TimeSpan.FromMinutes(60), hopForm),
+            ],
+            BoilGravitySg: (decimal)boilSg,
+            IbuMethod: IbuMethod.Rager
+        );
+
+        CalculationResult<BitternessData> result = this.calculator.CalculateBitterness(request);
+
+        Assert.Equal(CalculationStatus.Success, result.Status);
+        Assert.NotNull(result.Data);
+        Assert.Equal((decimal)expectedIbu, result.Data.TotalIbu.Value);
+        Assert.Equal((decimal)expectedUtil, Assert.Single(result.Data.Additions).Utilization.Value);
+        Assert.Contains(
+            result.FormulasUsed,
+            f => f.FormulaKey == "rager_ibu" && f.FormulaVersion == "1.0.0"
+        );
+    }
+
+    [Fact]
+    public void ScaleRecipe_VolumeEfficiencyIbuCompensatedAndLinearFallback_ScalesAllComponentsCorrectly()
+    {
+        RecipeScalingRequest request = new(
+            OriginalVolumeMl: 20000m,
+            TargetVolumeMl: 25000m,
+            Fermentables:
+            [
+                new FermentableInput(
+                    "pils",
+                    "Pilsner Malt",
+                    5000m,
+                    80.0m,
+                    ExtractBasis.AsIs,
+                    null,
+                    3.5m,
+                    AffectedByMashEfficiency: true
+                ),
+                new FermentableInput(
+                    "sugar",
+                    "Candi Sugar",
+                    500m,
+                    100.0m,
+                    ExtractBasis.AsIs,
+                    null,
+                    1.0m,
+                    AffectedByMashEfficiency: false
+                ),
+            ],
+            HopAdditions:
+            [
+                new HopAdditionInput(
+                    "h1",
+                    "Magnum",
+                    30m,
+                    12.0m,
+                    TimeSpan.FromMinutes(60),
+                    HopForm.WholeLeaf
+                ),
+                new HopAdditionInput(
+                    "h2",
+                    "Unknown Aroma",
+                    20m,
+                    null,
+                    TimeSpan.FromMinutes(10),
+                    HopForm.Pellet
+                ),
+            ],
+            OtherAdditions: [new ScalableAdditionInput("y1", "US-05", 11.5m, "g")],
+            OriginalEfficiencyPercent: 75.0m,
+            TargetEfficiencyPercent: 70.0m,
+            OriginalBoilGravitySg: 1.050m,
+            TargetBoilGravitySg: 1.060m
+        );
+
+        CalculationResult<RecipeScalingData> result = this.calculator.ScaleRecipe(request);
+
+        Assert.Equal(CalculationStatus.Partial, result.Status);
+        Assert.NotNull(result.Data);
+        Assert.Equal(1.2500m, result.Data.VolumeScaleFactor.Value);
+
+        // Mashed malt scales by volume * (75/70) = 6696.43 g; sugar scales by volume only = 625.00 g
+        Assert.Contains(
+            result.Data.Fermentables,
+            f => f.Id == "pils" && f.ScaledMassG.Value == 6696.43m
+        );
+        Assert.Contains(
+            result.Data.Fermentables,
+            f => f.Id == "sugar" && f.ScaledMassG.Value == 625.00m
+        );
+
+        // Hop 1 is IBU-compensated for 1.050 -> 1.060 boil gravity (41.03 g preserving 41.52 IBU)
+        ScaledHopResult hop1 = Assert.Single(result.Data.HopAdditions, h => h.Id == "h1");
+        Assert.True(hop1.IsIbuCompensated);
+        Assert.Equal(41.03m, hop1.ScaledMassG.Value);
+        Assert.Equal(41.52m, hop1.PreservedIbu.Value);
+
+        // Hop 2 has null AA -> linear volume scaling (25.00 g) + Partial + warning + missing AA diagnostic
+        ScaledHopResult hop2 = Assert.Single(result.Data.HopAdditions, h => h.Id == "h2");
+        Assert.False(hop2.IsIbuCompensated);
+        Assert.Equal(MetricStatus.Partial, hop2.ScaledMassG.Status);
+        Assert.Equal(25.00m, hop2.ScaledMassG.Value);
+        Assert.Contains(
+            result.Warnings,
+            w => w.Code == DiagnosticCodes.HopScalingLinearFallbackWarning && w.TargetId == "h2"
+        );
+        Assert.Contains(
+            result.MissingInputs,
+            m => m.Code == DiagnosticCodes.MissingHopAlphaAcid && m.TargetId == "h2"
+        );
+
+        // Yeast scales linearly by volume (11.5 * 1.25 = 14.38 g)
+        Assert.Contains(
+            result.Data.OtherAdditions,
+            a => a.Id == "y1" && a.ScaledQuantity.Value == 14.38m
+        );
+        Assert.Contains(
+            result.FormulasUsed,
+            f =>
+                f.FormulaKey == "recipe_scaling_volume_efficiency_ibu"
+                && f.FormulaVersion == "1.0.0"
+        );
+    }
+
+    [Fact]
+    public void ScaleRecipe_OneSidedEfficiency_ReturnsUnavailableWithMissingEfficiency()
+    {
+        RecipeScalingRequest request = new(
+            OriginalVolumeMl: 20000m,
+            TargetVolumeMl: 25000m,
+            Fermentables:
+            [
+                new FermentableInput("pils", "Pilsner Malt", 5000m, 80.0m, ExtractBasis.AsIs),
+            ],
+            OriginalEfficiencyPercent: 75.0m,
+            TargetEfficiencyPercent: null
+        );
+
+        CalculationResult<RecipeScalingData> result = this.calculator.ScaleRecipe(request);
+
+        Assert.Equal(CalculationStatus.Unavailable, result.Status);
+        Assert.Contains(result.MissingInputs, m => m.Code == DiagnosticCodes.MissingEfficiency);
+    }
+
+    [Fact]
+    public void ScaleRecipe_WhirlpoolHopAddition_PreservedIbuCarriesWhirlpoolFormulaMetadata()
+    {
+        RecipeScalingRequest request = new(
+            OriginalVolumeMl: 20000m,
+            TargetVolumeMl: 25000m,
+            Fermentables:
+            [
+                new FermentableInput("pils", "Pilsner Malt", 5000m, 80.0m, ExtractBasis.AsIs),
+            ],
+            HopAdditions:
+            [
+                new HopAdditionInput(
+                    "wp1",
+                    "Citra Whirlpool",
+                    30m,
+                    12.0m,
+                    TimeSpan.Zero,
+                    HopForm.Pellet,
+                    WhirlpoolTime: TimeSpan.FromMinutes(20),
+                    WhirlpoolTemperatureC: 80.0m
+                ),
+            ],
+            OriginalBoilGravitySg: 1.050m,
+            TargetBoilGravitySg: 1.050m
+        );
+
+        CalculationResult<RecipeScalingData> result = this.calculator.ScaleRecipe(request);
+
+        Assert.Equal(CalculationStatus.Success, result.Status);
+        Assert.NotNull(result.Data);
+        ScaledHopResult scaledWp = Assert.Single(result.Data.HopAdditions);
+        Assert.True(scaledWp.IsIbuCompensated);
+        Assert.Equal(37.50m, scaledWp.ScaledMassG.Value);
+        Assert.Equal(8.34m, scaledWp.PreservedIbu.Value);
+        Assert.NotNull(scaledWp.PreservedIbu.Formula);
+        Assert.Equal("tinseth_malowicki_whirlpool_ibu", scaledWp.PreservedIbu.Formula.FormulaKey);
+        Assert.Contains(
+            result.FormulasUsed,
+            f => f.FormulaKey == "tinseth_malowicki_whirlpool_ibu" && f.FormulaVersion == "1.0.0"
+        );
+    }
+
+    [Fact]
+    public void ScaleRecipe_ValidCustomUtilizationMultiplier110_CompensatesIbuAcross20LTo30L()
+    {
+        RecipeScalingRequest request = new(
+            OriginalVolumeMl: 20000m,
+            TargetVolumeMl: 30000m,
+            Fermentables:
+            [
+                new FermentableInput("pils", "Pilsner Malt", 5000m, 80.0m, ExtractBasis.AsIs),
+            ],
+            HopAdditions:
+            [
+                new HopAdditionInput(
+                    "mag1",
+                    "Magnum",
+                    20m,
+                    12.0m,
+                    TimeSpan.FromMinutes(60),
+                    HopForm: null,
+                    CustomUtilizationMultiplier: 1.1m
+                ),
+            ],
+            OriginalBoilGravitySg: 1.050m,
+            TargetBoilGravitySg: 1.050m
+        );
+
+        CalculationResult<RecipeScalingData> result = this.calculator.ScaleRecipe(request);
+
+        Assert.Equal(CalculationStatus.Success, result.Status);
+        Assert.Empty(result.Errors);
+        Assert.NotNull(result.Data);
+        ScaledHopResult hop = Assert.Single(result.Data.HopAdditions);
+        Assert.True(hop.IsIbuCompensated);
+        Assert.Equal(30.00m, hop.ScaledMassG.Value);
+        Assert.Equal(30.45m, hop.PreservedIbu.Value);
+    }
+
+    [Theory]
+    [InlineData(-1.0, IbuMethod.Tinseth, true, true)]
+    [InlineData(0.0, IbuMethod.Tinseth, true, true)]
+    [InlineData(3.01, IbuMethod.Tinseth, true, true)]
+    [InlineData(-1.0, IbuMethod.Rager, true, true)]
+    [InlineData(0.0, IbuMethod.Tinseth, false, false)]
+    [InlineData(3.5, IbuMethod.Rager, false, false)]
+    public void BitternessAndScaleRecipe_InvalidCustomUtilizationMultiplier_ReturnsInvalidInputWithFieldDiagnostic(
+        double invalidMultiplierDouble,
+        IbuMethod ibuMethod,
+        bool includeAlphaAndGravity,
+        bool contributeIbu
+    )
+    {
+        decimal invalidMultiplier = (decimal)invalidMultiplierDouble;
+        HopAdditionInput hop = new(
+            "h1",
+            "Magnum",
+            MassG: contributeIbu ? 20m : 0m,
+            AlphaAcidPercent: includeAlphaAndGravity ? 12.0m : null,
+            BoilTime: contributeIbu ? TimeSpan.FromMinutes(60) : TimeSpan.Zero,
+            HopForm: null,
+            CustomUtilizationMultiplier: invalidMultiplier
+        );
+
+        CalculationResult<BitternessData> bitternessResult = this.calculator.CalculateBitterness(
+            new BitternessRequest(
+                BatchVolumeMl: 20000m,
+                HopAdditions: [hop],
+                BoilGravitySg: includeAlphaAndGravity ? 1.050m : null,
+                IbuMethod: ibuMethod
+            )
+        );
+
+        Assert.Equal(CalculationStatus.InvalidInput, bitternessResult.Status);
+        Assert.Null(bitternessResult.Data);
+        Assert.Contains(
+            bitternessResult.Errors,
+            e => e.Field == "HopAdditions[0].CustomUtilizationMultiplier" && e.TargetId == "h1"
+        );
+
+        CalculationResult<RecipeScalingData> scalingResult = this.calculator.ScaleRecipe(
+            new RecipeScalingRequest(
+                OriginalVolumeMl: 20000m,
+                TargetVolumeMl: 30000m,
+                Fermentables:
+                [
+                    new FermentableInput("pils", "Pilsner Malt", 5000m, 80.0m, ExtractBasis.AsIs),
+                ],
+                HopAdditions: [hop],
+                OriginalBoilGravitySg: includeAlphaAndGravity ? 1.050m : null,
+                TargetBoilGravitySg: includeAlphaAndGravity ? 1.050m : null,
+                IbuMethod: ibuMethod
+            )
+        );
+
+        Assert.Equal(CalculationStatus.InvalidInput, scalingResult.Status);
+        Assert.Null(scalingResult.Data);
+        Assert.Contains(
+            scalingResult.Errors,
+            e => e.Field == "HopAdditions[0].CustomUtilizationMultiplier" && e.TargetId == "h1"
+        );
+    }
+
+    [Fact]
+    public void ScaleRecipe_ZeroDurationHopWithoutWhirlpool_ScalesLinearlyWithKnownZeroIbu()
+    {
+        RecipeScalingRequest request = new(
+            OriginalVolumeMl: 20000m,
+            TargetVolumeMl: 30000m,
+            Fermentables:
+            [
+                new FermentableInput("pils", "Pilsner Malt", 5000m, 80.0m, ExtractBasis.AsIs),
+            ],
+            HopAdditions:
+            [
+                new HopAdditionInput(
+                    "fo1",
+                    "Citra Flameout",
+                    20m,
+                    13.0m,
+                    TimeSpan.Zero,
+                    HopForm.Pellet
+                ),
+            ]
+        );
+
+        CalculationResult<RecipeScalingData> result = this.calculator.ScaleRecipe(request);
+
+        Assert.Equal(CalculationStatus.Success, result.Status);
+        Assert.Empty(result.Errors);
+        Assert.NotNull(result.Data);
+        ScaledHopResult hop = Assert.Single(result.Data.HopAdditions);
+        Assert.False(hop.IsIbuCompensated);
+        Assert.Equal(MetricStatus.Calculated, hop.ScaledMassG.Status);
+        Assert.Equal(30.00m, hop.ScaledMassG.Value);
+        Assert.Equal(MetricStatus.Calculated, hop.PreservedIbu.Status);
+        Assert.Equal(0m, hop.PreservedIbu.Value);
+    }
+
+    [Theory]
+    [InlineData(IbuMethod.Tinseth)]
+    [InlineData(IbuMethod.Rager)]
+    public void ScaleRecipe_MissingBoilGravity_RetainsLinearMassUnavailableIbuAndWarning(
+        IbuMethod ibuMethod
+    )
+    {
+        RecipeScalingRequest request = new(
+            OriginalVolumeMl: 20000m,
+            TargetVolumeMl: 30000m,
+            Fermentables:
+            [
+                new FermentableInput("pils", "Pilsner Malt", 5000m, 80.0m, ExtractBasis.AsIs),
+            ],
+            HopAdditions:
+            [
+                new HopAdditionInput(
+                    "h1",
+                    "Magnum",
+                    20m,
+                    12.0m,
+                    TimeSpan.FromMinutes(60),
+                    HopForm.Pellet
+                ),
+            ],
+            OriginalBoilGravitySg: null,
+            TargetBoilGravitySg: null,
+            IbuMethod: ibuMethod
+        );
+
+        CalculationResult<RecipeScalingData> result = this.calculator.ScaleRecipe(request);
+
+        Assert.Equal(CalculationStatus.Partial, result.Status);
+        Assert.Empty(result.Errors);
+        Assert.NotNull(result.Data);
+        ScaledHopResult hop = Assert.Single(result.Data.HopAdditions);
+        Assert.False(hop.IsIbuCompensated);
+        Assert.Equal(MetricStatus.Partial, hop.ScaledMassG.Status);
+        Assert.Equal(30.00m, hop.ScaledMassG.Value);
+        Assert.Equal(MetricStatus.Unavailable, hop.PreservedIbu.Status);
+        Assert.Null(hop.PreservedIbu.Value);
+        Assert.Contains(
+            result.Warnings,
+            w => w.Code == DiagnosticCodes.HopScalingLinearFallbackWarning && w.TargetId == "h1"
+        );
+    }
+
+    [Fact]
+    public void ScaleRecipe_RagerMethod_CompensatesIbuAcrossVolumeAndBoilGravityChange()
+    {
+        RecipeScalingRequest request = new(
+            OriginalVolumeMl: 20000m,
+            TargetVolumeMl: 30000m,
+            Fermentables:
+            [
+                new FermentableInput("pils", "Pilsner Malt", 5000m, 80.0m, ExtractBasis.AsIs),
+            ],
+            HopAdditions:
+            [
+                new HopAdditionInput(
+                    "h1",
+                    "Magnum",
+                    30m,
+                    12.0m,
+                    TimeSpan.FromMinutes(60),
+                    HopForm.WholeLeaf
+                ),
+            ],
+            OriginalBoilGravitySg: 1.050m,
+            TargetBoilGravitySg: 1.070m,
+            IbuMethod: IbuMethod.Rager
+        );
+
+        CalculationResult<RecipeScalingData> result = this.calculator.ScaleRecipe(request);
+
+        Assert.Equal(CalculationStatus.Success, result.Status);
+        Assert.NotNull(result.Data);
+        ScaledHopResult hop = Assert.Single(result.Data.HopAdditions);
+        Assert.True(hop.IsIbuCompensated);
+        Assert.Equal(49.50m, hop.ScaledMassG.Value);
+        Assert.Equal(55.48m, hop.PreservedIbu.Value);
+        Assert.Contains(
+            result.FormulasUsed,
+            f => f.FormulaKey == "rager_ibu" && f.FormulaVersion == "1.0.0"
+        );
+    }
+}

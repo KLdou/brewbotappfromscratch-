@@ -29,6 +29,7 @@
 | Планы варки | [brew_plan_get_resources](plans/resources.md) | IBrewPlanResourcesQueries.GetResourcesAsync | Application реализован и проверен Codex, включая PostgreSQL GET; tool описан, адаптер отложен |
 | Варки | [brew_session_list](sessions/list.md) | IBrewSessionQueries.ListSessionsAsync | Application реализован и проверен Codex, включая PostgreSQL GET; tool описан, адаптер отложен |
 | Варки | [brew_session_get](sessions/detail.md) | IBrewSessionQueries.GetSessionAsync | Application реализован и проверен Codex, включая PostgreSQL GET; tool описан, адаптер отложен |
+| Вода | [water_calculate_mash_ph_correction](water/mash-ph-correction.md) | IMashPhCorrectionService.Calculate | Application реализован и проверен; tool описан, адаптер отложен |
 
 Контракты упаковок и резервов сверены после APP-INV-02-R1; независимые проверки Codex пройдены.
 Общие ссылки на ингредиенты, списки выбора и отдельные common/detailed DTO сверены в

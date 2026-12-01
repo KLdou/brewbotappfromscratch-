@@ -292,6 +292,12 @@
         }
       },
       "brewbotapp.application": {
+        "type": "Project",
+        "dependencies": {
+          "BrewBotApp.BrewingCalculations": "[1.0.0, )"
+        }
+      },
+      "brewbotapp.brewingcalculations": {
         "type": "Project"
       },
       "Npgsql": {

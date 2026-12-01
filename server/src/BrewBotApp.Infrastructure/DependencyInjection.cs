@@ -15,6 +15,15 @@ using BrewBotApp.Application.Inventory.Reservations;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Application.Recipes;
 using BrewBotApp.Application.Recipes.Queries;
+using BrewBotApp.Application.WaterChemistry;
+using BrewBotApp.BrewingCalculations.Carbonation;
+using BrewBotApp.BrewingCalculations.MashAndBoil;
+using BrewBotApp.BrewingCalculations.Measurements;
+using BrewBotApp.BrewingCalculations.Recipes;
+using BrewBotApp.BrewingCalculations.Units;
+using BrewBotApp.BrewingCalculations.Volumes;
+using BrewBotApp.BrewingCalculations.Water;
+using BrewBotApp.BrewingCalculations.Yeast;
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
@@ -38,6 +47,15 @@ public static class DependencyInjection
         services.AddScoped<IBrewPlanQueries, BrewPlanQueries>();
         services.AddScoped<IBrewPlanResourcesQueries, BrewPlanResourcesQueries>();
         services.AddScoped<IBrewSessionQueries, BrewSessionQueries>();
+        services.AddScoped<ICarbonationCalculator, CarbonationCalculator>();
+        services.AddScoped<IMashAndBoilAdjustmentCalculator, MashAndBoilAdjustmentCalculator>();
+        services.AddScoped<IMeasurementCorrectionCalculator, MeasurementCorrectionCalculator>();
+        services.AddScoped<IBrewRecipeAndBatchCalculator, BrewRecipeAndBatchCalculator>();
+        services.AddScoped<IUnitConversionCalculator, UnitConversionCalculator>();
+        services.AddScoped<IBrewVolumeAndEquipmentCalculator, BrewVolumeAndEquipmentCalculator>();
+        services.AddScoped<IWaterChemistryCalculator, WaterChemistryCalculator>();
+        services.AddScoped<IYeastPitchingCalculator, YeastPitchingCalculator>();
+        services.AddScoped<IMashPhCorrectionService, MashPhCorrectionService>();
         return services;
     }
 
