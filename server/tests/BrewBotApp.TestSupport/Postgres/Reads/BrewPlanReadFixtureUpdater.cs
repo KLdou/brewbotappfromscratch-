@@ -36,7 +36,9 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
     {
         ArgumentNullException.ThrowIfNull(definition);
         IBrewPlanFixtureBatchFactory factory =
-            ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Resources)
+            ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.SessionDetail)
+                ? new BrewSessionDetailFixtureBatchFactory()
+            : ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Resources)
                 ? new BrewPlanResourcesFixtureBatchFactory()
             : ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Legacy)
                 ? new BrewPlanFixtureBatchFactory()
@@ -54,7 +56,61 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
     internal NpgsqlBatch CreateBatch() => this.batchFactory.CreateBatch();
 
     internal bool UsesResourceGrantChecks =>
-        ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.Resources);
+        ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.Resources)
+        || ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.SessionDetail);
+
+    internal async Task<BrewPlanFixtureUpdateResult> CompleteRecoveryFromClassifiedStateAsync(
+        BrewPlanFixtureUpdateOptions options,
+        string registryDirectory,
+        string targetFixtureSha256,
+        ReadTestDatabaseSettings settings,
+        BrewPlanFixtureDataState state,
+        Func<
+            ReadTestDatabaseSettings,
+            BrewPlanFixtureDataState,
+            CancellationToken,
+            Task
+        > proveReader,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentException.ThrowIfNullOrWhiteSpace(registryDirectory);
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetFixtureSha256);
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(proveReader);
+
+        var selectedSettings = CreateReaderSettings(
+            settings,
+            state == BrewPlanFixtureDataState.Candidate
+                ? this.definition.CandidateProfileId
+                : this.definition.BaselineProfileId
+        );
+        await proveReader(selectedSettings, state, cancellationToken);
+        await this.recoveryStore.PublishAsync(
+            options.SettingsFile,
+            registryDirectory,
+            options.EvidenceDirectory,
+            state,
+            cancellationToken
+        );
+        await this.recoveryStore.CompleteAsync(
+            options.SettingsFile,
+            registryDirectory,
+            options.EvidenceDirectory,
+            state,
+            cancellationToken
+        );
+        return new BrewPlanFixtureUpdateResult(
+            settings.DatabaseName,
+            settings.Generation,
+            settings.ReaderRoleName,
+            state == BrewPlanFixtureDataState.Baseline
+                ? this.definition.BaselineHash
+                : targetFixtureSha256,
+            true
+        );
+    }
 
     internal static void ValidateResourceGrantInspection(
         string table,
@@ -228,49 +284,14 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
                     cancellationToken
                 );
 
-                var selectedSettings = CreateReaderSettings(
+                return await this.CompleteRecoveryFromClassifiedStateAsync(
+                    options,
+                    registryDirectory,
+                    record.TargetFixtureSha256,
                     settings,
-                    state == BrewPlanFixtureDataState.Candidate
-                        ? this.definition.CandidateProfileId
-                        : this.definition.BaselineProfileId
-                );
-                await ValidateReaderAsync(selectedSettings, cancellationToken);
-                if (state == BrewPlanFixtureDataState.Baseline)
-                {
-                    if (this.UsesResourceGrantChecks)
-                    {
-                        await this.ValidateResourceReaderBaselineGrantsAsync(
-                            selectedSettings,
-                            cancellationToken
-                        );
-                    }
-                    else
-                    {
-                        await ValidateBaselineReaderHasNoPlanGrantsAsync(
-                            selectedSettings,
-                            cancellationToken
-                        );
-                    }
-                }
-                await this.recoveryStore.PublishAsync(
-                    options.SettingsFile,
-                    registryDirectory,
-                    options.EvidenceDirectory,
                     state,
+                    this.ProveRecoveredReaderAsync,
                     cancellationToken
-                );
-                await this.recoveryStore.CompleteAsync(
-                    options.SettingsFile,
-                    registryDirectory,
-                    options.EvidenceDirectory,
-                    state,
-                    cancellationToken
-                );
-                return Result(
-                    state == BrewPlanFixtureDataState.Baseline
-                        ? this.definition.BaselineHash
-                        : record.TargetFixtureSha256,
-                    true
                 );
             }
         }
@@ -346,8 +367,9 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
         await ValidateReaderAsync(baselineReaderSettings, cancellationToken);
         if (this.UsesResourceGrantChecks)
         {
-            await this.ValidateResourceReaderBaselineGrantsAsync(
+            await this.ValidateResourceReaderAddedGrantsAsync(
                 baselineReaderSettings,
+                expectSelect: false,
                 cancellationToken
             );
         }
@@ -438,6 +460,14 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
 
         var candidateSettings = CreateReaderSettings(settings, this.definition.CandidateProfileId);
         await ValidateReaderAsync(candidateSettings, cancellationToken);
+        if (ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.SessionDetail))
+        {
+            await this.ValidateResourceReaderAddedGrantsAsync(
+                candidateSettings,
+                expectSelect: true,
+                cancellationToken
+            );
+        }
         await this.recoveryStore.PublishAsync(
             options.SettingsFile,
             registryDirectory,
@@ -609,8 +639,46 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
         }
     }
 
-    private async Task ValidateResourceReaderBaselineGrantsAsync(
+    private async Task ProveRecoveredReaderAsync(
+        ReadTestDatabaseSettings selectedSettings,
+        BrewPlanFixtureDataState state,
+        CancellationToken cancellationToken
+    )
+    {
+        await ValidateReaderAsync(selectedSettings, cancellationToken);
+        if (state == BrewPlanFixtureDataState.Baseline)
+        {
+            if (this.UsesResourceGrantChecks)
+            {
+                await this.ValidateResourceReaderAddedGrantsAsync(
+                    selectedSettings,
+                    expectSelect: false,
+                    cancellationToken
+                );
+            }
+            else
+            {
+                await ValidateBaselineReaderHasNoPlanGrantsAsync(
+                    selectedSettings,
+                    cancellationToken
+                );
+            }
+        }
+        else if (
+            ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.SessionDetail)
+        )
+        {
+            await this.ValidateResourceReaderAddedGrantsAsync(
+                selectedSettings,
+                expectSelect: true,
+                cancellationToken
+            );
+        }
+    }
+
+    private async Task ValidateResourceReaderAddedGrantsAsync(
         ReadTestDatabaseSettings settings,
+        bool expectSelect,
         CancellationToken token
     )
     {
@@ -626,7 +694,7 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
             connection,
             transaction: null,
             settings.ReaderRoleName,
-            expectSelect: false,
+            expectSelect,
             token
         );
     }

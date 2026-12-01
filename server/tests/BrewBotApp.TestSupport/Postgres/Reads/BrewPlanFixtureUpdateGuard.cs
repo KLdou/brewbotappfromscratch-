@@ -104,8 +104,9 @@ public static class BrewPlanFixtureUpdateGuard
                 "Current candidate source fingerprint mismatch: " + currentCandidateReason
             );
         }
-        var expectedBaselineTables = IsResources(definition) ? 18 : 16;
-        var expectedCandidateTables = IsResources(definition) ? 22 : 18;
+        EnsureSupported(definition);
+        var expectedBaselineTables = definition.BaselineTableCount;
+        var expectedCandidateTables = definition.CandidateTableCount;
         if (
             baseline.FixtureSha256 != definition.BaselineHash
             || candidate.FixtureSha256 != definition.CandidateHash
@@ -126,8 +127,8 @@ public static class BrewPlanFixtureUpdateGuard
     {
         ArgumentNullException.ThrowIfNull(tables);
         ArgumentNullException.ThrowIfNull(definition);
-        var isResources = IsResources(definition);
-        var expectedTableCount = isResources ? 22 : 18;
+        EnsureSupported(definition);
+        var expectedTableCount = definition.CandidateTableCount;
         var candidate = ReadFixtureProfiles
             .Resolve(definition.CandidateProfileId)
             .LoadExpectedManifest();
@@ -135,9 +136,7 @@ public static class BrewPlanFixtureUpdateGuard
         {
             return BrewPlanFixtureDataState.Candidate;
         }
-        var baseline = isResources
-            ? BuildResourcesBaselineTables(definition)
-            : BuildLegacyBaselineTables(definition);
+        var baseline = BuildBaselineTables(definition);
         if (Matches(tables, baseline, expectedTableCount))
         {
             return BrewPlanFixtureDataState.Baseline;
@@ -338,21 +337,34 @@ public static class BrewPlanFixtureUpdateGuard
         }
     }
 
-    private static bool IsResources(BrewPlanFixtureTransitionDefinition definition)
+    private static void EnsureSupported(BrewPlanFixtureTransitionDefinition definition)
     {
-        if (ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Resources))
+        if (
+            !ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Legacy)
+            && !ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Resources)
+            && !ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.SessionDetail)
+        )
         {
-            return true;
+            throw new ArgumentOutOfRangeException(
+                nameof(definition),
+                "Unsupported BrewPlan fixture transition definition."
+            );
         }
-        if (ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Legacy))
-        {
-            return false;
-        }
-        throw new ArgumentOutOfRangeException(
+    }
+
+    private static IReadOnlyList<ReadTableManifest> BuildBaselineTables(
+        BrewPlanFixtureTransitionDefinition definition
+    ) =>
+        ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Legacy)
+            ? BuildLegacyBaselineTables(definition)
+        : ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Resources)
+            ? BuildResourcesBaselineTables(definition)
+        : ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.SessionDetail)
+            ? BuildSessionDetailBaselineTables(definition)
+        : throw new ArgumentOutOfRangeException(
             nameof(definition),
             "Unsupported BrewPlan fixture transition definition."
         );
-    }
 
     private static IReadOnlyList<ReadTableManifest> BuildLegacyBaselineTables(
         BrewPlanFixtureTransitionDefinition definition
@@ -397,6 +409,23 @@ public static class BrewPlanFixtureUpdateGuard
             .LoadExpectedManifest()
             .Tables.Concat(definition.AdditionalTableNames.Select(name => Table(name, [])))
             .ToArray();
+
+    private static IReadOnlyList<ReadTableManifest> BuildSessionDetailBaselineTables(
+        BrewPlanFixtureTransitionDefinition definition
+    )
+    {
+        var sourceTables = ReadFixtureProfiles
+            .Resolve(definition.BaselineProfileId)
+            .LoadExpectedManifest()
+            .Tables;
+        return BrewSessionDetailFixtureProfileData.Compose(
+            sourceTables,
+            ReadFixtureData.CreateOperations(),
+            [],
+            [],
+            []
+        );
+    }
 
     private static bool Matches(
         IReadOnlyList<ReadTableManifest> actual,

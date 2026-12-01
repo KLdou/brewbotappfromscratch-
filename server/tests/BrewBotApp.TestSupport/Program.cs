@@ -68,6 +68,7 @@ internal static class Program
                 && (
                     args[0] == "update-brew-plan-get-fixtures"
                     || args[0] == "update-brew-plan-resources-get-fixtures"
+                    || args[0] == "update-brew-session-detail-get-fixtures"
                 )
             )
             {
@@ -167,7 +168,7 @@ internal static class Program
                 return 0;
             }
             Console.Error.WriteLine(
-                "Usage: BrewBotApp.TestSupport.dll cleanup [--report path]|prepare-get-database --settings-file path [--refresh]|update-equipment-get-fixtures --settings-file path --env-file path --previous-manifest path --evidence-directory path [--registry-dir path] [--recover]|update-brew-plan-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|update-brew-plan-resources-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|hold-maintenance-gate identity|hold-lease|hold-allocation stage"
+                "Usage: BrewBotApp.TestSupport.dll cleanup [--report path]|prepare-get-database --settings-file path [--refresh]|update-equipment-get-fixtures --settings-file path --env-file path --previous-manifest path --evidence-directory path [--registry-dir path] [--recover]|update-brew-plan-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|update-brew-plan-resources-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|update-brew-session-detail-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|hold-maintenance-gate identity|hold-lease|hold-allocation stage"
             );
             return 2;
         }
@@ -560,6 +561,8 @@ internal static class Program
                     "update-brew-plan-get-fixtures" => BrewPlanFixtureTransitionDefinition.Legacy,
                     "update-brew-plan-resources-get-fixtures" =>
                         BrewPlanFixtureTransitionDefinition.Resources,
+                    "update-brew-session-detail-get-fixtures" =>
+                        BrewPlanFixtureTransitionDefinition.SessionDetail,
                     _ => null,
                 }
                 : null;

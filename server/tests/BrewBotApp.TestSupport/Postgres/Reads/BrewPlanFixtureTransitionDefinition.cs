@@ -5,12 +5,19 @@ namespace BrewBotApp.TestSupport.Postgres.Reads;
 /// </summary>
 internal sealed class BrewPlanFixtureTransitionDefinition
 {
+    private const string resourcesCandidateHash =
+        "a3911c7e96d325e781cc95c1e277951673c25c45ebd4b1cc238497bc0d7f5367";
+    private const string sessionDetailCandidateHash =
+        "60d0ce8119aa3a02241e1a0522ab97671d063191c421dd72cbe7aee451c42b6c";
+
     private BrewPlanFixtureTransitionDefinition(
         string baselineProfileId,
         string candidateProfileId,
         string baselineHash,
         string candidateHash,
         int commandCount,
+        int baselineTableCount,
+        int candidateTableCount,
         IReadOnlyList<string> additionalTableNames
     )
     {
@@ -19,6 +26,8 @@ internal sealed class BrewPlanFixtureTransitionDefinition
         this.BaselineHash = baselineHash;
         this.CandidateHash = candidateHash;
         this.CommandCount = commandCount;
+        this.BaselineTableCount = baselineTableCount;
+        this.CandidateTableCount = candidateTableCount;
         this.AdditionalTableNames = additionalTableNames;
     }
 
@@ -29,6 +38,8 @@ internal sealed class BrewPlanFixtureTransitionDefinition
             BrewPlanFixtureUpdateGuard.BaselineHash,
             BrewPlanFixtureUpdateGuard.CandidateHash,
             48,
+            16,
+            18,
             Array.AsReadOnly(["brew_plan_step", "brew_session"])
         );
 
@@ -37,8 +48,10 @@ internal sealed class BrewPlanFixtureTransitionDefinition
             ReadFixtureProfiles.BrewPlanId,
             ReadFixtureProfiles.BrewPlanResourcesId,
             BrewPlanFixtureUpdateGuard.CandidateHash,
-            "a3911c7e96d325e781cc95c1e277951673c25c45ebd4b1cc238497bc0d7f5367",
+            resourcesCandidateHash,
             28,
+            18,
+            22,
             Array.AsReadOnly([
                 "brew_plan_equipment",
                 "brew_plan_water",
@@ -47,10 +60,24 @@ internal sealed class BrewPlanFixtureTransitionDefinition
             ])
         );
 
+    internal static BrewPlanFixtureTransitionDefinition SessionDetail { get; } =
+        new(
+            ReadFixtureProfiles.BrewPlanResourcesId,
+            ReadFixtureProfiles.BrewSessionDetailId,
+            resourcesCandidateHash,
+            sessionDetailCandidateHash,
+            24,
+            22,
+            25,
+            Array.AsReadOnly(["brew_ingredient_usage", "brew_session_step", "brew_usage_revision"])
+        );
+
     internal string BaselineProfileId { get; }
     internal string CandidateProfileId { get; }
     internal string BaselineHash { get; }
     internal string CandidateHash { get; }
     internal int CommandCount { get; }
+    internal int BaselineTableCount { get; }
+    internal int CandidateTableCount { get; }
     internal IReadOnlyList<string> AdditionalTableNames { get; }
 }

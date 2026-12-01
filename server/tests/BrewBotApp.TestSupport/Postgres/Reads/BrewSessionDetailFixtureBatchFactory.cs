@@ -6,7 +6,9 @@ using NpgsqlTypes;
 
 namespace BrewBotApp.TestSupport.Postgres.Reads;
 
-public sealed class BrewSessionDetailFixtureBatchFactory : IBrewSessionDetailFixtureBatchFactory
+public sealed class BrewSessionDetailFixtureBatchFactory
+    : IBrewSessionDetailFixtureBatchFactory,
+        IBrewPlanFixtureBatchFactory
 {
     private readonly record struct ColumnBinding<TRow>(
         string Name,

@@ -369,7 +369,10 @@ public sealed class BrewPlanFixtureRecoveryStore : IBrewPlanFixtureRecoveryStore
             );
         }
 
-        if (ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.Resources))
+        if (
+            ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.Resources)
+            || ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.SessionDetail)
+        )
         {
             return ReplaceSettingsProfileValue(
                 before,
