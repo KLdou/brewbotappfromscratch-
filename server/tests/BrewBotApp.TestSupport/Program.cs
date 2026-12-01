@@ -126,6 +126,16 @@ internal static class Program
                         "Manifest target filename does not match the selected profile."
                     );
                 }
+                var effectiveTargetPath = targetPath is null
+                    ? Path.GetFullPath(
+                        Path.Combine(
+                            AppContext.BaseDirectory,
+                            "../../../Fixtures/Reads",
+                            expectedFileName
+                        )
+                    )
+                    : Path.GetFullPath(targetPath);
+                var effectiveTargetFileName = Path.GetFileName(effectiveTargetPath);
                 string[] protectedManifestFileNames =
                 [
                     "read-fixtures.manifest.json",
@@ -135,13 +145,19 @@ internal static class Program
                     "brew-plan-resources-fixtures.manifest.json",
                     "brew-plan-resources-fixtures.pre-session-detail.manifest.json",
                     "brew-session-detail-fixtures.manifest.json",
+                    "brew-session-detail-fixtures.pre-measurement.manifest.json",
+                    "brew-measurement-fixtures.manifest.json",
                 ];
                 if (
                     targetProvided
                     && protectedManifestFileNames.Any(fileName =>
-                        string.Equals(targetFileName, fileName, StringComparison.OrdinalIgnoreCase)
+                        string.Equals(
+                            effectiveTargetFileName,
+                            fileName,
+                            StringComparison.OrdinalIgnoreCase
+                        )
                         && !string.Equals(
-                            targetFileName,
+                            effectiveTargetFileName,
                             expectedFileName,
                             StringComparison.Ordinal
                         )
@@ -152,19 +168,9 @@ internal static class Program
                         "Protected fixture manifest targets cannot be overwritten."
                     );
                 }
-                if (targetPath is null)
-                {
-                    targetPath = Path.GetFullPath(
-                        Path.Combine(
-                            AppContext.BaseDirectory,
-                            "../../../Fixtures/Reads",
-                            expectedFileName
-                        )
-                    );
-                }
                 var manifest = ReadFixtureProfiles.GenerateExpectedManifest(profile.Id);
-                File.WriteAllText(targetPath, manifest.ToJson());
-                Console.WriteLine($"Manifest generated: {targetPath}");
+                File.WriteAllText(effectiveTargetPath, manifest.ToJson());
+                Console.WriteLine($"Manifest generated: {effectiveTargetPath}");
                 return 0;
             }
             Console.Error.WriteLine(

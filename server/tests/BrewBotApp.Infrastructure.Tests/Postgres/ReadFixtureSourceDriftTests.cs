@@ -13,6 +13,8 @@ public sealed class ReadFixtureSourceDriftTests
     [InlineData("resource-query", "fixture", "brew-plan-resources-v1")]
     [InlineData("detail-encoder", "fixture", "brew-session-detail-v1")]
     [InlineData("detail-query", "fixture", "brew-session-detail-v1")]
+    [InlineData("measurement-encoder", "fixture", "brew-measurement-v1")]
+    [InlineData("measurement-query", "fixture", "brew-measurement-v1")]
     public async Task Candidate_generation_detects_source_drift_without_changing_fixture_data(
         string source,
         string fingerprint,
@@ -24,6 +26,7 @@ public sealed class ReadFixtureSourceDriftTests
         {
             "brew-plan-resources-v1" => "brew-plan-resources-fixtures.manifest.json",
             "brew-session-detail-v1" => "brew-session-detail-fixtures.manifest.json",
+            "brew-measurement-v1" => "brew-measurement-fixtures.manifest.json",
             _ => "brew-plan-fixtures.manifest.json",
         };
         var target = Path.Combine(mirror.Directory, fileName);
@@ -53,6 +56,14 @@ public sealed class ReadFixtureSourceDriftTests
             "detail-query" => Path.Combine(
                 mirror.SupportRoot,
                 "Postgres/Reads/BrewSessionDetailFixtureQueries.cs"
+            ),
+            "measurement-encoder" => Path.Combine(
+                mirror.SupportRoot,
+                "Fixtures/Reads/BrewMeasurementFixtureEncoder.cs"
+            ),
+            "measurement-query" => Path.Combine(
+                mirror.SupportRoot,
+                "Postgres/Reads/BrewMeasurementFixtureQueries.cs"
             ),
             _ => throw new ArgumentException("Unknown test source.", nameof(source)),
         };
@@ -93,6 +104,30 @@ public sealed class ReadFixtureSourceDriftTests
     [InlineData("brew-plan-resources-v1", "BREW-PLAN-RESOURCES-FIXTURES.MANIFEST.JSON")]
     [InlineData("brew-session-detail-v1", "arbitrary-manifest.json")]
     [InlineData("brew-session-detail-v1", "BREW-SESSION-DETAIL-FIXTURES.MANIFEST.JSON")]
+    [InlineData("brew-session-detail-v1", "brew-measurement-fixtures.manifest.json")]
+    [InlineData("brew-session-detail-v1", "BREW-MEASUREMENT-FIXTURES.MANIFEST.JSON")]
+    [InlineData(
+        "brew-session-detail-v1",
+        "brew-session-detail-fixtures.pre-measurement.manifest.json"
+    )]
+    [InlineData(
+        "brew-session-detail-v1",
+        "BREW-SESSION-DETAIL-FIXTURES.PRE-MEASUREMENT.MANIFEST.JSON"
+    )]
+    [InlineData("brew-plan-v1", "brew-measurement-fixtures.manifest.json")]
+    [InlineData("brew-plan-v1", "brew-session-detail-fixtures.pre-measurement.manifest.json")]
+    [InlineData("brew-plan-resources-v1", "brew-measurement-fixtures.manifest.json")]
+    [InlineData(
+        "brew-plan-resources-v1",
+        "brew-session-detail-fixtures.pre-measurement.manifest.json"
+    )]
+    [InlineData("brew-measurement-v1", "arbitrary-manifest.json")]
+    [InlineData("brew-measurement-v1", "BREW-MEASUREMENT-FIXTURES.MANIFEST.JSON")]
+    [InlineData(
+        "brew-measurement-v1",
+        "brew-session-detail-fixtures.pre-measurement.manifest.json"
+    )]
+    [InlineData("brew-measurement-v1", "brew-session-detail-fixtures.manifest.json")]
     public async Task Nonbaseline_generator_requires_exact_selected_profile_filename(
         string profileId,
         string fileName
@@ -116,6 +151,10 @@ public sealed class ReadFixtureSourceDriftTests
     [InlineData("brew-session-detail-fixtures.manifest.json")]
     [InlineData("BREW-SESSION-DETAIL-FIXTURES.MANIFEST.JSON")]
     [InlineData("BREW-PLAN-RESOURCES-FIXTURES.PRE-SESSION-DETAIL.MANIFEST.JSON")]
+    [InlineData("brew-measurement-fixtures.manifest.json")]
+    [InlineData("BREW-MEASUREMENT-FIXTURES.MANIFEST.JSON")]
+    [InlineData("brew-session-detail-fixtures.pre-measurement.manifest.json")]
+    [InlineData("BREW-SESSION-DETAIL-FIXTURES.PRE-MEASUREMENT.MANIFEST.JSON")]
     public async Task Baseline_generator_cannot_overwrite_protected_assets_using_filename_casing(
         string fileName
     )
@@ -128,9 +167,139 @@ public sealed class ReadFixtureSourceDriftTests
         Assert.Equal("owned protected asset marker", File.ReadAllText(target));
     }
 
+    [Theory]
+    [InlineData(
+        "brew-measurement-fixtures.manifest.json",
+        "brew-measurement-fixtures.manifest.json"
+    )]
+    [InlineData(
+        "brew-measurement-fixtures.manifest.json",
+        "brew-measurement-fixtures.manifest.json."
+    )]
+    [InlineData(
+        "brew-measurement-fixtures.manifest.json",
+        "brew-measurement-fixtures.manifest.json "
+    )]
+    [InlineData(
+        "brew-measurement-fixtures.manifest.json",
+        "BREW-MEASUREMENT-FIXTURES.MANIFEST.JSON."
+    )]
+    [InlineData(
+        "brew-measurement-fixtures.manifest.json",
+        "BREW-MEASUREMENT-FIXTURES.MANIFEST.JSON "
+    )]
+    [InlineData(
+        "brew-session-detail-fixtures.pre-measurement.manifest.json",
+        "brew-session-detail-fixtures.pre-measurement.manifest.json"
+    )]
+    [InlineData(
+        "brew-session-detail-fixtures.pre-measurement.manifest.json",
+        "brew-session-detail-fixtures.pre-measurement.manifest.json."
+    )]
+    [InlineData(
+        "brew-session-detail-fixtures.pre-measurement.manifest.json",
+        "brew-session-detail-fixtures.pre-measurement.manifest.json "
+    )]
+    [InlineData(
+        "brew-session-detail-fixtures.pre-measurement.manifest.json",
+        "BREW-SESSION-DETAIL-FIXTURES.PRE-MEASUREMENT.MANIFEST.JSON."
+    )]
+    [InlineData(
+        "brew-session-detail-fixtures.pre-measurement.manifest.json",
+        "BREW-SESSION-DETAIL-FIXTURES.PRE-MEASUREMENT.MANIFEST.JSON "
+    )]
+    public async Task Baseline_generator_refuses_canonical_and_windows_normalized_protected_targets(
+        string canonicalFileName,
+        string requestedFileName
+    )
+    {
+        using var mirror = new SourceMirror();
+        var canonicalPath = Path.Combine(mirror.Directory, canonicalFileName);
+        var requestedPath = Path.Combine(mirror.Directory, requestedFileName);
+        var markerBytes = "owned protected asset marker\n"u8.ToArray();
+        File.WriteAllBytes(canonicalPath, markerBytes);
+
+        var result = await mirror.Generate(requestedPath, ReadFixtureProfiles.BaselineId);
+
+        if (OperatingSystem.IsWindows() || requestedFileName == canonicalFileName)
+        {
+            Assert.NotEqual(0, result.ExitCode);
+        }
+        else
+        {
+            Assert.Equal(0, result.ExitCode);
+            Assert.Equal(
+                16,
+                ReadDatabaseManifest.FromJson(File.ReadAllText(requestedPath)).Tables.Count
+            );
+        }
+        Assert.Equal(markerBytes, File.ReadAllBytes(canonicalPath));
+    }
+
+    [Theory]
+    [InlineData("brew-measurement-v1", "brew-measurement-fixtures.manifest.json.")]
+    [InlineData("brew-measurement-v1", "brew-measurement-fixtures.manifest.json ")]
+    [InlineData("brew-measurement-v1", "BREW-MEASUREMENT-FIXTURES.MANIFEST.JSON.")]
+    public async Task Candidate_generator_refuses_windows_normalized_target_and_preserves_canonical_file(
+        string profileId,
+        string requestedFileName
+    )
+    {
+        using var mirror = new SourceMirror();
+        var canonicalPath = Path.Combine(
+            mirror.Directory,
+            ReadFixtureProfiles.GetManifestFileName(profileId)
+        );
+        var requestedPath = Path.Combine(mirror.Directory, requestedFileName);
+        var markerBytes = "owned candidate asset marker\n"u8.ToArray();
+        File.WriteAllBytes(canonicalPath, markerBytes);
+
+        var result = await mirror.Generate(requestedPath, profileId);
+
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Equal(markerBytes, File.ReadAllBytes(canonicalPath));
+    }
+
+    [Theory]
+    [InlineData("measurement-encoder", "Fixtures/Reads/BrewMeasurementFixtureEncoder.cs")]
+    [InlineData("measurement-query", "Postgres/Reads/BrewMeasurementFixtureQueries.cs")]
+    public async Task Measurement_profile_loader_accepts_fresh_asset_and_refuses_unchanged_asset_after_source_drift(
+        string _,
+        string relativeSourcePath
+    )
+    {
+        using var mirror = new SourceMirror();
+        const string filter =
+            "FullyQualifiedName=BrewBotApp.Infrastructure.Tests.Postgres.BrewMeasurementReadFixtureProfileTests.Current_manifest_preserves_observed_drift_and_requires_explicit_inputs";
+
+        var fresh = await mirror.RunFilteredInfrastructureTest(filter);
+        Assert.Equal(0, fresh.ExitCode);
+        Assert.Contains("Total tests: 1", fresh.Output, StringComparison.Ordinal);
+        Assert.Contains("Passed: 1", fresh.Output, StringComparison.Ordinal);
+
+        var changedPath = Path.Combine(
+            mirror.SupportRoot,
+            relativeSourcePath.Replace('/', Path.DirectorySeparatorChar)
+        );
+        File.AppendAllText(changedPath, "\n// isolated behavioral stale-loader probe\n");
+
+        var stale = await mirror.RunFilteredInfrastructureTest(filter);
+        Assert.NotEqual(0, stale.ExitCode);
+        Assert.Contains("Total tests: 1", stale.Output, StringComparison.Ordinal);
+        Assert.Contains("Failed: 1", stale.Output, StringComparison.Ordinal);
+        Assert.Contains(
+            "The BrewMeasurement fixture snapshot is stale.",
+            stale.Output,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain("FileNotFoundException", stale.Output, StringComparison.Ordinal);
+        Assert.DoesNotContain("unsupported", stale.Output, StringComparison.OrdinalIgnoreCase);
+    }
+
     private sealed class SourceMirror : IDisposable
     {
         private readonly string executable;
+        private readonly string testAssembly;
 
         public SourceMirror()
         {
@@ -166,6 +335,7 @@ public sealed class ReadFixtureSourceDriftTests
             var binaryRoot = Path.Combine(this.SupportRoot, "bin");
             CopyDirectory(AppContext.BaseDirectory, binaryRoot);
             this.executable = Path.Combine(binaryRoot, "BrewBotApp.TestSupport.dll");
+            this.testAssembly = Path.Combine(binaryRoot, "BrewBotApp.Infrastructure.Tests.dll");
         }
 
         public string Directory { get; }
@@ -187,14 +357,47 @@ public sealed class ReadFixtureSourceDriftTests
             start.ArgumentList.Add(target);
             start.ArgumentList.Add("--fixture-profile");
             start.ArgumentList.Add(profile);
+            return await RunDotnetAsync(start, TimeSpan.FromSeconds(30), "pure manifest generator");
+        }
+
+        public async Task<(int ExitCode, string Output)> RunFilteredInfrastructureTest(
+            string filter
+        )
+        {
+            var resultsDirectory = Path.Combine(this.Directory, "test-results");
+            var start = new ProcessStartInfo("dotnet")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                WorkingDirectory = this.Directory,
+            };
+            start.ArgumentList.Add("test");
+            start.ArgumentList.Add(this.testAssembly);
+            start.ArgumentList.Add("--filter");
+            start.ArgumentList.Add(filter);
+            start.ArgumentList.Add("--results-directory");
+            start.ArgumentList.Add(resultsDirectory);
+            start.ArgumentList.Add("--logger");
+            start.ArgumentList.Add("console;verbosity=normal");
+            return await RunDotnetAsync(start, TimeSpan.FromSeconds(60), "filtered test host");
+        }
+
+        private static async Task<(int ExitCode, string Output)> RunDotnetAsync(
+            ProcessStartInfo start,
+            TimeSpan timeout,
+            string label
+        )
+        {
             using var process =
                 Process.Start(start)
-                ?? throw new InvalidOperationException("Could not start pure manifest generator.");
+                ?? throw new InvalidOperationException($"Could not start {label}.");
             try
             {
                 var output = process.StandardOutput.ReadToEndAsync();
                 var error = process.StandardError.ReadToEndAsync();
-                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                using var deadline = new CancellationTokenSource(timeout);
                 await process.WaitForExitAsync(deadline.Token);
                 return (process.ExitCode, await output + await error);
             }
@@ -266,7 +469,12 @@ public sealed class ReadFixtureSourceDriftTests
             }
             foreach (var directory in System.IO.Directory.EnumerateDirectories(source))
             {
-                CopyDirectory(directory, Path.Combine(destination, Path.GetFileName(directory)));
+                var name = Path.GetFileName(directory);
+                if (string.Equals(name, ".artifacts", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                CopyDirectory(directory, Path.Combine(destination, name));
             }
         }
     }
