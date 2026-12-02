@@ -1,0 +1,35 @@
+# Brew measurement query design assignment
+
+**Task** — `APP-MEASURE-GET-01-DESIGN` on `feat/application` at `e5614fa5895399066b4d83505b4fdd03e791aad9`. Antigravity prepares the draft. Codex reviews the evidence and owns the final contract and implementation plan.
+
+**Goal** — turn the proposed `ListMeasurementsAsync` and `GetMeasurementAsync` into a precise owner-scoped read contract and a bounded implementation proposal for the actual brew viewer. Deliver both in `docs/superpowers/reports/2026-12-02-brew-measurement-query-discovery-antigravity.md`.
+
+## Sources
+
+- [Requirements, sections 37–49 and 89](../../requirements/ai_first_homebrewing_architecture_spec.md) and [fresh-start decisions](../../decisions/2026-10-07-fresh-start.md).
+- [Product clarifications](../../decisions/2026-10-07-product-clarifications.md), [UI reuse](../../decisions/2026-10-07-reuse-existing-ui.md), [UI read models](../../architecture/2026-10-07-ui-read-models.md), [basic read access](../../decisions/2026-10-13-basic-read-access.md) and [query roadmap](2026-10-13-next-query-scenarios.md#5-измерения-и-сохранённые-поправки).
+- [Brewing schema and constraints](../../architecture/schema/modules/06-brewing.md#brew_measurement) and the corresponding committed EF rows and configurations under `server/src/BrewBotApp.Infrastructure/Persistence/`.
+- [Fixture facts](2026-12-01-brew-measurement-fixtures.md), [persistent fixture rollout evidence](../reports/2026-12-01-brew-measurement-maintenance-execution-codex.md) and [targeted integration policy](../../decisions/2026-10-11-targeted-integration-tests.md).
+- [Session detail precedent](2026-12-01-brew-session-detail.md) and its actual Application, Infrastructure and tests. Check the existing tool catalog and GET scenario catalog and runner before proposing names and commands.
+
+## Deliverable
+
+- [ ] Propose exact list/detail inputs and typed outputs, including field sources, units, nullability, permissions, validation precedence and errors with field names. Describe inclusive date bounds, explicit null ordering and a stable ID tie-breaker. Explain which saved observation time fields drive filters and sorting and how the recording timestamp is exposed. State archive and void visibility for both methods, including unset or invalid current pointers. Identify any consequential product question the sources leave open.
+- [ ] Give the owner, session and exact revision predicates at every projected boundary. Return raw values, method and saved device/calibration snapshots independently of current equipment. Preserve correction formula/version, state, unavailable reason and exact saved input reference. Preserve explicit selected roles without inferring an OG, FG or volume from observation order. Specify which collections the list and detail each carry, which rows qualify, their deterministic order and how to handle a stale or inconsistent reference. Propose a query budget for success and rejection and a strategy that avoids N+1 and preserves page totals.
+- [ ] Derive a behavioral matrix from the committed fixture facts and requirements. Include independent expectations for same-day distinct readings and ties, optional time, date boundaries, stable paging/totals, raw versus corrected precision, zero versus null, snapshot values, the superseded revision's correction, all three R3 corrections, explicit selection of the older FG and absent roles. Include visible empty, cancelled and archived sessions, wrong actor, same-owner wrong session, void and unset headers, and invalid or anonymous inputs. Identify cases requiring disconnected tests and why. Include real expected RED assertions and the proposal for targeted GET verification against `brew-measurement-v1`.
+- [ ] Propose the exact implementation file allowlist, tool cards, GET scenarios and commands for later Codex approval. Distinguish confirmed existing facts from proposed behavior. Cite concrete source paths for material findings and flag any need for a wider step. Keep measurement commands, correction calculation, schema and fixture changes, runtime API/AI adapters and UI outside this proposal.
+
+## Scope and checks
+
+Only the report above may be created or edited by Antigravity, in addition to transport bookkeeping. Source inspection is read-only. Use `git show HEAD:<path>` for any source with local changes. Preserve all existing modifications and untracked material. Read `AGENTS.md`, `GEMINI.md`, `docs/agent-collaboration.md` and `docs/agent-file-protocol.md`. Use Context7 first for library or SDK documentation questions and verify against pinned versions. If unavailable or insufficient, document the limitation and consult official primary documentation. Local contracts are the authority for behavior.
+
+Verify cited repo paths with `Test-Path -LiteralPath` or `git ls-files -- <path>` and compare before/after `git status --short --branch`. Run `git diff --check` and report any pre-existing findings without changing unrelated files. This assignment changes documentation only. Build, test and database execution are deferred to the approved implementation step. Keep local settings and credential files out of the analysis and report. Record exact commands/results, cleanup and confirmation that all task commands and writes have stopped. Publish `RESULT` with the absolute report path and `commands_stopped=true`, then follow the shared scripted-wait protocol. Git staging and commits belong to Codex.
+
+## Codex review
+
+Codex accepted the [Antigravity report](../reports/2026-12-02-brew-measurement-query-discovery-antigravity.md) as discovery. The stopped handoff contained one report and the task changed only these two documents. Codex checked the cited paths, measurement schema and fixture expectations, the existing read boundary, and the GET runner parameters. `git diff --check` passed. No task-owned execution files required cleanup. Builds and database checks belong to implementation.
+
+- Follow the session archive policy. Hide archived sessions by default and allow their owner to opt in. An archived plan or device leaves a visible session and its saved snapshots available. A measurement header with an unset current pointer supplies no effective observation.
+- Count and page only effective measurements matching the filters. The report's draft predicate includes unresolved pointers in that count and can hide them on later pages. Specify the integrity check separately from the valid count and page, then set the SELECT budget from that query shape. Read selections and saved corrections only for the selected IDs and keep the same owner and session predicates.
+- Use `dotnet csharpier format server` in the implementation plan, consistent with the previous calculator step. The root command in the draft would format the independent `Calculators/` extraction. Keep the root check and record unrelated findings as in the previous step.
+- The viewer contract needs a decision on revision history and the visibility of voided measurements by ID. Apply that decision to the DTOs, tool cards and fixture assertions before assigning implementation.
