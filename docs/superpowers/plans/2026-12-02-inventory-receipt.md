@@ -1,0 +1,75 @@
+# Standalone inventory receipt implementation plan
+
+**Task** — `APP-INV-RECEIPT-01` in `D:\Projects\brewbotappfromscratch` on `feat/application`. Antigravity implements and runs the TDD cycle. Codex independently verifies the outcome and commits.
+
+**Goal** — record one physical inventory package and its positive receipt through an authenticated Application command, with an immutable replay result and atomic persistence. Verify the command using a real, owned disposable PostgreSQL database. The user authorized this write slice and its focused mutating checks on 2026-12-02.
+
+[Requirements](../../requirements/ai_first_homebrewing_architecture_spec.md) · [Fresh start](../../decisions/2026-10-07-fresh-start.md) · [Product decisions](../../decisions/2026-10-07-product-clarifications.md) · [Viewer boundary](../../decisions/2026-10-07-reuse-existing-ui.md) · [UI read models](../../architecture/2026-10-07-ui-read-models.md) · [Inventory schema](../../architecture/schema/modules/05-inventory.md) · [Identity schema](../../architecture/schema/modules/01-identity.md) · [Integration policy](../../decisions/2026-10-11-targeted-integration-tests.md) · [Discovery and review](2026-12-02-inventory-receipt-discovery.md)
+
+## Application contract
+
+- `IInventoryReceiptCommands.RecordReceiptAsync(RecordInventoryReceiptCommand command, CancellationToken cancellationToken = default)` returns `Task<CommandResult<RecordInventoryReceiptResult>>`. Follow the existing `QueryResult` design for typed success/failure. Add only the command result types used here. The command has `string IdempotencyKey`, `string OriginalName`, `decimal Amount`, `string Unit`, `Guid? CanonicalIngredientId = null`, `string? IngredientKind = null`, and `DateOnly? PurchasedOn = null`. No actor parameter. Future tool adapters supply the idempotency key from trusted invocation metadata and enforce the server-side write permission before calling the command. This slice adds no transport or permission flag. The command gets the actor through injected `IApplicationActorContext`; reject unauthenticated calls before validation or repository work.
+- Validation precedence is cancellation, authentication, null `command`, `IdempotencyKey`, `OriginalName`, `Unit`, `Amount`, `CanonicalIngredientId`, then `IngredientKind`. Return `AuthenticationRequired` without a field, or `InvalidRequest` with the corresponding field name. Trim the key and original label, require nonblank text and reject embedded NUL. The opaque key is case-sensitive and allows up to 256 UTF-8 bytes after trim. Preserve the original label's case, punctuation and internal spacing. Optional kind trims and canonicalizes case-insensitively to `Malt`, `Hop`, `Yeast`, `WaterAddition`, `Adjunct`, `FiningOrProcessingAid`, `Other`; blank means absent. A supplied empty Canonical ID is invalid. Omission creates an unmapped package. A supplied absent/inactive Canonical ID gives `NotFound` on `CanonicalIngredientId` on the new-write path. An explicit concrete kind is preserved even when different from the Canonical kind. If omitted for a mapped package, initialize it from active Canonical. With neither, keep it null.
+- Accept `g`, `kg`, `oz`, `lb`, `ml`, `l`, `fl_oz`, `qt`, `gal`, `each` after trim and ordinal case-insensitive match. Liquid imperial tokens use US liquid measures. Store `g`, `ml`, or `each`. The exact conversion factors in the same order are `1`, `1000`, `28.349523125`, `453.59237`, `1`, `1000`, `29.5735295625`, `946.352946`, `3785.411784`, `1`. Use decimal math. Round final mass and volume once to six decimal places with midpoint away from zero. Reject nonpositive, underflow to zero, arithmetic overflow, values above `999999999999.999999`, and fractional `each` under `Amount`. Reuse the existing unit calculator only if precision is preserved. No mass-to-volume conversion.
+- Define `IInventoryReceiptRepository.RecordReceiptAsync(Guid ownerId, PreparedInventoryReceipt receipt, CancellationToken cancellationToken = default)` for the normalized payload, with typed success/failure. The result carries `Guid OperationId`, `Guid InventoryItemId`, `Guid InventoryTransactionId`, `decimal ReceivedAmount`, `string Unit`, `DateTimeOffset CommittedAt`, `bool WasReplayed`. It contains only receipt facts, so later edits or consumption do not change a replay result. Use injected `TimeProvider` for new audit times, normalize to UTC and truncate to PostgreSQL microsecond precision so the original and replay agree. PurchasedOn is an optional physical date. Keep `OccurredAt` null and use `Standalone inventory receipt` as the server-generated ledger reason.
+- Use versioned deterministic lowercase SHA-256 of fixed-order, unambiguous encoding for the normalized logical input. Include operation kind/version, exact normalized label, canonical quantity/unit, nullable canonical ID, normalized caller-supplied kind, and optional purchase date. Numeric equivalents hash alike, including `1 kg` and `1000.0 g`; use invariant decimal representation without insignificant trailing zeros. The owner and key identify the operation row. Keep key/time/database-derived defaults out of the request hash. Check status, kind and request hash on replay. Different request, different kind or a non-committed row gives `Conflict` on `IdempotencyKey`. A committed match with missing/invalid persisted line, package or commit time gives `InvalidData` on `IdempotencyKey`. Propagate cancellation and `CommitOutcomeUnknownException` to the caller; a later fresh scope repeats the same key/payload to recover safely.
+
+## Persistence
+
+- Begin a transaction via the scoped `IUnitOfWork.BeginTransactionAsync`. Use the same scoped `BrewBotDbContext` only to execute the parameterized transaction advisory lock. The lock key is the signed 64-bit big-endian first eight bytes of SHA-256 over the owner UUID in `N` format and normalized key with a fixed receipt lock namespace and delimiter. `pg_catalog.pg_advisory_xact_lock` is held through commit or rollback. Use the lock as a separate statement before reading `(UserId, IdempotencyKey)` so the ordinary `READ COMMITTED` replay lookup sees the committed predecessor. Release by transaction disposal. Never create a second provider, context or transaction in production. Keep all data reads and tracked adds in the scoped unit of work. [PostgreSQL 18 advisory locks](https://www.postgresql.org/docs/18/functions-admin.html#FUNCTIONS-ADVISORY-LOCKS) · [Read Committed](https://www.postgresql.org/docs/18/transaction-iso.html#XACT-READ-COMMITTED) · [EF Core 10 parameterized SQL](https://learn.microsoft.com/en-us/dotnet/api/microsoft.entityframeworkcore.relationaldatabasefacadeextensions.executesqlasync?view=efcore-10.0)
+- Look for replay before Canonical validation. Project immutable `Receipt` line 0 from the exact owner and operation, joined to the same-owner package for the stored unit. Use `AmountDelta`, operation `CommittedAt` and the original IDs. Preserve the schema unique key as the final guard. If a competing writer using another path trips precisely `uq_domain_operation_idempotency`, return `Conflict` after rollback. Never query a faulted unit of work, and propagate other persistence failures.
+- For a new receipt, persist `domain_operation` (`Kind = RecordInventoryReceipt`, `Status = Committed`, hash and generated times), `inventory_item` (new ID, initial and current amount equal, normalized unit, original label, Canonical/kind/date as specified, state `Unknown`), `inventory_transaction` (`Receipt`, positive delta, line 0, reason), and `domain_audit` (`InventoryItem`, exact entity ID, `InventoryReceiptRecorded`). Use the trusted owner on all four. Save once and commit once. Leave optional unrelated links and properties null and set existing version defaults. The production flow creates no reservation, shopping link, valuation or mapping event. Prove that a failure after the write flush and before commit leaves none of the four rows visible.
+
+Context7 MCP was unavailable in Codex discovery. The links above are the primary reference for the planned database and EF behavior. Check Context7 first for any additional library question in the executor. Use the pinned .NET SDK 10.0.401 and dependencies.
+
+## Behavioral checks and commands
+
+1. Write compiling stubs and independently derived tests before the behavior. Record real RED assertions in the Application suite and focused PostgreSQL class, including RED result counts and controls. Record GREEN after implementation. Check `1 kg` to `1000 g`, the supported unit families, all quantity limits and error precedence; unmapped/mapped/inactive/invalid Canonical; explicit kind versus fallback; no persistence calls on rejected input; exact owner/token and steady replay inputs. Include unchanged expected receipts after current quantity or Canonical activity later changes.
+2. In the real `InventoryReceiptDatabaseTests` class, use the repo's `OwnedPersistenceFixture` and independent scoped contexts. Assert PostgreSQL and owned lease identity using the existing fixture and record name length. Prove exact operation/package/transaction/audit facts, receipt exposure through the existing inventory read path on that disposable database, no unrelated transactions, and cross-owner key isolation. Cover separately scoped concurrent same-key/same-payload callers and same-key/different-payload conflict, then count one persisted receipt. Coordinate the race with an observed test barrier, not timing alone. Use a test-only interceptor or wrapper to fail before commit after actual inserts and verify all four rows absent from a fresh context, then retry the same key. Cover command pre-cancellation and unknown-commit propagation in the lowest suitable deterministic test. Tests must wait for their workers and clean owned resources after every outcome.
+3. Add the future `inventory_record_receipt` card and catalog entry with actor, units, failure fields, immutable replay semantics and write effects. This adds a new write path. There are zero affected persistent GET scenarios, and only the explicitly authorized new PostgreSQL class runs. Do not invoke the broad persistence/round-trip runner or point write checks at the persistent GET fixture. The existing migrations are used only inside the owned disposable fixture. Do not change the schema.
+
+```powershell
+dotnet tool restore
+dotnet format style server/BrewBotApp.slnx --diagnostics IDE0011 IDE0009 IDE1006 --no-restore
+dotnet csharpier format server
+powershell -NoProfile -NonInteractive -File scripts/check-code-style.ps1
+dotnet build server/BrewBotApp.slnx -c Release -m
+
+dotnet test server/tests/BrewBotApp.Application.Tests/BrewBotApp.Application.Tests.csproj -c Release -f net10.0 --no-build --no-restore --filter 'FullyQualifiedName~InventoryReceiptCommandsTests' -- RunConfiguration.MaxCpuCount=0 xUnit.MaxParallelThreads=0
+dotnet test server/tests/BrewBotApp.Infrastructure.Tests/BrewBotApp.Infrastructure.Tests.csproj -c Release -f net10.0 --no-build --no-restore --filter 'FullyQualifiedName~InventoryReceiptRegistrationTests' -- RunConfiguration.MaxCpuCount=0 xUnit.MaxParallelThreads=0
+git diff --check
+```
+
+Run the independent unit projects concurrently. The established root style finding in standalone `Calculators/` requires recording the actual finding, running `dotnet csharpier check server` and solution diagnostics with `--verify-no-changes`, and leaving unrelated files intact. Record exact exit codes, elapsed time, processor/worker counts and concurrency settings.
+
+Use a separate PowerShell runner process for this exact scoped mutating command in RED and GREEN. Give each run unique evidence and lease registry paths. `.env` supplies `BREWBOT_TEST_ADMIN_CONNECTION` for the owned harness. Keep values private. The `cleanup` command must also be rerun with the exact retained registry after any process interruption. Its ownership validation must succeed before escalation or removing evidence. Verify zero remaining owned leases before accepting the step.
+
+```powershell
+$runId = [Guid]::NewGuid().ToString('N')
+$runDirectory = Join-Path (Get-Location).Path ".artifacts/inventory-receipt/$runId"
+New-Item -ItemType Directory -Path $runDirectory | Out-Null
+$env:BREWBOT_TEST_ENV_FILE = (Resolve-Path -LiteralPath '.env').Path
+$env:BREWBOT_TEST_RUN_ID = $runId
+$env:BREWBOT_TEST_OWNERSHIP_DIR = Join-Path $runDirectory 'owned-leases'
+$env:BREWBOT_TEST_RUNNER_PID = [string]$PID
+$env:BREWBOT_TEST_RUNNER_START_UTC_TICKS = [string][Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniversalTime().Ticks
+$testExit = 1
+try {
+    dotnet test server/tests/BrewBotApp.Postgres.IntegrationTests/BrewBotApp.Postgres.IntegrationTests.csproj -c Release -f net10.0 --no-build --no-restore --filter 'FullyQualifiedName~InventoryReceiptDatabaseTests' --logger 'trx;LogFileName=inventory-receipt.trx' --results-directory $runDirectory -- RunConfiguration.MaxCpuCount=0 xUnit.MaxParallelThreads=0
+    $testExit = $LASTEXITCODE
+} finally {
+    dotnet server/tests/BrewBotApp.TestSupport/bin/Release/net10.0/BrewBotApp.TestSupport.dll cleanup --report (Join-Path $runDirectory 'cleanup-report.json')
+    if ($LASTEXITCODE -ne 0) { throw 'Owned inventory receipt lease cleanup failed' }
+}
+exit $testExit
+```
+
+## Exact write scope
+
+- Add `server/src/BrewBotApp.Application/Common/Commands/{CommandResult,CommandError,CommandFailureKind}.cs` and `server/src/BrewBotApp.Application/Inventory/IInventoryReceiptRepository.cs`.
+- Add `server/src/BrewBotApp.Application/Inventory/Models/Commands/{RecordInventoryReceiptCommand,PreparedInventoryReceipt}.cs`, `server/src/BrewBotApp.Application/Inventory/Models/Results/RecordInventoryReceiptResult.cs` and `server/src/BrewBotApp.Application/Inventory/Receipts/{IInventoryReceiptCommands,InventoryReceiptCommands,InventoryReceiptQuantity,InventoryReceiptRequestHash}.cs` as needed.
+- Add `server/src/BrewBotApp.Infrastructure/Repositories/InventoryReceiptRepository.cs` and modify `server/src/BrewBotApp.Infrastructure/DependencyInjection.cs` only for the two registrations.
+- Add `server/tests/BrewBotApp.Application.Tests/Inventory/InventoryReceiptCommandsTests.cs`, `server/tests/BrewBotApp.Infrastructure.Tests/InventoryReceiptRegistrationTests.cs` and `server/tests/BrewBotApp.Postgres.IntegrationTests/Commands/InventoryReceiptDatabaseTests.cs`.
+- Add `docs/agent-tools/inventory/receipt.md`, link it from `docs/agent-tools/README.md` and write `docs/superpowers/reports/2026-12-02-inventory-receipt-antigravity.md`. Temporary runner evidence lives under `.artifacts/inventory-receipt/`. Clean up unneeded step-owned files and retain exact RED/GREEN and cleanup evidence for Codex.
+
+Preserve source outside the allowlist, user files, old and persistent GET databases, and server contracts unrelated to this command. Exclude consumption, adjustments, batch receipts, valuation, association to store or recipe, schema and transport. Staging and commit belong to Codex. Stop commands and writes before `RESULT` with `commands_stopped=true`, then use the shared monitor through `REVIEWING` for the next `READY`.

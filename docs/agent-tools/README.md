@@ -19,6 +19,7 @@
 | Склад | [inventory_list_packages](inventory/packages-reservations.md#inventory_list_packages) | IInventoryPackageQueries.ListPackagesAsync | Application реализован и проверен Codex; tool описан, адаптер отложен |
 | Склад | [inventory_get_package](inventory/packages-reservations.md#inventory_get_package) | IInventoryPackageQueries.GetPackageAsync | Application реализован и проверен Codex; tool описан, адаптер отложен |
 | Склад | [inventory_list_active_reservations](inventory/packages-reservations.md#inventory_list_active_reservations) | IInventoryReservationQueries.ListActiveReservationsAsync | Application реализован и проверен Codex; tool описан, адаптер отложен |
+| Склад | [inventory_record_receipt](inventory/receipt.md#inventory_record_receipt) | IInventoryReceiptCommands.RecordReceiptAsync | Application реализован и проверен Codex на PostgreSQL; tool описан, адаптер отложен |
 | Справочник | [canonical_search_ingredients](canonical/ingredient-search.md#canonical_search_ingredients) | ICanonicalIngredientQueries.SearchAsync | Application реализован и проверен; tool описан, адаптер отложен |
 | Рецепты | [recipe_list](recipes/list-details.md#recipe_list) | IRecipeQueries.ListRecipesAsync | Application реализован и проверен Codex, включая PostgreSQL GET; tool описан, адаптер отложен |
 | Рецепты | [recipe_get_version](recipes/list-details.md#recipe_get_version) | IRecipeQueries.GetVersionAsync | Application реализован и проверен Codex, включая PostgreSQL GET; tool описан, адаптер отложен |
