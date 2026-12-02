@@ -1,3 +1,5 @@
+using BrewBotApp.Application.BrewMeasurements;
+using BrewBotApp.Application.BrewMeasurements.Queries;
 using BrewBotApp.Application.BrewPlans;
 using BrewBotApp.Application.BrewPlans.Queries;
 using BrewBotApp.Application.BrewSessions;
@@ -47,6 +49,7 @@ public static class DependencyInjection
         services.AddScoped<IBrewPlanQueries, BrewPlanQueries>();
         services.AddScoped<IBrewPlanResourcesQueries, BrewPlanResourcesQueries>();
         services.AddScoped<IBrewSessionQueries, BrewSessionQueries>();
+        services.AddScoped<IBrewMeasurementQueries, BrewMeasurementQueries>();
         services.AddScoped<ICarbonationCalculator, CarbonationCalculator>();
         services.AddScoped<IMashAndBoilAdjustmentCalculator, MashAndBoilAdjustmentCalculator>();
         services.AddScoped<IMeasurementCorrectionCalculator, MeasurementCorrectionCalculator>();
@@ -80,6 +83,7 @@ public static class DependencyInjection
         services.AddScoped<IBrewPlanRepository, BrewPlanRepository>();
         services.AddScoped<IBrewPlanResourcesRepository, BrewPlanResourcesRepository>();
         services.AddScoped<IBrewSessionRepository, BrewSessionRepository>();
+        services.AddScoped<IBrewMeasurementRepository, BrewMeasurementRepository>();
         return services;
     }
 }

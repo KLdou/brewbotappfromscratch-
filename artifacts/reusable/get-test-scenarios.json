@@ -194,6 +194,29 @@
         "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanDetailReadTests.Missing_foreign_archived_and_wrong_revision_selectors_are_indistinguishable",
         "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanDetailReadTests.Invalid_ids_auth_owner_guard_and_cancellation_execute_no_sql"
       ]
+    },
+    "measurements.list": {
+      "traitValue": "measurements.list",
+      "description": "Owned brew session measurement list, current revision snapshots, saved corrections, explicit selections, filters and paging",
+      "methods": [
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementListReadTests.S2_default_list_returns_exact_order_precision_snapshots_corrections_and_explicit_roles",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementListReadTests.S2_inclusive_date_bounds_filter_observed_on_and_ignore_audit_timestamps",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementListReadTests.S2_kind_and_stage_filters_trim_normalize_and_omit_unset_headers",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementListReadTests.S2_paging_preserves_total_has_more_and_beyond_end_budget",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementListReadTests.Empty_archived_cancelled_and_foreign_sessions_enforce_visibility_and_zero_value",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementListReadTests.Invalid_unauthenticated_owner_guard_and_cancelled_list_calls_execute_no_sql"
+      ]
+    },
+    "measurements.detail": {
+      "traitValue": "measurements.detail",
+      "description": "Owned brew measurement detail, revision history, saved corrections, explicit selections, and void/unset/archive visibility",
+      "methods": [
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementDetailReadTests.S2_M1_and_M2_details_preserve_revision_history_corrections_snapshots_and_selections",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementDetailReadTests.Cancelled_S5_M10_and_archived_S4_M9_visibility_and_zero_value",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementDetailReadTests.Void_M7_and_unset_M8_return_not_found_in_one_select",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementDetailReadTests.Wrong_actor_missing_ids_and_wrong_session_return_not_found_in_one_select",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementDetailReadTests.Invalid_unauthenticated_owner_guard_and_cancelled_detail_calls_execute_no_sql"
+      ]
     }
   }
 }
