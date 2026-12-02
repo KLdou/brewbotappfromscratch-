@@ -1,6 +1,3 @@
-using System.Buffers.Binary;
-using System.Security.Cryptography;
-using System.Text;
 using BrewBotApp.Application.Common.Commands;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Models.Commands;
@@ -54,9 +51,10 @@ public sealed class InventoryReceiptRepository : IInventoryReceiptRepository
             cancellationToken
         );
 
-        var lockKey = ComputeAdvisoryLockKey(ownerId, receipt.IdempotencyKey);
-        await this.dbContext.Database.ExecuteSqlAsync(
-            $"SELECT pg_catalog.pg_advisory_xact_lock({lockKey})",
+        await InventoryWriteLocks.AcquireIdempotencyLockAsync(
+            this.dbContext,
+            ownerId,
+            receipt.IdempotencyKey,
             cancellationToken
         );
 
@@ -147,6 +145,12 @@ public sealed class InventoryReceiptRepository : IInventoryReceiptRepository
                 )
             );
         }
+
+        await InventoryWriteLocks.AcquireOwnerStockLockAsync(
+            this.dbContext,
+            ownerId,
+            cancellationToken
+        );
 
         var resolvedKind = receipt.IngredientKind;
         if (receipt.CanonicalIngredientId is Guid canonicalId)
@@ -276,13 +280,6 @@ public sealed class InventoryReceiptRepository : IInventoryReceiptRepository
                 false
             )
         );
-    }
-
-    private static long ComputeAdvisoryLockKey(Guid ownerId, string idempotencyKey)
-    {
-        var lockInput = $"brewbot:inv-receipt:v1:{ownerId:N}:{idempotencyKey}";
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(lockInput));
-        return BinaryPrimitives.ReadInt64BigEndian(hash.AsSpan(0, 8));
     }
 
     private static CommandResult<RecordInventoryReceiptResult> Failure(

@@ -29,6 +29,25 @@ internal static class InventoryReceiptQuantity
         out decimal canonicalAmount,
         out string canonicalUnit,
         out CommandError? error
+    ) =>
+        TryNormalize(
+            amount,
+            rawUnit,
+            allowZero: false,
+            amountFieldName: "Amount",
+            out canonicalAmount,
+            out canonicalUnit,
+            out error
+        );
+
+    public static bool TryNormalize(
+        decimal amount,
+        string? rawUnit,
+        bool allowZero,
+        string amountFieldName,
+        out decimal canonicalAmount,
+        out string canonicalUnit,
+        out CommandError? error
     )
     {
         canonicalAmount = 0m;
@@ -44,15 +63,22 @@ internal static class InventoryReceiptQuantity
             return false;
         }
 
-        if (amount <= 0m)
+        if (amount < 0m || (!allowZero && amount == 0m))
         {
-            error = new CommandError(CommandFailureKind.InvalidRequest, "Amount");
+            error = new CommandError(CommandFailureKind.InvalidRequest, amountFieldName);
             return false;
+        }
+
+        if (amount == 0m)
+        {
+            canonicalAmount = 0m;
+            canonicalUnit = definition.CanonicalUnit;
+            return true;
         }
 
         if (definition.IsCount && decimal.Truncate(amount) != amount)
         {
-            error = new CommandError(CommandFailureKind.InvalidRequest, "Amount");
+            error = new CommandError(CommandFailureKind.InvalidRequest, amountFieldName);
             return false;
         }
 
@@ -68,13 +94,13 @@ internal static class InventoryReceiptQuantity
         }
         catch (OverflowException)
         {
-            error = new CommandError(CommandFailureKind.InvalidRequest, "Amount");
+            error = new CommandError(CommandFailureKind.InvalidRequest, amountFieldName);
             return false;
         }
 
         if (converted <= 0m || converted > maxNumeric18Scale6)
         {
-            error = new CommandError(CommandFailureKind.InvalidRequest, "Amount");
+            error = new CommandError(CommandFailureKind.InvalidRequest, amountFieldName);
             return false;
         }
 
