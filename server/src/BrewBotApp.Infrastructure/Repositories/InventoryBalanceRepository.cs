@@ -2,7 +2,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using BrewBotApp.Application.Common.Commands;
 using BrewBotApp.Application.Inventory;
-using BrewBotApp.Application.Inventory.Balances;
 using BrewBotApp.Application.Inventory.Models.Commands;
 using BrewBotApp.Application.Inventory.Models.Results;
 using BrewBotApp.Application.Persistence;
@@ -19,7 +18,6 @@ public sealed class InventoryBalanceRepository : IInventoryBalanceRepository
     private const string operationKind = "CorrectInventoryPackageBalance";
     private const string operationStatusCommitted = "Committed";
     private const string adjustmentTransactionKind = "ManualAdjustment";
-    private const string reservationStatusActive = "Active";
     private const string auditEntityKind = "InventoryItem";
     private const string auditActionCorrected = "InventoryPackageBalanceCorrected";
     private const string idempotencyUniqueConstraint = "uq_domain_operation_idempotency";
@@ -152,7 +150,8 @@ public sealed class InventoryBalanceRepository : IInventoryBalanceRepository
         var deltaAmount = correctedAmount - previousAmount;
         var resultingConcurrencyVersion = package.ConcurrencyVersion + 1L;
 
-        var shortfalls = await ComputeShortfallsAsync(
+        var shortfalls = await InventoryReservationShortfalls.ComputeAsync(
+            this.unitOfWork,
             ownerId,
             package,
             previousAmount,
@@ -402,112 +401,13 @@ public sealed class InventoryBalanceRepository : IInventoryBalanceRepository
         );
     }
 
-    private async Task<IReadOnlyList<InventoryBalanceShortfall>> ComputeShortfallsAsync(
-        Guid ownerId,
-        InventoryItemRow package,
-        decimal previousAmount,
-        decimal correctedAmount,
-        CancellationToken cancellationToken
-    )
-    {
-        IReadOnlyList<InventoryReservationShortfallCalculator.PoolPackageBalance> poolPackages;
-        IReadOnlyList<InventoryReservationShortfallCalculator.ActiveReservationSnapshot> reservations;
-
-        if (package.CanonicalIngredientId is Guid canonicalId)
-        {
-            poolPackages = await this
-                .unitOfWork.GetTable<InventoryItemRow>()
-                .AsNoTracking()
-                .Where(item =>
-                    item.UserId == ownerId
-                    && item.ArchivedAt == null
-                    && item.CanonicalIngredientId == canonicalId
-                    && item.InitialUnit == package.InitialUnit
-                )
-                .Select(item => new InventoryReservationShortfallCalculator.PoolPackageBalance(
-                    item.Id,
-                    item.CurrentAmount
-                ))
-                .ToListAsync(cancellationToken);
-
-            var poolPackageIds = poolPackages.Select(p => p.PackageId).ToArray();
-            reservations = await this
-                .unitOfWork.GetTable<InventoryReservationRow>()
-                .AsNoTracking()
-                .Where(r =>
-                    r.UserId == ownerId
-                    && r.Status == reservationStatusActive
-                    && r.RequiredUnit == package.InitialUnit
-                    && r.ReservedAmount > 0m
-                    && (
-                        (
-                            r.InventoryItemId != null
-                            && poolPackageIds.Contains(r.InventoryItemId.Value)
-                        ) || (r.InventoryItemId == null && r.CanonicalIngredientId == canonicalId)
-                    )
-                )
-                .Select(r => new InventoryReservationShortfallCalculator.ActiveReservationSnapshot(
-                    r.BrewPlanId,
-                    r.InventoryItemId,
-                    r.CanonicalIngredientId,
-                    r.ReservedAmount,
-                    r.RequiredUnit
-                ))
-                .ToListAsync(cancellationToken);
-        }
-        else
-        {
-            poolPackages =
-            [
-                new InventoryReservationShortfallCalculator.PoolPackageBalance(
-                    package.Id,
-                    previousAmount
-                ),
-            ];
-            reservations = await this
-                .unitOfWork.GetTable<InventoryReservationRow>()
-                .AsNoTracking()
-                .Where(r =>
-                    r.UserId == ownerId
-                    && r.Status == reservationStatusActive
-                    && r.RequiredUnit == package.InitialUnit
-                    && r.ReservedAmount > 0m
-                    && r.InventoryItemId == package.Id
-                )
-                .Select(r => new InventoryReservationShortfallCalculator.ActiveReservationSnapshot(
-                    r.BrewPlanId,
-                    r.InventoryItemId,
-                    r.CanonicalIngredientId,
-                    r.ReservedAmount,
-                    r.RequiredUnit
-                ))
-                .ToListAsync(cancellationToken);
-        }
-
-        return InventoryReservationShortfallCalculator.Calculate(
-            package.Id,
-            package.CanonicalIngredientId,
-            package.InitialUnit,
-            previousAmount,
-            correctedAmount,
-            poolPackages,
-            reservations
-        );
-    }
-
     private static JsonDocument SerializeAlertSnapshot(
         IReadOnlyList<InventoryBalanceShortfall> shortfalls
     )
     {
         var payload = new AuditAlertPayload(
             auditPayloadSchemaVersion,
-            shortfalls
-                .Select(s => new AuditShortfallPayload(
-                    s.Scope.ToString(),
-                    s.MissingAmount,
-                    [.. s.BrewPlanIds]
-                ))
-                .ToArray()
+            InventoryShortfallAuditJson.ToPayloads(shortfalls)
         );
 
         return JsonSerializer.SerializeToDocument(payload);
@@ -525,110 +425,9 @@ public sealed class InventoryBalanceRepository : IInventoryBalanceRepository
         }
 
         var root = document.RootElement;
-        if (
-            root.ValueKind != JsonValueKind.Object
-            || !root.TryGetProperty("schemaVersion", out var versionElement)
-            || versionElement.ValueKind != JsonValueKind.Number
-            || !versionElement.TryGetInt32(out var schemaVersion)
-            || schemaVersion != auditPayloadSchemaVersion
-            || !root.TryGetProperty("shortfalls", out var shortfallsElement)
-            || shortfallsElement.ValueKind != JsonValueKind.Array
-            || shortfallsElement.GetArrayLength() > 2
-        )
-        {
-            return false;
-        }
-
-        var parsed = new List<InventoryBalanceShortfall>();
-        var seenPackage = false;
-        var seenCanonicalPool = false;
-
-        foreach (var item in shortfallsElement.EnumerateArray())
-        {
-            if (
-                item.ValueKind != JsonValueKind.Object
-                || !item.TryGetProperty("scope", out var scopeElement)
-                || scopeElement.ValueKind != JsonValueKind.String
-            )
-            {
-                return false;
-            }
-
-            InventoryBalanceShortfallScope scope;
-            var scopeText = scopeElement.GetString();
-            if (
-                string.Equals(
-                    scopeText,
-                    nameof(InventoryBalanceShortfallScope.Package),
-                    StringComparison.Ordinal
-                )
-            )
-            {
-                if (seenPackage || seenCanonicalPool)
-                {
-                    return false;
-                }
-
-                seenPackage = true;
-                scope = InventoryBalanceShortfallScope.Package;
-            }
-            else if (
-                string.Equals(
-                    scopeText,
-                    nameof(InventoryBalanceShortfallScope.CanonicalPool),
-                    StringComparison.Ordinal
-                )
-            )
-            {
-                if (seenCanonicalPool)
-                {
-                    return false;
-                }
-
-                seenCanonicalPool = true;
-                scope = InventoryBalanceShortfallScope.CanonicalPool;
-            }
-            else
-            {
-                return false;
-            }
-
-            if (
-                !item.TryGetProperty("missingAmount", out var missingElement)
-                || missingElement.ValueKind != JsonValueKind.Number
-                || !missingElement.TryGetDecimal(out var missingAmount)
-                || missingAmount <= 0m
-                || !item.TryGetProperty("brewPlanIds", out var plansElement)
-                || plansElement.ValueKind != JsonValueKind.Array
-                || plansElement.GetArrayLength() == 0
-            )
-            {
-                return false;
-            }
-
-            var planIds = new List<Guid>(plansElement.GetArrayLength());
-            var seenPlans = new HashSet<Guid>();
-            foreach (var planElement in plansElement.EnumerateArray())
-            {
-                if (
-                    planElement.ValueKind != JsonValueKind.String
-                    || !Guid.TryParse(planElement.GetString(), out var planId)
-                    || planId == Guid.Empty
-                    || !seenPlans.Add(planId)
-                )
-                {
-                    return false;
-                }
-
-                planIds.Add(planId);
-            }
-
-            planIds.Sort();
-            parsed.Add(new InventoryBalanceShortfall(scope, missingAmount, planIds));
-        }
-
-        shortfalls = parsed;
-        return true;
+        return InventoryShortfallAuditJson.TryReadSchemaVersion(root, auditPayloadSchemaVersion)
+            && root.TryGetProperty("shortfalls", out var shortfallsElement)
+            && InventoryShortfallAuditJson.TryParseArray(shortfallsElement, out shortfalls);
     }
 
     private static CommandResult<CorrectInventoryPackageBalanceResult> Failure(
@@ -638,12 +437,7 @@ public sealed class InventoryBalanceRepository : IInventoryBalanceRepository
 
     private sealed record AuditAlertPayload(
         [property: JsonPropertyName("schemaVersion")] int SchemaVersion,
-        [property: JsonPropertyName("shortfalls")] IReadOnlyList<AuditShortfallPayload> Shortfalls
-    );
-
-    private sealed record AuditShortfallPayload(
-        [property: JsonPropertyName("scope")] string Scope,
-        [property: JsonPropertyName("missingAmount")] decimal MissingAmount,
-        [property: JsonPropertyName("brewPlanIds")] IReadOnlyList<Guid> BrewPlanIds
+        [property: JsonPropertyName("shortfalls")]
+            IReadOnlyList<InventoryShortfallAuditJson.AuditShortfallPayload> Shortfalls
     );
 }
