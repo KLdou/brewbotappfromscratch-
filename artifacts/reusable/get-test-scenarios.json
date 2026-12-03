@@ -126,7 +126,8 @@
         "BrewBotApp.Get.IntegrationTests.Queries.ReadFixtureProfileReadTests.Unselected_profile_refuses_the_active_generation_using_only_reader_preflight",
         "BrewBotApp.Get.IntegrationTests.Queries.ReadFixtureProfileReadTests.Resource_profile_and_predecessor_are_not_interchangeable_on_the_active_store",
         "BrewBotApp.Get.IntegrationTests.Queries.ReadFixtureProfileReadTests.Session_detail_and_resource_profiles_are_not_interchangeable_on_the_active_store",
-        "BrewBotApp.Get.IntegrationTests.Queries.ReadFixtureProfileReadTests.Measurement_and_session_detail_profiles_are_not_interchangeable_on_the_active_store"
+        "BrewBotApp.Get.IntegrationTests.Queries.ReadFixtureProfileReadTests.Measurement_and_session_detail_profiles_are_not_interchangeable_on_the_active_store",
+        "BrewBotApp.Get.IntegrationTests.Queries.ReadFixtureProfileReadTests.Inventory_history_and_measurement_profiles_are_not_interchangeable_on_the_active_store"
       ]
     },
     "plans.list": {

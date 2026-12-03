@@ -15,6 +15,11 @@ public sealed class ReadFixtureSourceDriftTests
     [InlineData("detail-query", "fixture", "brew-session-detail-v1")]
     [InlineData("measurement-encoder", "fixture", "brew-measurement-v1")]
     [InlineData("measurement-query", "fixture", "brew-measurement-v1")]
+    [InlineData("history-data", "fixture", "inventory-history-v1")]
+    [InlineData("history-encoder", "fixture", "inventory-history-v1")]
+    [InlineData("history-profile-data", "fixture", "inventory-history-v1")]
+    [InlineData("history-query", "fixture", "inventory-history-v1")]
+    [InlineData("history-profile", "fixture", "inventory-history-v1")]
     public async Task Candidate_generation_detects_source_drift_without_changing_fixture_data(
         string source,
         string fingerprint,
@@ -27,6 +32,7 @@ public sealed class ReadFixtureSourceDriftTests
             "brew-plan-resources-v1" => "brew-plan-resources-fixtures.manifest.json",
             "brew-session-detail-v1" => "brew-session-detail-fixtures.manifest.json",
             "brew-measurement-v1" => "brew-measurement-fixtures.manifest.json",
+            "inventory-history-v1" => "inventory-history-fixtures.manifest.json",
             _ => "brew-plan-fixtures.manifest.json",
         };
         var target = Path.Combine(mirror.Directory, fileName);
@@ -64,6 +70,26 @@ public sealed class ReadFixtureSourceDriftTests
             "measurement-query" => Path.Combine(
                 mirror.SupportRoot,
                 "Postgres/Reads/BrewMeasurementFixtureQueries.cs"
+            ),
+            "history-data" => Path.Combine(
+                mirror.SupportRoot,
+                "Fixtures/Reads/InventoryHistoryFixtureData.cs"
+            ),
+            "history-encoder" => Path.Combine(
+                mirror.SupportRoot,
+                "Fixtures/Reads/InventoryHistoryFixtureEncoder.cs"
+            ),
+            "history-profile-data" => Path.Combine(
+                mirror.SupportRoot,
+                "Fixtures/Reads/InventoryHistoryFixtureProfileData.cs"
+            ),
+            "history-query" => Path.Combine(
+                mirror.SupportRoot,
+                "Postgres/Reads/InventoryHistoryFixtureQueries.cs"
+            ),
+            "history-profile" => Path.Combine(
+                mirror.SupportRoot,
+                "Postgres/Reads/InventoryHistoryReadFixtureProfile.cs"
             ),
             _ => throw new ArgumentException("Unknown test source.", nameof(source)),
         };
@@ -128,6 +154,18 @@ public sealed class ReadFixtureSourceDriftTests
         "brew-session-detail-fixtures.pre-measurement.manifest.json"
     )]
     [InlineData("brew-measurement-v1", "brew-session-detail-fixtures.manifest.json")]
+    [InlineData("brew-measurement-v1", "inventory-history-fixtures.manifest.json")]
+    [InlineData(
+        "brew-measurement-v1",
+        "brew-measurement-fixtures.pre-inventory-history.manifest.json"
+    )]
+    [InlineData("inventory-history-v1", "arbitrary-manifest.json")]
+    [InlineData("inventory-history-v1", "INVENTORY-HISTORY-FIXTURES.MANIFEST.JSON")]
+    [InlineData(
+        "inventory-history-v1",
+        "brew-measurement-fixtures.pre-inventory-history.manifest.json"
+    )]
+    [InlineData("inventory-history-v1", "brew-measurement-fixtures.manifest.json")]
     public async Task Nonbaseline_generator_requires_exact_selected_profile_filename(
         string profileId,
         string fileName
@@ -155,6 +193,10 @@ public sealed class ReadFixtureSourceDriftTests
     [InlineData("BREW-MEASUREMENT-FIXTURES.MANIFEST.JSON")]
     [InlineData("brew-session-detail-fixtures.pre-measurement.manifest.json")]
     [InlineData("BREW-SESSION-DETAIL-FIXTURES.PRE-MEASUREMENT.MANIFEST.JSON")]
+    [InlineData("inventory-history-fixtures.manifest.json")]
+    [InlineData("INVENTORY-HISTORY-FIXTURES.MANIFEST.JSON")]
+    [InlineData("brew-measurement-fixtures.pre-inventory-history.manifest.json")]
+    [InlineData("BREW-MEASUREMENT-FIXTURES.PRE-INVENTORY-HISTORY.MANIFEST.JSON")]
     public async Task Baseline_generator_cannot_overwrite_protected_assets_using_filename_casing(
         string fileName
     )
@@ -208,6 +250,46 @@ public sealed class ReadFixtureSourceDriftTests
         "brew-session-detail-fixtures.pre-measurement.manifest.json",
         "BREW-SESSION-DETAIL-FIXTURES.PRE-MEASUREMENT.MANIFEST.JSON "
     )]
+    [InlineData(
+        "inventory-history-fixtures.manifest.json",
+        "inventory-history-fixtures.manifest.json"
+    )]
+    [InlineData(
+        "inventory-history-fixtures.manifest.json",
+        "inventory-history-fixtures.manifest.json."
+    )]
+    [InlineData(
+        "inventory-history-fixtures.manifest.json",
+        "inventory-history-fixtures.manifest.json "
+    )]
+    [InlineData(
+        "inventory-history-fixtures.manifest.json",
+        "INVENTORY-HISTORY-FIXTURES.MANIFEST.JSON."
+    )]
+    [InlineData(
+        "inventory-history-fixtures.manifest.json",
+        "INVENTORY-HISTORY-FIXTURES.MANIFEST.JSON "
+    )]
+    [InlineData(
+        "brew-measurement-fixtures.pre-inventory-history.manifest.json",
+        "brew-measurement-fixtures.pre-inventory-history.manifest.json"
+    )]
+    [InlineData(
+        "brew-measurement-fixtures.pre-inventory-history.manifest.json",
+        "brew-measurement-fixtures.pre-inventory-history.manifest.json."
+    )]
+    [InlineData(
+        "brew-measurement-fixtures.pre-inventory-history.manifest.json",
+        "brew-measurement-fixtures.pre-inventory-history.manifest.json "
+    )]
+    [InlineData(
+        "brew-measurement-fixtures.pre-inventory-history.manifest.json",
+        "BREW-MEASUREMENT-FIXTURES.PRE-INVENTORY-HISTORY.MANIFEST.JSON."
+    )]
+    [InlineData(
+        "brew-measurement-fixtures.pre-inventory-history.manifest.json",
+        "BREW-MEASUREMENT-FIXTURES.PRE-INVENTORY-HISTORY.MANIFEST.JSON "
+    )]
     public async Task Baseline_generator_refuses_canonical_and_windows_normalized_protected_targets(
         string canonicalFileName,
         string requestedFileName
@@ -240,6 +322,9 @@ public sealed class ReadFixtureSourceDriftTests
     [InlineData("brew-measurement-v1", "brew-measurement-fixtures.manifest.json.")]
     [InlineData("brew-measurement-v1", "brew-measurement-fixtures.manifest.json ")]
     [InlineData("brew-measurement-v1", "BREW-MEASUREMENT-FIXTURES.MANIFEST.JSON.")]
+    [InlineData("inventory-history-v1", "inventory-history-fixtures.manifest.json.")]
+    [InlineData("inventory-history-v1", "inventory-history-fixtures.manifest.json ")]
+    [InlineData("inventory-history-v1", "INVENTORY-HISTORY-FIXTURES.MANIFEST.JSON.")]
     public async Task Candidate_generator_refuses_windows_normalized_target_and_preserves_canonical_file(
         string profileId,
         string requestedFileName
@@ -289,6 +374,42 @@ public sealed class ReadFixtureSourceDriftTests
         Assert.Contains("Failed: 1", stale.Output, StringComparison.Ordinal);
         Assert.Contains(
             "The BrewMeasurement fixture snapshot is stale.",
+            stale.Output,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain("FileNotFoundException", stale.Output, StringComparison.Ordinal);
+        Assert.DoesNotContain("unsupported", stale.Output, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("history-encoder", "Fixtures/Reads/InventoryHistoryFixtureEncoder.cs")]
+    [InlineData("history-query", "Postgres/Reads/InventoryHistoryFixtureQueries.cs")]
+    public async Task Inventory_history_profile_loader_accepts_fresh_asset_and_refuses_unchanged_asset_after_source_drift(
+        string _,
+        string relativeSourcePath
+    )
+    {
+        using var mirror = new SourceMirror();
+        const string filter =
+            "FullyQualifiedName=BrewBotApp.Infrastructure.Tests.Postgres.InventoryHistoryReadFixtureProfileTests.Current_manifest_preserves_observed_drift_and_requires_explicit_inputs";
+
+        var fresh = await mirror.RunFilteredInfrastructureTest(filter);
+        Assert.Equal(0, fresh.ExitCode);
+        Assert.Contains("Total tests: 1", fresh.Output, StringComparison.Ordinal);
+        Assert.Contains("Passed: 1", fresh.Output, StringComparison.Ordinal);
+
+        var changedPath = Path.Combine(
+            mirror.SupportRoot,
+            relativeSourcePath.Replace('/', Path.DirectorySeparatorChar)
+        );
+        File.AppendAllText(changedPath, "\n// isolated behavioral stale-loader probe\n");
+
+        var stale = await mirror.RunFilteredInfrastructureTest(filter);
+        Assert.NotEqual(0, stale.ExitCode);
+        Assert.Contains("Total tests: 1", stale.Output, StringComparison.Ordinal);
+        Assert.Contains("Failed: 1", stale.Output, StringComparison.Ordinal);
+        Assert.Contains(
+            "The InventoryHistory fixture snapshot is stale.",
             stale.Output,
             StringComparison.Ordinal
         );

@@ -1,0 +1,162 @@
+{
+  "manifestVersion": 1,
+  "schemaSha256": "599756cee09a973ee69905254b5ec6e2b746f87d5814d904e6abc23dd57be78b",
+  "migrations": [
+    "20261007192548_InitialFullSchema"
+  ],
+  "fixtureSha256": "164d7721ea8c6dd623640c89492f5d7eac2ede49a95a8b9121c967f52a7d63df",
+  "tables": [
+    {
+      "tableName": "app_user",
+      "rowCount": 2,
+      "contentSha256": "15e489a271b82ad4c35daaa6fe4cc1c9d32e5e8c72d7da4dbb3cb5b2ba6d8f90"
+    },
+    {
+      "tableName": "beer_style",
+      "rowCount": 2,
+      "contentSha256": "eac2ab160f3a2b2fa0b7b6f788717bfab236ac6a66cf9847256b961709ceb342"
+    },
+    {
+      "tableName": "brew_ingredient_usage",
+      "rowCount": 5,
+      "contentSha256": "c51b92db188b57358451b4e87b589912e51f5ec3d05a5490a1e19f3b2678ba25"
+    },
+    {
+      "tableName": "brew_measurement",
+      "rowCount": 10,
+      "contentSha256": "666304884b026710fe4c908df68419229a673ce7c0d489ad2156a546585ac05a"
+    },
+    {
+      "tableName": "brew_measurement_selection",
+      "rowCount": 3,
+      "contentSha256": "1d13fed1be8782a3d73edd5abaedd0c0e4ec49aa62a5c7aa50d48ae89e17ee00"
+    },
+    {
+      "tableName": "brew_plan",
+      "rowCount": 10,
+      "contentSha256": "bd73efcc75aeb0881944f077750ebfb5153b073842d2f95b8a0de8196734d7cb"
+    },
+    {
+      "tableName": "brew_plan_equipment",
+      "rowCount": 8,
+      "contentSha256": "631b9bfbfff1bc61180163883cff7daf0f99a6671751e2df854f79ea9399b82b"
+    },
+    {
+      "tableName": "brew_plan_ingredient",
+      "rowCount": 21,
+      "contentSha256": "f88b3c933ba919a897ce87d34cc857e8617177a1125e1c1759f2e55893610a1e"
+    },
+    {
+      "tableName": "brew_plan_revision",
+      "rowCount": 12,
+      "contentSha256": "cb66f08abc829b9a0a23f8b908f7b8b11cfc75ad7ea12227b26e597d91376fb8"
+    },
+    {
+      "tableName": "brew_plan_step",
+      "rowCount": 10,
+      "contentSha256": "4dbdfd2ded02796a2beec1bbad952385b9b278a4d1764459d9f67b48bcc3d1d0"
+    },
+    {
+      "tableName": "brew_plan_water",
+      "rowCount": 8,
+      "contentSha256": "c1898f54019a6f05f5cad2122ae985592c5b68abdb53d180bd5a3dbfd13774fd"
+    },
+    {
+      "tableName": "brew_plan_water_addition",
+      "rowCount": 5,
+      "contentSha256": "580725687fba05360f690305942f0f75d2f4e239a7e43b6f54641e6c537533a2"
+    },
+    {
+      "tableName": "brew_session",
+      "rowCount": 5,
+      "contentSha256": "41acc03236d39d09aa38360e2b2f7aad84019ee9f799fdc384d136969e222576"
+    },
+    {
+      "tableName": "brew_session_step",
+      "rowCount": 3,
+      "contentSha256": "72c2e7ee03a37a510547d03116babe197a21089c34226ce6abe5580526d544b5"
+    },
+    {
+      "tableName": "brew_usage_revision",
+      "rowCount": 6,
+      "contentSha256": "ced0156893401563e41c313935dcdf81296fe752884d3d0a941978c38b2b14d5"
+    },
+    {
+      "tableName": "canonical_ingredient",
+      "rowCount": 369,
+      "contentSha256": "16ef86ea42ac48c5258e75254c96254206581016426e61439ec456ba21a311e7"
+    },
+    {
+      "tableName": "domain_operation",
+      "rowCount": 28,
+      "contentSha256": "803ebf825ed6ef4dc51056184291d54ace712050a35462dea832d1956faa5279"
+    },
+    {
+      "tableName": "equipment",
+      "rowCount": 12,
+      "contentSha256": "8b1839e13057a312742c8e6621b4dccc11401d8b130d9d32dd727a4820b40c08"
+    },
+    {
+      "tableName": "equipment_power",
+      "rowCount": 6,
+      "contentSha256": "7ec57d4e87a15472bc633f733e0db349a30194eda3cb3e0a2de10afe92522223"
+    },
+    {
+      "tableName": "inventory_item",
+      "rowCount": 10,
+      "contentSha256": "324e0226400943e775c584e3dcbc5db6177ca683853e4afd5d67d353d0742cb4"
+    },
+    {
+      "tableName": "inventory_reservation",
+      "rowCount": 6,
+      "contentSha256": "b23442d132a8efe7fceb59a50e6bc9f87fc71e045c79b30bf8f9455c204e6d46"
+    },
+    {
+      "tableName": "inventory_transaction",
+      "rowCount": 6,
+      "contentSha256": "6b4f06cffcfc6069fc35a66ddb5b33c26764aa0f049afcd2f91203031ca62af1"
+    },
+    {
+      "tableName": "measurement_correction",
+      "rowCount": 4,
+      "contentSha256": "861efb3ec8df378fb24cacf33d99c96fe04881b77a9349162a0cf44c0f1bf4c1"
+    },
+    {
+      "tableName": "measurement_device",
+      "rowCount": 3,
+      "contentSha256": "a78f753a625d279b0b019fb695a77255c8b2afe791dd4292e80d16c1b3a6a71c"
+    },
+    {
+      "tableName": "measurement_revision",
+      "rowCount": 11,
+      "contentSha256": "b707ff734f4e40a78e9bd8a9bbf7fead84060913036e46dd5decc6f1e1feb589"
+    },
+    {
+      "tableName": "recipe",
+      "rowCount": 9,
+      "contentSha256": "f2e25c888613abe2f3504cc1e774b15aa866d21377074758821182667dcebd62"
+    },
+    {
+      "tableName": "recipe_ingredient",
+      "rowCount": 7,
+      "contentSha256": "6d7c372cd811818ca664974fe8df99d9efc121bfab9dcd43875a8a5f6a878145"
+    },
+    {
+      "tableName": "recipe_step",
+      "rowCount": 6,
+      "contentSha256": "4dce554c458068c60f7def4cac001ec5441b0816aafb97cbc377969b65289028"
+    },
+    {
+      "tableName": "recipe_version",
+      "rowCount": 11,
+      "contentSha256": "a9e04e024913b2585c7d80b521a84229fc55a55fa16de7b0326f4dd0228aef47"
+    },
+    {
+      "tableName": "water_profile",
+      "rowCount": 2,
+      "contentSha256": "cb5534c5fa976d16e1113b7d90cefbc7011a2aa85f420a2d88bdd198089149ec"
+    }
+  ],
+  "migrationSourceSha256": "b7f28b204ae12a3955d6296b5783777312a6ac81de9f4129f3cefb060aec3892",
+  "fixtureSourceSha256": "370b9a09d34eb88883b840444ccc1e10c1109d2057ec86fc5aa6469561472579"
+}
