@@ -344,6 +344,7 @@ public static class BrewPlanFixtureUpdateGuard
             && !ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Resources)
             && !ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.SessionDetail)
             && !ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Measurement)
+            && !ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.InventoryHistory)
         )
         {
             throw new ArgumentOutOfRangeException(
@@ -360,6 +361,7 @@ public static class BrewPlanFixtureUpdateGuard
             ? BuildLegacyBaselineTables(definition)
         : ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Resources)
         || ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Measurement)
+        || ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.InventoryHistory)
             ? BuildSourceWithEmptyAdditionalTables(definition)
         : ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.SessionDetail)
             ? BuildSessionDetailBaselineTables(definition)

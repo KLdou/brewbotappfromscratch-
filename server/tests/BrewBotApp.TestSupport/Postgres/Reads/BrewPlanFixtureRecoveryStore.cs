@@ -373,6 +373,10 @@ public sealed class BrewPlanFixtureRecoveryStore : IBrewPlanFixtureRecoveryStore
             ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.Resources)
             || ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.SessionDetail)
             || ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.Measurement)
+            || ReferenceEquals(
+                this.definition,
+                BrewPlanFixtureTransitionDefinition.InventoryHistory
+            )
         )
         {
             return ReplaceSettingsProfileValue(

@@ -19,13 +19,18 @@ public sealed class BrewPlanDetailReadTests(PersistentGetFixture fixture)
         "60d0ce8119aa3a02241e1a0522ab97671d063191c421dd72cbe7aee451c42b6c";
     private const string measurementFixtureSha =
         "ea1ea896af7f25f9d47515c43242a37ed977830c007d7d662713ed9ab89ee53a";
+    private const string inventoryHistoryFixtureSha =
+        "164d7721ea8c6dd623640c89492f5d7eac2ede49a95a8b9121c967f52a7d63df";
     private readonly PersistentGetFixture fixture = fixture;
 
     private bool HasResourcesFixture =>
         this.fixture.Identity?.FixtureSha256 switch
         {
             BrewPlanFixtureUpdateGuard.CandidateHash => false,
-            resourcesFixtureSha or sessionDetailFixtureSha or measurementFixtureSha => true,
+            resourcesFixtureSha
+            or sessionDetailFixtureSha
+            or measurementFixtureSha
+            or inventoryHistoryFixtureSha => true,
             _ => throw new InvalidOperationException(
                 "A verified BrewPlan fixture profile is required."
             ),

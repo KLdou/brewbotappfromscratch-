@@ -36,7 +36,9 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
     {
         ArgumentNullException.ThrowIfNull(definition);
         IBrewPlanFixtureBatchFactory factory =
-            ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Measurement)
+            ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.InventoryHistory)
+                ? new InventoryHistoryFixtureBatchFactory()
+            : ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.Measurement)
                 ? new BrewMeasurementFixtureBatchFactory()
             : ReferenceEquals(definition, BrewPlanFixtureTransitionDefinition.SessionDetail)
                 ? new BrewSessionDetailFixtureBatchFactory()
@@ -60,11 +62,13 @@ public sealed class BrewPlanReadFixtureUpdater : IBrewPlanReadFixtureUpdater
     internal bool UsesResourceGrantChecks =>
         ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.Resources)
         || ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.SessionDetail)
-        || ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.Measurement);
+        || ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.Measurement)
+        || ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.InventoryHistory);
 
     internal bool VerifiesCandidateReaderAddedGrants =>
         ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.SessionDetail)
-        || ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.Measurement);
+        || ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.Measurement)
+        || ReferenceEquals(this.definition, BrewPlanFixtureTransitionDefinition.InventoryHistory);
 
     internal async Task<BrewPlanFixtureUpdateResult> CompleteRecoveryFromClassifiedStateAsync(
         BrewPlanFixtureUpdateOptions options,
