@@ -61,9 +61,15 @@
   executor is `antigravity` or `luna`. Keep raw logs/TRX/temporary evidence in ignored `.artifacts/`.
   A report must identify the assignment, changed files, exact commands/results, limitations,
   cleanup and confirmation that writes/commands have stopped. Never claim a gate from checkboxes.
-- Codex hands off the next authorized task after acceptance and commit of the current task;
-  preparation may overlap under the test-first pipeline below. Limit each task family to three
-  correction rounds; then ask the user. Honor stop requests and `.agent-exchange/STOP`.
+- As soon as Codex accepts a task, completes its verification and cleanup, and records its
+  focused commit hash, start the next task in the active workstream without asking whether to
+  continue. Use the agreed sequence when one exists. Otherwise select the next bounded task
+  from the accepted requirements and their dependencies within that workstream. Start its
+  preparation immediately and assign it to the selected executor as soon as it is ready.
+  In file mode publish the next `READY` without an intervening `DONE`, then keep monitoring.
+  Preparation may overlap under the test-first pipeline below. Follow the [continuation policy](docs/agent-collaboration.md#автоматический-переход-к-следующей-задаче)
+  for decisions that require user input. Limit each task family to three correction rounds;
+  then ask the user. Honor stop requests and `.agent-exchange/STOP`.
 - Keep temporary evidence under ignored `.artifacts/` or `.superpowers/`, never a root `worker/`.
 - Clean up execution artifacts at the end of every step. The implementer removes unneeded
   temporary files before handoff; Codex removes remaining temporary evidence after acceptance,

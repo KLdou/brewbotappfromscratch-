@@ -17,7 +17,9 @@ development instructions for this new repository. Old BrewBotApp contracts are r
 - After publishing RESULT, follow [scripted wait](docs/agent-file-protocol.md#scripted-wait)
   with the shared PowerShell monitor. Repeat after TIMEOUT; on fresh READY independently
   validate and claim the assignment. Do not spawn a model solely for polling.
-  During RESULT/REVIEWING, do not edit implementation files.
+  During RESULT/REVIEWING, keep waiting for Codex to prepare the next assignment within the
+  active workstream. Claim the next READY without an extra user message. Leave implementation
+  files untouched until the next successful claim.
 - Run the assignment's exact gates, diagnose failures, and mark checklist items complete
   only with actual evidence. In-memory execution does not verify PostgreSQL.
 - The user's [targeted integration policy](docs/decisions/2026-10-11-targeted-integration-tests.md)
