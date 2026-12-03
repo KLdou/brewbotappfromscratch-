@@ -3,6 +3,7 @@ using BrewBotApp.Application.Common.Models.Ingredients;
 using BrewBotApp.Application.Common.Validation;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Models.Filters;
+using BrewBotApp.Application.Inventory.Models.Queries;
 using BrewBotApp.Application.Inventory.Models.Results;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
@@ -15,6 +16,7 @@ public sealed class InventoryRepository : IInventoryRepository
     private readonly IUnitOfWork unitOfWork;
     private readonly IRepository<InventoryItemRow> itemRepository;
     private readonly IRepository<InventoryReservationRow> reservationRepository;
+    private readonly IRepository<InventoryTransactionRow> transactionRepository;
 
     public InventoryRepository(IUnitOfWork unitOfWork)
     {
@@ -22,6 +24,7 @@ public sealed class InventoryRepository : IInventoryRepository
         this.unitOfWork = unitOfWork;
         this.itemRepository = unitOfWork.GetRepository<InventoryItemRow>();
         this.reservationRepository = unitOfWork.GetRepository<InventoryReservationRow>();
+        this.transactionRepository = unitOfWork.GetRepository<InventoryTransactionRow>();
     }
 
     public async Task<IReadOnlyList<InventoryIngredientBalance>> ListIngredientBalancesAsync(
@@ -294,4 +297,98 @@ public sealed class InventoryRepository : IInventoryRepository
             cancellationToken
         );
     }
+
+    public async Task<InventoryPackageHistoryPage?> GetPackageHistoryAsync(
+        Guid ownerId,
+        InventoryPackageHistoryQuery query,
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (ownerId == Guid.Empty)
+        {
+            throw new ArgumentException("Owner ID cannot be empty.", nameof(ownerId));
+        }
+
+        ArgumentNullException.ThrowIfNull(query);
+        if (query.PackageId == Guid.Empty)
+        {
+            throw new ArgumentException("Package ID cannot be empty.", nameof(query));
+        }
+
+        if (query.Offset < 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(query),
+                query.Offset,
+                "Offset cannot be negative."
+            );
+        }
+
+        if (query.Limit is < 1 or > 200)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(query),
+                query.Limit,
+                "Limit must be between 1 and 200."
+            );
+        }
+
+        var anchor = await this.itemRepository.FindAsync(
+            x =>
+                x.UserId == ownerId
+                && x.Id == query.PackageId
+                && (query.IncludeArchived || x.ArchivedAt == null),
+            x => new PackageHistoryAnchor(x.Id, x.InitialUnit),
+            cancellationToken
+        );
+
+        if (anchor is null)
+        {
+            return null;
+        }
+
+        var totalRows = await this.transactionRepository.CountAsync(
+            x => x.UserId == ownerId && x.InventoryItemId == anchor.Id,
+            cancellationToken
+        );
+
+        if (query.Offset >= totalRows)
+        {
+            return new InventoryPackageHistoryPage(
+                anchor.Id,
+                anchor.InitialUnit,
+                [],
+                query,
+                totalRows,
+                false
+            );
+        }
+
+        var unit = anchor.InitialUnit;
+        var items = await this.transactionRepository.ListAsync(
+            x => x.UserId == ownerId && x.InventoryItemId == anchor.Id,
+            x => new InventoryPackageMovement(
+                x.Id,
+                x.InventoryItemId,
+                x.OperationId,
+                x.Kind,
+                x.AmountDelta,
+                unit,
+                x.Reason,
+                x.OccurredAt,
+                x.CreatedAt,
+                x.CorrectionOfId
+            ),
+            q => q.OrderByDescending(x => x.CreatedAt).ThenBy(x => x.Id),
+            query.Offset,
+            query.Limit,
+            cancellationToken
+        );
+
+        var hasMore = (long)query.Offset + items.Count < totalRows;
+        return new InventoryPackageHistoryPage(anchor.Id, unit, items, query, totalRows, hasMore);
+    }
+
+    private sealed record PackageHistoryAnchor(Guid Id, string InitialUnit);
 }

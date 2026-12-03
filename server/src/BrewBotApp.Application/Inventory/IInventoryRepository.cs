@@ -1,4 +1,5 @@
 using BrewBotApp.Application.Inventory.Models.Filters;
+using BrewBotApp.Application.Inventory.Models.Queries;
 using BrewBotApp.Application.Inventory.Models.Results;
 
 namespace BrewBotApp.Application.Inventory;
@@ -21,6 +22,12 @@ public interface IInventoryRepository
         Guid ownerId,
         Guid packageId,
         bool includeArchived = false,
+        CancellationToken cancellationToken = default
+    );
+
+    Task<InventoryPackageHistoryPage?> GetPackageHistoryAsync(
+        Guid ownerId,
+        InventoryPackageHistoryQuery query,
         CancellationToken cancellationToken = default
     );
 

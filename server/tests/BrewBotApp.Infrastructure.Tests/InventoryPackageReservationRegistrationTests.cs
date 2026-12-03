@@ -79,11 +79,17 @@ public sealed class InventoryPackageReservationRegistrationTests
         var packageIdA = Guid.NewGuid();
         var packagesA = await packageQueryA.ListPackagesAsync(new InventoryPackageFilter());
         var cardA = await packageQueryA.GetPackageAsync(new InventoryPackageQuery(packageIdA));
+        var historyA = await packageQueryA.ListPackageHistoryAsync(
+            new InventoryPackageHistoryQuery(packageIdA)
+        );
 
         // Package queries in scopeB
         var packageIdB = Guid.NewGuid();
         var packagesB = await packageQueryB.ListPackagesAsync(new InventoryPackageFilter());
         var cardB = await packageQueryB.GetPackageAsync(new InventoryPackageQuery(packageIdB));
+        var historyB = await packageQueryB.ListPackageHistoryAsync(
+            new InventoryPackageHistoryQuery(packageIdB)
+        );
 
         // Reservation queries in scopeA and scopeB
         var resA = await reservationQueryA.ListActiveReservationsAsync(
@@ -97,12 +103,18 @@ public sealed class InventoryPackageReservationRegistrationTests
         Assert.Equal(ownerA.ToString("N"), Assert.Single(packagesA.Value!.Items).OriginalName);
         Assert.True(cardA.IsSuccess);
         Assert.Equal(ownerA.ToString("N"), cardA.Value!.Package.OriginalName);
+        Assert.True(historyA.IsSuccess);
+        Assert.Equal(packageIdA, historyA.Value!.PackageId);
+        Assert.Equal(ownerA.ToString("N"), Assert.Single(historyA.Value.Items).Reason);
         Assert.True(resA.IsSuccess);
 
         Assert.True(packagesB.IsSuccess);
         Assert.Equal(ownerB.ToString("N"), Assert.Single(packagesB.Value!.Items).OriginalName);
         Assert.True(cardB.IsSuccess);
         Assert.Equal(ownerB.ToString("N"), cardB.Value!.Package.OriginalName);
+        Assert.True(historyB.IsSuccess);
+        Assert.Equal(packageIdB, historyB.Value!.PackageId);
+        Assert.Equal(ownerB.ToString("N"), Assert.Single(historyB.Value.Items).Reason);
         Assert.True(resB.IsSuccess);
 
         // Verify all repository calls from scopeA used ownerA
@@ -210,6 +222,38 @@ public sealed class InventoryPackageReservationRegistrationTests
                     null,
                     null,
                     DateTimeOffset.UtcNow
+                )
+            );
+        }
+
+        public Task<InventoryPackageHistoryPage?> GetPackageHistoryAsync(
+            Guid ownerId,
+            InventoryPackageHistoryQuery query,
+            CancellationToken cancellationToken = default
+        )
+        {
+            this.Calls.Add((nameof(GetPackageHistoryAsync), ownerId));
+            return Task.FromResult<InventoryPackageHistoryPage?>(
+                new(
+                    query.PackageId,
+                    "g",
+                    [
+                        new InventoryPackageMovement(
+                            Guid.NewGuid(),
+                            query.PackageId,
+                            Guid.NewGuid(),
+                            "Receipt",
+                            10m,
+                            "g",
+                            ownerId.ToString("N"),
+                            null,
+                            DateTimeOffset.UtcNow,
+                            null
+                        ),
+                    ],
+                    query,
+                    1,
+                    false
                 )
             );
         }

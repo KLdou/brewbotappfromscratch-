@@ -218,6 +218,17 @@
         "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementDetailReadTests.Wrong_actor_missing_ids_and_wrong_session_return_not_found_in_one_select",
         "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementDetailReadTests.Invalid_unauthenticated_owner_guard_and_cancelled_detail_calls_execute_no_sql"
       ]
+    },
+    "inventory.history": {
+      "traitValue": "inventory.history",
+      "description": "Owned inventory package movement history ordering, signed deltas, correction links, archive opt-in and paging",
+      "methods": [
+        "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageHistoryReadTests.OwnerAEmptyPackage_history_returns_four_signed_rows_in_created_desc_uuid_asc_order",
+        "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageHistoryReadTests.OwnerAEmptyPackage_paging_splits_tied_rows_and_preserves_total_on_beyond_end",
+        "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageHistoryReadTests.OwnerAPilsnerPackage1_without_history_returns_empty_success_page_in_two_selects",
+        "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageHistoryReadTests.Archived_and_other_owner_packages_enforce_scope_and_explicit_opt_in",
+        "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageHistoryReadTests.Pre_cancelled_invalid_and_unauthenticated_requests_execute_no_sql"
+      ]
     }
   }
 }

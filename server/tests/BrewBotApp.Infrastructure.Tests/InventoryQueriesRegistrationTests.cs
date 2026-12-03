@@ -3,6 +3,7 @@ using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Common.Models.Ingredients;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Models.Filters;
+using BrewBotApp.Application.Inventory.Models.Queries;
 using BrewBotApp.Application.Inventory.Models.Results;
 using BrewBotApp.Application.Inventory.Queries;
 using BrewBotApp.Infrastructure;
@@ -140,6 +141,12 @@ public sealed class InventoryQueriesRegistrationTests
             Guid ownerId,
             Guid packageId,
             bool includeArchived = false,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+
+        public Task<InventoryPackageHistoryPage?> GetPackageHistoryAsync(
+            Guid ownerId,
+            InventoryPackageHistoryQuery query,
             CancellationToken cancellationToken = default
         ) => throw new NotSupportedException();
 

@@ -1,5 +1,6 @@
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Models.Filters;
+using BrewBotApp.Application.Inventory.Models.Queries;
 using BrewBotApp.Application.Inventory.Models.Results;
 
 namespace BrewBotApp.Application.Tests.Inventory;
@@ -29,6 +30,12 @@ internal sealed class InventoryReadRepositoryFake : IInventoryRepository
 
     public List<(
         Guid OwnerId,
+        InventoryPackageHistoryQuery Query,
+        CancellationToken Token
+    )> PackageHistoryCalls { get; } = [];
+
+    public List<(
+        Guid OwnerId,
         InventoryReservationFilter Filter,
         CancellationToken Token
     )> ReservationListCalls { get; } = [];
@@ -42,6 +49,7 @@ internal sealed class InventoryReadRepositoryFake : IInventoryRepository
     public int PackageCount { get; set; }
     public IReadOnlyList<InventoryPackageSummary> Packages { get; set; } = [];
     public InventoryPackageDetails? PackageDetails { get; set; }
+    public InventoryPackageHistoryPage? PackageHistory { get; set; }
 
     public int ReservationCount { get; set; }
     public IReadOnlyList<InventoryReservationSnapshot> Reservations { get; set; } = [];
@@ -49,9 +57,14 @@ internal sealed class InventoryReadRepositoryFake : IInventoryRepository
     public Exception? PackageCountFailure { get; set; }
     public Exception? PackageListFailure { get; set; }
     public Exception? PackageGetFailure { get; set; }
+    public Exception? PackageHistoryFailure { get; set; }
     public Exception? ReservationCountFailure { get; set; }
     public Exception? ReservationListFailure { get; set; }
     public Func<InventoryPackageFilter, Task<int>>? OnCountPackages { get; set; }
+    public Func<
+        InventoryPackageHistoryQuery,
+        Task<InventoryPackageHistoryPage?>
+    >? OnGetPackageHistory { get; set; }
     public Func<InventoryReservationFilter, Task<int>>? OnCountReservations { get; set; }
 
     public Task<IReadOnlyList<InventoryIngredientBalance>> ListIngredientBalancesAsync(
@@ -119,6 +132,27 @@ internal sealed class InventoryReadRepositoryFake : IInventoryRepository
         }
 
         return Task.FromResult(this.PackageDetails);
+    }
+
+    public Task<InventoryPackageHistoryPage?> GetPackageHistoryAsync(
+        Guid ownerId,
+        InventoryPackageHistoryQuery query,
+        CancellationToken cancellationToken = default
+    )
+    {
+        this.CallOrder.Add(nameof(GetPackageHistoryAsync));
+        this.PackageHistoryCalls.Add((ownerId, query, cancellationToken));
+        if (this.PackageHistoryFailure is not null)
+        {
+            return Task.FromException<InventoryPackageHistoryPage?>(this.PackageHistoryFailure);
+        }
+
+        if (this.OnGetPackageHistory is not null)
+        {
+            return this.OnGetPackageHistory(query);
+        }
+
+        return Task.FromResult(this.PackageHistory);
     }
 
     public Task<int> CountActiveReservationsAsync(

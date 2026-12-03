@@ -96,6 +96,39 @@ public sealed class InventoryPackageQueries : IInventoryPackageQueries
         return QueryResult<InventoryPackageDetails>.Success(package);
     }
 
+    public async Task<QueryResult<InventoryPackageHistoryPage>> ListPackageHistoryAsync(
+        InventoryPackageHistoryQuery query,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var access = this.accessService.CheckAccess(cancellationToken);
+        if (access.Error is not null)
+        {
+            return QueryResult<InventoryPackageHistoryPage>.Failure(access.Error);
+        }
+
+        var validation = this.ValidateListPackageHistoryQuery(query);
+        if (validation is not null)
+        {
+            return QueryResult<InventoryPackageHistoryPage>.Failure(validation);
+        }
+
+        var page = await this.inventoryRepository.GetPackageHistoryAsync(
+            access.UserId,
+            query!,
+            cancellationToken
+        );
+
+        if (page is null)
+        {
+            return QueryResult<InventoryPackageHistoryPage>.Failure(
+                new QueryError(QueryFailureKind.NotFound)
+            );
+        }
+
+        return QueryResult<InventoryPackageHistoryPage>.Success(page);
+    }
+
     private (InventoryPackageFilter? Snapshot, QueryError? Error) ValidateListPackagesQuery(
         InventoryPackageFilter? query
     )
@@ -135,5 +168,20 @@ public sealed class InventoryPackageQueries : IInventoryPackageQueries
         }
 
         return null;
+    }
+
+    private QueryError? ValidateListPackageHistoryQuery(InventoryPackageHistoryQuery? query)
+    {
+        if (query is null)
+        {
+            return new QueryError(QueryFailureKind.InvalidRequest, "query");
+        }
+
+        if (query.PackageId == Guid.Empty)
+        {
+            return new QueryError(QueryFailureKind.InvalidRequest, nameof(query.PackageId));
+        }
+
+        return this.requestValidator.ValidatePagination(query.Offset, query.Limit);
     }
 }

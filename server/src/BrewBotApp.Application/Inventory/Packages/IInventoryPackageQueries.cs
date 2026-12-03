@@ -16,4 +16,9 @@ public interface IInventoryPackageQueries
         InventoryPackageQuery query,
         CancellationToken cancellationToken = default
     );
+
+    Task<QueryResult<InventoryPackageHistoryPage>> ListPackageHistoryAsync(
+        InventoryPackageHistoryQuery query,
+        CancellationToken cancellationToken = default
+    );
 }

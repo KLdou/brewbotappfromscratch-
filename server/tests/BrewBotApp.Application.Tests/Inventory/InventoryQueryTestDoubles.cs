@@ -2,6 +2,7 @@ using BrewBotApp.Application.Canonical;
 using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Models.Filters;
+using BrewBotApp.Application.Inventory.Models.Queries;
 using BrewBotApp.Application.Inventory.Models.Results;
 
 namespace BrewBotApp.Application.Tests.Inventory;
@@ -64,6 +65,12 @@ internal sealed class InventoryRepositoryFake(IReadOnlyList<InventoryIngredientB
         bool includeArchived = false,
         CancellationToken cancellationToken = default
     ) => Unsupported<InventoryPackageDetails?>();
+
+    public Task<InventoryPackageHistoryPage?> GetPackageHistoryAsync(
+        Guid ownerId,
+        InventoryPackageHistoryQuery query,
+        CancellationToken cancellationToken = default
+    ) => Unsupported<InventoryPackageHistoryPage?>();
 
     public Task<IReadOnlyList<InventoryReservationSnapshot>> ListActiveReservationsAsync(
         Guid ownerId,
