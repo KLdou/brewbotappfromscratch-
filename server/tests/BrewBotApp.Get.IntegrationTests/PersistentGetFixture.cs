@@ -99,6 +99,8 @@ public sealed class PersistentGetFixture : IAsyncLifetime
         services.AddScoped<IInventoryReceiptRepository, InventoryReceiptRepository>();
         services.AddScoped<IInventoryBalanceRepository, InventoryBalanceRepository>();
         services.AddScoped<IInventoryWasteRepository, InventoryWasteRepository>();
+        services.AddScoped<IInventoryPackageWriteRepository, InventoryPackageWriteRepository>();
+        services.AddScoped<IInventoryMappingRepository, InventoryMappingRepository>();
         services.AddScoped<ICanonicalHierarchyRepository, CanonicalHierarchyRepository>();
         services.AddScoped<
             ICanonicalIngredientSearchRepository,

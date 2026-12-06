@@ -12,6 +12,7 @@ using BrewBotApp.Application.Equipment;
 using BrewBotApp.Application.Equipment.Queries;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Balances;
+using BrewBotApp.Application.Inventory.Mapping;
 using BrewBotApp.Application.Inventory.Packages;
 using BrewBotApp.Application.Inventory.Queries;
 using BrewBotApp.Application.Inventory.Receipts;
@@ -49,6 +50,8 @@ public static class DependencyInjection
         services.AddScoped<IInventoryReceiptCommands, InventoryReceiptCommands>();
         services.AddScoped<IInventoryBalanceCommands, InventoryBalanceCommands>();
         services.AddScoped<IInventoryWasteCommands, InventoryWasteCommands>();
+        services.AddScoped<IInventoryPackageCommands, InventoryPackageCommands>();
+        services.AddScoped<IInventoryMappingCommands, InventoryMappingCommands>();
         services.AddScoped<ICanonicalIngredientQueries, CanonicalIngredientQueries>();
         services.AddScoped<IRecipeQueries, RecipeQueries>();
         services.AddScoped<IEquipmentQueries, EquipmentQueries>();
@@ -82,6 +85,8 @@ public static class DependencyInjection
         services.AddScoped<IInventoryReceiptRepository, InventoryReceiptRepository>();
         services.AddScoped<IInventoryBalanceRepository, InventoryBalanceRepository>();
         services.AddScoped<IInventoryWasteRepository, InventoryWasteRepository>();
+        services.AddScoped<IInventoryPackageWriteRepository, InventoryPackageWriteRepository>();
+        services.AddScoped<IInventoryMappingRepository, InventoryMappingRepository>();
         services.AddScoped<ICanonicalHierarchyRepository, CanonicalHierarchyRepository>();
         services.AddScoped<
             ICanonicalIngredientSearchRepository,

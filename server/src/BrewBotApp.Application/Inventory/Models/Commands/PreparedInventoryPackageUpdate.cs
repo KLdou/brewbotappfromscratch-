@@ -1,0 +1,30 @@
+namespace BrewBotApp.Application.Inventory.Models.Commands;
+
+public sealed record PreparedInventoryPackageUpdate(
+    string IdempotencyKey,
+    string RequestHash,
+    Guid PackageId,
+    long ExpectedConcurrencyVersion,
+    InventoryFieldPatch<string> OriginalName,
+    InventoryFieldPatch<string> IngredientKind,
+    InventoryFieldPatch<string> ManufacturerName,
+    InventoryFieldPatch<string> CountryOfOrigin,
+    InventoryFieldPatch<string> Form,
+    InventoryFieldPatch<int?> CropYear,
+    InventoryFieldPatch<decimal?> AlphaAcidPercent,
+    InventoryFieldPatch<decimal?> ColorEbc,
+    InventoryFieldPatch<decimal?> ExtractPercent,
+    InventoryFieldPatch<string> ExtractBasis,
+    InventoryFieldPatch<decimal?> MoisturePercent,
+    InventoryFieldPatch<decimal?> ConcentrationPercent,
+    InventoryFieldPatch<string> ConcentrationBasis,
+    InventoryFieldPatch<decimal?> DensityGPerMl,
+    InventoryFieldPatch<string> GrainState,
+    InventoryFieldPatch<string> PackageState,
+    InventoryFieldPatch<DateOnly?> PurchasedOn,
+    InventoryFieldPatch<DateOnly?> OpenedOn,
+    InventoryFieldPatch<DateOnly?> BestBefore,
+    InventoryFieldPatch<DateOnly?> MilledOn,
+    InventoryFieldPatch<string> StorageLocation,
+    InventoryFieldPatch<string> Notes
+);
