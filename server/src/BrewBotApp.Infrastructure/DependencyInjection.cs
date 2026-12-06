@@ -12,7 +12,9 @@ using BrewBotApp.Application.Equipment;
 using BrewBotApp.Application.Equipment.Queries;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Inventory.Balances;
+using BrewBotApp.Application.Inventory.Freshness;
 using BrewBotApp.Application.Inventory.Mapping;
+using BrewBotApp.Application.Inventory.Matching;
 using BrewBotApp.Application.Inventory.Packages;
 using BrewBotApp.Application.Inventory.Queries;
 using BrewBotApp.Application.Inventory.Receipts;
@@ -34,6 +36,7 @@ using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace BrewBotApp.Infrastructure;
 
@@ -42,10 +45,13 @@ public static class DependencyInjection
     public static IServiceCollection AddBrewBotApplication(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
+        services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<IQueryAccessService, QueryAccessService>();
         services.AddScoped<IQueryRequestValidator, QueryRequestValidator>();
         services.AddScoped<IInventoryQueries, InventoryQueries>();
         services.AddScoped<IInventoryPackageQueries, InventoryPackageQueries>();
+        services.AddScoped<IInventoryFreshnessQueries, InventoryFreshnessQueries>();
+        services.AddScoped<IInventoryMatchingQueries, InventoryMatchingQueries>();
         services.AddScoped<IInventoryReservationQueries, InventoryReservationQueries>();
         services.AddScoped<IInventoryReceiptCommands, InventoryReceiptCommands>();
         services.AddScoped<IInventoryBalanceCommands, InventoryBalanceCommands>();
@@ -82,6 +88,8 @@ public static class DependencyInjection
         services.AddScoped<IUnitOfWork, EfUnitOfWork>();
         services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
         services.AddScoped<IInventoryRepository, InventoryRepository>();
+        services.AddScoped<IInventoryFreshnessRepository, InventoryFreshnessRepository>();
+        services.AddScoped<IInventoryMatchingRepository, InventoryMatchingRepository>();
         services.AddScoped<IInventoryReceiptRepository, InventoryReceiptRepository>();
         services.AddScoped<IInventoryBalanceRepository, InventoryBalanceRepository>();
         services.AddScoped<IInventoryWasteRepository, InventoryWasteRepository>();

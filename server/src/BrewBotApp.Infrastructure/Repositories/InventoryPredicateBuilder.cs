@@ -97,6 +97,53 @@ internal static class InventoryPredicateBuilder
         return Expression.Lambda<Func<InventoryItemRow, bool>>(rootExpr, param);
     }
 
+    public static Expression<Func<InventoryItemRow, bool>> BuildFreshnessBasePredicate(
+        Guid ownerId,
+        InventoryFreshnessFilter filter
+    )
+    {
+        var param = Expression.Parameter(typeof(InventoryItemRow), "x");
+
+        var userIdProp = Expression.Property(param, nameof(InventoryItemRow.UserId));
+        var ownerHolder = new ValueHolder<Guid>(ownerId);
+        var ownerConst = Expression.Property(
+            Expression.Constant(ownerHolder),
+            nameof(ValueHolder<Guid>.Value)
+        );
+        Expression rootExpr = Expression.Equal(userIdProp, ownerConst);
+
+        if (!filter.IncludeArchived)
+        {
+            var archivedAtProp = Expression.Property(param, nameof(InventoryItemRow.ArchivedAt));
+            var archivedNull = Expression.Equal(
+                archivedAtProp,
+                Expression.Constant(null, typeof(DateTimeOffset?))
+            );
+            rootExpr = Expression.AndAlso(rootExpr, archivedNull);
+        }
+
+        if (!filter.IncludeEmpty)
+        {
+            var currentAmountProp = Expression.Property(
+                param,
+                nameof(InventoryItemRow.CurrentAmount)
+            );
+            var notEmpty = Expression.GreaterThan(
+                currentAmountProp,
+                Expression.Constant(0m, typeof(decimal))
+            );
+            rootExpr = Expression.AndAlso(rootExpr, notEmpty);
+        }
+
+        if (filter.Ingredients is { Count: > 0 })
+        {
+            var orExpr = BuildPackageIngredientsOr(param, filter.Ingredients);
+            rootExpr = Expression.AndAlso(rootExpr, orExpr);
+        }
+
+        return Expression.Lambda<Func<InventoryItemRow, bool>>(rootExpr, param);
+    }
+
     public static Expression<Func<InventoryReservationRow, bool>> BuildReservationPredicate(
         Guid ownerId,
         InventoryReservationFilter filter

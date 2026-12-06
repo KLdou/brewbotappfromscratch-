@@ -229,6 +229,26 @@
         "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageHistoryReadTests.Archived_and_other_owner_packages_enforce_scope_and_explicit_opt_in",
         "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageHistoryReadTests.Pre_cancelled_invalid_and_unauthenticated_requests_execute_no_sql"
       ]
+    },
+    "inventory.freshness": {
+      "traitValue": "inventory.freshness",
+      "description": "Owned inventory freshness alerts for expired, expiring-soon, open, and milled packages with owner isolation and paging",
+      "methods": [
+        "BrewBotApp.Get.IntegrationTests.Queries.InventoryFreshnessReadTests.OwnerA_on_dec_1_returns_expired_open_and_expiring_soon_in_urgency_order_without_empty_archived_or_foreign",
+        "BrewBotApp.Get.IntegrationTests.Queries.InventoryFreshnessReadTests.OwnerA_on_nov_15_excludes_packages_beyond_30_day_window_and_marks_nov_30_as_expiring_soon",
+        "BrewBotApp.Get.IntegrationTests.Queries.InventoryFreshnessReadTests.Include_empty_include_archived_and_beyond_end_paging_enforce_scope_and_select_budget",
+        "BrewBotApp.Get.IntegrationTests.Queries.InventoryFreshnessReadTests.Pre_cancelled_invalid_and_unauthenticated_requests_execute_no_sql"
+      ]
+    },
+    "inventory.matching": {
+      "traitValue": "inventory.matching",
+      "description": "Owned inventory package matching, ranking, expired exclusion, AA recalculation, reservation checks, and hierarchy/tag substitutes",
+      "methods": [
+        "BrewBotApp.Get.IntegrationTests.Queries.InventoryMatchingReadTests.Pilsner_matching_ranks_open_first_separates_expired_on_dec_1_and_tracks_active_reservations",
+        "BrewBotApp.Get.IntegrationTests.Queries.InventoryMatchingReadTests.Magnum_hop_recalculates_mass_for_recipe_aa_and_handles_missing_reference_aa",
+        "BrewBotApp.Get.IntegrationTests.Queries.InventoryMatchingReadTests.OwnerB_isolation_and_no_usable_stock_with_substitutes_disabled_enforce_scope",
+        "BrewBotApp.Get.IntegrationTests.Queries.InventoryMatchingReadTests.Unknown_canonical_returns_not_found_and_invalid_or_unauthenticated_calls_execute_no_sql"
+      ]
     }
   }
 }

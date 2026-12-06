@@ -1,0 +1,846 @@
+using BrewBotApp.Application.Canonical;
+using BrewBotApp.Application.Common.Identity;
+using BrewBotApp.Application.Common.Models.Ingredients;
+using BrewBotApp.Application.Common.Queries;
+using BrewBotApp.Application.Inventory;
+using BrewBotApp.Application.Inventory.Matching;
+using BrewBotApp.Application.Inventory.Models.Queries;
+using BrewBotApp.Application.Inventory.Models.Results;
+using BrewBotApp.BrewingCalculations.Recipes;
+
+namespace BrewBotApp.Application.Tests.Inventory;
+
+public sealed class InventoryMatchingQueriesTests
+{
+    private static readonly Guid ownerA = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1");
+    private static readonly Guid targetId = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1");
+    private static readonly Guid parentId = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+    private static readonly Guid descendantId = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb3");
+    private static readonly Guid siblingId = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb4");
+    private static readonly Guid tagRelatedId = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb5");
+    private static readonly Guid unrelatedId = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb6");
+
+    private static readonly DateOnly defaultDate = new(2026, 12, 6);
+
+    [Fact]
+    public void Constructor_null_arguments_throw()
+    {
+        var repo = new MatchingRepositoryFake();
+        var hierarchy = new CanonicalHierarchyRepositoryFake([]);
+        var calc = new BrewRecipeAndBatchCalculator();
+        var access = new QueryAccessService(new ActorFake(ownerA));
+        var clock = new FixedTimeProvider(new DateTimeOffset(2026, 12, 6, 12, 0, 0, TimeSpan.Zero));
+
+        Assert.Throws<ArgumentNullException>(() =>
+            new InventoryMatchingQueries(null!, hierarchy, calc, access, clock)
+        );
+        Assert.Throws<ArgumentNullException>(() =>
+            new InventoryMatchingQueries(repo, null!, calc, access, clock)
+        );
+        Assert.Throws<ArgumentNullException>(() =>
+            new InventoryMatchingQueries(repo, hierarchy, null!, access, clock)
+        );
+        Assert.Throws<ArgumentNullException>(() =>
+            new InventoryMatchingQueries(repo, hierarchy, calc, null!, clock)
+        );
+        Assert.Throws<ArgumentNullException>(() =>
+            new InventoryMatchingQueries(repo, hierarchy, calc, access, null!)
+        );
+    }
+
+    [Fact]
+    public async Task Cancellation_and_unauthenticated_actor_precede_validation_and_repo()
+    {
+        var repo = new MatchingRepositoryFake();
+        var sut = CreateSut(repo, Guid.Empty);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            sut.MatchPackagesAsync(null!, cts.Token)
+        );
+
+        var authResult = await sut.MatchPackagesAsync(null!);
+        Assert.False(authResult.IsSuccess);
+        Assert.Equal(QueryFailureKind.AuthenticationRequired, authResult.Error!.Kind);
+        Assert.Empty(repo.CanonicalLookups);
+    }
+
+    [Theory]
+    [InlineData("null-query", "query")]
+    [InlineData("empty-canonical", "CanonicalIngredientId")]
+    [InlineData("zero-amount", "RequiredAmount")]
+    [InlineData("underflow-amount", "RequiredAmount")]
+    [InlineData("overflow-amount", "RequiredAmount")]
+    [InlineData("invalid-unit", "Unit")]
+    [InlineData("fractional-each", "RequiredAmount")]
+    [InlineData("negative-max-subs", "MaxSubstitutes")]
+    [InlineData("too-high-max-subs", "MaxSubstitutes")]
+    [InlineData("ref-aa-zero", "ReferenceProperties.AlphaAcidPercent")]
+    [InlineData("ref-extract-without-basis", "ReferenceProperties.ExtractBasis")]
+    [InlineData("ref-conc-without-basis", "ReferenceProperties.ConcentrationBasis")]
+    [InlineData("ref-density-zero", "ReferenceProperties.DensityGPerMl")]
+    [InlineData("ref-boil-time-negative", "ReferenceProperties.BoilTime")]
+    [InlineData("ref-batch-volume-zero", "ReferenceProperties.BatchVolumeMl")]
+    [InlineData("ref-boil-gravity-low", "ReferenceProperties.BoilGravitySg")]
+    [InlineData("ref-boil-gravity-high", "ReferenceProperties.BoilGravitySg")]
+    [InlineData("ref-form-whitespace", "ReferenceProperties.Form")]
+    [InlineData("ref-grain-state-unknown", "ReferenceProperties.GrainState")]
+    public async Task Validation_rejects_invalid_inputs_with_exact_field(
+        string scenario,
+        string expectedField
+    )
+    {
+        var repo = new MatchingRepositoryFake();
+        var sut = CreateSut(repo, ownerA);
+
+        InventoryPackageMatchQuery? query = scenario switch
+        {
+            "null-query" => null,
+            "empty-canonical" => new InventoryPackageMatchQuery(Guid.Empty, 100m, "g"),
+            "zero-amount" => new InventoryPackageMatchQuery(targetId, 0m, "g"),
+            "underflow-amount" => new InventoryPackageMatchQuery(targetId, 0.0000001m, "g"),
+            "overflow-amount" => new InventoryPackageMatchQuery(targetId, 1_000_000_000_000m, "g"),
+            "invalid-unit" => new InventoryPackageMatchQuery(targetId, 100m, "kg"),
+            "fractional-each" => new InventoryPackageMatchQuery(targetId, 1.5m, "each"),
+            "negative-max-subs" => new InventoryPackageMatchQuery(
+                targetId,
+                100m,
+                "g",
+                MaxSubstitutes: -1
+            ),
+            "too-high-max-subs" => new InventoryPackageMatchQuery(
+                targetId,
+                100m,
+                "g",
+                MaxSubstitutes: 51
+            ),
+            "ref-aa-zero" => new InventoryPackageMatchQuery(
+                targetId,
+                20m,
+                "g",
+                ReferenceProperties: new InventoryMatchReferenceProperties(AlphaAcidPercent: 0m)
+            ),
+            "ref-extract-without-basis" => new InventoryPackageMatchQuery(
+                targetId,
+                5000m,
+                "g",
+                ReferenceProperties: new InventoryMatchReferenceProperties(ExtractPercent: 80m)
+            ),
+            "ref-conc-without-basis" => new InventoryPackageMatchQuery(
+                targetId,
+                5m,
+                "ml",
+                ReferenceProperties: new InventoryMatchReferenceProperties(
+                    ConcentrationPercent: 80m
+                )
+            ),
+            "ref-density-zero" => new InventoryPackageMatchQuery(
+                targetId,
+                5m,
+                "ml",
+                ReferenceProperties: new InventoryMatchReferenceProperties(DensityGPerMl: 0m)
+            ),
+            "ref-boil-time-negative" => new InventoryPackageMatchQuery(
+                targetId,
+                20m,
+                "g",
+                ReferenceProperties: new InventoryMatchReferenceProperties(
+                    BoilTime: TimeSpan.FromMinutes(-1)
+                )
+            ),
+            "ref-batch-volume-zero" => new InventoryPackageMatchQuery(
+                targetId,
+                20m,
+                "g",
+                ReferenceProperties: new InventoryMatchReferenceProperties(BatchVolumeMl: 0m)
+            ),
+            "ref-boil-gravity-low" => new InventoryPackageMatchQuery(
+                targetId,
+                20m,
+                "g",
+                ReferenceProperties: new InventoryMatchReferenceProperties(BoilGravitySg: 0.979m)
+            ),
+            "ref-boil-gravity-high" => new InventoryPackageMatchQuery(
+                targetId,
+                20m,
+                "g",
+                ReferenceProperties: new InventoryMatchReferenceProperties(BoilGravitySg: 1.251m)
+            ),
+            "ref-form-whitespace" => new InventoryPackageMatchQuery(
+                targetId,
+                20m,
+                "g",
+                ReferenceProperties: new InventoryMatchReferenceProperties(Form: "   ")
+            ),
+            "ref-grain-state-unknown" => new InventoryPackageMatchQuery(
+                targetId,
+                5000m,
+                "g",
+                ReferenceProperties: new InventoryMatchReferenceProperties(GrainState: "Crushed")
+            ),
+            _ => throw new ArgumentOutOfRangeException(nameof(scenario)),
+        };
+
+        var result = await sut.MatchPackagesAsync(query!);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(QueryFailureKind.InvalidRequest, result.Error!.Kind);
+        Assert.Equal(expectedField, result.Error.Field);
+        Assert.Empty(repo.CanonicalLookups);
+    }
+
+    [Fact]
+    public async Task Missing_canonical_returns_not_found()
+    {
+        var repo = new MatchingRepositoryFake { TargetCanonical = null };
+        var sut = CreateSut(repo, ownerA);
+
+        var result = await sut.MatchPackagesAsync(
+            new InventoryPackageMatchQuery(targetId, 100m, " G ", AsOfDate: defaultDate)
+        );
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(QueryFailureKind.NotFound, result.Error!.Kind);
+        Assert.Equal("CanonicalIngredientId", result.Error.Field);
+    }
+
+    [Fact]
+    public async Task Expired_packages_are_never_auto_selected_and_open_packages_rank_by_earliest_best_before_then_opened_on()
+    {
+        var expiredId = Guid.NewGuid();
+        var openLaterId = Guid.NewGuid();
+        var openEarlierId = Guid.NewGuid();
+        var openEarliestOpenedId = Guid.NewGuid();
+        var sealedId = Guid.NewGuid();
+
+        var repo = new MatchingRepositoryFake
+        {
+            TargetCanonical = new InventoryMatchingCanonicalInfo(
+                targetId,
+                null,
+                "Malt",
+                "Pilsner",
+                true
+            ),
+            SameCanonicalPackages =
+            [
+                CreatePkg(
+                    expiredId,
+                    targetId,
+                    "Malt",
+                    "Pilsner",
+                    1000m,
+                    "g",
+                    "Open",
+                    bestBefore: defaultDate.AddDays(-1),
+                    openedOn: defaultDate.AddDays(-20)
+                ),
+                CreatePkg(
+                    sealedId,
+                    targetId,
+                    "Malt",
+                    "Pilsner",
+                    1000m,
+                    "g",
+                    "Sealed",
+                    bestBefore: defaultDate.AddDays(5)
+                ),
+                CreatePkg(
+                    openLaterId,
+                    targetId,
+                    "Malt",
+                    "Pilsner",
+                    1000m,
+                    "g",
+                    "Open",
+                    bestBefore: defaultDate.AddDays(30),
+                    openedOn: defaultDate.AddDays(-10)
+                ),
+                CreatePkg(
+                    openEarlierId,
+                    targetId,
+                    "Malt",
+                    "Pilsner",
+                    1000m,
+                    "g",
+                    "Open",
+                    bestBefore: defaultDate.AddDays(10),
+                    openedOn: defaultDate.AddDays(-5)
+                ),
+                CreatePkg(
+                    openEarliestOpenedId,
+                    targetId,
+                    "Malt",
+                    "Pilsner",
+                    1000m,
+                    "g",
+                    "Open",
+                    bestBefore: defaultDate.AddDays(10),
+                    openedOn: defaultDate.AddDays(-15)
+                ),
+            ],
+        };
+        var sut = CreateSut(repo, ownerA);
+
+        var result = await sut.MatchPackagesAsync(
+            new InventoryPackageMatchQuery(targetId, 500m, "g", AsOfDate: defaultDate)
+        );
+
+        Assert.True(result.IsSuccess);
+        var value = result.Value!;
+        Assert.Equal(InventoryMatchSelectionOutcome.AutoSelected, value.SelectionOutcome);
+        Assert.Equal(openEarliestOpenedId, value.RecommendedPackageId);
+        Assert.False(value.RequiresReservationConfirmation);
+        Assert.Equal(
+            [openEarliestOpenedId, openEarlierId, openLaterId, sealedId],
+            value.SameCanonicalPackages.Select(x => x.Package.Package.Id)
+        );
+        var expired = Assert.Single(value.ExpiredSameCanonicalPackages);
+        Assert.Equal(expiredId, expired.Package.Package.Id);
+        Assert.True(expired.IsExpired);
+        Assert.NotEmpty(value.Warnings);
+        Assert.False(value.SubstitutesEvaluated);
+    }
+
+    [Fact]
+    public async Task Only_expired_packages_yields_no_usable_stock_and_triggers_substitutes()
+    {
+        var expiredId = Guid.NewGuid();
+        var descPkgId = Guid.NewGuid();
+
+        var repo = new MatchingRepositoryFake
+        {
+            TargetCanonical = new InventoryMatchingCanonicalInfo(
+                targetId,
+                parentId,
+                "Malt",
+                "Base Malt",
+                true
+            ),
+            SameCanonicalPackages =
+            [
+                CreatePkg(
+                    expiredId,
+                    targetId,
+                    "Malt",
+                    "Base Malt",
+                    2000m,
+                    "g",
+                    "Open",
+                    bestBefore: defaultDate.AddDays(-2)
+                ),
+            ],
+            OtherCanonicalPackages =
+            [
+                CreatePkg(
+                    descPkgId,
+                    descendantId,
+                    "Malt",
+                    "Pilsner",
+                    2000m,
+                    "g",
+                    "Sealed",
+                    bestBefore: defaultDate.AddDays(90)
+                ),
+            ],
+        };
+        var hierarchy = new CanonicalHierarchyRepositoryFake([
+            new CanonicalHierarchyNode(parentId, null, "Malt", "All Malt"),
+            new CanonicalHierarchyNode(targetId, parentId, "Malt", "Base Malt"),
+            new CanonicalHierarchyNode(descendantId, targetId, "Malt", "Pilsner"),
+        ]);
+        var sut = CreateSut(repo, ownerA, hierarchy);
+
+        var result = await sut.MatchPackagesAsync(
+            new InventoryPackageMatchQuery(targetId, 500m, "g", AsOfDate: defaultDate)
+        );
+
+        Assert.True(result.IsSuccess);
+        var value = result.Value!;
+        Assert.Equal(InventoryMatchSelectionOutcome.NoUsableStock, value.SelectionOutcome);
+        Assert.Null(value.RecommendedPackageId);
+        Assert.Empty(value.SameCanonicalPackages);
+        Assert.Single(value.ExpiredSameCanonicalPackages);
+        Assert.True(value.SubstitutesEvaluated);
+        var sub = Assert.Single(value.Substitutes);
+        Assert.Equal(descendantId, sub.CanonicalIngredientId);
+        Assert.Equal(InventorySubstituteMatchBasis.HierarchyDescendant, sub.MatchBasis);
+    }
+
+    [Fact]
+    public async Task Reservation_impact_sets_requires_reservation_confirmation_and_split_sets_split_outcome()
+    {
+        var pkg1 = Guid.NewGuid();
+        var pkg2 = Guid.NewGuid();
+
+        var repo = new MatchingRepositoryFake
+        {
+            TargetCanonical = new InventoryMatchingCanonicalInfo(
+                targetId,
+                null,
+                "Malt",
+                "Pilsner",
+                true
+            ),
+            SameCanonicalPackages =
+            [
+                CreatePkg(pkg1, targetId, "Malt", "Pilsner", 300m, "g", "Open"),
+                CreatePkg(pkg2, targetId, "Malt", "Pilsner", 400m, "g", "Sealed"),
+            ],
+            Reservations =
+            [
+                new InventoryMatchingReservationRecord(Guid.NewGuid(), pkg1, targetId, 200m, "g"),
+            ],
+        };
+        var sut = CreateSut(repo, ownerA);
+
+        // Single package 1 covers 250g physically (300g), but impacts 200g pinned reservation (only 100g free)
+        var singleWithConflict = await sut.MatchPackagesAsync(
+            new InventoryPackageMatchQuery(
+                targetId,
+                250m,
+                "g",
+                AsOfDate: defaultDate,
+                IncludeSubstitutes: false
+            )
+        );
+        Assert.True(singleWithConflict.IsSuccess);
+        Assert.Equal(
+            InventoryMatchSelectionOutcome.AutoSelected,
+            singleWithConflict.Value!.SelectionOutcome
+        );
+        Assert.Equal(pkg1, singleWithConflict.Value.RecommendedPackageId);
+        Assert.True(singleWithConflict.Value.RequiresReservationConfirmation);
+        Assert.Equal(
+            100m,
+            singleWithConflict.Value.SameCanonicalPackages[0].AvailableWithoutReservationImpact
+        );
+
+        // 500g requires splitting across pkg1 (300g) + pkg2 (400g)
+        var splitResult = await sut.MatchPackagesAsync(
+            new InventoryPackageMatchQuery(
+                targetId,
+                500m,
+                "g",
+                AsOfDate: defaultDate,
+                IncludeSubstitutes: false
+            )
+        );
+        Assert.True(splitResult.IsSuccess);
+        Assert.Equal(
+            InventoryMatchSelectionOutcome.SplitConfirmationRequired,
+            splitResult.Value!.SelectionOutcome
+        );
+        Assert.Equal(pkg1, splitResult.Value.RecommendedPackageId);
+        Assert.Equal(500m, splitResult.Value.SameCanonicalFreeUsableAmount);
+    }
+
+    [Fact]
+    public async Task Example_b_hop_recalculation_preserves_bitterness_and_missing_aa_is_reported_explicitly()
+    {
+        var pkg142Id = Guid.NewGuid();
+        var pkgUnknownAaId = Guid.NewGuid();
+        var repo = new MatchingRepositoryFake
+        {
+            TargetCanonical = new InventoryMatchingCanonicalInfo(
+                targetId,
+                null,
+                "Hop",
+                "Magnum",
+                true
+            ),
+            SameCanonicalPackages =
+            [
+                CreatePkg(
+                    pkg142Id,
+                    targetId,
+                    "Hop",
+                    "Magnum",
+                    100m,
+                    "g",
+                    "Sealed",
+                    alphaAcid: 14.2m
+                ),
+                CreatePkg(
+                    pkgUnknownAaId,
+                    targetId,
+                    "Hop",
+                    "Magnum",
+                    100m,
+                    "g",
+                    "Sealed",
+                    alphaAcid: null
+                ),
+            ],
+        };
+        var sut = CreateSut(repo, ownerA);
+
+        var withRefAa = await sut.MatchPackagesAsync(
+            new InventoryPackageMatchQuery(
+                targetId,
+                20m,
+                "g",
+                AsOfDate: defaultDate,
+                IncludeSubstitutes: false,
+                ReferenceProperties: new InventoryMatchReferenceProperties(AlphaAcidPercent: 12.0m)
+            )
+        );
+
+        Assert.True(withRefAa.IsSuccess);
+        Assert.Equal(
+            InventoryMatchSelectionOutcome.ChoiceRequired,
+            withRefAa.Value!.SelectionOutcome
+        );
+        Assert.True(withRefAa.Value.HasDifferingSameCanonicalProperties);
+        var calcCandidate = withRefAa.Value.SameCanonicalPackages.Single(x =>
+            x.Package.Package.Id == pkg142Id
+        );
+        Assert.Equal(
+            InventorySubstitutionAdjustmentStatus.Calculated,
+            calcCandidate.Adjustment.Status
+        );
+        Assert.Equal(16.90m, calcCandidate.Adjustment.AdjustedAmount);
+        Assert.Equal("hop_substitution_ibu_preserving", calcCandidate.Adjustment.FormulaKey);
+        Assert.Equal(16.90m, calcCandidate.EffectiveRequiredAmount);
+
+        var unknownAaCandidate = withRefAa.Value.SameCanonicalPackages.Single(x =>
+            x.Package.Package.Id == pkgUnknownAaId
+        );
+        Assert.Equal(
+            InventorySubstitutionAdjustmentStatus.UnavailableMissingCandidateProperty,
+            unknownAaCandidate.Adjustment.Status
+        );
+        Assert.Null(unknownAaCandidate.Adjustment.AdjustedAmount);
+
+        // Missing reference AA -> cannot derive exact AA equivalence
+        var withoutRefAa = await sut.MatchPackagesAsync(
+            new InventoryPackageMatchQuery(
+                targetId,
+                20m,
+                "g",
+                AsOfDate: defaultDate,
+                IncludeSubstitutes: false
+            )
+        );
+        Assert.True(withoutRefAa.IsSuccess);
+        var missingRefCandidate = withoutRefAa.Value!.SameCanonicalPackages.Single(x =>
+            x.Package.Package.Id == pkg142Id
+        );
+        Assert.Equal(
+            InventorySubstitutionAdjustmentStatus.UnavailableMissingReference,
+            missingRefCandidate.Adjustment.Status
+        );
+        Assert.Null(missingRefCandidate.Adjustment.AdjustedAmount);
+    }
+
+    [Fact]
+    public async Task Fermentable_extract_recalculation_delegates_to_calculator_and_unknown_basis_stays_unavailable()
+    {
+        var pkg75Id = Guid.NewGuid();
+        var pkgUnknownBasisId = Guid.NewGuid();
+        var repo = new MatchingRepositoryFake
+        {
+            TargetCanonical = new InventoryMatchingCanonicalInfo(
+                targetId,
+                null,
+                "Malt",
+                "Pale Malt",
+                true
+            ),
+            SameCanonicalPackages =
+            [
+                CreatePkg(
+                    pkg75Id,
+                    targetId,
+                    "Malt",
+                    "Pale Malt",
+                    6000m,
+                    "g",
+                    "Sealed",
+                    extractPercent: 75m,
+                    extractBasis: "AsIs"
+                ),
+                CreatePkg(
+                    pkgUnknownBasisId,
+                    targetId,
+                    "Malt",
+                    "Pale Malt",
+                    6000m,
+                    "g",
+                    "Sealed",
+                    extractPercent: 75m,
+                    extractBasis: "Unknown"
+                ),
+            ],
+        };
+        var sut = CreateSut(repo, ownerA);
+
+        var result = await sut.MatchPackagesAsync(
+            new InventoryPackageMatchQuery(
+                targetId,
+                5000m,
+                "g",
+                AsOfDate: defaultDate,
+                IncludeSubstitutes: false,
+                ReferenceProperties: new InventoryMatchReferenceProperties(
+                    ExtractPercent: 80m,
+                    ExtractBasis: "AsIs"
+                )
+            )
+        );
+
+        Assert.True(result.IsSuccess);
+        var calculated = result.Value!.SameCanonicalPackages.Single(x =>
+            x.Package.Package.Id == pkg75Id
+        );
+        Assert.Equal(
+            InventorySubstitutionAdjustmentStatus.Calculated,
+            calculated.Adjustment.Status
+        );
+        Assert.Equal(5333.33m, calculated.Adjustment.AdjustedAmount);
+        Assert.Equal(
+            "fermentable_substitution_extract_preserving",
+            calculated.Adjustment.FormulaKey
+        );
+
+        var unknownBasis = result.Value.SameCanonicalPackages.Single(x =>
+            x.Package.Package.Id == pkgUnknownBasisId
+        );
+        Assert.Equal(
+            InventorySubstitutionAdjustmentStatus.UnavailableInvalidOrIncompleteInputs,
+            unknownBasis.Adjustment.Status
+        );
+        Assert.Null(unknownBasis.Adjustment.AdjustedAmount);
+    }
+
+    [Fact]
+    public async Task Substitutes_follow_hierarchy_and_tag_tiers_exclude_unrelated_and_respect_include_flag()
+    {
+        var repo = new MatchingRepositoryFake
+        {
+            TargetCanonical = new InventoryMatchingCanonicalInfo(
+                targetId,
+                parentId,
+                "Malt",
+                "Target Malt",
+                true
+            ),
+            SameCanonicalPackages =
+            [
+                CreatePkg(Guid.NewGuid(), targetId, "Malt", "Target Malt", 500m, "g", "Sealed"),
+            ],
+            OtherCanonicalPackages =
+            [
+                CreatePkg(Guid.NewGuid(), unrelatedId, "Malt", "Unrelated", 5000m, "g", "Sealed"),
+                CreatePkg(Guid.NewGuid(), tagRelatedId, "Malt", "Tagged", 1000m, "g", "Sealed"),
+                CreatePkg(Guid.NewGuid(), parentId, "Malt", "Parent", 1000m, "g", "Sealed"),
+                CreatePkg(Guid.NewGuid(), siblingId, "Malt", "Sibling", 1000m, "g", "Sealed"),
+                CreatePkg(Guid.NewGuid(), descendantId, "Malt", "Descendant", 1000m, "g", "Sealed"),
+            ],
+            TagLinks =
+            [
+                new InventoryCanonicalTagLink(targetId, "base", "Base"),
+                new InventoryCanonicalTagLink(tagRelatedId, "base", "Base"),
+            ],
+        };
+        var hierarchy = new CanonicalHierarchyRepositoryFake([
+            new CanonicalHierarchyNode(parentId, null, "Malt", "Parent"),
+            new CanonicalHierarchyNode(targetId, parentId, "Malt", "Target Malt"),
+            new CanonicalHierarchyNode(siblingId, parentId, "Malt", "Sibling"),
+            new CanonicalHierarchyNode(descendantId, targetId, "Malt", "Descendant"),
+            new CanonicalHierarchyNode(tagRelatedId, null, "Malt", "Tagged"),
+            new CanonicalHierarchyNode(unrelatedId, null, "Malt", "Unrelated"),
+        ]);
+        var sut = CreateSut(repo, ownerA, hierarchy);
+
+        // Sufficient same-canonical free stock with IncludeSubstitutes=null -> substitutes NOT loaded
+        var noSubResult = await sut.MatchPackagesAsync(
+            new InventoryPackageMatchQuery(targetId, 400m, "g", AsOfDate: defaultDate)
+        );
+        Assert.True(noSubResult.IsSuccess);
+        Assert.False(noSubResult.Value!.SubstitutesEvaluated);
+        Assert.Empty(noSubResult.Value.Substitutes);
+
+        // Force IncludeSubstitutes=true with MaxSubstitutes=3 -> ranks Descendant, Sibling, Parent, Tag (truncated to 3, Total=4)
+        var forcedResult = await sut.MatchPackagesAsync(
+            new InventoryPackageMatchQuery(
+                targetId,
+                400m,
+                "g",
+                AsOfDate: defaultDate,
+                IncludeSubstitutes: true,
+                MaxSubstitutes: 3
+            )
+        );
+        Assert.True(forcedResult.IsSuccess);
+        Assert.True(forcedResult.Value!.SubstitutesEvaluated);
+        Assert.Equal(4, forcedResult.Value.TotalMatchingSubstitutes);
+        Assert.Equal(
+            [descendantId, siblingId, parentId],
+            forcedResult.Value.Substitutes.Select(x => x.CanonicalIngredientId)
+        );
+        Assert.Equal(
+            [
+                InventorySubstituteMatchBasis.HierarchyDescendant,
+                InventorySubstituteMatchBasis.HierarchySibling,
+                InventorySubstituteMatchBasis.HierarchyParent,
+            ],
+            forcedResult.Value.Substitutes.Select(x => x.MatchBasis)
+        );
+
+        // IncludeSubstitutes=false suppresses substitutes even on shortage
+        var suppressedResult = await sut.MatchPackagesAsync(
+            new InventoryPackageMatchQuery(
+                targetId,
+                900m,
+                "g",
+                AsOfDate: defaultDate,
+                IncludeSubstitutes: false
+            )
+        );
+        Assert.True(suppressedResult.IsSuccess);
+        Assert.Equal(
+            InventoryMatchSelectionOutcome.InsufficientPhysicalStock,
+            suppressedResult.Value!.SelectionOutcome
+        );
+        Assert.False(suppressedResult.Value.SubstitutesEvaluated);
+        Assert.Empty(suppressedResult.Value.Substitutes);
+    }
+
+    private static InventoryMatchingQueries CreateSut(
+        MatchingRepositoryFake repo,
+        Guid userId,
+        CanonicalHierarchyRepositoryFake? hierarchy = null,
+        DateTimeOffset? utcNow = null
+    ) =>
+        new(
+            repo,
+            hierarchy ?? new CanonicalHierarchyRepositoryFake([]),
+            new BrewRecipeAndBatchCalculator(),
+            new QueryAccessService(new ActorFake(userId)),
+            new FixedTimeProvider(
+                utcNow ?? new DateTimeOffset(2026, 12, 6, 12, 0, 0, TimeSpan.Zero)
+            )
+        );
+
+    private static InventoryMatchingPackageRecord CreatePkg(
+        Guid id,
+        Guid canonicalId,
+        string kind,
+        string canonicalName,
+        decimal amount,
+        string unit,
+        string packageState,
+        DateOnly? bestBefore = null,
+        DateOnly? openedOn = null,
+        decimal? alphaAcid = null,
+        decimal? extractPercent = null,
+        string? extractBasis = null
+    ) =>
+        new(
+            new InventoryPackageDetails(
+                new InventoryPackageSummary(
+                    id,
+                    new IngredientIdentity(kind, canonicalId),
+                    canonicalName,
+                    canonicalName,
+                    amount,
+                    unit,
+                    packageState,
+                    alphaAcid,
+                    openedOn,
+                    bestBefore,
+                    new DateTimeOffset(2026, 10, 1, 0, 0, 0, TimeSpan.Zero),
+                    null,
+                    1L
+                ),
+                amount,
+                null,
+                null,
+                null,
+                null,
+                null,
+                extractPercent,
+                extractBasis,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                new DateTimeOffset(2026, 10, 1, 0, 0, 0, TimeSpan.Zero)
+            ),
+            canonicalId,
+            canonicalName,
+            kind
+        );
+
+    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    private sealed class MatchingRepositoryFake : IInventoryMatchingRepository
+    {
+        public string? TimeZone { get; set; }
+        public InventoryMatchingCanonicalInfo? TargetCanonical { get; set; }
+        public IReadOnlyList<InventoryMatchingPackageRecord> SameCanonicalPackages { get; set; } =
+        [];
+        public IReadOnlyList<InventoryMatchingPackageRecord> OtherCanonicalPackages { get; set; } =
+        [];
+        public IReadOnlyList<InventoryMatchingReservationRecord> Reservations { get; set; } = [];
+        public IReadOnlyList<InventoryCanonicalTagLink> TagLinks { get; set; } = [];
+        public List<Guid> CanonicalLookups { get; } = [];
+
+        public Task<string?> GetOwnerTimeZoneAsync(
+            Guid ownerId,
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult(this.TimeZone);
+
+        public Task<InventoryMatchingCanonicalInfo?> GetCanonicalIngredientAsync(
+            Guid canonicalIngredientId,
+            CancellationToken cancellationToken = default
+        )
+        {
+            this.CanonicalLookups.Add(canonicalIngredientId);
+            return Task.FromResult(this.TargetCanonical);
+        }
+
+        public Task<IReadOnlyList<InventoryMatchingPackageRecord>> ListCanonicalPackagesAsync(
+            Guid ownerId,
+            Guid canonicalIngredientId,
+            string unit,
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult(this.SameCanonicalPackages);
+
+        public Task<
+            IReadOnlyList<InventoryMatchingPackageRecord>
+        > ListOtherActiveCanonicalPackagesAsync(
+            Guid ownerId,
+            string ingredientKind,
+            Guid excludedCanonicalId,
+            string unit,
+            DateOnly asOfDate,
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult(this.OtherCanonicalPackages);
+
+        public Task<
+            IReadOnlyList<InventoryMatchingReservationRecord>
+        > ListActiveReservationsForCanonicalsAsync(
+            Guid ownerId,
+            IReadOnlyCollection<Guid> canonicalIds,
+            IReadOnlyCollection<Guid> packageIds,
+            string unit,
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult(this.Reservations);
+
+        public Task<IReadOnlyList<InventoryCanonicalTagLink>> ListCanonicalTagsAsync(
+            IReadOnlyCollection<Guid> canonicalIds,
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult(this.TagLinks);
+    }
+}

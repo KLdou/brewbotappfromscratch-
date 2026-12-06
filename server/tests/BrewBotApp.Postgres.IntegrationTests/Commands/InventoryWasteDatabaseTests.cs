@@ -1533,6 +1533,8 @@ public sealed class InventoryWasteDatabaseTests(OwnedPersistenceFixture fixture)
         services.AddScoped<IUnitOfWork, EfUnitOfWork>();
         services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
         services.AddScoped<IInventoryRepository, InventoryRepository>();
+        services.AddScoped<IInventoryFreshnessRepository, InventoryFreshnessRepository>();
+        services.AddScoped<IInventoryMatchingRepository, InventoryMatchingRepository>();
         services.AddScoped<ICanonicalHierarchyRepository, CanonicalHierarchyRepository>();
         services.AddScoped<
             ICanonicalIngredientSearchRepository,

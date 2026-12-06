@@ -8,6 +8,8 @@ using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Equipment;
 using BrewBotApp.Application.Equipment.Queries;
 using BrewBotApp.Application.Inventory;
+using BrewBotApp.Application.Inventory.Freshness;
+using BrewBotApp.Application.Inventory.Matching;
 using BrewBotApp.Application.Inventory.Packages;
 using BrewBotApp.Application.Inventory.Queries;
 using BrewBotApp.Application.Inventory.Reservations;
@@ -96,6 +98,8 @@ public sealed class PersistentGetFixture : IAsyncLifetime
         services.AddScoped<IUnitOfWork, EfUnitOfWork>();
         services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
         services.AddScoped<IInventoryRepository, InventoryRepository>();
+        services.AddScoped<IInventoryFreshnessRepository, InventoryFreshnessRepository>();
+        services.AddScoped<IInventoryMatchingRepository, InventoryMatchingRepository>();
         services.AddScoped<IInventoryReceiptRepository, InventoryReceiptRepository>();
         services.AddScoped<IInventoryBalanceRepository, InventoryBalanceRepository>();
         services.AddScoped<IInventoryWasteRepository, InventoryWasteRepository>();
@@ -162,6 +166,32 @@ public sealed class PersistentGetFixture : IAsyncLifetime
         recorder = rec;
         context = session.Context;
         return session.GetRequiredService<IInventoryPackageQueries>();
+    }
+
+    public IInventoryFreshnessQueries FreshnessQueriesFor(
+        Guid userId,
+        out ReadCommandRecorder recorder,
+        out BrewBotDbContext context
+    )
+    {
+        var rec = new ReadCommandRecorder();
+        var session = this.CreateSession(new TestActor(userId), rec);
+        recorder = rec;
+        context = session.Context;
+        return session.GetRequiredService<IInventoryFreshnessQueries>();
+    }
+
+    public IInventoryMatchingQueries MatchingQueriesFor(
+        Guid userId,
+        out ReadCommandRecorder recorder,
+        out BrewBotDbContext context
+    )
+    {
+        var rec = new ReadCommandRecorder();
+        var session = this.CreateSession(new TestActor(userId), rec);
+        recorder = rec;
+        context = session.Context;
+        return session.GetRequiredService<IInventoryMatchingQueries>();
     }
 
     public IInventoryReservationQueries ReservationQueriesFor(
