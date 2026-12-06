@@ -1,3 +1,6 @@
+using BrewBotApp.Application.Account;
+using BrewBotApp.Application.Account.Commands;
+using BrewBotApp.Application.Account.Queries;
 using BrewBotApp.Application.BrewMeasurements;
 using BrewBotApp.Application.BrewMeasurements.Queries;
 using BrewBotApp.Application.BrewPlans;
@@ -48,6 +51,8 @@ public static class DependencyInjection
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<IQueryAccessService, QueryAccessService>();
         services.AddScoped<IQueryRequestValidator, QueryRequestValidator>();
+        services.AddScoped<IAccountQueries, AccountQueries>();
+        services.AddScoped<IAccountCommands, AccountCommands>();
         services.AddScoped<IInventoryQueries, InventoryQueries>();
         services.AddScoped<IInventoryPackageQueries, InventoryPackageQueries>();
         services.AddScoped<IInventoryFreshnessQueries, InventoryFreshnessQueries>();
@@ -87,6 +92,8 @@ public static class DependencyInjection
         services.AddDbContext<BrewBotDbContext>(options => options.UseNpgsql(connectionString));
         services.AddScoped<IUnitOfWork, EfUnitOfWork>();
         services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
+        services.AddScoped<IAccountReadRepository, AccountReadRepository>();
+        services.AddScoped<IAccountWriteRepository, AccountWriteRepository>();
         services.AddScoped<IInventoryRepository, InventoryRepository>();
         services.AddScoped<IInventoryFreshnessRepository, InventoryFreshnessRepository>();
         services.AddScoped<IInventoryMatchingRepository, InventoryMatchingRepository>();

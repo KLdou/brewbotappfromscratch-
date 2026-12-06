@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using BrewBotApp.Application.Account;
 using BrewBotApp.Application.BrewMeasurements;
 using BrewBotApp.Application.BrewPlans;
 using BrewBotApp.Application.BrewSessions;
@@ -97,6 +98,8 @@ public sealed class PersistentGetFixture : IAsyncLifetime
         services.AddScoped<BrewBotDbContext>(_ => context);
         services.AddScoped<IUnitOfWork, EfUnitOfWork>();
         services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
+        services.AddScoped<IAccountReadRepository, AccountReadRepository>();
+        services.AddScoped<IAccountWriteRepository, AccountWriteRepository>();
         services.AddScoped<IInventoryRepository, InventoryRepository>();
         services.AddScoped<IInventoryFreshnessRepository, InventoryFreshnessRepository>();
         services.AddScoped<IInventoryMatchingRepository, InventoryMatchingRepository>();

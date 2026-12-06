@@ -14,6 +14,9 @@
 
 | Область | Проектный tool | Application | Состояние |
 | --- | --- | --- | --- |
+| Профиль | [account_get_profile](account/profile-settings.md#account_get_profile) | IAccountQueries.GetProfileAsync | Application и Infrastructure реализованы, модульные тесты пройдены, целевая PostgreSQL GET-проверка отложена; tool описан, адаптер отложен |
+| Профиль | [account_update_profile](account/profile-settings.md#account_update_profile) | IAccountCommands.UpdateProfileAsync | Application и Infrastructure реализованы, модульные тесты пройдены, мутирующая проверка PostgreSQL отложена; tool описан, адаптер отложен |
+| Профиль | [account_update_settings](account/profile-settings.md#account_update_settings) | IAccountCommands.UpdateSettingsAsync | Application и Infrastructure реализованы, модульные тесты пройдены, мутирующая проверка PostgreSQL отложена; tool описан, адаптер отложен |
 | Склад | [inventory_get_common](inventory/stock-summaries.md#inventory_get_common) | IInventoryQueries.GetCommonAsync | Application реализован и проверен Codex; tool описан, адаптер отложен |
 | Склад | [inventory_get_detailed](inventory/stock-summaries.md#inventory_get_detailed) | IInventoryQueries.GetDetailedAsync | Application реализован и проверен Codex; tool описан, адаптер отложен |
 | Склад | [inventory_list_packages](inventory/packages-reservations.md#inventory_list_packages) | IInventoryPackageQueries.ListPackagesAsync | Application реализован и проверен Codex; tool описан, адаптер отложен |
