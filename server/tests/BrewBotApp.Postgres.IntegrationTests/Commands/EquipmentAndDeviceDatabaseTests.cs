@@ -16,6 +16,7 @@ using BrewBotApp.Application.Equipment.Queries;
 using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Application.Recipes;
+using BrewBotApp.Application.WaterChemistry;
 using BrewBotApp.Infrastructure;
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
@@ -604,6 +605,9 @@ public sealed class EquipmentAndDeviceDatabaseTests(OwnedPersistenceFixture fixt
         services.AddScoped<IBrewPlanResourcesRepository, BrewPlanResourcesRepository>();
         services.AddScoped<IBrewSessionRepository, BrewSessionRepository>();
         services.AddScoped<IBrewMeasurementRepository, BrewMeasurementRepository>();
+        services.AddScoped<IWaterProfileReadRepository, WaterProfileReadRepository>();
+        services.AddScoped<IWaterProfileWriteRepository, WaterProfileWriteRepository>();
+        services.AddScoped<IWaterCalculationReadRepository, WaterCalculationReadRepository>();
         services.AddScoped<IApplicationActorContext>(_ => new TestActor(ownerId));
 
         var provider = services.BuildServiceProvider(

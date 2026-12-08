@@ -17,6 +17,8 @@ using BrewBotApp.Application.Inventory.Reservations;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Application.Recipes;
 using BrewBotApp.Application.Recipes.Queries;
+using BrewBotApp.Application.WaterChemistry;
+using BrewBotApp.Application.WaterChemistry.Queries;
 using BrewBotApp.Get.IntegrationTests.Queries;
 using BrewBotApp.Infrastructure;
 using BrewBotApp.Infrastructure.Persistence;
@@ -129,6 +131,9 @@ public sealed class PersistentGetFixture : IAsyncLifetime
         services.AddScoped<IBrewPlanResourcesRepository, BrewPlanResourcesRepository>();
         services.AddScoped<IBrewSessionRepository, BrewSessionRepository>();
         services.AddScoped<IBrewMeasurementRepository, BrewMeasurementRepository>();
+        services.AddScoped<IWaterProfileReadRepository, WaterProfileReadRepository>();
+        services.AddScoped<IWaterProfileWriteRepository, WaterProfileWriteRepository>();
+        services.AddScoped<IWaterCalculationReadRepository, WaterCalculationReadRepository>();
         services.AddScoped<IApplicationActorContext>(_ => actor);
 
         var provider = services.BuildServiceProvider(
@@ -320,5 +325,31 @@ public sealed class PersistentGetFixture : IAsyncLifetime
         recorder = rec;
         context = session.Context;
         return session.GetRequiredService<IRecipeQueries>();
+    }
+
+    public IWaterProfileQueries WaterProfileQueriesFor(
+        Guid userId,
+        out ReadCommandRecorder recorder,
+        out BrewBotDbContext context
+    )
+    {
+        var rec = new ReadCommandRecorder();
+        var session = this.CreateSession(new TestActor(userId), rec);
+        recorder = rec;
+        context = session.Context;
+        return session.GetRequiredService<IWaterProfileQueries>();
+    }
+
+    public IWaterCalculationQueries WaterCalculationQueriesFor(
+        Guid userId,
+        out ReadCommandRecorder recorder,
+        out BrewBotDbContext context
+    )
+    {
+        var rec = new ReadCommandRecorder();
+        var session = this.CreateSession(new TestActor(userId), rec);
+        recorder = rec;
+        context = session.Context;
+        return session.GetRequiredService<IWaterCalculationQueries>();
     }
 }
