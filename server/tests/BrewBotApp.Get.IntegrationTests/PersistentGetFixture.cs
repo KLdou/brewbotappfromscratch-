@@ -113,6 +113,11 @@ public sealed class PersistentGetFixture : IAsyncLifetime
             ICanonicalIngredientSearchRepository,
             CanonicalIngredientSearchRepository
         >();
+        services.AddScoped<
+            ICanonicalIngredientCatalogRepository,
+            CanonicalIngredientCatalogRepository
+        >();
+        services.AddScoped<IBeerStyleReadRepository, BeerStyleReadRepository>();
         services.AddScoped<IRecipeRepository, RecipeRepository>();
         services.AddScoped<IEquipmentRepository, EquipmentRepository>();
         services.AddScoped<IEquipmentWriteRepository, EquipmentWriteRepository>();
@@ -244,6 +249,32 @@ public sealed class PersistentGetFixture : IAsyncLifetime
         recorder = rec;
         context = session.Context;
         return session.GetRequiredService<ICanonicalIngredientQueries>();
+    }
+
+    public ICanonicalIngredientCatalogQueries CanonicalCatalogQueriesFor(
+        Guid userId,
+        out ReadCommandRecorder recorder,
+        out BrewBotDbContext context
+    )
+    {
+        var rec = new ReadCommandRecorder();
+        var session = this.CreateSession(new TestActor(userId), rec);
+        recorder = rec;
+        context = session.Context;
+        return session.GetRequiredService<ICanonicalIngredientCatalogQueries>();
+    }
+
+    public IBeerStyleQueries BeerStyleQueriesFor(
+        Guid userId,
+        out ReadCommandRecorder recorder,
+        out BrewBotDbContext context
+    )
+    {
+        var rec = new ReadCommandRecorder();
+        var session = this.CreateSession(new TestActor(userId), rec);
+        recorder = rec;
+        context = session.Context;
+        return session.GetRequiredService<IBeerStyleQueries>();
     }
 
     public IRecipeQueries RecipeQueriesFor(Guid userId, ReadCommandRecorder? recorder = null)

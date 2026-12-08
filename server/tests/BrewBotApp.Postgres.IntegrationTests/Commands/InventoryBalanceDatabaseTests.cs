@@ -1431,6 +1431,11 @@ public sealed class InventoryBalanceDatabaseTests(OwnedPersistenceFixture fixtur
             ICanonicalIngredientSearchRepository,
             CanonicalIngredientSearchRepository
         >();
+        services.AddScoped<
+            ICanonicalIngredientCatalogRepository,
+            CanonicalIngredientCatalogRepository
+        >();
+        services.AddScoped<IBeerStyleReadRepository, BeerStyleReadRepository>();
         services.AddScoped<IInventoryReceiptRepository, InventoryReceiptRepository>();
         services.AddScoped<IInventoryBalanceRepository, InventoryBalanceRepository>();
         services.AddScoped<IInventoryWasteRepository, InventoryWasteRepository>();

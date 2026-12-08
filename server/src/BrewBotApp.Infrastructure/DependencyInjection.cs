@@ -65,6 +65,8 @@ public static class DependencyInjection
         services.AddScoped<IInventoryPackageCommands, InventoryPackageCommands>();
         services.AddScoped<IInventoryMappingCommands, InventoryMappingCommands>();
         services.AddScoped<ICanonicalIngredientQueries, CanonicalIngredientQueries>();
+        services.AddScoped<ICanonicalIngredientCatalogQueries, CanonicalIngredientCatalogQueries>();
+        services.AddScoped<IBeerStyleQueries, BeerStyleQueries>();
         services.AddScoped<IRecipeQueries, RecipeQueries>();
         services.AddScoped<IEquipmentQueries, EquipmentQueries>();
         services.AddScoped<IEquipmentCommands, EquipmentCommands>();
@@ -113,6 +115,11 @@ public static class DependencyInjection
             ICanonicalIngredientSearchRepository,
             CanonicalIngredientSearchRepository
         >();
+        services.AddScoped<
+            ICanonicalIngredientCatalogRepository,
+            CanonicalIngredientCatalogRepository
+        >();
+        services.AddScoped<IBeerStyleReadRepository, BeerStyleReadRepository>();
         services.AddScoped<IRecipeRepository, RecipeRepository>();
         services.AddScoped<IEquipmentRepository, EquipmentRepository>();
         services.AddScoped<IEquipmentWriteRepository, EquipmentWriteRepository>();
