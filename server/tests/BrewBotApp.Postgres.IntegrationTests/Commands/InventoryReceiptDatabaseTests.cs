@@ -841,6 +841,8 @@ public sealed class InventoryReceiptDatabaseTests(OwnedPersistenceFixture fixtur
         services.AddScoped<IWaterProfileReadRepository, WaterProfileReadRepository>();
         services.AddScoped<IWaterProfileWriteRepository, WaterProfileWriteRepository>();
         services.AddScoped<IWaterCalculationReadRepository, WaterCalculationReadRepository>();
+        services.AddScoped<IRecipePreviewReadRepository, RecipePreviewReadRepository>();
+        services.AddScoped<IRecipeWriteRepository, RecipeWriteRepository>();
         services.AddScoped<IApplicationActorContext>(_ => new TestActor(ownerId));
 
         var provider = services.BuildServiceProvider(

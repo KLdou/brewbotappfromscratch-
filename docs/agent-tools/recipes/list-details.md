@@ -159,6 +159,7 @@
   - `InternalNotes`: приватные внутренние заметки владельца (`string?`).
   - `PublicNotes`: публичные заметки к рецепту (`string?`).
   - `CopiedFromRecipeId`: идентификатор исходного рецепта при копировании (`Guid?`).
+  - `ConcurrencyVersion`: версия оптимистической конкуренции корня рецепта (`long`, `>= 1`; передаётся как `expectedConcurrencyVersion` в команды изменения/архивации).
 - `CurrentVersionId`: идентификатор текущей принятой версии рецепта (`Guid`).
 - `IsCurrent`: признак того, что выбранная версия является текущей принятой (`bool`).
 - `Version`: [RecipeVersionSummary](../../../server/src/BrewBotApp.Application/Recipes/Models/Results/RecipeVersionSummary.cs) (полная сводка выбранной версии, включая стиль `RecipeBeerStyle?` и целевые показатели `RecipeTargets`).

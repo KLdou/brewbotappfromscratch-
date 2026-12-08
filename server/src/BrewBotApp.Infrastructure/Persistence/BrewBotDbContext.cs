@@ -20,6 +20,7 @@ public sealed class BrewBotDbContext(
 ) : DbContext(options)
 {
     private readonly TimeProvider timeProvider = timeProvider ?? TimeProvider.System;
+    private int suppressConcurrencyVersionAdvanceDepth;
     internal QueryFaultState QueryFaultState { get; } = new();
 
     public DbSet<AppUserRow> AppUsers => Set<AppUserRow>();
@@ -87,8 +88,19 @@ public sealed class BrewBotDbContext(
         return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
 
+    internal IDisposable SuppressConcurrencyVersionAdvance()
+    {
+        this.suppressConcurrencyVersionAdvanceDepth++;
+        return new ConcurrencyVersionSuppressionScope(this);
+    }
+
     private void AdvanceConcurrencyVersions()
     {
+        if (this.suppressConcurrencyVersionAdvanceDepth > 0)
+        {
+            return;
+        }
+
         foreach (
             var entry in ChangeTracker.Entries().Where(entry => entry.State == EntityState.Modified)
         )
@@ -109,6 +121,25 @@ public sealed class BrewBotDbContext(
             if (updatedAt is not null && !entry.Property(updatedAt.Name).IsModified)
             {
                 entry.Property(updatedAt.Name).CurrentValue = this.timeProvider.GetUtcNow();
+            }
+        }
+    }
+
+    private sealed class ConcurrencyVersionSuppressionScope(BrewBotDbContext owner) : IDisposable
+    {
+        private bool disposed;
+
+        public void Dispose()
+        {
+            if (this.disposed)
+            {
+                return;
+            }
+
+            this.disposed = true;
+            if (owner.suppressConcurrencyVersionAdvanceDepth > 0)
+            {
+                owner.suppressConcurrencyVersionAdvanceDepth--;
             }
         }
     }

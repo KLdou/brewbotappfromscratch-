@@ -239,6 +239,7 @@ public sealed class RecipeRepository : IRecipeRepository
                 row.InternalNotes,
                 row.PublicNotes,
                 row.CopiedFromRecipeId,
+                row.ConcurrencyVersion,
                 row.CurrentVersionId,
                 CurrentId = row.RecipeVersion != null ? row.RecipeVersion.Id : (Guid?)null,
                 CurrentRecipeId = row.RecipeVersion != null
@@ -278,7 +279,8 @@ public sealed class RecipeRepository : IRecipeRepository
             root.ArchivedAt,
             root.InternalNotes,
             root.PublicNotes,
-            root.CopiedFromRecipeId
+            root.CopiedFromRecipeId,
+            root.ConcurrencyVersion
         );
 
         Guid resolvedVersionId;

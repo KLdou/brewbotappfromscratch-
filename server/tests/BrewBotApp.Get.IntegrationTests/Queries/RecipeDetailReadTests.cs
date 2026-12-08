@@ -47,6 +47,7 @@ public sealed class RecipeDetailReadTests : IClassFixture<PersistentGetFixture>
         Assert.Equal("Owner A secret internal notes", detail.Recipe.InternalNotes);
         Assert.Equal("Classic Bohemian Pilsner", detail.Recipe.PublicNotes);
         Assert.Null(detail.Recipe.ArchivedAt);
+        Assert.True(detail.Recipe.ConcurrencyVersion >= 1L);
 
         Assert.Equal(ReadFixtureIds.OwnerARecipeVersion, detail.CurrentVersionId);
         Assert.True(detail.IsCurrent);

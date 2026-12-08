@@ -26,6 +26,7 @@ using BrewBotApp.Application.Inventory.Reservations;
 using BrewBotApp.Application.Inventory.Waste;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Application.Recipes;
+using BrewBotApp.Application.Recipes.Commands;
 using BrewBotApp.Application.Recipes.Queries;
 using BrewBotApp.Application.WaterChemistry;
 using BrewBotApp.Application.WaterChemistry.Commands;
@@ -70,6 +71,8 @@ public static class DependencyInjection
         services.AddScoped<ICanonicalIngredientCatalogQueries, CanonicalIngredientCatalogQueries>();
         services.AddScoped<IBeerStyleQueries, BeerStyleQueries>();
         services.AddScoped<IRecipeQueries, RecipeQueries>();
+        services.AddScoped<IRecipePreviewQueries, RecipePreviewQueries>();
+        services.AddScoped<IRecipeCommands, RecipeCommands>();
         services.AddScoped<IEquipmentQueries, EquipmentQueries>();
         services.AddScoped<IEquipmentCommands, EquipmentCommands>();
         services.AddScoped<IEquipmentOccupancyQueries, EquipmentOccupancyQueries>();
@@ -126,6 +129,8 @@ public static class DependencyInjection
         >();
         services.AddScoped<IBeerStyleReadRepository, BeerStyleReadRepository>();
         services.AddScoped<IRecipeRepository, RecipeRepository>();
+        services.AddScoped<IRecipePreviewReadRepository, RecipePreviewReadRepository>();
+        services.AddScoped<IRecipeWriteRepository, RecipeWriteRepository>();
         services.AddScoped<IEquipmentRepository, EquipmentRepository>();
         services.AddScoped<IEquipmentWriteRepository, EquipmentWriteRepository>();
         services.AddScoped<IEquipmentOccupancyRepository, EquipmentOccupancyRepository>();

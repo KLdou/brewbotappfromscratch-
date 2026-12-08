@@ -9,5 +9,6 @@ public sealed record RecipeMetadata(
     DateTimeOffset? ArchivedAt,
     string? InternalNotes,
     string? PublicNotes,
-    Guid? CopiedFromRecipeId
+    Guid? CopiedFromRecipeId,
+    long ConcurrencyVersion
 );

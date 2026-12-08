@@ -316,7 +316,8 @@ public sealed class RecipeQueriesTests
                 null,
                 null,
                 null,
-                null
+                null,
+                1L
             ),
             versionId,
             true,
