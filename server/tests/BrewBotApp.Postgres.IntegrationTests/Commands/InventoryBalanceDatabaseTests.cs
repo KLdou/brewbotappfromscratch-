@@ -1441,6 +1441,8 @@ public sealed class InventoryBalanceDatabaseTests(OwnedPersistenceFixture fixtur
         services.AddScoped<IEquipmentWriteRepository, EquipmentWriteRepository>();
         services.AddScoped<IEquipmentOccupancyRepository, EquipmentOccupancyRepository>();
         services.AddScoped<IEquipmentMatchingRepository, EquipmentMatchingRepository>();
+        services.AddScoped<IMeasurementDeviceReadRepository, MeasurementDeviceReadRepository>();
+        services.AddScoped<IMeasurementDeviceWriteRepository, MeasurementDeviceWriteRepository>();
         services.AddScoped<IBrewPlanRepository, BrewPlanRepository>();
         services.AddScoped<IBrewPlanResourcesRepository, BrewPlanResourcesRepository>();
         services.AddScoped<IBrewSessionRepository, BrewSessionRepository>();

@@ -283,6 +283,19 @@ public sealed class AccountWriteRepository : IAccountWriteRepository
             );
         }
 
+        if (
+            update.DefaultDensityDeviceId.IsSpecified
+            && update.DefaultDensityDeviceId.Value.HasValue
+        )
+        {
+            // Keep Account -> Equipment global lock order so DefaultDensityDeviceId checks serialize with UpdateDeviceAsync(Kind).
+            await EquipmentWriteLocks.AcquireOwnerEquipmentLockAsync(
+                this.dbContext,
+                ownerId,
+                cancellationToken
+            );
+        }
+
         var user = await this
             .unitOfWork.GetTable<AppUserRow>()
             .AsNoTracking()

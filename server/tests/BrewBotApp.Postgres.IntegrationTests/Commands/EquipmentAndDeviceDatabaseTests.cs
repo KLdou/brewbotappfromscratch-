@@ -1,10 +1,12 @@
 using BrewBotApp.Application.Account;
+using BrewBotApp.Application.Account.Commands;
 using BrewBotApp.Application.BrewMeasurements;
 using BrewBotApp.Application.BrewPlans;
 using BrewBotApp.Application.BrewSessions;
 using BrewBotApp.Application.Canonical;
 using BrewBotApp.Application.Common.Commands;
 using BrewBotApp.Application.Common.Identity;
+using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.Application.Equipment;
 using BrewBotApp.Application.Equipment.Commands;
 using BrewBotApp.Application.Equipment.Models.Commands;
@@ -197,6 +199,200 @@ public sealed class EquipmentAndDeviceDatabaseTests(OwnedPersistenceFixture fixt
             Assert.Equal(
                 new CommandError(CommandFailureKind.NotFound, "EquipmentId"),
                 foreignUpdate.Error
+            );
+        }
+    }
+
+    [Fact]
+    public async Task Measurement_device_lifecycle_on_postgresql()
+    {
+        await this.AssertOwnedDatabaseIdentityAsync();
+
+        var ownerA = Guid.NewGuid();
+        var ownerB = Guid.NewGuid();
+        await this.SeedOwnerAsync(ownerA);
+        await this.SeedOwnerAsync(ownerB);
+
+        // 1. Mode A: create equipment + measurement device atomically
+        CreateMeasurementDeviceResult createdA;
+        await using (var scope = this.CreateScopedSession(ownerA))
+        {
+            var res = await scope
+                .ServiceProvider.GetRequiredService<IMeasurementDeviceCommands>()
+                .CreateDeviceAsync(
+                    new CreateMeasurementDeviceCommand(
+                        "md-pg-create-a",
+                        "Refractometer",
+                        Name: "PG Digital Brix",
+                        OperationalStatus: "Serviceable",
+                        RawOffset: -0.125m,
+                        OffsetUnit: "Brix",
+                        CalibrationTemperatureC: 20m,
+                        WortCorrectionFactor: 1.04m,
+                        Notes: "Primary PG refractometer"
+                    )
+                );
+            Assert.True(res.IsSuccess, $"Unexpected error: {res.Error}");
+            createdA = res.Value!;
+            Assert.False(createdA.WasReplayed);
+            Assert.Equal("PG Digital Brix", createdA.Device.EquipmentName);
+            Assert.Equal(1L, createdA.Device.ConcurrencyVersion);
+        }
+
+        // Replay Mode A
+        await using (var scope = this.CreateScopedSession(ownerA))
+        {
+            var replay = await scope
+                .ServiceProvider.GetRequiredService<IMeasurementDeviceCommands>()
+                .CreateDeviceAsync(
+                    new CreateMeasurementDeviceCommand(
+                        "md-pg-create-a",
+                        "Refractometer",
+                        Name: "PG Digital Brix",
+                        OperationalStatus: "Serviceable",
+                        RawOffset: -0.125m,
+                        OffsetUnit: "Brix",
+                        CalibrationTemperatureC: 20m,
+                        WortCorrectionFactor: 1.04m,
+                        Notes: "Primary PG refractometer"
+                    )
+                );
+            Assert.True(replay.IsSuccess);
+            Assert.True(replay.Value!.WasReplayed);
+            Assert.Equal(createdA.OperationId, replay.Value.OperationId);
+        }
+
+        // 2. Update device via tracked DbContext & AdvanceConcurrencyVersions()
+        UpdateMeasurementDeviceResult updated;
+        await using (var scope = this.CreateScopedSession(ownerA))
+        {
+            var res = await scope
+                .ServiceProvider.GetRequiredService<IMeasurementDeviceCommands>()
+                .UpdateDeviceAsync(
+                    new UpdateMeasurementDeviceCommand(
+                        "md-pg-upd-a",
+                        createdA.Device.MeasurementDeviceId,
+                        1L,
+                        RawOffset: EquipmentFieldPatch<decimal?>.Set(-0.1m),
+                        OffsetUnit: EquipmentFieldPatch<string>.Set("Brix"),
+                        WortCorrectionFactor: EquipmentFieldPatch<decimal?>.Set(1.03m)
+                    )
+                );
+            Assert.True(res.IsSuccess, $"Unexpected update error: {res.Error}");
+            updated = res.Value!;
+            Assert.Equal(2L, updated.Device.ConcurrencyVersion);
+            Assert.Equal(-0.1m, updated.Device.RawOffset);
+            Assert.Equal(1.03m, updated.Device.WortCorrectionFactor);
+        }
+
+        // 3. Read list & details for ownerA and isolation for ownerB
+        await using (var scope = this.CreateScopedSession(ownerA))
+        {
+            var list = await scope
+                .ServiceProvider.GetRequiredService<IMeasurementDeviceQueries>()
+                .ListDevicesAsync(new MeasurementDeviceListQuery());
+            Assert.True(list.IsSuccess);
+            Assert.Equal(1, list.Value!.TotalRows);
+            Assert.Equal(
+                createdA.Device.MeasurementDeviceId,
+                list.Value.Items[0].MeasurementDeviceId
+            );
+            Assert.Equal(2L, list.Value.Items[0].ConcurrencyVersion);
+        }
+
+        await using (var scope = this.CreateScopedSession(ownerB))
+        {
+            var foreignDetail = await scope
+                .ServiceProvider.GetRequiredService<IMeasurementDeviceQueries>()
+                .GetDeviceDetailsAsync(
+                    new MeasurementDeviceDetailsQuery(createdA.Device.MeasurementDeviceId)
+                );
+            Assert.Equal(
+                new QueryError(QueryFailureKind.NotFound, "MeasurementDevice"),
+                foreignDetail.Error
+            );
+        }
+
+        // 4. Mode B attach to existing MeasuringDevice equipment & unique duplicate conflict
+        Guid hostEqId;
+        await using (var scope = this.CreateScopedSession(ownerA))
+        {
+            var eqRes = await scope
+                .ServiceProvider.GetRequiredService<IEquipmentCommands>()
+                .CreateEquipmentAsync(
+                    new CreateEquipmentCommand("md-pg-host-eq", "MeasuringDevice", "PG Host Meter")
+                );
+            Assert.True(eqRes.IsSuccess, $"Unexpected eq create error: {eqRes.Error}");
+            hostEqId = eqRes.Value!.Equipment.Equipment.EquipmentId;
+        }
+
+        CreateMeasurementDeviceResult attached;
+        await using (var scope = this.CreateScopedSession(ownerA))
+        {
+            var res = await scope
+                .ServiceProvider.GetRequiredService<IMeasurementDeviceCommands>()
+                .CreateDeviceAsync(
+                    new CreateMeasurementDeviceCommand(
+                        "md-pg-attach",
+                        "Hydrometer",
+                        EquipmentId: hostEqId,
+                        RawOffset: 0.001m,
+                        OffsetUnit: "SG"
+                    )
+                );
+            Assert.True(res.IsSuccess, $"Unexpected attach error: {res.Error}");
+            attached = res.Value!;
+        }
+
+        await using (var scope = this.CreateScopedSession(ownerA))
+        {
+            var dup = await scope
+                .ServiceProvider.GetRequiredService<IMeasurementDeviceCommands>()
+                .CreateDeviceAsync(
+                    new CreateMeasurementDeviceCommand(
+                        "md-pg-attach-dup",
+                        "Hydrometer",
+                        EquipmentId: hostEqId
+                    )
+                );
+            Assert.Equal(new CommandError(CommandFailureKind.Conflict, "EquipmentId"), dup.Error);
+        }
+
+        // 5. DefaultDensityDeviceId kind guard on PostgreSQL
+        await using (var scope = this.CreateScopedSession(ownerA))
+        {
+            var settingsRes = await scope
+                .ServiceProvider.GetRequiredService<IAccountCommands>()
+                .UpdateSettingsAsync(
+                    new Application.Account.Models.Commands.UpdateAccountSettingsCommand(
+                        "md-pg-set-default",
+                        ExpectedConcurrencyVersion: null,
+                        DensityMethod: Application.Account.Models.Commands.AccountFieldPatch<string>.Set(
+                            "Hydrometer"
+                        ),
+                        DefaultDensityDeviceId: Application.Account.Models.Commands.AccountFieldPatch<Guid?>.Set(
+                            attached.Device.MeasurementDeviceId
+                        )
+                    )
+                );
+            Assert.True(settingsRes.IsSuccess, $"Unexpected settings error: {settingsRes.Error}");
+        }
+
+        await using (var scope = this.CreateScopedSession(ownerA))
+        {
+            var blockedKindChange = await scope
+                .ServiceProvider.GetRequiredService<IMeasurementDeviceCommands>()
+                .UpdateDeviceAsync(
+                    new UpdateMeasurementDeviceCommand(
+                        "md-pg-kind-blocked",
+                        attached.Device.MeasurementDeviceId,
+                        1L,
+                        Kind: EquipmentFieldPatch<string>.Set("PhMeter")
+                    )
+                );
+            Assert.Equal(
+                new CommandError(CommandFailureKind.Conflict, "Kind"),
+                blockedKindChange.Error
             );
         }
     }
@@ -397,6 +593,8 @@ public sealed class EquipmentAndDeviceDatabaseTests(OwnedPersistenceFixture fixt
         services.AddScoped<IEquipmentWriteRepository, EquipmentWriteRepository>();
         services.AddScoped<IEquipmentOccupancyRepository, EquipmentOccupancyRepository>();
         services.AddScoped<IEquipmentMatchingRepository, EquipmentMatchingRepository>();
+        services.AddScoped<IMeasurementDeviceReadRepository, MeasurementDeviceReadRepository>();
+        services.AddScoped<IMeasurementDeviceWriteRepository, MeasurementDeviceWriteRepository>();
         services.AddScoped<IBrewPlanRepository, BrewPlanRepository>();
         services.AddScoped<IBrewPlanResourcesRepository, BrewPlanResourcesRepository>();
         services.AddScoped<IBrewSessionRepository, BrewSessionRepository>();

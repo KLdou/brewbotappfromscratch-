@@ -118,6 +118,8 @@ public sealed class PersistentGetFixture : IAsyncLifetime
         services.AddScoped<IEquipmentWriteRepository, EquipmentWriteRepository>();
         services.AddScoped<IEquipmentOccupancyRepository, EquipmentOccupancyRepository>();
         services.AddScoped<IEquipmentMatchingRepository, EquipmentMatchingRepository>();
+        services.AddScoped<IMeasurementDeviceReadRepository, MeasurementDeviceReadRepository>();
+        services.AddScoped<IMeasurementDeviceWriteRepository, MeasurementDeviceWriteRepository>();
         services.AddScoped<IBrewPlanRepository, BrewPlanRepository>();
         services.AddScoped<IBrewPlanResourcesRepository, BrewPlanResourcesRepository>();
         services.AddScoped<IBrewSessionRepository, BrewSessionRepository>();
@@ -261,6 +263,19 @@ public sealed class PersistentGetFixture : IAsyncLifetime
         recorder = rec;
         context = session.Context;
         return session.GetRequiredService<IEquipmentQueries>();
+    }
+
+    public IMeasurementDeviceQueries MeasurementDeviceQueriesFor(
+        Guid userId,
+        out ReadCommandRecorder recorder,
+        out BrewBotDbContext context
+    )
+    {
+        var rec = new ReadCommandRecorder();
+        var session = this.CreateSession(new TestActor(userId), rec);
+        recorder = rec;
+        context = session.Context;
+        return session.GetRequiredService<IMeasurementDeviceQueries>();
     }
 
     public IRecipeQueries RecipeQueriesFor(

@@ -70,6 +70,8 @@ public static class DependencyInjection
         services.AddScoped<IEquipmentCommands, EquipmentCommands>();
         services.AddScoped<IEquipmentOccupancyQueries, EquipmentOccupancyQueries>();
         services.AddScoped<IEquipmentMatchingQueries, EquipmentMatchingQueries>();
+        services.AddScoped<IMeasurementDeviceQueries, MeasurementDeviceQueries>();
+        services.AddScoped<IMeasurementDeviceCommands, MeasurementDeviceCommands>();
         services.AddScoped<IBrewPlanQueries, BrewPlanQueries>();
         services.AddScoped<IBrewPlanResourcesQueries, BrewPlanResourcesQueries>();
         services.AddScoped<IBrewSessionQueries, BrewSessionQueries>();
@@ -116,6 +118,8 @@ public static class DependencyInjection
         services.AddScoped<IEquipmentWriteRepository, EquipmentWriteRepository>();
         services.AddScoped<IEquipmentOccupancyRepository, EquipmentOccupancyRepository>();
         services.AddScoped<IEquipmentMatchingRepository, EquipmentMatchingRepository>();
+        services.AddScoped<IMeasurementDeviceReadRepository, MeasurementDeviceReadRepository>();
+        services.AddScoped<IMeasurementDeviceWriteRepository, MeasurementDeviceWriteRepository>();
         services.AddScoped<IBrewPlanRepository, BrewPlanRepository>();
         services.AddScoped<IBrewPlanResourcesRepository, BrewPlanResourcesRepository>();
         services.AddScoped<IBrewSessionRepository, BrewSessionRepository>();
