@@ -115,6 +115,9 @@ public sealed class PersistentGetFixture : IAsyncLifetime
         >();
         services.AddScoped<IRecipeRepository, RecipeRepository>();
         services.AddScoped<IEquipmentRepository, EquipmentRepository>();
+        services.AddScoped<IEquipmentWriteRepository, EquipmentWriteRepository>();
+        services.AddScoped<IEquipmentOccupancyRepository, EquipmentOccupancyRepository>();
+        services.AddScoped<IEquipmentMatchingRepository, EquipmentMatchingRepository>();
         services.AddScoped<IBrewPlanRepository, BrewPlanRepository>();
         services.AddScoped<IBrewPlanResourcesRepository, BrewPlanResourcesRepository>();
         services.AddScoped<IBrewSessionRepository, BrewSessionRepository>();
