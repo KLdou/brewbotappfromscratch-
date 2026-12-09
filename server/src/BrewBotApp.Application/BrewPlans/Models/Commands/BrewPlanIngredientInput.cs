@@ -1,0 +1,30 @@
+namespace BrewBotApp.Application.BrewPlans.Models.Commands;
+
+public sealed record BrewPlanIngredientInput(
+    string OriginalName,
+    decimal Amount,
+    string Unit,
+    int Position,
+    string Stage,
+    string PropertyBasis = "Recipe",
+    string StockMode = "Tracked",
+    string? ClientKey = null,
+    Guid? SourceIngredientId = null,
+    Guid? CanonicalIngredientId = null,
+    Guid? UnmappedPackageId = null,
+    Guid? IngredientReferenceId = null,
+    string? IngredientKind = null,
+    string? ManufacturerName = null,
+    string? CountryOfOrigin = null,
+    string? Form = null,
+    int? CropYear = null,
+    decimal? AlphaAcidPercent = null,
+    decimal? ColorEbc = null,
+    decimal? ExtractPercent = null,
+    string? ExtractBasis = null,
+    decimal? MoisturePercent = null,
+    decimal? ConcentrationPercent = null,
+    string? ConcentrationBasis = null,
+    decimal? DensityGPerMl = null,
+    string? GrainState = null
+);

@@ -1,0 +1,1196 @@
+using BrewBotApp.Application.BrewPlans;
+using BrewBotApp.Application.BrewPlans.Models.Commands;
+using BrewBotApp.Application.BrewPlans.Models.Queries;
+using BrewBotApp.Application.BrewPlans.Models.Results;
+using BrewBotApp.Application.BrewPlans.Queries;
+using BrewBotApp.Application.Canonical;
+using BrewBotApp.Application.Canonical.Models.Queries;
+using BrewBotApp.Application.Canonical.Models.Results;
+using BrewBotApp.Application.Common.Identity;
+using BrewBotApp.Application.Common.Models.Ingredients;
+using BrewBotApp.Application.Common.Queries;
+using BrewBotApp.BrewingCalculations.Common;
+using BrewBotApp.BrewingCalculations.Recipes;
+using BrewBotApp.BrewingCalculations.Volumes;
+
+namespace BrewBotApp.Application.Tests.BrewPlans;
+
+public sealed class BrewPlanAdaptationQueriesTests
+{
+    private static readonly Guid ownerId = Guid.Parse("11111111-1111-1111-1111-111111111111");
+    private static readonly Guid recipeId = Guid.Parse("22222222-2222-2222-2222-222222222201");
+    private static readonly Guid recipeVersionId = Guid.Parse(
+        "22222222-2222-2222-2222-222222222202"
+    );
+    private static readonly Guid styleId = Guid.Parse("33333333-3333-3333-3333-333333333301");
+    private static readonly Guid policyId = Guid.Parse("44444444-4444-4444-4444-444444444401");
+    private static readonly Guid pilsnerCanonicalId = Guid.Parse(
+        "55555555-5555-5555-5555-555555555501"
+    );
+    private static readonly Guid magnumCanonicalId = Guid.Parse(
+        "55555555-5555-5555-5555-555555555502"
+    );
+    private static readonly Guid yeastCanonicalId = Guid.Parse(
+        "55555555-5555-5555-5555-555555555503"
+    );
+    private static readonly Guid kettleId = Guid.Parse("66666666-6666-6666-6666-666666666601");
+    private static readonly Guid fermenterId = Guid.Parse("66666666-6666-6666-6666-666666666602");
+    private static readonly Guid waterProfileId = Guid.Parse(
+        "77777777-7777-7777-7777-777777777701"
+    );
+    private static readonly Guid planId = Guid.Parse("88888888-8888-8888-8888-888888888801");
+    private static readonly Guid revisionId = Guid.Parse("88888888-8888-8888-8888-888888888802");
+    private static readonly Guid planHopIngredientId = Guid.Parse(
+        "88888888-8888-8888-8888-888888888803"
+    );
+    private static readonly Guid planMaltIngredientId = Guid.Parse(
+        "88888888-8888-8888-8888-888888888804"
+    );
+    private static readonly Guid replacementPackageId = Guid.Parse(
+        "99999999-9999-9999-9999-999999999901"
+    );
+
+    [Fact]
+    public void Constructor_null_arguments_throw()
+    {
+        var repo = new AdaptationReadRepoFake();
+        var styleRepo = new StyleReadRepoFake();
+        var recipeCalc = new BrewRecipeAndBatchCalculator();
+        var volumeCalc = new BrewVolumeAndEquipmentCalculator();
+        var access = new QueryAccessService(new ActorFake(ownerId));
+        var time = new FixedTimeProvider(new DateTimeOffset(2026, 12, 9, 10, 0, 0, TimeSpan.Zero));
+
+        Assert.Throws<ArgumentNullException>(() =>
+            new BrewPlanAdaptationQueries(null!, styleRepo, recipeCalc, volumeCalc, access, time)
+        );
+        Assert.Throws<ArgumentNullException>(() =>
+            new BrewPlanAdaptationQueries(repo, null!, recipeCalc, volumeCalc, access, time)
+        );
+        Assert.Throws<ArgumentNullException>(() =>
+            new BrewPlanAdaptationQueries(repo, styleRepo, null!, volumeCalc, access, time)
+        );
+        Assert.Throws<ArgumentNullException>(() =>
+            new BrewPlanAdaptationQueries(repo, styleRepo, recipeCalc, null!, access, time)
+        );
+        Assert.Throws<ArgumentNullException>(() =>
+            new BrewPlanAdaptationQueries(repo, styleRepo, recipeCalc, volumeCalc, null!, time)
+        );
+        Assert.Throws<ArgumentNullException>(() =>
+            new BrewPlanAdaptationQueries(repo, styleRepo, recipeCalc, volumeCalc, access, null!)
+        );
+    }
+
+    [Fact]
+    public async Task Queries_check_cancellation_and_authentication()
+    {
+        var repo = new AdaptationReadRepoFake();
+        var authed = CreateQueries(repo, new StyleReadRepoFake(), ownerId);
+        var unauthed = CreateQueries(repo, new StyleReadRepoFake(), Guid.Empty);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            authed.PreviewAdaptationAsync(
+                new BrewPlanAdaptationPreviewQuery(recipeVersionId),
+                cts.Token
+            )
+        );
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            authed.CalculateIngredientSubstitutionAsync(
+                new BrewPlanSubstitutionQuery(planId, planHopIngredientId),
+                cts.Token
+            )
+        );
+
+        var unauthPreview = await unauthed.PreviewAdaptationAsync(
+            new BrewPlanAdaptationPreviewQuery(recipeVersionId)
+        );
+        Assert.False(unauthPreview.IsSuccess);
+        Assert.Equal(QueryFailureKind.AuthenticationRequired, unauthPreview.Error!.Kind);
+
+        var unauthSub = await unauthed.CalculateIngredientSubstitutionAsync(
+            new BrewPlanSubstitutionQuery(planId, planHopIngredientId)
+        );
+        Assert.False(unauthSub.IsSuccess);
+        Assert.Equal(QueryFailureKind.AuthenticationRequired, unauthSub.Error!.Kind);
+        Assert.Equal(0, repo.SourceRecipeCalls);
+    }
+
+    [Fact]
+    public async Task PreviewAdaptationAsync_validates_inputs_and_not_found()
+    {
+        var repo = new AdaptationReadRepoFake();
+        var queries = CreateQueries(repo, new StyleReadRepoFake(), ownerId);
+
+        Assert.Equal(
+            QueryFailureKind.InvalidRequest,
+            (await queries.PreviewAdaptationAsync(null!)).Error!.Kind
+        );
+        Assert.Equal(
+            QueryFailureKind.InvalidRequest,
+            (await queries.PreviewAdaptationAsync(new BrewPlanAdaptationPreviewQuery(Guid.Empty)))
+                .Error!
+                .Kind
+        );
+        Assert.Equal(
+            QueryFailureKind.InvalidRequest,
+            (
+                await queries.PreviewAdaptationAsync(
+                    new BrewPlanAdaptationPreviewQuery(recipeVersionId, TargetVolumeMl: 0m)
+                )
+            )
+                .Error!
+                .Kind
+        );
+        Assert.Equal(
+            QueryFailureKind.InvalidRequest,
+            (
+                await queries.PreviewAdaptationAsync(
+                    new BrewPlanAdaptationPreviewQuery(recipeVersionId, TargetVolumeBasis: "Bogus")
+                )
+            )
+                .Error!
+                .Kind
+        );
+        Assert.Equal(
+            QueryFailureKind.InvalidRequest,
+            (
+                await queries.PreviewAdaptationAsync(
+                    new BrewPlanAdaptationPreviewQuery(recipeVersionId, IbuMethod: "Garetz")
+                )
+            )
+                .Error!
+                .Kind
+        );
+
+        repo.SourceRecipeResult = QueryResult<BrewPlanSourceRecipeVersionRead>.Failure(
+            new QueryError(QueryFailureKind.NotFound, "RecipeVersionId")
+        );
+        var missingRecipe = await queries.PreviewAdaptationAsync(
+            new BrewPlanAdaptationPreviewQuery(recipeVersionId)
+        );
+        Assert.False(missingRecipe.IsSuccess);
+        Assert.Equal(QueryFailureKind.NotFound, missingRecipe.Error!.Kind);
+    }
+
+    [Fact]
+    public async Task PreviewAdaptationAsync_scales_20L_to_25L_with_default_IntoFermenter_basis_and_read_only_stock()
+    {
+        var repo = new AdaptationReadRepoFake
+        {
+            SourceRecipeResult = QueryResult<BrewPlanSourceRecipeVersionRead>.Success(
+                CreateStandardRecipeVersion(targetVolumeMl: 20000m, efficiencyPercent: 75m)
+            ),
+            StockPools =
+            [
+                new BrewPlanCanonicalStockPoolRead(pilsnerCanonicalId, "g", 8000m, 2000m),
+                new BrewPlanCanonicalStockPoolRead(magnumCanonicalId, "g", 100m, 90m),
+            ],
+        };
+        var styleRepo = new StyleReadRepoFake { Details = CreatePilsnerStyle() };
+        var queries = CreateQueries(repo, styleRepo, ownerId);
+
+        var result = await queries.PreviewAdaptationAsync(
+            new BrewPlanAdaptationPreviewQuery(
+                recipeVersionId,
+                TargetVolumeMl: 25000m,
+                PreBoilVolumeMl: 28000m,
+                YeastApparentAttenuationPercent: 78m
+            )
+        );
+
+        Assert.True(result.IsSuccess, $"Unexpected error: {result.Error}");
+        var preview = result.Value!;
+        Assert.Equal(CalculationStatus.Success, preview.Status);
+        Assert.Equal(20000m, preview.OriginalVolumeMl);
+        Assert.Equal("IntoFermenter", preview.OriginalVolumeBasis);
+        Assert.Equal(25000m, preview.TargetVolumeMl);
+        Assert.Equal("IntoFermenter", preview.TargetVolumeBasis);
+        Assert.Equal(1.25m, preview.VolumeScaleFactor);
+        Assert.Equal(1.0m, preview.EfficiencyScaleFactor);
+        Assert.Equal(25000m, preview.CalculatedTargets.TargetVolumeMl);
+        Assert.NotNull(preview.CalculatedTargets.TargetOgBrix);
+        Assert.NotNull(preview.CalculatedTargets.TargetIbu);
+        Assert.NotNull(preview.StyleComparison);
+
+        // Pilsner 4000 g * 1.25 = 5000 g; Magnum 20 g scaled; Yeast 1 each -> rounded integer >= 1
+        var pilsner = Assert.Single(preview.Ingredients, i => i.OriginalName == "Pilsner Malt");
+        Assert.Equal(4000m, pilsner.OriginalAmount);
+        Assert.Equal(5000m, pilsner.AdaptedAmount);
+        Assert.Equal(1.25m, pilsner.ScaleFactor);
+
+        // Availability: Pilsner 8000 total - 2000 reserved = 6000 free >= 5000 (Sufficient)
+        // Magnum: 100 total - 90 reserved = 10 free < ~25 (Shortfall)
+        var pilsnerStock = Assert.Single(
+            preview.Availability,
+            a => a.CanonicalIngredientId == pilsnerCanonicalId
+        );
+        Assert.Equal(6000m, pilsnerStock.FreeAmount);
+        Assert.Equal(0m, pilsnerStock.ShortfallAmount);
+        Assert.Equal("Sufficient", pilsnerStock.AvailabilityStatus);
+
+        var magnumStock = Assert.Single(
+            preview.Availability,
+            a => a.CanonicalIngredientId == magnumCanonicalId
+        );
+        Assert.Equal(10m, magnumStock.FreeAmount);
+        Assert.True(magnumStock.ShortfallAmount > 0m);
+        Assert.Equal("Shortfall", magnumStock.AvailabilityStatus);
+    }
+
+    [Fact]
+    public async Task PreviewAdaptationAsync_handles_missing_original_volume_without_crashing_and_emits_non_blocking_equipment_warnings()
+    {
+        var repo = new AdaptationReadRepoFake
+        {
+            SourceRecipeResult = QueryResult<BrewPlanSourceRecipeVersionRead>.Success(
+                CreateStandardRecipeVersion(targetVolumeMl: null, efficiencyPercent: null)
+            ),
+            Policy = new BrewPlanCalculationPolicyRead(
+                policyId,
+                "default-v1",
+                1,
+                72m,
+                "IntoFermenter",
+                "Tinseth"
+            ),
+            EquipmentCandidates = new Dictionary<Guid, BrewPlanEquipmentCandidateRead>
+            {
+                [kettleId] = new(
+                    kettleId,
+                    "Kettle",
+                    "Small Kettle",
+                    "Maintenance",
+                    "Descaling",
+                    CapacityMl: 20000m,
+                    WorkingMinMl: 5000m,
+                    WorkingRecommendedMl: 15000m,
+                    WorkingMaxMl: 18000m,
+                    FermentationMaxMl: null,
+                    BoilOffMlPerHour: 2000m,
+                    IsArchived: false,
+                    Powers: [],
+                    ActiveOccupancies:
+                    [
+                        new BrewPlanEquipmentOccupancyRead(
+                            Guid.NewGuid(),
+                            "Active Pilsner",
+                            Guid.NewGuid()
+                        ),
+                    ]
+                ),
+                [fermenterId] = new(
+                    fermenterId,
+                    "Fermenter",
+                    "Unknown Limits Fermenter",
+                    "Unknown",
+                    null,
+                    CapacityMl: null,
+                    WorkingMinMl: null,
+                    WorkingRecommendedMl: null,
+                    WorkingMaxMl: null,
+                    FermentationMaxMl: null,
+                    BoilOffMlPerHour: null,
+                    IsArchived: false,
+                    Powers: [],
+                    ActiveOccupancies: []
+                ),
+            },
+        };
+        var queries = CreateQueries(repo, new StyleReadRepoFake(), ownerId);
+
+        var result = await queries.PreviewAdaptationAsync(
+            new BrewPlanAdaptationPreviewQuery(
+                recipeVersionId,
+                TargetVolumeMl: 25000m,
+                CalculationPolicyId: policyId,
+                SelectedEquipment:
+                [
+                    new BrewPlanEquipmentSelectionInput(kettleId, "Kettle"),
+                    new BrewPlanEquipmentSelectionInput(fermenterId, "Fermenter"),
+                ]
+            )
+        );
+
+        Assert.True(result.IsSuccess, $"Unexpected error: {result.Error}");
+        var preview = result.Value!;
+        Assert.Equal(CalculationStatus.Partial, preview.Status);
+        Assert.Contains("MissingOriginalVolume", preview.MissingInputs);
+        Assert.Null(preview.VolumeScaleFactor);
+        // Original amounts preserved when original volume is missing
+        Assert.Equal(
+            4000m,
+            Assert.Single(preview.Ingredients, i => i.OriginalName == "Pilsner Malt").AdaptedAmount
+        );
+
+        // Non-blocking equipment warnings: occupancy, maintenance, working max exceeded, unknown limits
+        Assert.Contains(
+            preview.EquipmentWarnings,
+            w => w.EquipmentId == kettleId && w.WarningCode == "EquipmentOccupied"
+        );
+        Assert.Contains(
+            preview.EquipmentWarnings,
+            w => w.EquipmentId == kettleId && w.WarningCode == "EquipmentInMaintenance"
+        );
+        Assert.Contains(
+            preview.EquipmentWarnings,
+            w =>
+                w.EquipmentId == kettleId
+                && w.WarningCode == DiagnosticCodes.KettleCapacityExceeded
+                && w.LimitMl == 18000m
+        );
+        Assert.Contains(
+            preview.EquipmentWarnings,
+            w => w.EquipmentId == fermenterId && w.WarningCode == "UnknownEquipmentLimits"
+        );
+    }
+
+    [Fact]
+    public async Task CalculateIngredientSubstitutionAsync_follows_ExampleB_for_known_and_unknown_hop_alpha_acid()
+    {
+        var repo = new AdaptationReadRepoFake
+        {
+            SubstitutionTargetResult = QueryResult<BrewPlanSubstitutionTargetRead>.Success(
+                CreateHopTarget(alphaAcidPercent: 12m, boilTimeSeconds: 3600)
+            ),
+            ReplacementPackage = new BrewPlanReplacementPackageRead(
+                replacementPackageId,
+                magnumCanonicalId,
+                "Hop",
+                "Magnum",
+                "Magnum Pellet 2025",
+                CurrentAmount: 100m,
+                ReservedByOtherPlansAmount: 30m,
+                InitialUnit: "g",
+                IsOpened: true,
+                BestBeforeDate: new DateOnly(2026, 11, 1), // Expired relative to 2026-12-09
+                ManufacturerName: "HopSteiner",
+                CountryOfOrigin: "Germany",
+                Form: "Pellet",
+                CropYear: 2025,
+                AlphaAcidPercent: 14.2m,
+                ColorEbc: null,
+                ExtractPercent: null,
+                ExtractBasis: null,
+                MoisturePercent: null,
+                ConcentrationPercent: null,
+                ConcentrationBasis: null,
+                DensityGPerMl: null,
+                GrainState: null
+            ),
+        };
+        var queries = CreateQueries(repo, new StyleReadRepoFake(), ownerId);
+
+        var knownResult = await queries.CalculateIngredientSubstitutionAsync(
+            new BrewPlanSubstitutionQuery(
+                planId,
+                planHopIngredientId,
+                ReplacementPackageId: replacementPackageId
+            )
+        );
+
+        Assert.True(knownResult.IsSuccess, $"Unexpected error: {knownResult.Error}");
+        var calc = knownResult.Value!;
+        Assert.Equal(CalculationStatus.Success, calc.Status);
+        Assert.Equal(16.90m, calc.RecommendedAmount);
+        Assert.Equal("g", calc.RecommendedUnit);
+        Assert.Equal("Package", calc.ReplacementPropertyBasis);
+        Assert.NotNull(calc.PackageAvailability);
+        Assert.Equal(70m, calc.PackageAvailability!.FreeAmount);
+        Assert.True(calc.PackageAvailability.IsExpired);
+        Assert.Contains(calc.Diagnostics, d => d.Code == "ExpiredReplacementPackage");
+        Assert.Contains(calc.KnownDifferences, d => d.PropertyName == "AlphaAcidPercent");
+
+        // Unknown original AA -> must NOT fabricate AA!
+        repo.SubstitutionTargetResult = QueryResult<BrewPlanSubstitutionTargetRead>.Success(
+            CreateHopTarget(alphaAcidPercent: null, boilTimeSeconds: 3600)
+        );
+        var unknownResult = await queries.CalculateIngredientSubstitutionAsync(
+            new BrewPlanSubstitutionQuery(
+                planId,
+                planHopIngredientId,
+                ReplacementPackageId: replacementPackageId
+            )
+        );
+
+        Assert.True(unknownResult.IsSuccess, $"Unexpected error: {unknownResult.Error}");
+        var unavailable = unknownResult.Value!;
+        Assert.Equal(CalculationStatus.Unavailable, unavailable.Status);
+        Assert.Null(unavailable.RecommendedAmount);
+        Assert.Contains("OriginalAlphaAcidMissing", unavailable.MissingInputs);
+    }
+
+    [Fact]
+    public async Task CalculateIngredientSubstitutionAsync_supports_fermentable_extract_and_explicit_reference_fallback()
+    {
+        var repo = new AdaptationReadRepoFake
+        {
+            SubstitutionTargetResult = QueryResult<BrewPlanSubstitutionTargetRead>.Success(
+                CreateMaltTarget(extractPercent: 80m, extractBasis: "DryBasis", moisturePercent: 4m)
+            ),
+            CanonicalReference = new BrewPlanCanonicalReferenceRead(
+                pilsnerCanonicalId,
+                "Malt",
+                "Vienna Malt",
+                IsActive: true,
+                LatestReferenceId: Guid.Parse("aaaaaaaa-0000-0000-0000-000000000099"),
+                ReferenceIngredientKind: "Malt",
+                Form: "Grain",
+                AlphaAcidPercent: null,
+                ColorEbc: 8m,
+                ExtractPercent: 76m,
+                ExtractBasis: "DryBasis",
+                MoisturePercent: 4m
+            ),
+        };
+        var queries = CreateQueries(repo, new StyleReadRepoFake(), ownerId);
+
+        var result = await queries.CalculateIngredientSubstitutionAsync(
+            new BrewPlanSubstitutionQuery(
+                planId,
+                planMaltIngredientId,
+                ReplacementCanonicalIngredientId: pilsnerCanonicalId,
+                ReplacementName: "Vienna Malt",
+                UseReferenceExtractFallback: true
+            )
+        );
+
+        Assert.True(result.IsSuccess, $"Unexpected error: {result.Error}");
+        var calc = result.Value!;
+        Assert.Equal(CalculationStatus.Success, calc.Status);
+        Assert.Equal("Reference", calc.ReplacementPropertyBasis);
+        Assert.Equal(repo.CanonicalReference.LatestReferenceId, calc.ReplacementReferenceId);
+        // 4000 g * 80% / 76% = 4210.5263... -> rounded by calculator to 2 decimals = 4210.53 g
+        Assert.Equal(4210.53m, calc.RecommendedAmount);
+        Assert.Contains(calc.Assumptions, a => a.ParameterName == "ReferencePropertyFallback");
+    }
+
+    [Fact]
+    public async Task PreviewAdaptationAsync_scales_liquid_ml_fermentable_once_without_double_counting_density()
+    {
+        var liquidSource = CreateStandardRecipeVersion(
+            targetVolumeMl: 20000m,
+            efficiencyPercent: 75m
+        ) with
+        {
+            Ingredients =
+            [
+                new(
+                    Guid.Parse("10000000-0000-0000-0000-000000000010"),
+                    pilsnerCanonicalId,
+                    "Adjunct",
+                    "Liquid Malt Extract",
+                    "Adjunct",
+                    "Briess LME",
+                    1000m,
+                    "ml",
+                    0,
+                    "Mash",
+                    null,
+                    null,
+                    "Liquid",
+                    null,
+                    null,
+                    3.5m,
+                    80m,
+                    "AsIs",
+                    null,
+                    80m,
+                    "MassFraction",
+                    1.4m,
+                    null
+                ),
+            ],
+            Steps = [],
+        };
+        var gramSource = liquidSource with
+        {
+            Ingredients =
+            [
+                liquidSource.Ingredients[0] with
+                {
+                    Amount = 1400m,
+                    Unit = "g",
+                    DensityGPerMl = null,
+                },
+            ],
+        };
+
+        var queriesLiquid = CreateQueries(
+            new AdaptationReadRepoFake
+            {
+                SourceRecipeResult = QueryResult<BrewPlanSourceRecipeVersionRead>.Success(
+                    liquidSource
+                ),
+            },
+            new StyleReadRepoFake(),
+            ownerId
+        );
+        var queriesGram = CreateQueries(
+            new AdaptationReadRepoFake
+            {
+                SourceRecipeResult = QueryResult<BrewPlanSourceRecipeVersionRead>.Success(
+                    gramSource
+                ),
+            },
+            new StyleReadRepoFake(),
+            ownerId
+        );
+
+        var liquidRes = await queriesLiquid.PreviewAdaptationAsync(
+            new BrewPlanAdaptationPreviewQuery(recipeVersionId, TargetVolumeMl: 40000m)
+        );
+        var gramRes = await queriesGram.PreviewAdaptationAsync(
+            new BrewPlanAdaptationPreviewQuery(recipeVersionId, TargetVolumeMl: 40000m)
+        );
+
+        Assert.True(liquidRes.IsSuccess, $"Unexpected error: {liquidRes.Error}");
+        Assert.True(gramRes.IsSuccess, $"Unexpected error: {gramRes.Error}");
+        var liquidIng = Assert.Single(liquidRes.Value!.Ingredients);
+        Assert.Equal("ml", liquidIng.Unit);
+        // 1000 ml (1400 g) doubled -> 2000 ml (NOT 2800 g labeled as ml!)
+        Assert.Equal(2000m, liquidIng.AdaptedAmount);
+        // OG must match the equivalent 2800 g gram recipe (no double multiplication by DensityGPerMl)
+        Assert.Equal(
+            gramRes.Value!.CalculatedTargets.TargetOgBrix,
+            liquidRes.Value.CalculatedTargets.TargetOgBrix
+        );
+    }
+
+    [Fact]
+    public async Task PreviewAdaptationAsync_handles_zero_original_volume_trimmed_role_and_not_found_resources()
+    {
+        var kettleId = Guid.Parse("90000000-0000-0000-0000-000000000001");
+        var powerId = Guid.Parse("90000000-0000-0000-0000-000000000002");
+        var missingEquipId = Guid.Parse("90000000-0000-0000-0000-000000000003");
+        var policyId = Guid.Parse("90000000-0000-0000-0000-000000000004");
+        var waterId = Guid.Parse("90000000-0000-0000-0000-000000000005");
+
+        var repo = new AdaptationReadRepoFake
+        {
+            SourceRecipeResult = QueryResult<BrewPlanSourceRecipeVersionRead>.Success(
+                CreateStandardRecipeVersion(targetVolumeMl: 0m, efficiencyPercent: 75m)
+            ),
+            EquipmentCandidates = new Dictionary<Guid, BrewPlanEquipmentCandidateRead>
+            {
+                [kettleId] = new(
+                    kettleId,
+                    "Fermenter",
+                    "Conical 30L",
+                    "Available",
+                    null,
+                    30000m,
+                    10000m,
+                    25000m,
+                    27000m,
+                    27000m,
+                    null,
+                    false,
+                    [new BrewPlanEquipmentPowerRead(powerId, 2000, null)],
+                    []
+                ),
+            },
+        };
+        var queries = CreateQueries(repo, new StyleReadRepoFake(), ownerId);
+
+        // Zero source volume + padded role " Fermenter " -> MissingOriginalVolume, no DivideByZero, trimmed Role in warning
+        var zeroVolRes = await queries.PreviewAdaptationAsync(
+            new BrewPlanAdaptationPreviewQuery(
+                recipeVersionId,
+                TargetVolumeMl: 35000m,
+                SelectedEquipment:
+                [
+                    new BrewPlanEquipmentSelectionInput(kettleId, "  Fermenter  ", null),
+                ]
+            )
+        );
+        Assert.True(zeroVolRes.IsSuccess, $"Unexpected error: {zeroVolRes.Error}");
+        Assert.Contains("MissingOriginalVolume", zeroVolRes.Value!.MissingInputs);
+        Assert.Contains(
+            zeroVolRes.Value.EquipmentWarnings,
+            w => w.Role == "Fermenter" && w.WarningCode == "FermenterCapacityExceeded"
+        );
+
+        // Missing CalculationPolicyId, EquipmentId, PowerId, WaterProfileId -> NotFound
+        var noPolicy = await queries.PreviewAdaptationAsync(
+            new BrewPlanAdaptationPreviewQuery(recipeVersionId, CalculationPolicyId: policyId)
+        );
+        Assert.Equal(QueryFailureKind.NotFound, noPolicy.Error!.Kind);
+        Assert.Equal("CalculationPolicyId", noPolicy.Error.Field);
+
+        var noEquip = await queries.PreviewAdaptationAsync(
+            new BrewPlanAdaptationPreviewQuery(
+                recipeVersionId,
+                SelectedEquipment:
+                [
+                    new BrewPlanEquipmentSelectionInput(missingEquipId, "Boil", null),
+                ]
+            )
+        );
+        Assert.Equal(QueryFailureKind.NotFound, noEquip.Error!.Kind);
+        Assert.Equal("SelectedEquipment[0].EquipmentId", noEquip.Error.Field);
+
+        var noPower = await queries.PreviewAdaptationAsync(
+            new BrewPlanAdaptationPreviewQuery(
+                recipeVersionId,
+                SelectedEquipment:
+                [
+                    new BrewPlanEquipmentSelectionInput(kettleId, "Boil", missingEquipId),
+                ]
+            )
+        );
+        Assert.Equal(QueryFailureKind.NotFound, noPower.Error!.Kind);
+        Assert.Equal("SelectedEquipment[0].PowerId", noPower.Error.Field);
+
+        var noWater = await queries.PreviewAdaptationAsync(
+            new BrewPlanAdaptationPreviewQuery(
+                recipeVersionId,
+                WaterSelections:
+                [
+                    new BrewPlanWaterSelectionPreviewInput("Mash", waterId, null, 18000m),
+                ]
+            )
+        );
+        Assert.Equal(QueryFailureKind.NotFound, noWater.Error!.Kind);
+        Assert.Equal("WaterSelections[0].WaterProfileId", noWater.Error.Field);
+    }
+
+    [Fact]
+    public async Task CalculateIngredientSubstitutionAsync_enforces_unmapped_canonical_boundary_and_propagates_missing_inputs()
+    {
+        var unmappedPkgId = Guid.Parse("aaaaaaaa-0000-0000-0000-000000000101");
+        var repo = new AdaptationReadRepoFake
+        {
+            SubstitutionTargetResult = QueryResult<BrewPlanSubstitutionTargetRead>.Success(
+                CreateMaltTarget(extractPercent: 80m, extractBasis: "DryBasis", moisturePercent: 4m)
+            ),
+            ReplacementPackage = new BrewPlanReplacementPackageRead(
+                unmappedPkgId,
+                CanonicalIngredientId: null,
+                CanonicalKind: null,
+                CanonicalName: null,
+                OriginalName: "Unmapped Farm Malt",
+                CurrentAmount: 6000m,
+                ReservedByOtherPlansAmount: 0m,
+                InitialUnit: "g",
+                IsOpened: false,
+                BestBeforeDate: null,
+                ManufacturerName: null,
+                CountryOfOrigin: null,
+                Form: "Grain",
+                CropYear: null,
+                AlphaAcidPercent: null,
+                ColorEbc: 5m,
+                ExtractPercent: null,
+                ExtractBasis: null,
+                MoisturePercent: null,
+                ConcentrationPercent: null,
+                ConcentrationBasis: null,
+                DensityGPerMl: null,
+                GrainState: "Whole"
+            ),
+            CanonicalReference = new BrewPlanCanonicalReferenceRead(
+                pilsnerCanonicalId,
+                "Malt",
+                "Pilsner Malt",
+                true,
+                Guid.NewGuid(),
+                "Malt",
+                "Grain",
+                null,
+                3.5m,
+                81m,
+                "DryBasis",
+                4m
+            ),
+        };
+        var queries = CreateQueries(repo, new StyleReadRepoFake(), ownerId);
+
+        // Unmapped package with UseReferenceExtractFallback=true MUST NOT inherit original Pilsner CanonicalIngredientId
+        var unmappedRes = await queries.CalculateIngredientSubstitutionAsync(
+            new BrewPlanSubstitutionQuery(
+                planId,
+                planMaltIngredientId,
+                ReplacementPackageId: unmappedPkgId,
+                UseReferenceExtractFallback: true
+            )
+        );
+        Assert.True(unmappedRes.IsSuccess, $"Unexpected error: {unmappedRes.Error}");
+        Assert.Null(unmappedRes.Value!.ReplacementCanonicalIngredientId);
+        Assert.Null(unmappedRes.Value.ReplacementReferenceId);
+        Assert.Equal(CalculationStatus.Unavailable, unmappedRes.Value.Status);
+        Assert.Contains("ReplacementExtractMissing", unmappedRes.Value.MissingInputs);
+
+        // Hop with DryBasis/MissingHopForm propagates calculator MissingInputs to result.MissingInputs
+        var hopDryBasisMissingForm = CreateHopTarget(alphaAcidPercent: 5.0m, boilTimeSeconds: 3600);
+        repo.SubstitutionTargetResult = QueryResult<BrewPlanSubstitutionTargetRead>.Success(
+            hopDryBasisMissingForm
+        );
+        repo.ReplacementPackage = null;
+
+        var missingFormRes = await queries.CalculateIngredientSubstitutionAsync(
+            new BrewPlanSubstitutionQuery(
+                planId,
+                planHopIngredientId,
+                ReplacementName: "Custom Hop",
+                ReplacementAlphaAcidPercent: 10.0m,
+                ReplacementForm: "LeafWithoutMatch"
+            )
+        );
+        Assert.True(missingFormRes.IsSuccess);
+        // Unknown replacement form defaults/calculates or misses form depending on calculator; test non-gram & DryBasis moisture missing
+        var dryHopTarget = CreateHopTarget(alphaAcidPercent: 5.0m, boilTimeSeconds: 432000);
+        repo.SubstitutionTargetResult = QueryResult<BrewPlanSubstitutionTargetRead>.Success(
+            dryHopTarget with
+            {
+                Ingredient = dryHopTarget.Ingredient with { Stage = "Fermentation" },
+            }
+        );
+        var dryHopRes = await queries.CalculateIngredientSubstitutionAsync(
+            new BrewPlanSubstitutionQuery(
+                planId,
+                planHopIngredientId,
+                ReplacementName: "Simcoe",
+                ReplacementAlphaAcidPercent: 10.0m,
+                ReplacementForm: "Pellet"
+            )
+        );
+        Assert.True(dryHopRes.IsSuccess);
+        Assert.Equal(20m * 5.0m / 10.0m, dryHopRes.Value!.RecommendedAmount);
+
+        // Non-g unit and non-applicable kind (Yeast) return Unavailable with explicit MissingInputs
+        var liquidTarget = CreateMaltTarget(80m, "AsIs", null);
+        repo.SubstitutionTargetResult = QueryResult<BrewPlanSubstitutionTargetRead>.Success(
+            liquidTarget with
+            {
+                Ingredient = liquidTarget.Ingredient with { Unit = "ml" },
+            }
+        );
+        var nonGramRes = await queries.CalculateIngredientSubstitutionAsync(
+            new BrewPlanSubstitutionQuery(planId, planMaltIngredientId, ReplacementName: "LME")
+        );
+        Assert.Equal(CalculationStatus.Unavailable, nonGramRes.Value!.Status);
+        Assert.Contains("GramQuantityRequired", nonGramRes.Value.MissingInputs);
+
+        repo.SubstitutionTargetResult = QueryResult<BrewPlanSubstitutionTargetRead>.Success(
+            liquidTarget with
+            {
+                Ingredient = liquidTarget.Ingredient with
+                {
+                    Unit = "each",
+                    DeclaredIngredientKind = "Yeast",
+                    Identity = new IngredientIdentity("Yeast", null),
+                },
+            }
+        );
+        // Unit "each" fails gram check first; test gram-based Yeast -> EquivalenceNotApplicableForKind
+        repo.SubstitutionTargetResult = QueryResult<BrewPlanSubstitutionTargetRead>.Success(
+            liquidTarget with
+            {
+                Ingredient = liquidTarget.Ingredient with
+                {
+                    Unit = "g",
+                    DeclaredIngredientKind = "Yeast",
+                    Identity = new IngredientIdentity("Yeast", null),
+                },
+            }
+        );
+        var yeastRes = await queries.CalculateIngredientSubstitutionAsync(
+            new BrewPlanSubstitutionQuery(planId, planMaltIngredientId, ReplacementName: "US-05")
+        );
+        Assert.Equal(CalculationStatus.Unavailable, yeastRes.Value!.Status);
+        Assert.Contains("EquivalenceNotApplicableForKind", yeastRes.Value.MissingInputs);
+
+        // Null / empty GUID boundary guards
+        var nullRes = await queries.CalculateIngredientSubstitutionAsync(null!);
+        Assert.Equal(QueryFailureKind.InvalidRequest, nullRes.Error!.Kind);
+        var badIds = await queries.CalculateIngredientSubstitutionAsync(
+            new BrewPlanSubstitutionQuery(Guid.Empty, planHopIngredientId)
+        );
+        Assert.Equal(QueryFailureKind.InvalidRequest, badIds.Error!.Kind);
+    }
+
+    private static BrewPlanAdaptationQueries CreateQueries(
+        AdaptationReadRepoFake repo,
+        StyleReadRepoFake styleRepo,
+        Guid actorUserId
+    ) =>
+        new(
+            repo,
+            styleRepo,
+            new BrewRecipeAndBatchCalculator(),
+            new BrewVolumeAndEquipmentCalculator(),
+            new QueryAccessService(new ActorFake(actorUserId)),
+            new FixedTimeProvider(new DateTimeOffset(2026, 12, 9, 10, 0, 0, TimeSpan.Zero))
+        );
+
+    private static BrewPlanSourceRecipeVersionRead CreateStandardRecipeVersion(
+        decimal? targetVolumeMl,
+        decimal? efficiencyPercent
+    ) =>
+        new(
+            recipeId,
+            recipeVersionId,
+            RevisionNumber: 1,
+            RecipeName: "Bohemian Pilsner",
+            VersionNameSnapshot: "Bohemian Pilsner v1",
+            IsRecipeArchived: false,
+            AcceptedAt: new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero),
+            BeerStyleId: styleId,
+            CalculationPolicyId: null,
+            TargetVolumeMl: targetVolumeMl,
+            TargetVolumeBasis: targetVolumeMl.HasValue ? "IntoFermenter" : null,
+            TargetOgBrix: null,
+            TargetFgBrix: null,
+            TargetAbvPercent: null,
+            TargetIbu: null,
+            TargetColorEbc: null,
+            EfficiencyPercent: efficiencyPercent,
+            EfficiencyBasis: efficiencyPercent.HasValue ? "IntoFermenter" : null,
+            Ingredients:
+            [
+                new(
+                    Guid.Parse("10000000-0000-0000-0000-000000000001"),
+                    pilsnerCanonicalId,
+                    "Malt",
+                    "Pilsner",
+                    "Malt",
+                    "Pilsner Malt",
+                    4000m,
+                    "g",
+                    0,
+                    "Mash",
+                    "Weyermann",
+                    "Germany",
+                    "Grain",
+                    null,
+                    null,
+                    3.5m,
+                    80m,
+                    "DryBasis",
+                    4m,
+                    null,
+                    null,
+                    null,
+                    "Whole"
+                ),
+                new(
+                    Guid.Parse("10000000-0000-0000-0000-000000000002"),
+                    magnumCanonicalId,
+                    "Hop",
+                    "Magnum",
+                    "Hop",
+                    "Magnum",
+                    20m,
+                    "g",
+                    1,
+                    "Boil",
+                    null,
+                    null,
+                    "Pellet",
+                    2025,
+                    12m,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null
+                ),
+                new(
+                    Guid.Parse("10000000-0000-0000-0000-000000000003"),
+                    yeastCanonicalId,
+                    "Yeast",
+                    "W-34/70",
+                    "Yeast",
+                    "Saflager W-34/70",
+                    1m,
+                    "each",
+                    2,
+                    "Fermentation",
+                    "Fermentis",
+                    null,
+                    "Dry",
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null
+                ),
+            ],
+            Steps:
+            [
+                new(
+                    Guid.Parse("20000000-0000-0000-0000-000000000001"),
+                    null,
+                    null,
+                    "Timed",
+                    0,
+                    "Boil 60 min",
+                    null,
+                    3600,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null
+                ),
+                new(
+                    Guid.Parse("20000000-0000-0000-0000-000000000002"),
+                    Guid.Parse("20000000-0000-0000-0000-000000000001"),
+                    Guid.Parse("10000000-0000-0000-0000-000000000002"),
+                    "Action",
+                    1,
+                    "Add Magnum",
+                    null,
+                    null,
+                    0,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null
+                ),
+            ]
+        );
+
+    private static BrewPlanSubstitutionTargetRead CreateHopTarget(
+        decimal? alphaAcidPercent,
+        int? boilTimeSeconds
+    ) =>
+        new(
+            planId,
+            revisionId,
+            "Draft",
+            25000m,
+            "IntoFermenter",
+            12.0m,
+            75m,
+            new BrewPlanIngredient(
+                planHopIngredientId,
+                new IngredientIdentity("Hop", magnumCanonicalId),
+                "Hop",
+                "Magnum",
+                recipeVersionId,
+                null,
+                null,
+                null,
+                "Magnum",
+                20m,
+                "g",
+                1,
+                "Boil",
+                "Recipe",
+                "Tracked",
+                null,
+                null,
+                "Pellet",
+                null,
+                alphaAcidPercent,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+            ),
+            boilTimeSeconds
+        );
+
+    private static BrewPlanSubstitutionTargetRead CreateMaltTarget(
+        decimal? extractPercent,
+        string? extractBasis,
+        decimal? moisturePercent
+    ) =>
+        new(
+            planId,
+            revisionId,
+            "Draft",
+            25000m,
+            "IntoFermenter",
+            12.0m,
+            75m,
+            new BrewPlanIngredient(
+                planMaltIngredientId,
+                new IngredientIdentity("Malt", pilsnerCanonicalId),
+                "Malt",
+                "Pilsner",
+                recipeVersionId,
+                null,
+                null,
+                null,
+                "Pilsner Malt",
+                4000m,
+                "g",
+                0,
+                "Mash",
+                "Recipe",
+                "Tracked",
+                null,
+                null,
+                "Grain",
+                null,
+                null,
+                3.5m,
+                extractPercent,
+                extractBasis,
+                moisturePercent,
+                null,
+                null,
+                null,
+                "Whole"
+            ),
+            null
+        );
+
+    private static BeerStyleDetails CreatePilsnerStyle() =>
+        new(
+            styleId,
+            "BJCP",
+            "2021",
+            "2021.1",
+            "3B",
+            "Czech Premium Pale Lager",
+            "Lager",
+            new BeerStyleRange(11.0m, 14.7m),
+            new BeerStyleRange(3.3m, 4.5m),
+            new BeerStyleRange(4.2m, 5.8m),
+            new BeerStyleRange(30m, 45m),
+            new BeerStyleRange(7m, 12m),
+            new BeerStyleWaterTargets(
+                new BeerStyleRange(null, null),
+                new BeerStyleRange(null, null),
+                new BeerStyleRange(null, null),
+                new BeerStyleRange(null, null),
+                new BeerStyleRange(null, null),
+                new BeerStyleRange(null, null),
+                null
+            ),
+            null,
+            true,
+            new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero)
+        );
+
+    private sealed class ActorFake(Guid userId) : IApplicationActorContext
+    {
+        public Guid UserId => userId;
+    }
+
+    private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => utcNow;
+    }
+
+    private sealed class AdaptationReadRepoFake : IBrewPlanAdaptationReadRepository
+    {
+        public int SourceRecipeCalls { get; private set; }
+        public QueryResult<BrewPlanSourceRecipeVersionRead> SourceRecipeResult { get; set; } =
+            QueryResult<BrewPlanSourceRecipeVersionRead>.Failure(
+                new QueryError(QueryFailureKind.NotFound, "RecipeVersionId")
+            );
+        public BrewPlanCalculationPolicyRead? Policy { get; set; }
+        public IReadOnlyDictionary<
+            Guid,
+            BrewPlanEquipmentCandidateRead
+        > EquipmentCandidates { get; set; } =
+            new Dictionary<Guid, BrewPlanEquipmentCandidateRead>();
+        public IReadOnlyDictionary<
+            Guid,
+            BrewPlanWaterProfileSummaryRead
+        > WaterProfiles { get; set; } = new Dictionary<Guid, BrewPlanWaterProfileSummaryRead>();
+        public IReadOnlyList<BrewPlanCanonicalStockPoolRead> StockPools { get; set; } = [];
+        public QueryResult<BrewPlanSubstitutionTargetRead> SubstitutionTargetResult { get; set; } =
+            QueryResult<BrewPlanSubstitutionTargetRead>.Failure(
+                new QueryError(QueryFailureKind.NotFound, "PlanIngredientId")
+            );
+        public BrewPlanReplacementPackageRead? ReplacementPackage { get; set; }
+        public BrewPlanCanonicalReferenceRead? CanonicalReference { get; set; }
+
+        public Task<QueryResult<BrewPlanSourceRecipeVersionRead>> GetSourceRecipeVersionAsync(
+            Guid ownerId,
+            Guid recipeVersionId,
+            bool includeArchivedRecipe,
+            CancellationToken cancellationToken = default
+        )
+        {
+            this.SourceRecipeCalls++;
+            return Task.FromResult(this.SourceRecipeResult);
+        }
+
+        public Task<BrewPlanCalculationPolicyRead?> GetCalculationPolicyAsync(
+            Guid calculationPolicyId,
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult(this.Policy);
+
+        public Task<
+            IReadOnlyDictionary<Guid, BrewPlanEquipmentCandidateRead>
+        > GetEquipmentCandidatesAsync(
+            Guid ownerId,
+            IReadOnlyCollection<Guid> equipmentIds,
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult(this.EquipmentCandidates);
+
+        public Task<
+            IReadOnlyDictionary<Guid, BrewPlanWaterProfileSummaryRead>
+        > GetWaterProfilesAsync(
+            Guid ownerId,
+            IReadOnlyCollection<Guid> waterProfileIds,
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult(this.WaterProfiles);
+
+        public Task<
+            IReadOnlyList<BrewPlanCanonicalStockPoolRead>
+        > GetStockAvailabilityForCanonicalsAsync(
+            Guid ownerId,
+            IReadOnlyCollection<Guid> canonicalIds,
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult(this.StockPools);
+
+        public Task<
+            QueryResult<BrewPlanSubstitutionTargetRead>
+        > GetPlanIngredientForSubstitutionAsync(
+            Guid ownerId,
+            Guid brewPlanId,
+            Guid planIngredientId,
+            Guid? revisionId,
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult(this.SubstitutionTargetResult);
+
+        public Task<BrewPlanReplacementPackageRead?> GetReplacementPackageAsync(
+            Guid ownerId,
+            Guid packageId,
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult(this.ReplacementPackage);
+
+        public Task<BrewPlanCanonicalReferenceRead?> GetCanonicalWithLatestReferenceAsync(
+            Guid canonicalIngredientId,
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult(this.CanonicalReference);
+    }
+
+    private sealed class StyleReadRepoFake : IBeerStyleReadRepository
+    {
+        public BeerStyleDetails? Details { get; set; }
+
+        public Task<BeerStylePage> SearchStylesAsync(
+            BeerStyleSearchQuery query,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+
+        public Task<BeerStyleDetails?> GetStyleDetailsAsync(
+            Guid beerStyleId,
+            bool includeInactive,
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult(this.Details);
+    }
+}

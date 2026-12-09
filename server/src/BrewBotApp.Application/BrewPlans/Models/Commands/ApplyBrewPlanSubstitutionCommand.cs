@@ -1,0 +1,32 @@
+namespace BrewBotApp.Application.BrewPlans.Models.Commands;
+
+public sealed record ApplyBrewPlanSubstitutionCommand(
+    string IdempotencyKey,
+    Guid BrewPlanId,
+    long ExpectedConcurrencyVersion,
+    Guid TargetPlanIngredientId,
+    string OriginalName,
+    decimal Amount,
+    string Unit,
+    string PropertyBasis = "Package",
+    string StockMode = "Tracked",
+    Guid? CanonicalIngredientId = null,
+    Guid? UnmappedPackageId = null,
+    Guid? IngredientReferenceId = null,
+    string? IngredientKind = null,
+    string? Stage = null,
+    string? ManufacturerName = null,
+    string? CountryOfOrigin = null,
+    string? Form = null,
+    int? CropYear = null,
+    decimal? AlphaAcidPercent = null,
+    decimal? ColorEbc = null,
+    decimal? ExtractPercent = null,
+    string? ExtractBasis = null,
+    decimal? MoisturePercent = null,
+    decimal? ConcentrationPercent = null,
+    string? ConcentrationBasis = null,
+    decimal? DensityGPerMl = null,
+    string? GrainState = null,
+    string? RevisionName = null
+);

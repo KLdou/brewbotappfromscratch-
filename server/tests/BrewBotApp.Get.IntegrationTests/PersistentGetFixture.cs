@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using BrewBotApp.Application.Account;
 using BrewBotApp.Application.BrewMeasurements;
 using BrewBotApp.Application.BrewPlans;
+using BrewBotApp.Application.BrewPlans.Queries;
 using BrewBotApp.Application.BrewSessions;
 using BrewBotApp.Application.Canonical;
 using BrewBotApp.Application.Canonical.Queries;
@@ -131,6 +132,8 @@ public sealed class PersistentGetFixture : IAsyncLifetime
         services.AddScoped<IMeasurementDeviceWriteRepository, MeasurementDeviceWriteRepository>();
         services.AddScoped<IBrewPlanRepository, BrewPlanRepository>();
         services.AddScoped<IBrewPlanResourcesRepository, BrewPlanResourcesRepository>();
+        services.AddScoped<IBrewPlanAdaptationReadRepository, BrewPlanAdaptationReadRepository>();
+        services.AddScoped<IBrewPlanWriteRepository, BrewPlanWriteRepository>();
         services.AddScoped<IBrewSessionRepository, BrewSessionRepository>();
         services.AddScoped<IBrewMeasurementRepository, BrewMeasurementRepository>();
         services.AddScoped<IWaterProfileReadRepository, WaterProfileReadRepository>();
@@ -366,5 +369,18 @@ public sealed class PersistentGetFixture : IAsyncLifetime
         recorder = rec;
         context = session.Context;
         return session.GetRequiredService<IWaterCalculationQueries>();
+    }
+
+    public IBrewPlanAdaptationQueries BrewPlanAdaptationQueriesFor(
+        Guid userId,
+        out ReadCommandRecorder recorder,
+        out BrewBotDbContext context
+    )
+    {
+        var rec = new ReadCommandRecorder();
+        var session = this.CreateSession(new TestActor(userId), rec);
+        recorder = rec;
+        context = session.Context;
+        return session.GetRequiredService<IBrewPlanAdaptationQueries>();
     }
 }

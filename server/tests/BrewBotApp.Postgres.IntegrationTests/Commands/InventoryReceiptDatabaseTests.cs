@@ -836,6 +836,8 @@ public sealed class InventoryReceiptDatabaseTests(OwnedPersistenceFixture fixtur
         services.AddScoped<IMeasurementDeviceWriteRepository, MeasurementDeviceWriteRepository>();
         services.AddScoped<IBrewPlanRepository, BrewPlanRepository>();
         services.AddScoped<IBrewPlanResourcesRepository, BrewPlanResourcesRepository>();
+        services.AddScoped<IBrewPlanAdaptationReadRepository, BrewPlanAdaptationReadRepository>();
+        services.AddScoped<IBrewPlanWriteRepository, BrewPlanWriteRepository>();
         services.AddScoped<IBrewSessionRepository, BrewSessionRepository>();
         services.AddScoped<IBrewMeasurementRepository, BrewMeasurementRepository>();
         services.AddScoped<IWaterProfileReadRepository, WaterProfileReadRepository>();
