@@ -107,6 +107,16 @@ internal static class BrewPlanValidation
 
     internal static readonly string[] AllowedIbuMethods = ["Tinseth", "Rager"];
 
+    internal static readonly string[] AllowedSchedulePrecisions =
+    [
+        "Unscheduled",
+        "Date",
+        "Instant",
+    ];
+
+    private const int maxTimeZoneLength = 100;
+    private const int maxReasonLength = 500;
+
     public static bool TryValidateIdempotencyKey(
         string? rawKey,
         out string normalizedKey,
@@ -1855,5 +1865,177 @@ internal static class BrewPlanValidation
         }
 
         return false;
+    }
+
+    public static bool TryNormalizeSchedule(
+        string? rawPrecision,
+        DateOnly? rawScheduledOn,
+        DateTimeOffset? rawScheduledAt,
+        string? rawTimeZone,
+        out string precision,
+        out DateOnly? scheduledOn,
+        out DateTimeOffset? scheduledAt,
+        out string? timeZone,
+        out CommandError? error
+    )
+    {
+        precision = string.Empty;
+        scheduledOn = null;
+        scheduledAt = null;
+        timeZone = null;
+
+        if (
+            string.IsNullOrWhiteSpace(rawPrecision)
+            || rawPrecision.Contains('\0', StringComparison.Ordinal)
+        )
+        {
+            error = new CommandError(CommandFailureKind.InvalidRequest, "SchedulePrecision");
+            return false;
+        }
+
+        var trimmedPrecision = rawPrecision.Trim();
+        var canonicalPrecision = Array.Find(
+            AllowedSchedulePrecisions,
+            p => string.Equals(p, trimmedPrecision, StringComparison.OrdinalIgnoreCase)
+        );
+        if (canonicalPrecision is null)
+        {
+            error = new CommandError(CommandFailureKind.InvalidRequest, "SchedulePrecision");
+            return false;
+        }
+
+        if (string.Equals(canonicalPrecision, "Unscheduled", StringComparison.Ordinal))
+        {
+            if (rawScheduledOn.HasValue)
+            {
+                error = new CommandError(CommandFailureKind.InvalidRequest, "ScheduledOn");
+                return false;
+            }
+
+            if (rawScheduledAt.HasValue)
+            {
+                error = new CommandError(CommandFailureKind.InvalidRequest, "ScheduledAt");
+                return false;
+            }
+
+            if (rawTimeZone is not null)
+            {
+                error = new CommandError(CommandFailureKind.InvalidRequest, "ScheduleTimeZone");
+                return false;
+            }
+
+            precision = canonicalPrecision;
+            error = null;
+            return true;
+        }
+
+        string? normalizedTz = null;
+        if (rawTimeZone is not null)
+        {
+            if (
+                string.IsNullOrWhiteSpace(rawTimeZone)
+                || rawTimeZone.Contains('\0', StringComparison.Ordinal)
+            )
+            {
+                error = new CommandError(CommandFailureKind.InvalidRequest, "ScheduleTimeZone");
+                return false;
+            }
+
+            var trimmedTz = rawTimeZone.Trim();
+            if (trimmedTz.Length > maxTimeZoneLength)
+            {
+                error = new CommandError(CommandFailureKind.InvalidRequest, "ScheduleTimeZone");
+                return false;
+            }
+
+            if (string.Equals(trimmedTz, "UTC", StringComparison.OrdinalIgnoreCase))
+            {
+                normalizedTz = "UTC";
+            }
+            else if (TimeZoneInfo.TryConvertIanaIdToWindowsId(trimmedTz, out _))
+            {
+                normalizedTz = trimmedTz;
+            }
+            else
+            {
+                error = new CommandError(CommandFailureKind.InvalidRequest, "ScheduleTimeZone");
+                return false;
+            }
+        }
+
+        if (string.Equals(canonicalPrecision, "Date", StringComparison.Ordinal))
+        {
+            if (!rawScheduledOn.HasValue)
+            {
+                error = new CommandError(CommandFailureKind.InvalidRequest, "ScheduledOn");
+                return false;
+            }
+
+            if (rawScheduledAt.HasValue)
+            {
+                error = new CommandError(CommandFailureKind.InvalidRequest, "ScheduledAt");
+                return false;
+            }
+
+            precision = canonicalPrecision;
+            scheduledOn = rawScheduledOn;
+            timeZone = normalizedTz;
+            error = null;
+            return true;
+        }
+
+        // Instant
+        if (!rawScheduledAt.HasValue)
+        {
+            error = new CommandError(CommandFailureKind.InvalidRequest, "ScheduledAt");
+            return false;
+        }
+
+        precision = canonicalPrecision;
+        scheduledOn = rawScheduledOn;
+        scheduledAt = rawScheduledAt.Value.ToUniversalTime();
+        timeZone = normalizedTz;
+        error = null;
+        return true;
+    }
+
+    public static bool TryNormalizeOptionalReason(
+        string? raw,
+        out string? normalized,
+        out CommandError? error
+    )
+    {
+        if (raw is null)
+        {
+            normalized = null;
+            error = null;
+            return true;
+        }
+
+        if (raw.Contains('\0', StringComparison.Ordinal))
+        {
+            normalized = null;
+            error = new CommandError(CommandFailureKind.InvalidRequest, "Reason");
+            return false;
+        }
+
+        var trimmed = raw.Trim();
+        if (trimmed.Length == 0)
+        {
+            normalized = null;
+            error = null;
+            return true;
+        }
+
+        if (trimmed.Length > maxReasonLength)
+        {
+            normalized = null;
+            error = new CommandError(CommandFailureKind.InvalidRequest, "Reason");
+            return false;
+        }
+
+        normalized = trimmed;
+        error = null;
+        return true;
     }
 }

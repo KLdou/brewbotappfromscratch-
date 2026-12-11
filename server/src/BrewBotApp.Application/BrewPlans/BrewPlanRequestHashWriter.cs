@@ -312,6 +312,35 @@ internal sealed class BrewPlanRequestHashWriter
         }
     }
 
+    public void WriteBool(bool value) => this.buffer.WriteByte(value ? (byte)1 : (byte)0);
+
+    public void WriteNullableDateOnly(DateOnly? value)
+    {
+        if (!value.HasValue)
+        {
+            this.buffer.WriteByte(0);
+            return;
+        }
+
+        this.buffer.WriteByte(1);
+        this.WriteString(value.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+    }
+
+    public void WriteNullableDateTimeOffset(DateTimeOffset? value)
+    {
+        if (!value.HasValue)
+        {
+            this.buffer.WriteByte(0);
+            return;
+        }
+
+        this.buffer.WriteByte(1);
+        // Truncate to microseconds in UTC matching PostgreSQL timestamptz precision
+        var utc = value.Value.ToUniversalTime();
+        var truncatedTicks = (utc.Ticks / 10L) * 10L;
+        this.WriteInt64(truncatedTicks);
+    }
+
     public string ComputeHexDigest()
     {
         var hash = SHA256.HashData(this.buffer.ToArray());

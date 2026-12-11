@@ -2765,15 +2765,35 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
         return (rows, null);
     }
 
-    private async Task<(
-        List<BrewPlanStepRow> Rows,
-        CommandError? Error
-    )> SaveClonedStepsInWavesAsync(
+    private Task<(List<BrewPlanStepRow> Rows, CommandError? Error)> SaveClonedStepsInWavesAsync(
         IReadOnlyList<BrewPlanStepRow> oldSteps,
         Guid newRevisionId,
         IReadOnlyDictionary<Guid, Guid> oldToNewIngredientId,
         DateTimeOffset now,
         CancellationToken cancellationToken
+    ) =>
+        SaveClonedStepsInWavesCoreAsync(
+            this.unitOfWork,
+            this.SaveWithExceptionMappingAsync,
+            oldSteps,
+            newRevisionId,
+            oldToNewIngredientId,
+            now,
+            cancellationToken
+        );
+
+    internal static async Task<(
+        List<BrewPlanStepRow> Rows,
+        CommandError? Error
+    )> SaveClonedStepsInWavesCoreAsync(
+        IUnitOfWork unitOfWork,
+        Func<CancellationToken, Task<CommandError?>> saveAsync,
+        IReadOnlyList<BrewPlanStepRow> oldSteps,
+        Guid newRevisionId,
+        IReadOnlyDictionary<Guid, Guid> oldToNewIngredientId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken,
+        Guid? overrideBrewPlanId = null
     )
     {
         if (oldSteps.Count == 0)
@@ -2830,7 +2850,7 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
                 {
                     Id = newIds[i],
                     UserId = old.UserId,
-                    BrewPlanId = old.BrewPlanId,
+                    BrewPlanId = overrideBrewPlanId ?? old.BrewPlanId,
                     PlanRevisionId = newRevisionId,
                     SourceRecipeVersionId = old.SourceRecipeVersionId,
                     SourceStepId = old.SourceStepId,
@@ -2855,10 +2875,10 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
 
             foreach (var waveRow in waveRows)
             {
-                this.unitOfWork.Add(waveRow);
+                unitOfWork.Add(waveRow);
             }
 
-            var err = await this.SaveWithExceptionMappingAsync(cancellationToken);
+            var err = await saveAsync(cancellationToken);
             if (err is not null)
             {
                 return (rows, err);
@@ -2887,19 +2907,20 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
         return depths;
     }
 
-    private static BrewPlanRevisionRow CloneRevisionHeader(
+    internal static BrewPlanRevisionRow CloneRevisionHeader(
         BrewPlanRevisionRow prior,
         Guid newRevisionId,
         int revisionNumber,
         string nameSnapshot,
         Guid operationId,
-        DateTimeOffset now
+        DateTimeOffset now,
+        Guid? overrideBrewPlanId = null
     ) =>
         new()
         {
             Id = newRevisionId,
             UserId = prior.UserId,
-            BrewPlanId = prior.BrewPlanId,
+            BrewPlanId = overrideBrewPlanId ?? prior.BrewPlanId,
             SourceRecipeVersionId = prior.SourceRecipeVersionId,
             RevisionNumber = revisionNumber,
             NameSnapshot = nameSnapshot,
@@ -2918,11 +2939,12 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
             CreatedAt = now,
         };
 
-    private static (List<BrewPlanIngredientRow> Rows, List<Guid> Ids) CloneIngredients(
+    internal static (List<BrewPlanIngredientRow> Rows, List<Guid> Ids) CloneIngredients(
         IReadOnlyList<BrewPlanIngredientRow> oldIngredients,
         Guid newRevisionId,
         DateTimeOffset now,
-        Dictionary<Guid, Guid> oldToNewMap
+        Dictionary<Guid, Guid> oldToNewMap,
+        Guid? overrideBrewPlanId = null
     )
     {
         var rows = new List<BrewPlanIngredientRow>(oldIngredients.Count);
@@ -2932,23 +2954,24 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
             var newId = Guid.NewGuid();
             oldToNewMap[old.Id] = newId;
             ids.Add(newId);
-            rows.Add(CloneSingleIngredient(old, newId, newRevisionId, now));
+            rows.Add(CloneSingleIngredient(old, newId, newRevisionId, now, overrideBrewPlanId));
         }
 
         return (rows, ids);
     }
 
-    private static BrewPlanIngredientRow CloneSingleIngredient(
+    internal static BrewPlanIngredientRow CloneSingleIngredient(
         BrewPlanIngredientRow old,
         Guid newId,
         Guid newRevisionId,
-        DateTimeOffset now
+        DateTimeOffset now,
+        Guid? overrideBrewPlanId = null
     ) =>
         new()
         {
             Id = newId,
             UserId = old.UserId,
-            BrewPlanId = old.BrewPlanId,
+            BrewPlanId = overrideBrewPlanId ?? old.BrewPlanId,
             PlanRevisionId = newRevisionId,
             SourceRecipeVersionId = old.SourceRecipeVersionId,
             SourceIngredientId = old.SourceIngredientId,
@@ -2979,17 +3002,18 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
             CreatedAt = now,
         };
 
-    private static List<BrewPlanEquipmentRow> CloneEquipment(
+    internal static List<BrewPlanEquipmentRow> CloneEquipment(
         IReadOnlyList<BrewPlanEquipmentRow> oldEquipment,
         Guid newRevisionId,
-        DateTimeOffset now
+        DateTimeOffset now,
+        Guid? overrideBrewPlanId = null
     ) =>
         oldEquipment
             .Select(old => new BrewPlanEquipmentRow
             {
                 Id = Guid.NewGuid(),
                 UserId = old.UserId,
-                BrewPlanId = old.BrewPlanId,
+                BrewPlanId = overrideBrewPlanId ?? old.BrewPlanId,
                 PlanRevisionId = newRevisionId,
                 EquipmentId = old.EquipmentId,
                 PowerId = old.PowerId,
@@ -3006,7 +3030,7 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
             })
             .ToList();
 
-    private static (
+    internal static (
         List<BrewPlanWaterRow> WaterRows,
         List<BrewPlanWaterAdditionRow> AdditionRows
     ) CloneWater(
@@ -3014,7 +3038,8 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
         IReadOnlyList<BrewPlanWaterAdditionRow> oldWaterAdditions,
         IReadOnlyDictionary<Guid, Guid> oldToNewIngredientId,
         Guid newRevisionId,
-        DateTimeOffset now
+        DateTimeOffset now,
+        Guid? overrideBrewPlanId = null
     )
     {
         var waterRows = new List<BrewPlanWaterRow>(oldWaterGroups.Count);
@@ -3029,7 +3054,7 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
                 {
                     Id = newGroupId,
                     UserId = old.UserId,
-                    BrewPlanId = old.BrewPlanId,
+                    BrewPlanId = overrideBrewPlanId ?? old.BrewPlanId,
                     PlanRevisionId = newRevisionId,
                     Kind = old.Kind,
                     WaterProfileId = old.WaterProfileId,
@@ -3081,7 +3106,7 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
                     {
                         Id = Guid.NewGuid(),
                         UserId = oldAdd.UserId,
-                        BrewPlanId = oldAdd.BrewPlanId,
+                        BrewPlanId = overrideBrewPlanId ?? oldAdd.BrewPlanId,
                         PlanRevisionId = newRevisionId,
                         WaterGroupId = newGroupId,
                         IngredientId = newIngId,
@@ -3110,14 +3135,15 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
         return nextVersion;
     }
 
-    private static BrewPlanDetails BuildDetailsDto(
+    internal static BrewPlanDetails BuildDetailsDto(
         BrewPlanRow plan,
         long concurrencyVersion,
         BrewPlanRevisionRow revision,
         BrewPlanBeerStyle? style,
         IReadOnlyList<BrewPlanIngredientRow> ingredients,
         IReadOnlyDictionary<Guid, CanonicalInfo> canonicalMap,
-        IReadOnlyList<BrewPlanStepRow> steps
+        IReadOnlyList<BrewPlanStepRow> steps,
+        BrewPlanSessionReference? sessionReference = null
     ) =>
         new(
             new BrewPlanMetadata(
@@ -3200,10 +3226,10 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
                     s.ExpectedMeasurement
                 ))
                 .ToList(),
-            SessionReference: null
+            SessionReference: sessionReference
         );
 
-    private static BrewPlanIngredient MapIngredientDto(
+    internal static BrewPlanIngredient MapIngredientDto(
         BrewPlanIngredientRow row,
         CanonicalInfo? canonical
     ) =>
@@ -3241,7 +3267,7 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
             row.GrainState
         );
 
-    private static IReadOnlyList<BrewPlanWaterGroup> BuildWaterGroupDtos(
+    internal static IReadOnlyList<BrewPlanWaterGroup> BuildWaterGroupDtos(
         IReadOnlyList<BrewPlanWaterRow> waterRows,
         IReadOnlyList<BrewPlanWaterAdditionRow> additionRows,
         IReadOnlyList<BrewPlanIngredientRow> ingredientRows,
@@ -3429,5 +3455,5 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
         }
     }
 
-    private sealed record CanonicalInfo(Guid Id, string Kind, string Name, bool IsActive);
+    internal sealed record CanonicalInfo(Guid Id, string Kind, string Name, bool IsActive);
 }

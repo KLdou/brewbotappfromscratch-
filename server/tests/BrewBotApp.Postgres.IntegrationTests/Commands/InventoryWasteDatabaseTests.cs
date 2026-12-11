@@ -1565,6 +1565,8 @@ public sealed class InventoryWasteDatabaseTests(OwnedPersistenceFixture fixture)
         services.AddScoped<IBrewPlanResourcesRepository, BrewPlanResourcesRepository>();
         services.AddScoped<IBrewPlanAdaptationReadRepository, BrewPlanAdaptationReadRepository>();
         services.AddScoped<IBrewPlanWriteRepository, BrewPlanWriteRepository>();
+        services.AddScoped<IBrewPlanReservationReadRepository, BrewPlanReservationReadRepository>();
+        services.AddScoped<IBrewPlanLifecycleWriteRepository, BrewPlanLifecycleWriteRepository>();
         services.AddScoped<IBrewSessionRepository, BrewSessionRepository>();
         services.AddScoped<IBrewMeasurementRepository, BrewMeasurementRepository>();
         services.AddScoped<IWaterProfileReadRepository, WaterProfileReadRepository>();

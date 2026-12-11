@@ -298,6 +298,235 @@ internal static class BrewPlanAuditSnapshots
         return true;
     }
 
+    public static JsonDocument CreatePlanScheduledAudit(BrewPlanDetails planDetails)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+            writer.WriteNumber("schemaVersion", currentSchemaVersion);
+            writer.WritePropertyName("planDetails");
+            WritePlanDetails(writer, planDetails);
+            writer.WriteEndObject();
+        }
+
+        return JsonDocument.Parse(stream.ToArray());
+    }
+
+    public static bool TryParsePlanScheduledAudit(
+        JsonDocument? document,
+        out PlanDetailsAuditPayload? payload
+    ) => TryParseSinglePlanDetailsAudit(document, out payload);
+
+    public static JsonDocument CreatePlanArchivedAudit(BrewPlanDetails planDetails) =>
+        CreatePlanScheduledAudit(planDetails);
+
+    public static bool TryParsePlanArchivedAudit(
+        JsonDocument? document,
+        out PlanDetailsAuditPayload? payload
+    ) => TryParseSinglePlanDetailsAudit(document, out payload);
+
+    public static JsonDocument CreatePlanConfirmedAudit(
+        BrewPlanDetails planDetails,
+        BrewPlanCoverage coverage,
+        IReadOnlyList<BrewPlanReservationItem> reservations
+    )
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+            writer.WriteNumber("schemaVersion", currentSchemaVersion);
+            writer.WritePropertyName("planDetails");
+            WritePlanDetails(writer, planDetails);
+            writer.WritePropertyName("coverage");
+            WriteCoverage(writer, coverage);
+            writer.WritePropertyName("reservations");
+            writer.WriteStartArray();
+            foreach (var r in reservations)
+            {
+                WriteReservationItem(writer, r);
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+
+        return JsonDocument.Parse(stream.ToArray());
+    }
+
+    public static bool TryParsePlanConfirmedAudit(
+        JsonDocument? document,
+        out PlanConfirmedAuditPayload? payload
+    )
+    {
+        payload = null;
+        if (document is null || document.RootElement.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        var root = document.RootElement;
+        if (
+            !InventoryAuditJson.TryReadSchemaVersion(root, currentSchemaVersion)
+            || !root.TryGetProperty("planDetails", out var detailsEl)
+            || !TryParsePlanDetails(detailsEl, out var details)
+            || details is null
+            || !root.TryGetProperty("coverage", out var covEl)
+            || !TryParseCoverage(covEl, out var coverage)
+            || coverage is null
+            || !root.TryGetProperty("reservations", out var resEl)
+            || !TryParseReservationList(resEl, out var reservations)
+        )
+        {
+            return false;
+        }
+
+        payload = new PlanConfirmedAuditPayload(details, coverage, reservations);
+        return true;
+    }
+
+    public static JsonDocument CreatePlanCancelledAudit(
+        BrewPlanDetails planDetails,
+        IReadOnlyList<BrewPlanReservationItem> releasedReservations
+    )
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+            writer.WriteNumber("schemaVersion", currentSchemaVersion);
+            writer.WritePropertyName("planDetails");
+            WritePlanDetails(writer, planDetails);
+            writer.WritePropertyName("releasedReservations");
+            writer.WriteStartArray();
+            foreach (var r in releasedReservations)
+            {
+                WriteReservationItem(writer, r);
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+
+        return JsonDocument.Parse(stream.ToArray());
+    }
+
+    public static bool TryParsePlanCancelledAudit(
+        JsonDocument? document,
+        out PlanCancelledAuditPayload? payload
+    )
+    {
+        payload = null;
+        if (document is null || document.RootElement.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        var root = document.RootElement;
+        if (
+            !InventoryAuditJson.TryReadSchemaVersion(root, currentSchemaVersion)
+            || !root.TryGetProperty("planDetails", out var detailsEl)
+            || !TryParsePlanDetails(detailsEl, out var details)
+            || details is null
+            || !root.TryGetProperty("releasedReservations", out var resEl)
+            || !TryParseReservationList(resEl, out var released)
+        )
+        {
+            return false;
+        }
+
+        payload = new PlanCancelledAuditPayload(details, released);
+        return true;
+    }
+
+    public static JsonDocument CreatePlanRetriedAudit(
+        Guid sourceBrewPlanId,
+        BrewPlanDetails planDetails,
+        BrewPlanResources resources,
+        IReadOnlyList<BrewPlanEquipmentWarning> equipmentWarnings
+    )
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+            writer.WriteNumber("schemaVersion", currentSchemaVersion);
+            writer.WriteString("sourceBrewPlanId", sourceBrewPlanId);
+            writer.WritePropertyName("planDetails");
+            WritePlanDetails(writer, planDetails);
+            writer.WritePropertyName("resources");
+            WriteResources(writer, resources);
+            writer.WritePropertyName("equipmentWarnings");
+            WriteWarnings(writer, equipmentWarnings);
+            writer.WriteEndObject();
+        }
+
+        return JsonDocument.Parse(stream.ToArray());
+    }
+
+    public static bool TryParsePlanRetriedAudit(
+        JsonDocument? document,
+        out PlanRetriedAuditPayload? payload
+    )
+    {
+        payload = null;
+        if (document is null || document.RootElement.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        var root = document.RootElement;
+        if (
+            !InventoryAuditJson.TryReadSchemaVersion(root, currentSchemaVersion)
+            || !InventoryAuditJson.TryReadRequiredGuid(
+                root,
+                "sourceBrewPlanId",
+                out var sourceBrewPlanId
+            )
+            || !root.TryGetProperty("planDetails", out var detailsEl)
+            || !TryParsePlanDetails(detailsEl, out var details)
+            || details is null
+            || !root.TryGetProperty("resources", out var resEl)
+            || !TryParseResources(resEl, out var resources)
+            || resources is null
+            || !root.TryGetProperty("equipmentWarnings", out var warnEl)
+            || !TryParseWarnings(warnEl, out var warnings)
+        )
+        {
+            return false;
+        }
+
+        payload = new PlanRetriedAuditPayload(sourceBrewPlanId, details, resources, warnings);
+        return true;
+    }
+
+    private static bool TryParseSinglePlanDetailsAudit(
+        JsonDocument? document,
+        out PlanDetailsAuditPayload? payload
+    )
+    {
+        payload = null;
+        if (document is null || document.RootElement.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        var root = document.RootElement;
+        if (
+            !InventoryAuditJson.TryReadSchemaVersion(root, currentSchemaVersion)
+            || !root.TryGetProperty("planDetails", out var detailsEl)
+            || !TryParsePlanDetails(detailsEl, out var details)
+            || details is null
+        )
+        {
+            return false;
+        }
+
+        payload = new PlanDetailsAuditPayload(details);
+        return true;
+    }
+
     private static void WritePlanDetails(Utf8JsonWriter writer, BrewPlanDetails d)
     {
         writer.WriteStartObject();
@@ -323,7 +552,21 @@ internal static class BrewPlanAuditSnapshots
         }
 
         writer.WriteEndArray();
-        writer.WriteNull("sessionReference");
+        if (d.SessionReference is null)
+        {
+            writer.WriteNull("sessionReference");
+        }
+        else
+        {
+            writer.WritePropertyName("sessionReference");
+            writer.WriteStartObject();
+            writer.WriteString("sessionId", d.SessionReference.SessionId);
+            writer.WriteString("status", d.SessionReference.Status);
+            writer.WriteString("planRevisionId", d.SessionReference.PlanRevisionId);
+            WriteNullableDateTimeOffset(writer, "archivedAt", d.SessionReference.ArchivedAt);
+            writer.WriteEndObject();
+        }
+
         writer.WriteEndObject();
     }
 
@@ -649,7 +892,48 @@ internal static class BrewPlanAuditSnapshots
             steps.Add(step);
         }
 
-        details = new BrewPlanDetails(meta, rev, isCurrent, isFrozen, ingredients, steps, null);
+        BrewPlanSessionReference? sessionReference = null;
+        if (
+            el.TryGetProperty("sessionReference", out var sessEl)
+            && sessEl.ValueKind != JsonValueKind.Null
+        )
+        {
+            if (
+                sessEl.ValueKind != JsonValueKind.Object
+                || !InventoryAuditJson.TryReadRequiredGuid(sessEl, "sessionId", out var sessId)
+                || !InventoryAuditJson.TryReadRequiredNonWhitespaceString(
+                    sessEl,
+                    "status",
+                    out var sessStatus
+                )
+                || !InventoryAuditJson.TryReadRequiredGuid(
+                    sessEl,
+                    "planRevisionId",
+                    out var sessPlanRevId
+                )
+                || !TryReadNullableDateTimeOffset(sessEl, "archivedAt", out var sessArchivedAt)
+            )
+            {
+                return false;
+            }
+
+            sessionReference = new BrewPlanSessionReference(
+                sessId,
+                sessStatus,
+                sessPlanRevId,
+                sessArchivedAt
+            );
+        }
+
+        details = new BrewPlanDetails(
+            meta,
+            rev,
+            isCurrent,
+            isFrozen,
+            ingredients,
+            steps,
+            sessionReference
+        );
         return true;
     }
 
@@ -1577,4 +1861,374 @@ internal static class BrewPlanAuditSnapshots
         Guid ReplacedPlanIngredientId,
         BrewPlanIngredient AppliedIngredient
     );
+
+    internal sealed record PlanDetailsAuditPayload(BrewPlanDetails PlanDetails);
+
+    internal sealed record PlanConfirmedAuditPayload(
+        BrewPlanDetails PlanDetails,
+        BrewPlanCoverage Coverage,
+        IReadOnlyList<BrewPlanReservationItem> Reservations
+    );
+
+    internal sealed record PlanCancelledAuditPayload(
+        BrewPlanDetails PlanDetails,
+        IReadOnlyList<BrewPlanReservationItem> ReleasedReservations
+    );
+
+    internal sealed record PlanRetriedAuditPayload(
+        Guid SourceBrewPlanId,
+        BrewPlanDetails PlanDetails,
+        BrewPlanResources Resources,
+        IReadOnlyList<BrewPlanEquipmentWarning> EquipmentWarnings
+    );
+
+    private static void WriteCoverage(Utf8JsonWriter writer, BrewPlanCoverage cov)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("brewPlanId", cov.BrewPlanId);
+        writer.WriteString("planStatus", cov.PlanStatus);
+        writer.WriteString("selectedRevisionId", cov.SelectedRevisionId);
+        writer.WriteNumber("selectedRevisionNumber", cov.SelectedRevisionNumber);
+        writer.WriteBoolean("isCurrentRevision", cov.IsCurrentRevision);
+        writer.WriteBoolean("isFrozen", cov.IsFrozen);
+        writer.WriteNumber("sufficientLineCount", cov.SufficientLineCount);
+        writer.WriteNumber("shortfallLineCount", cov.ShortfallLineCount);
+        writer.WriteNumber("assumedAvailableLineCount", cov.AssumedAvailableLineCount);
+        writer.WriteNumber("unmappedLineCount", cov.UnmappedLineCount);
+        writer.WritePropertyName("lines");
+        writer.WriteStartArray();
+        foreach (var line in cov.Lines)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("planIngredientId", line.PlanIngredientId);
+            writer.WriteNumber("position", line.Position);
+            writer.WriteString("originalName", line.OriginalName);
+            WriteNullableString(writer, "ingredientKind", line.Identity.IngredientKind);
+            WriteNullableGuid(writer, "canonicalIngredientId", line.Identity.CanonicalIngredientId);
+            WriteNullableString(writer, "canonicalName", line.CanonicalName);
+            WriteNullableGuid(writer, "unmappedPackageId", line.UnmappedPackageId);
+            writer.WriteString("stage", line.Stage);
+            writer.WriteString("stockMode", line.StockMode);
+            writer.WriteNumber("requiredAmount", line.RequiredAmount);
+            writer.WriteString("unit", line.Unit);
+            writer.WriteNumber("totalPhysicalAmount", line.TotalPhysicalAmount);
+            writer.WriteNumber("reservedByThisPlanAmount", line.ReservedByThisPlanAmount);
+            writer.WriteNumber("fulfilledByThisPlanAmount", line.FulfilledByThisPlanAmount);
+            writer.WriteNumber("reservedByOtherPlansAmount", line.ReservedByOtherPlansAmount);
+            writer.WriteNumber("freeStockAmount", line.FreeStockAmount);
+            writer.WriteNumber("shortfallAmount", line.ShortfallAmount);
+            writer.WriteNumber(
+                "physicalBackingShortfallAmount",
+                line.PhysicalBackingShortfallAmount
+            );
+            WriteNullableGuid(writer, "reservationId", line.ReservationId);
+            WriteNullableString(writer, "reservationStatus", line.ReservationStatus);
+            WriteNullableGuid(
+                writer,
+                "reservationInventoryItemId",
+                line.ReservationInventoryItemId
+            );
+            writer.WriteString("coverageStatus", line.CoverageStatus);
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+    }
+
+    private static bool TryParseCoverage(JsonElement el, out BrewPlanCoverage? cov)
+    {
+        cov = null;
+        if (
+            el.ValueKind != JsonValueKind.Object
+            || !InventoryAuditJson.TryReadRequiredGuid(el, "brewPlanId", out var planId)
+            || !InventoryAuditJson.TryReadRequiredNonWhitespaceString(
+                el,
+                "planStatus",
+                out var status
+            )
+            || !InventoryAuditJson.TryReadRequiredGuid(el, "selectedRevisionId", out var revId)
+            || !TryReadRequiredInt(el, "selectedRevisionNumber", out var revNum)
+            || !TryReadRequiredBool(el, "isCurrentRevision", out var isCurrent)
+            || !TryReadRequiredBool(el, "isFrozen", out var isFrozen)
+            || !TryReadRequiredInt(el, "sufficientLineCount", out var suffCount)
+            || !TryReadRequiredInt(el, "shortfallLineCount", out var shortCount)
+            || !TryReadRequiredInt(el, "assumedAvailableLineCount", out var assumedCount)
+            || !TryReadRequiredInt(el, "unmappedLineCount", out var unmappedCount)
+            || !el.TryGetProperty("lines", out var linesEl)
+            || linesEl.ValueKind != JsonValueKind.Array
+        )
+        {
+            return false;
+        }
+
+        var lines = new List<BrewPlanIngredientCoverageLine>();
+        foreach (var item in linesEl.EnumerateArray())
+        {
+            if (
+                item.ValueKind != JsonValueKind.Object
+                || !InventoryAuditJson.TryReadRequiredGuid(item, "planIngredientId", out var ingId)
+                || !TryReadRequiredInt(item, "position", out var pos)
+                || !InventoryAuditJson.TryReadRequiredNonWhitespaceString(
+                    item,
+                    "originalName",
+                    out var origName
+                )
+                || !TryReadNullableString(item, "ingredientKind", out var ingKind)
+                || !InventoryAuditJson.TryReadNullableGuid(
+                    item,
+                    "canonicalIngredientId",
+                    out var canId
+                )
+                || !TryReadNullableString(item, "canonicalName", out var canName)
+                || !InventoryAuditJson.TryReadNullableGuid(
+                    item,
+                    "unmappedPackageId",
+                    out var unmappedPkgId
+                )
+                || !InventoryAuditJson.TryReadRequiredNonWhitespaceString(
+                    item,
+                    "stage",
+                    out var stage
+                )
+                || !InventoryAuditJson.TryReadRequiredNonWhitespaceString(
+                    item,
+                    "stockMode",
+                    out var stockMode
+                )
+                || !TryReadRequiredDecimal(item, "requiredAmount", out var reqAmt)
+                || !InventoryAuditJson.TryReadRequiredNonWhitespaceString(
+                    item,
+                    "unit",
+                    out var unit
+                )
+                || !TryReadRequiredDecimal(item, "totalPhysicalAmount", out var physAmt)
+                || !TryReadRequiredDecimal(item, "reservedByThisPlanAmount", out var resThis)
+                || !TryReadRequiredDecimal(item, "fulfilledByThisPlanAmount", out var fulThis)
+                || !TryReadRequiredDecimal(item, "reservedByOtherPlansAmount", out var resOther)
+                || !TryReadRequiredDecimal(item, "freeStockAmount", out var freeAmt)
+                || !TryReadRequiredDecimal(item, "shortfallAmount", out var shortAmt)
+                || !TryReadRequiredDecimal(
+                    item,
+                    "physicalBackingShortfallAmount",
+                    out var backingShort
+                )
+                || !InventoryAuditJson.TryReadNullableGuid(item, "reservationId", out var resId)
+                || !TryReadNullableString(item, "reservationStatus", out var resStatus)
+                || !InventoryAuditJson.TryReadNullableGuid(
+                    item,
+                    "reservationInventoryItemId",
+                    out var resPkgId
+                )
+                || !InventoryAuditJson.TryReadRequiredNonWhitespaceString(
+                    item,
+                    "coverageStatus",
+                    out var covStatus
+                )
+            )
+            {
+                return false;
+            }
+
+            lines.Add(
+                new BrewPlanIngredientCoverageLine(
+                    ingId,
+                    pos,
+                    origName,
+                    new IngredientIdentity(ingKind, canId),
+                    canName,
+                    unmappedPkgId,
+                    stage,
+                    stockMode,
+                    reqAmt,
+                    unit,
+                    physAmt,
+                    resThis,
+                    fulThis,
+                    resOther,
+                    freeAmt,
+                    shortAmt,
+                    backingShort,
+                    resId,
+                    resStatus,
+                    resPkgId,
+                    covStatus
+                )
+            );
+        }
+
+        cov = new BrewPlanCoverage(
+            planId,
+            status,
+            revId,
+            revNum,
+            isCurrent,
+            isFrozen,
+            lines,
+            suffCount,
+            shortCount,
+            assumedCount,
+            unmappedCount
+        );
+        return true;
+    }
+
+    private static void WriteReservationItem(Utf8JsonWriter writer, BrewPlanReservationItem r)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("reservationId", r.ReservationId);
+        writer.WriteString("planRevisionId", r.PlanRevisionId);
+        writer.WriteString("planIngredientId", r.PlanIngredientId);
+        writer.WriteString("ingredientName", r.IngredientName);
+        WriteNullableString(writer, "ingredientKind", r.Identity.IngredientKind);
+        WriteNullableGuid(writer, "canonicalIngredientId", r.Identity.CanonicalIngredientId);
+        WriteNullableString(writer, "canonicalName", r.CanonicalName);
+        WriteNullableGuid(writer, "inventoryItemId", r.InventoryItemId);
+        WriteNullableString(writer, "packageOriginalName", r.PackageOriginalName);
+        writer.WriteNumber("requiredAmount", r.RequiredAmount);
+        writer.WriteNumber("fulfilledAmount", r.FulfilledAmount);
+        writer.WriteNumber("reservedAmount", r.ReservedAmount);
+        writer.WriteNumber("deficitAmount", r.DeficitAmount);
+        writer.WriteString("requiredUnit", r.RequiredUnit);
+        writer.WriteString("status", r.Status);
+        WriteNullableDateTimeOffset(writer, "expiresAt", r.ExpiresAt);
+        writer.WriteString("createdAt", r.CreatedAt.ToUniversalTime());
+        writer.WriteString("updatedAt", r.UpdatedAt.ToUniversalTime());
+        writer.WriteNumber("concurrencyVersion", r.ConcurrencyVersion);
+        writer.WritePropertyName("events");
+        writer.WriteStartArray();
+        foreach (var ev in r.Events)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("eventId", ev.EventId);
+            writer.WriteString("operationId", ev.OperationId);
+            writer.WriteNumber("reservedDelta", ev.ReservedDelta);
+            writer.WriteNumber("fulfilledDelta", ev.FulfilledDelta);
+            writer.WriteString("reason", ev.Reason);
+            writer.WriteString("createdAt", ev.CreatedAt.ToUniversalTime());
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+    }
+
+    private static bool TryParseReservationList(
+        JsonElement el,
+        out IReadOnlyList<BrewPlanReservationItem> list
+    )
+    {
+        list = [];
+        if (el.ValueKind != JsonValueKind.Array)
+        {
+            return false;
+        }
+
+        var items = new List<BrewPlanReservationItem>();
+        foreach (var r in el.EnumerateArray())
+        {
+            if (
+                r.ValueKind != JsonValueKind.Object
+                || !InventoryAuditJson.TryReadRequiredGuid(r, "reservationId", out var resId)
+                || !InventoryAuditJson.TryReadRequiredGuid(r, "planRevisionId", out var revId)
+                || !InventoryAuditJson.TryReadRequiredGuid(r, "planIngredientId", out var ingId)
+                || !InventoryAuditJson.TryReadRequiredNonWhitespaceString(
+                    r,
+                    "ingredientName",
+                    out var ingName
+                )
+                || !TryReadNullableString(r, "ingredientKind", out var ingKind)
+                || !InventoryAuditJson.TryReadNullableGuid(
+                    r,
+                    "canonicalIngredientId",
+                    out var canId
+                )
+                || !TryReadNullableString(r, "canonicalName", out var canName)
+                || !InventoryAuditJson.TryReadNullableGuid(r, "inventoryItemId", out var itemId)
+                || !TryReadNullableString(r, "packageOriginalName", out var pkgName)
+                || !TryReadRequiredDecimal(r, "requiredAmount", out var reqAmt)
+                || !TryReadRequiredDecimal(r, "fulfilledAmount", out var fulAmt)
+                || !TryReadRequiredDecimal(r, "reservedAmount", out var resAmt)
+                || !TryReadRequiredDecimal(r, "deficitAmount", out var defAmt)
+                || !InventoryAuditJson.TryReadRequiredNonWhitespaceString(
+                    r,
+                    "requiredUnit",
+                    out var reqUnit
+                )
+                || !InventoryAuditJson.TryReadRequiredNonWhitespaceString(
+                    r,
+                    "status",
+                    out var status
+                )
+                || !TryReadNullableDateTimeOffset(r, "expiresAt", out var expiresAt)
+                || !TryReadRequiredDateTimeOffset(r, "createdAt", out var createdAt)
+                || !TryReadRequiredDateTimeOffset(r, "updatedAt", out var updatedAt)
+                || !TryReadRequiredLong(r, "concurrencyVersion", out var concurrencyVersion)
+                || !r.TryGetProperty("events", out var evEl)
+                || evEl.ValueKind != JsonValueKind.Array
+            )
+            {
+                return false;
+            }
+
+            var events = new List<BrewPlanReservationEventItem>();
+            foreach (var ev in evEl.EnumerateArray())
+            {
+                if (
+                    ev.ValueKind != JsonValueKind.Object
+                    || !InventoryAuditJson.TryReadRequiredGuid(ev, "eventId", out var evId)
+                    || !InventoryAuditJson.TryReadRequiredGuid(ev, "operationId", out var opId)
+                    || !TryReadRequiredDecimal(ev, "reservedDelta", out var resDelta)
+                    || !TryReadRequiredDecimal(ev, "fulfilledDelta", out var fulDelta)
+                    || !InventoryAuditJson.TryReadRequiredNonWhitespaceString(
+                        ev,
+                        "reason",
+                        out var reason
+                    )
+                    || !TryReadRequiredDateTimeOffset(ev, "createdAt", out var evCreatedAt)
+                )
+                {
+                    return false;
+                }
+
+                events.Add(
+                    new BrewPlanReservationEventItem(
+                        evId,
+                        opId,
+                        resDelta,
+                        fulDelta,
+                        reason,
+                        evCreatedAt
+                    )
+                );
+            }
+
+            items.Add(
+                new BrewPlanReservationItem(
+                    resId,
+                    revId,
+                    ingId,
+                    ingName,
+                    new IngredientIdentity(ingKind, canId),
+                    canName,
+                    itemId,
+                    pkgName,
+                    reqAmt,
+                    fulAmt,
+                    resAmt,
+                    defAmt,
+                    reqUnit,
+                    status,
+                    expiresAt,
+                    createdAt,
+                    updatedAt,
+                    concurrencyVersion,
+                    events
+                )
+            );
+        }
+
+        list = items;
+        return true;
+    }
 }
