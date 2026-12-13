@@ -180,6 +180,13 @@
         "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionDetailReadTests.Invalid_unauthenticated_owner_guard_and_cancelled_calls_execute_no_sql"
       ]
     },
+    "sessions.progress": {
+      "traitValue": "sessions.progress",
+      "description": "Owned read-only brew session progress, elapsed/remaining/overdue timings, active and upcoming step selection, and visibility",
+      "methods": [
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionProgressReadTests.GetSessionProgressAsync_reads_live_postgresql_sessions_and_enforces_ownership_and_archival"
+      ]
+    },
     "plans.detail": {
       "traitValue": "plans.detail",
       "description": "Owned current or explicitly selected historical BrewPlan revision snapshots and session reference",

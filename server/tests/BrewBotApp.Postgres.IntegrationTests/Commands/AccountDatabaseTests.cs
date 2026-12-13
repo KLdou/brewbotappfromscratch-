@@ -406,6 +406,8 @@ public sealed class AccountDatabaseTests(OwnedPersistenceFixture fixture)
         services.AddScoped<IBrewPlanReservationReadRepository, BrewPlanReservationReadRepository>();
         services.AddScoped<IBrewPlanLifecycleWriteRepository, BrewPlanLifecycleWriteRepository>();
         services.AddScoped<IBrewSessionRepository, BrewSessionRepository>();
+        services.AddScoped<IBrewSessionProgressReadRepository, BrewSessionProgressReadRepository>();
+        services.AddScoped<IBrewSessionWriteRepository, BrewSessionWriteRepository>();
         services.AddScoped<IBrewMeasurementRepository, BrewMeasurementRepository>();
         services.AddScoped<IWaterProfileReadRepository, WaterProfileReadRepository>();
         services.AddScoped<IWaterProfileWriteRepository, WaterProfileWriteRepository>();

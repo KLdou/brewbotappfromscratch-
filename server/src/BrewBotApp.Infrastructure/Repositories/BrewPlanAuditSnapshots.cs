@@ -824,7 +824,7 @@ internal static class BrewPlanAuditSnapshots
         writer.WriteEndObject();
     }
 
-    private static void WriteWarnings(
+    internal static void WriteWarnings(
         Utf8JsonWriter writer,
         IReadOnlyList<BrewPlanEquipmentWarning> warnings
     )
@@ -1486,7 +1486,7 @@ internal static class BrewPlanAuditSnapshots
         return true;
     }
 
-    private static bool TryParseWarnings(
+    internal static bool TryParseWarnings(
         JsonElement el,
         out IReadOnlyList<BrewPlanEquipmentWarning> warnings
     )
@@ -1882,7 +1882,7 @@ internal static class BrewPlanAuditSnapshots
         IReadOnlyList<BrewPlanEquipmentWarning> EquipmentWarnings
     );
 
-    private static void WriteCoverage(Utf8JsonWriter writer, BrewPlanCoverage cov)
+    internal static void WriteCoverage(Utf8JsonWriter writer, BrewPlanCoverage cov)
     {
         writer.WriteStartObject();
         writer.WriteString("brewPlanId", cov.BrewPlanId);
@@ -1936,7 +1936,7 @@ internal static class BrewPlanAuditSnapshots
         writer.WriteEndObject();
     }
 
-    private static bool TryParseCoverage(JsonElement el, out BrewPlanCoverage? cov)
+    internal static bool TryParseCoverage(JsonElement el, out BrewPlanCoverage? cov)
     {
         cov = null;
         if (
