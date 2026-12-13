@@ -55,7 +55,7 @@ public sealed class EquipmentQueries : IEquipmentQueries
         if (query.Text is not null)
         {
             var trimmedText = query.Text.Trim();
-            if (trimmedText.Length > 200)
+            if (trimmedText.Contains('\0', StringComparison.Ordinal) || trimmedText.Length > 200)
             {
                 return QueryResult<EquipmentPage>.Failure(
                     new QueryError(QueryFailureKind.InvalidRequest, "Text")

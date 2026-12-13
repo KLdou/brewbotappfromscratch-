@@ -111,6 +111,8 @@ public sealed class BrewSessionDetailQueriesTests
     private sealed class Actor(Guid userId) : IApplicationActorContext
     {
         public Guid UserId => userId;
+
+        public bool CanMutateDomain => false;
     }
 
     private sealed class Repository : IBrewSessionRepository

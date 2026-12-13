@@ -52,6 +52,20 @@ public sealed class QueryAccessServiceTests
     }
 
     [Fact]
+    public void CheckAccess_ReturnsUserId_WhenActorIsAuthenticatedReadOnlyViewer()
+    {
+        var expectedId = Guid.NewGuid();
+        var actor = new CountingActorContext(expectedId, canMutateDomain: false);
+        var service = new QueryAccessService(actor);
+
+        var (userId, error) = service.CheckAccess();
+
+        Assert.Equal(expectedId, userId);
+        Assert.Null(error);
+        Assert.Equal(1, actor.UserIdReadCount);
+    }
+
+    [Fact]
     public void CheckAccess_ReadsActorUserIdExactlyOncePerCall()
     {
         var actor = new CountingActorContext(Guid.NewGuid());
@@ -82,9 +96,10 @@ public sealed class QueryAccessServiceTests
     {
         private Guid userId;
 
-        public CountingActorContext(Guid initialUserId)
+        public CountingActorContext(Guid initialUserId, bool canMutateDomain = false)
         {
             this.userId = initialUserId;
+            this.CanMutateDomain = canMutateDomain;
         }
 
         public Guid UserId
@@ -95,6 +110,8 @@ public sealed class QueryAccessServiceTests
                 return this.userId;
             }
         }
+
+        public bool CanMutateDomain { get; }
 
         public int UserIdReadCount { get; private set; }
 

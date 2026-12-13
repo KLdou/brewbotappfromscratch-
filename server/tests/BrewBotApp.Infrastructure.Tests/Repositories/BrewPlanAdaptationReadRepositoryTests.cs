@@ -782,6 +782,174 @@ public sealed class BrewPlanAdaptationReadRepositoryTests
     }
 
     [Fact]
+    public async Task GetReplacementPackageAsync_accounts_for_unit_and_canonical_pool_reservations_without_sibling_over_reserve_leak()
+    {
+        var now = new DateTimeOffset(2026, 12, 13, 12, 0, 0, TimeSpan.Zero);
+        var ownerId = Guid.NewGuid();
+        var planId = Guid.NewGuid();
+        var canonicalSoloId = Guid.NewGuid();
+        var canonicalSharedId = Guid.NewGuid();
+        var canonicalOverId = Guid.NewGuid();
+
+        var soloPkgId = Guid.NewGuid();
+        var sharedPkgId = Guid.NewGuid();
+        var sharedSiblingPkgId = Guid.NewGuid();
+        var overProtectedPkgId = Guid.NewGuid();
+        var overSiblingPkgId = Guid.NewGuid();
+
+        var uow = new RepositoryTestUnitOfWork();
+        uow.RegisterTable([
+            new InventoryItemRow
+            {
+                Id = soloPkgId,
+                UserId = ownerId,
+                CanonicalIngredientId = canonicalSoloId,
+                OriginalName = "Solo Unbound",
+                InitialAmount = 100m,
+                InitialUnit = "g",
+                CurrentAmount = 100m,
+                PackageState = "Sealed",
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+            new InventoryItemRow
+            {
+                Id = sharedPkgId,
+                UserId = ownerId,
+                CanonicalIngredientId = canonicalSharedId,
+                OriginalName = "Shared Target",
+                InitialAmount = 100m,
+                InitialUnit = "g",
+                CurrentAmount = 100m,
+                PackageState = "Sealed",
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+            new InventoryItemRow
+            {
+                Id = sharedSiblingPkgId,
+                UserId = ownerId,
+                CanonicalIngredientId = canonicalSharedId,
+                OriginalName = "Shared Sibling",
+                InitialAmount = 100m,
+                InitialUnit = "g",
+                CurrentAmount = 100m,
+                PackageState = "Sealed",
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+            new InventoryItemRow
+            {
+                Id = overProtectedPkgId,
+                UserId = ownerId,
+                CanonicalIngredientId = canonicalOverId,
+                OriginalName = "Over-Reserved Protected Sibling",
+                InitialAmount = 100m,
+                InitialUnit = "g",
+                CurrentAmount = 100m,
+                PackageState = "Sealed",
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+            new InventoryItemRow
+            {
+                Id = overSiblingPkgId,
+                UserId = ownerId,
+                CanonicalIngredientId = canonicalOverId,
+                OriginalName = "Over-Reserved Sibling",
+                InitialAmount = 100m,
+                InitialUnit = "g",
+                CurrentAmount = 50m,
+                PackageState = "Open",
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+        ]);
+        uow.RegisterTable([
+            // Unbound canonical reserve 40g + mismatched ml reserve 25ml on solo canonical
+            new InventoryReservationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewPlanId = planId,
+                CanonicalIngredientId = canonicalSoloId,
+                RequiredUnit = "g",
+                RequiredAmount = 40m,
+                ReservedAmount = 40m,
+                Status = "Active",
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+            new InventoryReservationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewPlanId = planId,
+                CanonicalIngredientId = canonicalSoloId,
+                InventoryItemId = soloPkgId,
+                RequiredUnit = "ml",
+                RequiredAmount = 25m,
+                ReservedAmount = 25m,
+                Status = "Active",
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+            // Unbound 40g on shared canonical (total 200g -> sibling absorbs unbound, pkg has 100g free -> reserved = 0g)
+            new InventoryReservationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewPlanId = planId,
+                CanonicalIngredientId = canonicalSharedId,
+                RequiredUnit = "g",
+                RequiredAmount = 40m,
+                ReservedAmount = 40m,
+                Status = "Active",
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+            // Over-reserved 100g pinned on 50g sibling -> must not leak onto overProtectedPkgId
+            new InventoryReservationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewPlanId = planId,
+                CanonicalIngredientId = canonicalOverId,
+                InventoryItemId = overSiblingPkgId,
+                RequiredUnit = "g",
+                RequiredAmount = 100m,
+                ReservedAmount = 100m,
+                Status = "Active",
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+        ]);
+
+        var repo = new BrewPlanAdaptationReadRepository(uow);
+
+        var solo = await repo.GetReplacementPackageAsync(ownerId, soloPkgId);
+        Assert.NotNull(solo);
+        Assert.Equal(40m, solo!.ReservedByOtherPlansAmount);
+
+        var shared = await repo.GetReplacementPackageAsync(ownerId, sharedPkgId);
+        Assert.NotNull(shared);
+        Assert.Equal(0m, shared!.ReservedByOtherPlansAmount);
+
+        var protectedPkg = await repo.GetReplacementPackageAsync(ownerId, overProtectedPkgId);
+        Assert.NotNull(protectedPkg);
+        Assert.Equal(0m, protectedPkg!.ReservedByOtherPlansAmount);
+    }
+
+    [Fact]
     public void EfCore_npgsql_translates_all_adaptation_and_substitution_queries()
     {
         var options = new DbContextOptionsBuilder<BrewBotDbContext>()
@@ -947,8 +1115,36 @@ public sealed class BrewPlanAdaptationReadRepositoryTests
                 .BuildPackageReservedAmountQueryable(
                     dbContext.Set<InventoryReservationRow>(),
                     ownerId,
-                    packageId
+                    packageId,
+                    "g"
                 )
+                .ToQueryString(),
+            StringComparison.Ordinal
+        );
+
+        Assert.Contains(
+            "inventory_item",
+            BrewPlanAdaptationReadRepository
+                .BuildCanonicalPackagesQueryable(
+                    dbContext.Set<InventoryItemRow>(),
+                    ownerId,
+                    [canonicalHopId]
+                )
+                .Where(p => p.Unit == "g")
+                .ToQueryString(),
+            StringComparison.Ordinal
+        );
+
+        Assert.Contains(
+            "inventory_reservation",
+            BrewPlanAdaptationReadRepository
+                .BuildActiveReservationsForCanonicalsQueryable(
+                    dbContext.Set<InventoryReservationRow>(),
+                    ownerId,
+                    [canonicalHopId],
+                    [packageId]
+                )
+                .Where(r => r.RequiredUnit == "g")
                 .ToQueryString(),
             StringComparison.Ordinal
         );

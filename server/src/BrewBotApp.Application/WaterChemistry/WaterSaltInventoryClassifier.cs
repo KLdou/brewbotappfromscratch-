@@ -163,41 +163,118 @@ internal static class WaterSaltInventoryClassifier
             }
         }
 
-        var availability = new List<WaterSaltInventoryAvailability>();
+        var rawBuckets =
+            new List<(
+                SaltType SaltType,
+                Guid? CanonicalIngredientId,
+                decimal OnHand,
+                decimal PkgReserved,
+                decimal BucketPkgFree,
+                List<Guid> PackageIds
+            )>();
         foreach (var saltGroup in usablePackages.GroupBy(x => x.SaltType).OrderBy(g => (int)g.Key))
+        {
+            foreach (var bucket in saltGroup.GroupBy(x => x.Package.CanonicalIngredientId))
+            {
+                decimal onHand = 0m;
+                decimal pkgReservedTotal = 0m;
+                decimal bucketPkgFree = 0m;
+                var packageIds = new List<Guid>();
+                foreach (var entry in bucket.OrderBy(x => x.Package.InventoryItemId))
+                {
+                    var pkg = entry.Package;
+                    packageIds.Add(pkg.InventoryItemId);
+                    onHand += pkg.CurrentAmount;
+
+                    var pkgReserved = packageReservedByItem.GetValueOrDefault(pkg.InventoryItemId);
+                    pkgReservedTotal += pkgReserved;
+                    bucketPkgFree += Math.Max(0m, pkg.CurrentAmount - pkgReserved);
+                }
+
+                rawBuckets.Add(
+                    (saltGroup.Key, bucket.Key, onHand, pkgReservedTotal, bucketPkgFree, packageIds)
+                );
+            }
+        }
+
+        var canonicalAllocatedByBucketIndex = new decimal[rawBuckets.Count];
+        foreach (
+            var canonGroup in rawBuckets
+                .Select((bucket, index) => (bucket, index))
+                .Where(x => x.bucket.CanonicalIngredientId.HasValue)
+                .GroupBy(x => x.bucket.CanonicalIngredientId!.Value)
+        )
+        {
+            var indices = canonGroup.Select(x => x.index).ToList();
+            var canonReserved = canonicalReservedByCanonical.GetValueOrDefault(canonGroup.Key);
+            if (canonReserved <= 0m)
+            {
+                continue;
+            }
+
+            var totalCanonPkgFree = indices.Sum(i => rawBuckets[i].BucketPkgFree);
+            var cappedCanonReserved = Math.Min(canonReserved, totalCanonPkgFree);
+            var excess = canonReserved - cappedCanonReserved;
+            var remainingToAllocate = cappedCanonReserved;
+            var remainingFreePool = totalCanonPkgFree;
+
+            for (var pos = 0; pos < indices.Count; pos++)
+            {
+                var idx = indices[pos];
+                var bucketFree = rawBuckets[idx].BucketPkgFree;
+                var restFreePool = remainingFreePool - bucketFree;
+                decimal alloc;
+                if (pos == indices.Count - 1)
+                {
+                    alloc = remainingToAllocate;
+                }
+                else
+                {
+                    var desired =
+                        remainingFreePool > 0m
+                            ? Math.Round(
+                                remainingToAllocate * (bucketFree / remainingFreePool),
+                                6,
+                                MidpointRounding.AwayFromZero
+                            )
+                            : 0m;
+                    var minAlloc = Math.Max(0m, remainingToAllocate - restFreePool);
+                    var maxAlloc = Math.Min(remainingToAllocate, bucketFree);
+                    alloc = Math.Clamp(desired, minAlloc, maxAlloc);
+                }
+
+                canonicalAllocatedByBucketIndex[idx] = alloc;
+                remainingToAllocate -= alloc;
+                remainingFreePool = restFreePool;
+            }
+
+            if (excess > 0m && indices.Count > 0)
+            {
+                canonicalAllocatedByBucketIndex[indices[0]] += excess;
+            }
+        }
+
+        var availability = new List<WaterSaltInventoryAvailability>();
+        foreach (
+            var saltGroup in rawBuckets
+                .Select((bucket, index) => (bucket, index))
+                .GroupBy(x => x.bucket.SaltType)
+                .OrderBy(g => (int)g.Key)
+        )
         {
             decimal totalOnHand = 0m;
             decimal totalReserved = 0m;
             decimal totalFree = 0m;
             var packageIds = new List<Guid>();
 
-            var canonicalBuckets = saltGroup.GroupBy(x => x.Package.CanonicalIngredientId);
-            foreach (var bucket in canonicalBuckets)
+            foreach (var item in saltGroup)
             {
-                decimal bucketPkgFree = 0m;
-                foreach (var entry in bucket.OrderBy(x => x.Package.InventoryItemId))
-                {
-                    var pkg = entry.Package;
-                    packageIds.Add(pkg.InventoryItemId);
-                    totalOnHand += pkg.CurrentAmount;
-
-                    var pkgReserved = packageReservedByItem.GetValueOrDefault(pkg.InventoryItemId);
-                    totalReserved += pkgReserved;
-                    bucketPkgFree += Math.Max(0m, pkg.CurrentAmount - pkgReserved);
-                }
-
-                if (bucket.Key.HasValue)
-                {
-                    var canonReserved = canonicalReservedByCanonical.GetValueOrDefault(
-                        bucket.Key.Value
-                    );
-                    totalReserved += canonReserved;
-                    totalFree += Math.Max(0m, bucketPkgFree - canonReserved);
-                }
-                else
-                {
-                    totalFree += bucketPkgFree;
-                }
+                var b = item.bucket;
+                var canonAlloc = canonicalAllocatedByBucketIndex[item.index];
+                packageIds.AddRange(b.PackageIds);
+                totalOnHand += b.OnHand;
+                totalReserved += b.PkgReserved + canonAlloc;
+                totalFree += Math.Max(0m, b.BucketPkgFree - canonAlloc);
             }
 
             availability.Add(

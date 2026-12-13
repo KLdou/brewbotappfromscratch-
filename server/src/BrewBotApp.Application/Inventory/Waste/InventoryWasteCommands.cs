@@ -12,15 +12,16 @@ public sealed class InventoryWasteCommands : IInventoryWasteCommands
     private const int maxIdempotencyKeyBytes = 256;
 
     private readonly IInventoryWasteRepository repository;
-    private readonly IApplicationActorContext actorContext;
+    private readonly ICommandAccessService commandAccessService;
 
     public InventoryWasteCommands(
         IInventoryWasteRepository repository,
-        IApplicationActorContext actorContext
+        ICommandAccessService commandAccessService
     )
     {
         this.repository = repository ?? throw new ArgumentNullException(nameof(repository));
-        this.actorContext = actorContext ?? throw new ArgumentNullException(nameof(actorContext));
+        this.commandAccessService =
+            commandAccessService ?? throw new ArgumentNullException(nameof(commandAccessService));
     }
 
     public Task<CommandResult<RecordInventoryWasteResult>> RecordWasteAsync(
@@ -28,17 +29,13 @@ public sealed class InventoryWasteCommands : IInventoryWasteCommands
         CancellationToken cancellationToken = default
     )
     {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var ownerId = this.actorContext.UserId;
-        if (ownerId == Guid.Empty)
+        var access = this.commandAccessService.CheckMutationAccess(cancellationToken);
+        if (access.Error is not null)
         {
-            return Task.FromResult(
-                CommandResult<RecordInventoryWasteResult>.Failure(
-                    new CommandError(CommandFailureKind.AuthenticationRequired)
-                )
-            );
+            return Task.FromResult(CommandResult<RecordInventoryWasteResult>.Failure(access.Error));
         }
+
+        var ownerId = access.UserId;
 
         if (command is null)
         {

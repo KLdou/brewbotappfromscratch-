@@ -230,6 +230,8 @@ public sealed class MeasurementDeviceQueriesTests
     private sealed class Actor(Guid userId) : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
+
+        public bool CanMutateDomain => false;
     }
 
     private sealed class ReadRepositoryFake : IMeasurementDeviceReadRepository

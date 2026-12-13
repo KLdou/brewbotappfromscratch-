@@ -492,12 +492,65 @@ public sealed class BrewPlanAdaptationReadRepository : IBrewPlanAdaptationReadRe
             return null;
         }
 
-        var reserved = await BuildPackageReservedAmountQueryable(
-                this.unitOfWork.GetTable<InventoryReservationRow>(),
-                ownerId,
-                packageId
-            )
-            .SumAsync(cancellationToken);
+        decimal reserved;
+        if (pkg.CanonicalIngredientId.HasValue)
+        {
+            var canonicalId = pkg.CanonicalIngredientId.Value;
+            var canonicalPackages = await BuildCanonicalPackagesQueryable(
+                    this.unitOfWork.GetTable<InventoryItemRow>(),
+                    ownerId,
+                    [canonicalId]
+                )
+                .Where(p => p.Unit == pkg.InitialUnit)
+                .ToListAsync(cancellationToken);
+
+            var canonicalPackageIds = canonicalPackages.Select(p => p.PackageId).ToArray();
+            var activeReservations = await BuildActiveReservationsForCanonicalsQueryable(
+                    this.unitOfWork.GetTable<InventoryReservationRow>(),
+                    ownerId,
+                    [canonicalId],
+                    canonicalPackageIds
+                )
+                .Where(r => r.RequiredUnit == pkg.InitialUnit)
+                .ToListAsync(cancellationToken);
+
+            var pinnedByPkg = new Dictionary<Guid, decimal>();
+            decimal canonicalUnboundReserved = 0m;
+            foreach (var res in activeReservations)
+            {
+                if (res.InventoryItemId.HasValue)
+                {
+                    var id = res.InventoryItemId.Value;
+                    pinnedByPkg[id] = pinnedByPkg.GetValueOrDefault(id) + res.ReservedAmount;
+                }
+                else if (res.CanonicalIngredientId == canonicalId)
+                {
+                    canonicalUnboundReserved += res.ReservedAmount;
+                }
+            }
+
+            var pkgPinned = pinnedByPkg.GetValueOrDefault(packageId);
+            var pkgUnpinned = Math.Max(0m, pkg.CurrentAmount - pkgPinned);
+            decimal sumCanonicalUnpinned = 0m;
+            foreach (var canonPkg in canonicalPackages)
+            {
+                var pPinned = pinnedByPkg.GetValueOrDefault(canonPkg.PackageId);
+                sumCanonicalUnpinned += Math.Max(0m, canonPkg.CurrentAmount - pPinned);
+            }
+
+            var canonPoolFree = Math.Max(0m, sumCanonicalUnpinned - canonicalUnboundReserved);
+            reserved = pkgPinned + Math.Max(0m, pkgUnpinned - canonPoolFree);
+        }
+        else
+        {
+            reserved = await BuildPackageReservedAmountQueryable(
+                    this.unitOfWork.GetTable<InventoryReservationRow>(),
+                    ownerId,
+                    packageId,
+                    pkg.InitialUnit
+                )
+                .SumAsync(cancellationToken);
+        }
 
         return new BrewPlanReplacementPackageRead(
             pkg.PackageId,
@@ -954,7 +1007,8 @@ public sealed class BrewPlanAdaptationReadRepository : IBrewPlanAdaptationReadRe
     internal static IQueryable<decimal> BuildPackageReservedAmountQueryable(
         IQueryable<InventoryReservationRow> source,
         Guid ownerId,
-        Guid packageId
+        Guid packageId,
+        string unit
     ) =>
         source
             .AsNoTracking()
@@ -962,6 +1016,7 @@ public sealed class BrewPlanAdaptationReadRepository : IBrewPlanAdaptationReadRe
                 r.UserId == ownerId
                 && r.Status == reservationStatusActive
                 && r.InventoryItemId == packageId
+                && r.RequiredUnit == unit
                 && r.ReservedAmount > 0m
             )
             .Select(r => r.ReservedAmount);

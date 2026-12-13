@@ -101,6 +101,7 @@ public sealed class WaterProfileWriteRepository : IWaterProfileWriteRepository
                 );
             }
 
+            await transaction.CommitAsync(cancellationToken);
             return CommandResult<CreateWaterProfileResult>.Success(
                 new CreateWaterProfileResult(
                     existingOperation.Id,
@@ -176,11 +177,7 @@ public sealed class WaterProfileWriteRepository : IWaterProfileWriteRepository
             CreateAuditRow(ownerId, operationId, row.Id, createAuditAction, auditDoc, committedAt)
         );
 
-        var commitError = await CommitWithForeignKeyMappingAsync(
-            this.unitOfWork,
-            transaction,
-            cancellationToken
-        );
+        var commitError = await CommitWithForeignKeyMappingAsync(transaction, cancellationToken);
         if (commitError is not null)
         {
             return CommandResult<CreateWaterProfileResult>.Failure(commitError);
@@ -255,6 +252,7 @@ public sealed class WaterProfileWriteRepository : IWaterProfileWriteRepository
                 );
             }
 
+            await transaction.CommitAsync(cancellationToken);
             return CommandResult<UpdateWaterProfileResult>.Success(
                 new UpdateWaterProfileResult(
                     existingOperation.Id,
@@ -342,11 +340,7 @@ public sealed class WaterProfileWriteRepository : IWaterProfileWriteRepository
             CreateAuditRow(ownerId, operationId, row.Id, updateAuditAction, auditDoc, committedAt)
         );
 
-        var commitError = await CommitWithForeignKeyMappingAsync(
-            this.unitOfWork,
-            transaction,
-            cancellationToken
-        );
+        var commitError = await CommitWithForeignKeyMappingAsync(transaction, cancellationToken);
         if (commitError is not null)
         {
             return CommandResult<UpdateWaterProfileResult>.Failure(commitError);
@@ -423,6 +417,7 @@ public sealed class WaterProfileWriteRepository : IWaterProfileWriteRepository
                 );
             }
 
+            await transaction.CommitAsync(cancellationToken);
             return CommandResult<ArchiveWaterProfileResult>.Success(
                 new ArchiveWaterProfileResult(
                     existingOperation.Id,
@@ -488,11 +483,7 @@ public sealed class WaterProfileWriteRepository : IWaterProfileWriteRepository
             CreateAuditRow(ownerId, operationId, row.Id, archiveAuditAction, auditDoc, committedAt)
         );
 
-        var commitError = await CommitWithForeignKeyMappingAsync(
-            this.unitOfWork,
-            transaction,
-            cancellationToken
-        );
+        var commitError = await CommitWithForeignKeyMappingAsync(transaction, cancellationToken);
         if (commitError is not null)
         {
             return CommandResult<ArchiveWaterProfileResult>.Failure(commitError);
@@ -711,7 +702,6 @@ public sealed class WaterProfileWriteRepository : IWaterProfileWriteRepository
         };
 
     private static async Task<CommandError?> CommitWithForeignKeyMappingAsync(
-        IUnitOfWork unitOfWork,
         IUnitOfWorkTransaction transaction,
         CancellationToken cancellationToken
     )
@@ -719,7 +709,6 @@ public sealed class WaterProfileWriteRepository : IWaterProfileWriteRepository
         try
         {
             return await InventoryOperationPersistence.ExecuteCommitWithConflictMappingAsync(
-                unitOfWork,
                 transaction,
                 cancellationToken
             );

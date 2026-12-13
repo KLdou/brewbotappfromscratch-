@@ -31,23 +31,31 @@ public sealed class QueryServicesRegistrationTests
 
         var accessA1 = scopeA.ServiceProvider.GetRequiredService<IQueryAccessService>();
         var accessA2 = scopeA.ServiceProvider.GetRequiredService<IQueryAccessService>();
+        var cmdAccessA1 = scopeA.ServiceProvider.GetRequiredService<ICommandAccessService>();
+        var cmdAccessA2 = scopeA.ServiceProvider.GetRequiredService<ICommandAccessService>();
         var validatorA1 = scopeA.ServiceProvider.GetRequiredService<IQueryRequestValidator>();
         var validatorA2 = scopeA.ServiceProvider.GetRequiredService<IQueryRequestValidator>();
 
         Assert.Same(accessA1, accessA2);
+        Assert.Same(cmdAccessA1, cmdAccessA2);
         Assert.Same(validatorA1, validatorA2);
         Assert.Equal(userA, accessA1.CheckAccess().UserId);
+        Assert.Equal(userA, cmdAccessA1.CheckMutationAccess().UserId);
 
         await using var scopeB = provider.CreateAsyncScope();
         scopeB.ServiceProvider.GetRequiredService<ActorHolder>().UserId = userB;
 
         var accessB = scopeB.ServiceProvider.GetRequiredService<IQueryAccessService>();
+        var cmdAccessB = scopeB.ServiceProvider.GetRequiredService<ICommandAccessService>();
         var validatorB = scopeB.ServiceProvider.GetRequiredService<IQueryRequestValidator>();
 
         Assert.NotSame(accessA1, accessB);
+        Assert.NotSame(cmdAccessA1, cmdAccessB);
         Assert.NotSame(validatorA1, validatorB);
         Assert.Equal(userB, accessB.CheckAccess().UserId);
+        Assert.Equal(userB, cmdAccessB.CheckMutationAccess().UserId);
         Assert.Equal(userA, accessA1.CheckAccess().UserId);
+        Assert.Equal(userA, cmdAccessA1.CheckMutationAccess().UserId);
     }
 
     [Fact]
@@ -62,6 +70,9 @@ public sealed class QueryServicesRegistrationTests
 
         Assert.Throws<InvalidOperationException>(() =>
             scope.ServiceProvider.GetRequiredService<IQueryAccessService>()
+        );
+        Assert.Throws<InvalidOperationException>(() =>
+            scope.ServiceProvider.GetRequiredService<ICommandAccessService>()
         );
     }
 
@@ -87,11 +98,14 @@ public sealed class QueryServicesRegistrationTests
 
     private sealed class TestActorContext : IApplicationActorContext
     {
-        public TestActorContext(Guid userId)
+        public TestActorContext(Guid userId, bool canMutateDomain = true)
         {
             this.UserId = userId;
+            this.CanMutateDomain = canMutateDomain;
         }
 
         public Guid UserId { get; }
+
+        public bool CanMutateDomain { get; }
     }
 }

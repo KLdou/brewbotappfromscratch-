@@ -417,7 +417,7 @@ public sealed class EfUnitOfWork : IUnitOfWork
         );
         try
         {
-            await this.session.CommitAsync(commitTimeout.Token);
+            await this.session.CommitAsync(commitTimeout.Token).WaitAsync(commitTimeout.Token);
         }
         catch (Exception failure)
         {

@@ -56,6 +56,7 @@ public static class DependencyInjection
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<IQueryAccessService, QueryAccessService>();
+        services.AddScoped<ICommandAccessService, CommandAccessService>();
         services.AddScoped<IQueryRequestValidator, QueryRequestValidator>();
         services.AddScoped<IAccountQueries, AccountQueries>();
         services.AddScoped<IAccountCommands, AccountCommands>();
@@ -92,14 +93,23 @@ public static class DependencyInjection
         services.AddScoped<IBrewSessionLifecycleCommands, BrewSessionLifecycleCommands>();
         services.AddScoped<IBrewSessionStepCommands, BrewSessionStepCommands>();
         services.AddScoped<IBrewMeasurementQueries, BrewMeasurementQueries>();
-        services.AddScoped<ICarbonationCalculator, CarbonationCalculator>();
-        services.AddScoped<IMashAndBoilAdjustmentCalculator, MashAndBoilAdjustmentCalculator>();
-        services.AddScoped<IMeasurementCorrectionCalculator, MeasurementCorrectionCalculator>();
-        services.AddScoped<IBrewRecipeAndBatchCalculator, BrewRecipeAndBatchCalculator>();
-        services.AddScoped<IUnitConversionCalculator, UnitConversionCalculator>();
-        services.AddScoped<IBrewVolumeAndEquipmentCalculator, BrewVolumeAndEquipmentCalculator>();
-        services.AddScoped<IWaterChemistryCalculator, WaterChemistryCalculator>();
-        services.AddScoped<IYeastPitchingCalculator, YeastPitchingCalculator>();
+        services.TryAddSingleton<ICarbonationCalculator, CarbonationCalculator>();
+        services.TryAddSingleton<
+            IMashAndBoilAdjustmentCalculator,
+            MashAndBoilAdjustmentCalculator
+        >();
+        services.TryAddSingleton<
+            IMeasurementCorrectionCalculator,
+            MeasurementCorrectionCalculator
+        >();
+        services.TryAddSingleton<IBrewRecipeAndBatchCalculator, BrewRecipeAndBatchCalculator>();
+        services.TryAddSingleton<IUnitConversionCalculator, UnitConversionCalculator>();
+        services.TryAddSingleton<
+            IBrewVolumeAndEquipmentCalculator,
+            BrewVolumeAndEquipmentCalculator
+        >();
+        services.TryAddSingleton<IWaterChemistryCalculator, WaterChemistryCalculator>();
+        services.TryAddSingleton<IYeastPitchingCalculator, YeastPitchingCalculator>();
         services.AddScoped<IMashPhCorrectionService, MashPhCorrectionService>();
         services.AddScoped<IWaterProfileQueries, WaterProfileQueries>();
         services.AddScoped<IWaterProfileCommands, WaterProfileCommands>();
@@ -113,8 +123,17 @@ public static class DependencyInjection
     )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        services.AddSingleton(TimeProvider.System);
-        services.AddDbContext<BrewBotDbContext>(options => options.UseNpgsql(connectionString));
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<
+            IBrewVolumeAndEquipmentCalculator,
+            BrewVolumeAndEquipmentCalculator
+        >();
+        services.AddDbContext<BrewBotDbContext>(options =>
+            options.UseNpgsql(
+                connectionString,
+                npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", "public")
+            )
+        );
         services.AddScoped<IUnitOfWork, EfUnitOfWork>();
         services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
         services.AddScoped<IAccountReadRepository, AccountReadRepository>();

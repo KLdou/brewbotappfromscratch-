@@ -17,7 +17,7 @@
 | «72 градуса было минуту назад» (`BRE-09`) | `brew_session_report_temperature_reached` | Завершение шага нагрева/ожидания в момент достижения цели и опциональный запуск следующего шага (Example D / §30) |
 | «На самом деле затирание началось в 10:42» (`BRE-10`) | `brew_session_correct_step_timing` | Исправление фактического времени шага (`SYS-04`) с каскадом зависимых оценок на активной сессии |
 
-Все сценарии строго привязаны к доверенному идентификатору пользователя из серверного контекста (`IApplicationActorContext.UserId`) и **никогда** не принимают `userId` или произвольный SQL. Все команды изменения идемпотентны по `(UserId, IdempotencyKey)` и защищены оптимистической блокировкой. Отмена через `CancellationToken` порождает `OperationCanceledException`.
+Все сценарии строго привязаны к доверенному идентификатору пользователя из серверного контекста (`IApplicationActorContext.UserId`) и **никогда** не принимают `userId` или произвольный SQL. Все команды изменения дополнительно проверяют право мутации через `ICommandAccessService` (`IApplicationActorContext.CanMutateDomain == false` возвращает `PermissionDenied` с `Field = null`), идемпотентны по `(UserId, IdempotencyKey)` и защищены оптимистической блокировкой. Отмена через `CancellationToken` порождает `OperationCanceledException`.
 
 ---
 
@@ -46,7 +46,7 @@
 | `internalNotes` | `string?` | Необязательный, до `4000` символов после `Trim()`, без `\0`. |
 | `publicNotes` | `string?` | Необязательный, до `4000` символов после `Trim()`, без `\0`. |
 
-**Ошибки:** `AuthenticationRequired`, `InvalidRequest` (`command`, `IdempotencyKey`, `BrewPlanId`, `ExpectedPlanConcurrencyVersion`, `Name`, `InternalNotes`, `PublicNotes`), `NotFound` (`BrewPlanId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedPlanConcurrencyVersion`, `BrewPlanId`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`, `CurrentRevisionId`, `BrewPlanId`, `RevisionId`, `FrozenRevisionId`).
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `BrewPlanId`, `ExpectedPlanConcurrencyVersion`, `Name`, `InternalNotes`, `PublicNotes`), `NotFound` (`BrewPlanId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedPlanConcurrencyVersion`, `BrewPlanId`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`, `CurrentRevisionId`, `BrewPlanId`, `RevisionId`, `FrozenRevisionId`).
 
 **Успешный ответ:** [`StartBrewSessionResult`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Results/StartBrewSessionResult.cs):
 `Started`, `RequiresShortfallConfirmation`, `OperationId`, `SessionDetails`, `SessionConcurrencyVersion`, `PlanConcurrencyVersion`, `Coverage`, `EquipmentWarnings`, `CommittedAt`, `WasReplayed`.
@@ -116,7 +116,7 @@
 | `internalNotes` | `BrewSessionFieldPatch<string?>` | Необязательный патч (если указан: до `4000` символов, без `\0`; пустое -> `null`). |
 | `publicNotes` | `BrewSessionFieldPatch<string?>` | Необязательный патч (если указан: до `4000` символов, без `\0`; пустое -> `null`). Хотя бы одно поле из трёх должно быть передано. |
 
-**Ошибки:** `AuthenticationRequired`, `InvalidRequest` (`command`, `IdempotencyKey`, `BrewSessionId`, `ExpectedConcurrencyVersion`, `Name`, `InternalNotes`, `PublicNotes`), `NotFound` (`BrewSessionId`), `Conflict` (`ArchivedAt`, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`, `PlanRevisionId`).
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `BrewSessionId`, `ExpectedConcurrencyVersion`, `Name`, `InternalNotes`, `PublicNotes`), `NotFound` (`BrewSessionId`), `Conflict` (`ArchivedAt`, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`, `PlanRevisionId`).
 
 **Успешный ответ:** [`UpdateBrewSessionMetadataResult`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Results/UpdateBrewSessionMetadataResult.cs):
 `OperationId`, `SessionDetails`, `SessionConcurrencyVersion`, `CommittedAt`, `WasReplayed`.
@@ -151,7 +151,7 @@
 | `occurredAt` | `string?` (`DateTimeOffset`) | Необязательный; при `null` используется текущее UTC-время. |
 | `notes` | `string?` | Необязательный, до `4000` символов, без `\0`. Непустое значение перезаписывает `Notes` шага; `null`/пробелы оставляют существующее значение без изменений. |
 
-**Ошибки:** `AuthenticationRequired`, `InvalidRequest` (`command`, `IdempotencyKey`, `BrewSessionId`, `StepId`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `Notes`), `NotFound` (`BrewSessionId`, `StepId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`).
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `BrewSessionId`, `StepId`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `Notes`), `NotFound` (`BrewSessionId`, `StepId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`).
 
 **Успешный ответ:** [`BrewSessionStepTransitionResult`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Results/BrewSessionStepTransitionResult.cs):
 `OperationId`, `BrewSessionId`, `SessionStatus`, `SessionConcurrencyVersion`, `UpdatedStep`, `StartedNextStep` (`null`), `Steps`, `Events`, `CommittedAt`, `WasReplayed`.
@@ -187,7 +187,7 @@
 | `actualStartAt` | `string?` (`DateTimeOffset`) | Необязательный (используется, если шаг ещё был `Pending` и не имел `ActualStartAt`). |
 | `notes` | `string?` | Необязательный, до `4000` символов, без `\0`. Непустое значение перезаписывает `Notes` шага; `null`/пробелы оставляют существующее значение без изменений. |
 
-**Ошибки:** `AuthenticationRequired`, `InvalidRequest` (`command`, `IdempotencyKey`, `BrewSessionId`, `StepId`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `OccurredAt`, `Notes`), `NotFound` (`BrewSessionId`, `StepId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`).
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `BrewSessionId`, `StepId`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `OccurredAt`, `Notes`), `NotFound` (`BrewSessionId`, `StepId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`).
 
 **Успешный ответ:** [`BrewSessionStepTransitionResult`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Results/BrewSessionStepTransitionResult.cs).
 
@@ -223,7 +223,7 @@
 | `autoStartNextStep` | `bool` | Необязательный, по умолчанию `true`. |
 | `notes` | `string?` | Необязательный, до `4000` символов, без `\0`. Непустое значение перезаписывает `Notes` шага; `null`/пробелы оставляют существующее значение без изменений. |
 
-**Ошибки:** `AuthenticationRequired`, `InvalidRequest` (`command`, `IdempotencyKey`, `BrewSessionId`, `StepId`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `ReachedAt`, `ReportedTemperatureC`, `Notes`), `NotFound` (`BrewSessionId`, `StepId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`).
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `BrewSessionId`, `StepId`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `ReachedAt`, `ReportedTemperatureC`, `Notes`), `NotFound` (`BrewSessionId`, `StepId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`).
 
 **Успешный ответ:** [`BrewSessionStepTransitionResult`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Results/BrewSessionStepTransitionResult.cs):
 `StartedNextStep` содержит следующий переведённый в `Active` шаг (если `autoStartNextStep == true` и такой шаг есть), а `Events` содержит `TemperatureReached` и (при автостарте) `StepStarted`.
@@ -259,7 +259,7 @@
 | `actualEndAt` | `BrewSessionFieldPatch<DateTimeOffset>` | Необязательный патч фактического завершения (допустим только для шага `Completed`; должен быть `>= ActualStartAt`; `default(DateTimeOffset)` отклоняется с `InvalidRequest("ActualEndAt")`). |
 | `reason` | `string?` | Необязательный, до `500` символов после `Trim()`, без `\0`. |
 
-**Ошибки:** `AuthenticationRequired`, `InvalidRequest` (`command`, `IdempotencyKey`, `BrewSessionId`, `StepId`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `ActualStartAt`, `ActualEndAt`, `Reason`), `NotFound` (`BrewSessionId`, `StepId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`).
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `BrewSessionId`, `StepId`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `ActualStartAt`, `ActualEndAt`, `Reason`), `NotFound` (`BrewSessionId`, `StepId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`).
 
 **Успешный ответ:** [`BrewSessionStepTransitionResult`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Results/BrewSessionStepTransitionResult.cs).
 

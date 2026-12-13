@@ -77,7 +77,7 @@ public sealed class InventoryBalanceRepository : IInventoryBalanceRepository
 
         if (existingOperation is not null)
         {
-            return await ReplayExistingOperationAsync(
+            var replayResult = await ReplayExistingOperationAsync(
                 ownerId,
                 correction,
                 existingOperation.Id,
@@ -87,6 +87,12 @@ public sealed class InventoryBalanceRepository : IInventoryBalanceRepository
                 existingOperation.CommittedAt,
                 cancellationToken
             );
+            if (replayResult.IsSuccess)
+            {
+                await transaction.CommitAsync(cancellationToken);
+            }
+
+            return replayResult;
         }
 
         await InventoryWriteLocks.AcquireOwnerStockLockAsync(
@@ -219,7 +225,6 @@ public sealed class InventoryBalanceRepository : IInventoryBalanceRepository
 
         try
         {
-            await this.unitOfWork.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
         catch (DbUpdateConcurrencyException)

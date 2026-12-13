@@ -19,8 +19,8 @@
 ## Общие границы и доверенный контекст
 
 - Все сценарии требуют аутентифицированного доверенного актора (`IApplicationActorContext.UserId != Guid.Empty`). Аргумент `userId` / `ownerId` никогда не передаётся инструменту и не принимается от модели.
-- **Ограничение для Viewer:** чтение (`measurement_device_list`, `measurement_device_get`) разрешено в viewer; команды изменения (`measurement_device_create`, `measurement_device_update`) запрещаются на серверной границе API.
-- **Отмена и порядок проверок:** `CancellationToken` проверяется первым (`OperationCanceledException`), затем аутентификация (`AuthenticationRequired`), затем `null` запрос/команда (`InvalidRequest("command" | "query")`), затем `IdempotencyKey` (для команд), затем:
+- **Ограничение для Viewer:** чтение (`measurement_device_list`, `measurement_device_get`) разрешено в viewer; команды изменения (`measurement_device_create`, `measurement_device_update`) требуют `IApplicationActorContext.CanMutateDomain == true` на границе Application через `ICommandAccessService` (при `false` возвращается `CommandFailureKind.PermissionDenied`, `Field = null`) и дополнительно защищаются на серверной границе API.
+- **Отмена и порядок проверок:** `CancellationToken` проверяется первым (`OperationCanceledException`), затем аутентификация (`AuthenticationRequired`), затем для команд — право на мутацию (`PermissionDenied`), затем `null` запрос/команда (`InvalidRequest("command" | "query")`), затем `IdempotencyKey` (для команд), затем:
   - для `list`: пагинация (`Offset`, `Limit`), далее `Text`, `Kind`, `EquipmentOperationalStatus`;
   - для `get`: `MeasurementDeviceId`;
   - для `create`: `Kind`, режим A/B и поля оборудования, далее числовые поля, `Notes` и парность `(RawOffset, OffsetUnit)`;
@@ -121,6 +121,7 @@
 **Побочные эффекты и ошибки:**
 - Создаёт `MeasurementDeviceRow` (`ConcurrencyVersion = 1`), `DomainOperationRow` и аудит `DomainAuditRow` (`MeasurementDeviceCreated`; в режиме A также создаёт `EquipmentRow` с `Kind = "MeasuringDevice"` и аудит `EquipmentCreated`) в одной транзакции.
 - `AuthenticationRequired` — неаутентифицированный актор.
+- `PermissionDenied` (`Field = null`) — отсутствует право мутации (`CanMutateDomain == false`).
 - `InvalidRequest`: `command`, `IdempotencyKey`, `Kind`, `EquipmentId`, `Name`, `OperationalStatus`, `StatusNote`, `EquipmentNotes`, `RawOffset`, `OffsetUnit`, `CalibrationTemperatureC`, `WortCorrectionFactor`, `Notes`.
 - `NotFound`: `"UserId"`, `"EquipmentId"` (отсутствует или чужой владелец в режиме B).
 - `Conflict`: `"UserId"` (архивированный пользователь), `"EquipmentId"` (архивирован, `Kind != "MeasuringDevice"` или уже привязан к `measurement_device` / `uq_measurement_device_equipment`), `"IdempotencyKey"` (повтор с другой операцией или другим payload).
@@ -163,6 +164,7 @@
 **Побочные эффекты и ошибки:**
 - Инкрементирует `MeasurementDevice.ConcurrencyVersion`, обновляет `UpdatedAt`, сохраняет `DomainOperationRow` и снимок `DomainAuditRow`. При изменении `Kind` удерживаются блокировки `Account -> Equipment` и проверяется защита `user_settings.default_density_device_id`.
 - `AuthenticationRequired` — неаутентифицированный актор.
+- `PermissionDenied` (`Field = null`) — отсутствует право мутации (`CanMutateDomain == false`).
 - `InvalidRequest`: `command`, `IdempotencyKey`, `MeasurementDeviceId`, `ExpectedConcurrencyVersion`, `Kind`, `RawOffset`, `OffsetUnit`, `CalibrationTemperatureC`, `WortCorrectionFactor`, `Notes`.
 - `NotFound`: `"UserId"`, `"MeasurementDeviceId"` (не найден или чужой владелец).
 - `Conflict`: `"UserId"` (архивированный пользователь), `"MeasurementDeviceId"` (архивирован прибор или родительское оборудование), `"ExpectedConcurrencyVersion"` (несовпадение версии или достигнут `long.MaxValue`), `"Kind"` (попытка изменить `Kind` прибора, на который сейчас ссылается `user_settings.default_density_device_id`), `"IdempotencyKey"` (несовпадающий payload/операция при replay).

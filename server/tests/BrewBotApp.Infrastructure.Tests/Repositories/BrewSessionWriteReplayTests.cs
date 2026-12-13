@@ -359,6 +359,7 @@ public sealed class BrewSessionWriteReplayTests
 
         // 2. Confirmed start -> 4-phase save, topological step waves, advisory lock order, zero stock/reservation/equipment-use mutations
         capturedLocks.Clear();
+        uow.PhaseStates.Clear();
         var confirmedRes = await repo.StartSessionAsync(
             ownerId,
             new PreparedStartBrewSession(
@@ -2351,6 +2352,7 @@ public sealed class BrewSessionWriteReplayTests
 
             public async Task CommitAsync(CancellationToken cancellationToken = default)
             {
+                await owner.SaveChangesAsync(cancellationToken);
                 await inner.CommitAsync(cancellationToken);
                 this.committed = true;
                 owner.CommittedTransactionCount++;
@@ -2430,7 +2432,7 @@ public sealed class BrewSessionWriteReplayTests
 
         public Task<IUnitOfWorkTransaction> BeginTransactionAsync(
             CancellationToken cancellationToken = default
-        ) => Task.FromResult<IUnitOfWorkTransaction>(new DummyTransaction());
+        ) => Task.FromResult<IUnitOfWorkTransaction>(new DummyTransaction(this));
 
         public Task<T> ExecuteAsync<T>(
             Func<IUnitOfWorkScope, CancellationToken, Task<T>> action,
@@ -2439,10 +2441,11 @@ public sealed class BrewSessionWriteReplayTests
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-        private sealed class DummyTransaction : IUnitOfWorkTransaction
+        private sealed class DummyTransaction(TrackedBrewSessionUnitOfWork owner)
+            : IUnitOfWorkTransaction
         {
             public Task CommitAsync(CancellationToken cancellationToken = default) =>
-                Task.CompletedTask;
+                owner.SaveChangesAsync(cancellationToken);
 
             public Task RollbackAsync(CancellationToken cancellationToken = default) =>
                 Task.CompletedTask;

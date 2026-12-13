@@ -279,7 +279,10 @@ public sealed class InventoryBalanceReplayTests
         var key = $"replay-key-{Guid.NewGuid():N}";
         const string reason = "Manual balance correction";
         var captureRepo = new CapturePreparedRepository();
-        var commands = new InventoryBalanceCommands(captureRepo, new FixedActor(ownerId));
+        var commands = new InventoryBalanceCommands(
+            captureRepo,
+            new CommandAccessService(new FixedActor(ownerId))
+        );
         commands
             .CorrectPackageBalanceAsync(
                 new CorrectInventoryPackageBalanceCommand(
@@ -368,6 +371,8 @@ public sealed class InventoryBalanceReplayTests
     private sealed class FixedActor(Guid userId) : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
+
+        public bool CanMutateDomain => true;
     }
 
     private sealed class CapturePreparedRepository : IInventoryBalanceRepository

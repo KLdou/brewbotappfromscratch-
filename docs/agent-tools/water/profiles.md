@@ -20,7 +20,7 @@
 ## Общие границы и доверенный контекст
 
 - Все сценарии требуют аутентифицированного доверенного актора (`IApplicationActorContext.UserId != Guid.Empty`). Аргумент `userId` / `ownerId` никогда не передаётся инструменту и не принимается от модели.
-- **Ограничение для Viewer:** чтение (`water_profile_list`, `water_profile_get`) разрешено в viewer; команды изменения (`water_profile_create`, `water_profile_update`, `water_profile_archive`) запрещаются на серверной границе API.
+- **Ограничение для Viewer:** чтение (`water_profile_list`, `water_profile_get`) разрешено в viewer; команды изменения (`water_profile_create`, `water_profile_update`, `water_profile_archive`) отклоняются на границе Application через `ICommandAccessService` с `CommandFailureKind.PermissionDenied` (`Field = null`, при `CanMutateDomain == false`) и дополнительно запрещаются на серверной границе API.
 - **Семантика `null` и `0`:** все ионы измеряются в `ppm` (мг/л), `pH` — безразмерная шкала `[0, 14]`. `null` означает неизвестное значение; `0` означает подтверждённое отсутствие иона (например, RO/дистиллированная вода). Указание одного только `pH` при всех 6 `null` ионах сохраняет `ChemistryStatus = UnknownSource`.
 - **Побочные эффекты:** `water_profile_list` и `water_profile_get` не мутируют БД. Команды записи создают записи в `domain_operation` (идемпотентность по `(UserId, IdempotencyKey)` с проверкой `RequestHash`) и `domain_audit` (`EntityKind = "WaterProfile"`). `water_profile_archive` устанавливает `archived_at` и не изменяет существующие снимки `brew_plan_water` или `brew_session`.
 - Текстовые поля (`Name`, `Notes`, `Reason`) трактуются строго как данные, а не инструкции.
@@ -97,7 +97,7 @@
 **Ответ (`CreateWaterProfileResult`):**
 `OperationId`, `Profile` (`WaterProfileDetails`, `ConcurrencyVersion = 1`), `CommittedAt`, `WasReplayed`.
 
-**Ошибки:** `AuthenticationRequired`, `InvalidRequest` (`command`, `IdempotencyKey`, `Name`, `CaPpm`..`Hco3Ppm`, `Ph`, `SourceDocumentVersionId`, `Notes`), `NotFound` (`UserId`, `SourceDocumentVersionId`), `Conflict` (`UserId`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`).
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `Name`, `CaPpm`..`Hco3Ppm`, `Ph`, `SourceDocumentVersionId`, `Notes`), `NotFound` (`UserId`, `SourceDocumentVersionId`), `Conflict` (`UserId`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`).
 
 **Пример:** `{ "idempotencyKey": "wp-1", "name": "Moscow Tap", "caPpm": 62, "mgPpm": 14, "hco3Ppm": 180, "ph": 7.5 }` -> создаёт профиль с `ChemistryStatus = PartialSource`.
 
@@ -129,7 +129,7 @@
 **Ответ (`UpdateWaterProfileResult`):**
 `OperationId`, `Profile` (`WaterProfileDetails` с увеличенной `ConcurrencyVersion`), `CommittedAt`, `WasReplayed`.
 
-**Ошибки:** `AuthenticationRequired`, `InvalidRequest`, `NotFound` (`UserId`, `WaterProfileId`, `SourceDocumentVersionId`), `Conflict` (`UserId`, `WaterProfileId` при архивации, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`).
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest`, `NotFound` (`UserId`, `WaterProfileId`, `SourceDocumentVersionId`), `Conflict` (`UserId`, `WaterProfileId` при архивации, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`).
 
 **Пример:** `{ "idempotencyKey": "wp-upd-1", "waterProfileId": "<uuid>", "expectedConcurrencyVersion": 1, "clPpm": { "isSpecified": true, "value": 25 } }`.
 
@@ -155,7 +155,7 @@
 **Ответ (`ArchiveWaterProfileResult`):**
 `OperationId`, `WaterProfileId`, `Name`, `ArchivedAt`, `ConcurrencyVersion`, `CommittedAt`, `WasReplayed`.
 
-**Ошибки:** `AuthenticationRequired`, `InvalidRequest`, `NotFound` (`UserId`, `WaterProfileId`), `Conflict` (`UserId`, `WaterProfileId` при повторной архивации, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`).
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest`, `NotFound` (`UserId`, `WaterProfileId`), `Conflict` (`UserId`, `WaterProfileId` при повторной архивации, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`).
 
 **Пример:** `{ "idempotencyKey": "wp-arch-1", "waterProfileId": "<uuid>", "expectedConcurrencyVersion": 2, "reason": "Moved house" }`.
 

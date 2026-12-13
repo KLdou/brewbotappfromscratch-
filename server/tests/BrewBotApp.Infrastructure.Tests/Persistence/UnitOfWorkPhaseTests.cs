@@ -657,6 +657,39 @@ public sealed class UnitOfWorkPhaseTests
         }
     }
 
+    [Fact]
+    public async Task CommitAsync_enforces_20s_timeout_when_session_ignores_cancellation_token()
+    {
+        var commitEntered = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var neverCompletingCommit = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var session = new RecordingSession
+        {
+            CommitEntered = commitEntered,
+            CommitGate = neverCompletingCommit.Task,
+            IgnoreCommitCancellation = true,
+        };
+        var clock = new ControllableTimeProvider(
+            new DateTimeOffset(2026, 12, 13, 12, 0, 0, TimeSpan.Zero)
+        );
+        var unitOfWork = new EfUnitOfWork(session, clock);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+
+        var commitTask = transaction.CommitAsync();
+        await commitEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        clock.Advance(TimeSpan.FromSeconds(21));
+
+        var ex = await Assert.ThrowsAsync<CommitOutcomeUnknownException>(() =>
+            commitTask.WaitAsync(TimeSpan.FromSeconds(2))
+        );
+        Assert.IsAssignableFrom<OperationCanceledException>(ex.InnerException);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => unitOfWork.SaveChangesAsync());
+    }
+
     private static (ThrowingTraceListener Listener, Action Cleanup) InstallThrowingTraceListener()
     {
         var originalListeners = new TraceListener[Trace.Listeners.Count];
@@ -761,6 +794,7 @@ public sealed class UnitOfWorkPhaseTests
         public Action? AfterCommit { get; init; }
         public TaskCompletionSource? CommitEntered { get; init; }
         public Task? CommitGate { get; init; }
+        public bool IgnoreCommitCancellation { get; init; }
         public TaskCompletionSource? FlushEntered { get; init; }
         public Task? FlushGate { get; init; }
         public CancellationToken CommitToken { get; private set; }
@@ -797,7 +831,14 @@ public sealed class UnitOfWorkPhaseTests
             CommitEntered?.TrySetResult();
             if (CommitGate is not null)
             {
-                await CommitGate.WaitAsync(cancellationToken);
+                if (IgnoreCommitCancellation)
+                {
+                    await CommitGate;
+                }
+                else
+                {
+                    await CommitGate.WaitAsync(cancellationToken);
+                }
             }
 
             AfterCommit?.Invoke();
@@ -830,6 +871,108 @@ public sealed class UnitOfWorkPhaseTests
             return TransactionDisposeFailure is null
                 ? Task.CompletedTask
                 : Task.FromException(TransactionDisposeFailure);
+        }
+    }
+
+    private sealed class ControllableTimeProvider(DateTimeOffset startUtc) : TimeProvider
+    {
+        private readonly object gate = new();
+        private readonly List<ManualTimer> timers = [];
+        private DateTimeOffset currentUtc = startUtc;
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            lock (this.gate)
+            {
+                return this.currentUtc;
+            }
+        }
+
+        public override ITimer CreateTimer(
+            TimerCallback callback,
+            object? state,
+            TimeSpan dueTime,
+            TimeSpan period
+        )
+        {
+            var timer = new ManualTimer(this, callback, state, dueTime);
+            lock (this.gate)
+            {
+                if (dueTime != Timeout.InfiniteTimeSpan)
+                {
+                    this.timers.Add(timer);
+                }
+            }
+
+            return timer;
+        }
+
+        public void Advance(TimeSpan delta)
+        {
+            List<ManualTimer> toFire = [];
+            lock (this.gate)
+            {
+                this.currentUtc += delta;
+                foreach (var timer in this.timers)
+                {
+                    if (!timer.Disposed && timer.DueUtc <= this.currentUtc)
+                    {
+                        toFire.Add(timer);
+                    }
+                }
+
+                foreach (var timer in toFire)
+                {
+                    this.timers.Remove(timer);
+                }
+            }
+
+            foreach (var timer in toFire)
+            {
+                timer.Fire();
+            }
+        }
+
+        private sealed class ManualTimer(
+            ControllableTimeProvider owner,
+            TimerCallback callback,
+            object? state,
+            TimeSpan dueTime
+        ) : ITimer
+        {
+            public DateTimeOffset DueUtc { get; private set; } =
+                dueTime == Timeout.InfiniteTimeSpan
+                    ? DateTimeOffset.MaxValue
+                    : owner.GetUtcNow() + dueTime;
+
+            public bool Disposed { get; private set; }
+
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                lock (owner.gate)
+                {
+                    if (this.Disposed)
+                    {
+                        return false;
+                    }
+
+                    this.DueUtc =
+                        dueTime == Timeout.InfiniteTimeSpan
+                            ? DateTimeOffset.MaxValue
+                            : owner.GetUtcNow() + dueTime;
+                    return true;
+                }
+            }
+
+            public void Fire() => callback(state);
+
+            public void Dispose() => this.Disposed = true;
+
+            public ValueTask DisposeAsync()
+            {
+                this.Disposed = true;
+                return ValueTask.CompletedTask;
+            }
         }
     }
 }

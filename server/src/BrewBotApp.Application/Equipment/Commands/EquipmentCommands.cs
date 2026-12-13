@@ -8,16 +8,17 @@ namespace BrewBotApp.Application.Equipment.Commands;
 public sealed class EquipmentCommands : IEquipmentCommands
 {
     private readonly IEquipmentWriteRepository writeRepository;
-    private readonly IApplicationActorContext actorContext;
+    private readonly ICommandAccessService commandAccessService;
 
     public EquipmentCommands(
         IEquipmentWriteRepository writeRepository,
-        IApplicationActorContext actorContext
+        ICommandAccessService commandAccessService
     )
     {
         this.writeRepository =
             writeRepository ?? throw new ArgumentNullException(nameof(writeRepository));
-        this.actorContext = actorContext ?? throw new ArgumentNullException(nameof(actorContext));
+        this.commandAccessService =
+            commandAccessService ?? throw new ArgumentNullException(nameof(commandAccessService));
     }
 
     public async Task<CommandResult<CreateEquipmentResult>> CreateEquipmentAsync(
@@ -25,15 +26,13 @@ public sealed class EquipmentCommands : IEquipmentCommands
         CancellationToken cancellationToken = default
     )
     {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var ownerId = this.actorContext.UserId;
-        if (ownerId == Guid.Empty)
+        var access = this.commandAccessService.CheckMutationAccess(cancellationToken);
+        if (access.Error is not null)
         {
-            return CommandResult<CreateEquipmentResult>.Failure(
-                new CommandError(CommandFailureKind.AuthenticationRequired)
-            );
+            return CommandResult<CreateEquipmentResult>.Failure(access.Error);
         }
+
+        var ownerId = access.UserId;
 
         if (command is null)
         {
@@ -226,15 +225,13 @@ public sealed class EquipmentCommands : IEquipmentCommands
         CancellationToken cancellationToken = default
     )
     {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var ownerId = this.actorContext.UserId;
-        if (ownerId == Guid.Empty)
+        var access = this.commandAccessService.CheckMutationAccess(cancellationToken);
+        if (access.Error is not null)
         {
-            return CommandResult<UpdateEquipmentResult>.Failure(
-                new CommandError(CommandFailureKind.AuthenticationRequired)
-            );
+            return CommandResult<UpdateEquipmentResult>.Failure(access.Error);
         }
+
+        var ownerId = access.UserId;
 
         if (command is null)
         {
@@ -393,15 +390,13 @@ public sealed class EquipmentCommands : IEquipmentCommands
         CancellationToken cancellationToken = default
     )
     {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var ownerId = this.actorContext.UserId;
-        if (ownerId == Guid.Empty)
+        var access = this.commandAccessService.CheckMutationAccess(cancellationToken);
+        if (access.Error is not null)
         {
-            return CommandResult<SetEquipmentPowersResult>.Failure(
-                new CommandError(CommandFailureKind.AuthenticationRequired)
-            );
+            return CommandResult<SetEquipmentPowersResult>.Failure(access.Error);
         }
+
+        var ownerId = access.UserId;
 
         if (command is null)
         {
@@ -473,15 +468,13 @@ public sealed class EquipmentCommands : IEquipmentCommands
         CancellationToken cancellationToken = default
     )
     {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var ownerId = this.actorContext.UserId;
-        if (ownerId == Guid.Empty)
+        var access = this.commandAccessService.CheckMutationAccess(cancellationToken);
+        if (access.Error is not null)
         {
-            return CommandResult<ArchiveEquipmentResult>.Failure(
-                new CommandError(CommandFailureKind.AuthenticationRequired)
-            );
+            return CommandResult<ArchiveEquipmentResult>.Failure(access.Error);
         }
+
+        var ownerId = access.UserId;
 
         if (command is null)
         {

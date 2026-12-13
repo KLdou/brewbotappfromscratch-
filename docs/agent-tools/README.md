@@ -102,7 +102,7 @@
 Приёмка оборудования зафиксирована в [отчёте](../superpowers/reports/2026-10-13-equipment-queries-acceptance-codex.md).
 Приёмка планов варки зафиксирована в [отчёте](../superpowers/reports/2026-10-15-brew-plan-queries-acceptance-codex.md).
 Все текущие чтения требуют аутентифицированного trusted actor без отдельных read grants:
-[решение о базовом доступе](../decisions/2026-10-13-basic-read-access.md).
+[решение о базовом доступе](../decisions/2026-10-13-basic-read-access.md). Все команды записи дополнительно проверяют право на доменную мутацию на уровне Application через `ICommandAccessService` (`IApplicationActorContext.CanMutateDomain == false` возвращает `CommandFailureKind.PermissionDenied`, `Field = null` сразу после `AuthenticationRequired`), обеспечивая серверный запрет мутаций для viewer/read-only сессий.
 Общие сервисы и это изменение доступа проверены отдельно в
 [APP-QUERY-COMMON-01](../superpowers/reports/2026-10-13-query-common-services-acceptance-codex.md).
 Универсальный запрос данных остаётся

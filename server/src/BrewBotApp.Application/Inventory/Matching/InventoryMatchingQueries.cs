@@ -131,19 +131,15 @@ public sealed class InventoryMatchingQueries : IInventoryMatchingQueries
             cancellationToken
         );
 
-        IReadOnlyList<InventoryMatchingReservationRecord> sameReservations = [];
-        if (samePackages.Count > 0)
-        {
-            var samePackageIds = samePackages.Select(x => x.Details.Package.Id).ToArray();
-            sameReservations =
-                await this.matchingRepository.ListActiveReservationsForCanonicalsAsync(
-                    access.UserId,
-                    [target.Id],
-                    samePackageIds,
-                    normalizedQuery.Unit,
-                    cancellationToken
-                );
-        }
+        var samePackageIds = samePackages.Select(x => x.Details.Package.Id).ToArray();
+        var sameReservations =
+            await this.matchingRepository.ListActiveReservationsForCanonicalsAsync(
+                access.UserId,
+                [target.Id],
+                samePackageIds,
+                normalizedQuery.Unit,
+                cancellationToken
+            );
 
         var sameEval = InventoryPackageMatchEvaluator.EvaluateSameCanonical(
             target,

@@ -102,6 +102,7 @@ public sealed class EquipmentWriteRepository : IEquipmentWriteRepository
                 );
             }
 
+            await transaction.CommitAsync(cancellationToken);
             return CommandResult<CreateEquipmentResult>.Success(
                 new CreateEquipmentResult(
                     existingOperation.Id,
@@ -118,24 +119,10 @@ public sealed class EquipmentWriteRepository : IEquipmentWriteRepository
             cancellationToken
         );
 
-        var user = await this
-            .unitOfWork.GetTable<AppUserRow>()
-            .AsNoTracking()
-            .Where(u => u.Id == ownerId)
-            .Select(u => new { u.Id, u.ArchivedAt })
-            .SingleOrDefaultAsync(cancellationToken);
-        if (user is null)
+        var userError = await this.VerifyActiveUserAsync(ownerId, cancellationToken);
+        if (userError is not null)
         {
-            return CommandResult<CreateEquipmentResult>.Failure(
-                new CommandError(CommandFailureKind.NotFound, "UserId")
-            );
-        }
-
-        if (user.ArchivedAt is not null)
-        {
-            return CommandResult<CreateEquipmentResult>.Failure(
-                new CommandError(CommandFailureKind.Conflict, "UserId")
-            );
+            return CommandResult<CreateEquipmentResult>.Failure(userError);
         }
 
         var committedAt = InventoryAuditJson.TruncateToUtcMicroseconds(
@@ -230,7 +217,6 @@ public sealed class EquipmentWriteRepository : IEquipmentWriteRepository
         this.unitOfWork.Add(auditRow);
 
         var commitError = await CommitWithEquipmentConflictMappingAsync(
-            this.unitOfWork,
             transaction,
             cancellationToken
         );
@@ -308,6 +294,7 @@ public sealed class EquipmentWriteRepository : IEquipmentWriteRepository
                 );
             }
 
+            await transaction.CommitAsync(cancellationToken);
             return CommandResult<UpdateEquipmentResult>.Success(
                 new UpdateEquipmentResult(
                     existingOperation.Id,
@@ -323,6 +310,12 @@ public sealed class EquipmentWriteRepository : IEquipmentWriteRepository
             ownerId,
             cancellationToken
         );
+
+        var userError = await this.VerifyActiveUserAsync(ownerId, cancellationToken);
+        if (userError is not null)
+        {
+            return CommandResult<UpdateEquipmentResult>.Failure(userError);
+        }
 
         var (equipment, loadError) = await this.LoadOwnedActiveEquipmentAsync(
             ownerId,
@@ -472,7 +465,6 @@ public sealed class EquipmentWriteRepository : IEquipmentWriteRepository
         this.unitOfWork.Add(auditRow);
 
         var commitError = await CommitWithEquipmentConflictMappingAsync(
-            this.unitOfWork,
             transaction,
             cancellationToken
         );
@@ -558,6 +550,7 @@ public sealed class EquipmentWriteRepository : IEquipmentWriteRepository
                 );
             }
 
+            await transaction.CommitAsync(cancellationToken);
             return CommandResult<SetEquipmentPowersResult>.Success(
                 new SetEquipmentPowersResult(
                     existingOperation.Id,
@@ -576,6 +569,12 @@ public sealed class EquipmentWriteRepository : IEquipmentWriteRepository
             ownerId,
             cancellationToken
         );
+
+        var userError = await this.VerifyActiveUserAsync(ownerId, cancellationToken);
+        if (userError is not null)
+        {
+            return CommandResult<SetEquipmentPowersResult>.Failure(userError);
+        }
 
         var (equipment, loadError) = await this.LoadOwnedActiveEquipmentAsync(
             ownerId,
@@ -710,7 +709,6 @@ public sealed class EquipmentWriteRepository : IEquipmentWriteRepository
         this.unitOfWork.Add(auditRow);
 
         var commitError = await CommitWithEquipmentConflictMappingAsync(
-            this.unitOfWork,
             transaction,
             cancellationToken
         );
@@ -808,6 +806,7 @@ public sealed class EquipmentWriteRepository : IEquipmentWriteRepository
                 );
             }
 
+            await transaction.CommitAsync(cancellationToken);
             return CommandResult<ArchiveEquipmentResult>.Success(
                 new ArchiveEquipmentResult(
                     existingOperation.Id,
@@ -828,6 +827,12 @@ public sealed class EquipmentWriteRepository : IEquipmentWriteRepository
             ownerId,
             cancellationToken
         );
+
+        var userError = await this.VerifyActiveUserAsync(ownerId, cancellationToken);
+        if (userError is not null)
+        {
+            return CommandResult<ArchiveEquipmentResult>.Failure(userError);
+        }
 
         var (equipment, loadError) = await this.LoadOwnedActiveEquipmentAsync(
             ownerId,
@@ -899,7 +904,6 @@ public sealed class EquipmentWriteRepository : IEquipmentWriteRepository
         this.unitOfWork.Add(auditRow);
 
         var commitError = await CommitWithEquipmentConflictMappingAsync(
-            this.unitOfWork,
             transaction,
             cancellationToken
         );
@@ -921,6 +925,30 @@ public sealed class EquipmentWriteRepository : IEquipmentWriteRepository
                 WasReplayed: false
             )
         );
+    }
+
+    private async Task<CommandError?> VerifyActiveUserAsync(
+        Guid ownerId,
+        CancellationToken cancellationToken
+    )
+    {
+        var user = await this
+            .unitOfWork.GetTable<AppUserRow>()
+            .AsNoTracking()
+            .Where(u => u.Id == ownerId)
+            .Select(u => new { u.Id, u.ArchivedAt })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (user is null)
+        {
+            return new CommandError(CommandFailureKind.NotFound, "UserId");
+        }
+
+        if (user.ArchivedAt is not null)
+        {
+            return new CommandError(CommandFailureKind.Conflict, "UserId");
+        }
+
+        return null;
     }
 
     private async Task<(
@@ -1060,7 +1088,6 @@ public sealed class EquipmentWriteRepository : IEquipmentWriteRepository
         };
 
     private static async Task<CommandError?> CommitWithEquipmentConflictMappingAsync(
-        IUnitOfWork unitOfWork,
         IUnitOfWorkTransaction transaction,
         CancellationToken cancellationToken
     )
@@ -1068,7 +1095,6 @@ public sealed class EquipmentWriteRepository : IEquipmentWriteRepository
         try
         {
             return await InventoryOperationPersistence.ExecuteCommitWithConflictMappingAsync(
-                unitOfWork,
                 transaction,
                 cancellationToken
             );

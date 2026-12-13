@@ -21,18 +21,21 @@ public sealed class BrewPlanLifecycleCommandsTests
     public void Constructor_null_arguments_throw()
     {
         var repo = new LifecycleWriteRepoFake();
-        var actor = new ActorFake(ownerId);
+        var accessService = new CommandAccessService(new ActorFake(ownerId));
 
         Assert.Throws<ArgumentNullException>(() => new BrewPlanLifecycleCommands(null!, repo));
-        Assert.Throws<ArgumentNullException>(() => new BrewPlanLifecycleCommands(actor, null!));
+        Assert.Throws<ArgumentNullException>(() =>
+            new BrewPlanLifecycleCommands(accessService, null!)
+        );
     }
 
     [Fact]
     public async Task Commands_check_cancellation_and_authentication()
     {
         var repo = new LifecycleWriteRepoFake();
-        var authed = new BrewPlanLifecycleCommands(new ActorFake(ownerId), repo);
-        var unauthed = new BrewPlanLifecycleCommands(new ActorFake(Guid.Empty), repo);
+        var authed = CreateSut(ownerId, repo);
+        var unauthed = CreateSut(Guid.Empty, repo);
+        var viewer = CreateSut(ownerId, repo, canMutateDomain: false);
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
@@ -84,6 +87,26 @@ public sealed class BrewPlanLifecycleCommandsTests
             CommandFailureKind.AuthenticationRequired,
             (await unauthed.ArchivePlanAsync(archiveCmd)).Error!.Kind
         );
+        Assert.Equal(
+            CommandFailureKind.PermissionDenied,
+            (await viewer.SchedulePlanAsync(scheduleCmd)).Error!.Kind
+        );
+        Assert.Equal(
+            CommandFailureKind.PermissionDenied,
+            (await viewer.ConfirmPlanAsync(confirmCmd)).Error!.Kind
+        );
+        Assert.Equal(
+            CommandFailureKind.PermissionDenied,
+            (await viewer.CancelPlanAsync(cancelCmd)).Error!.Kind
+        );
+        Assert.Equal(
+            CommandFailureKind.PermissionDenied,
+            (await viewer.RetryPlanAsync(retryCmd)).Error!.Kind
+        );
+        Assert.Equal(
+            CommandFailureKind.PermissionDenied,
+            (await viewer.ArchivePlanAsync(archiveCmd)).Error!.Kind
+        );
         Assert.Equal(0, repo.CallCount);
     }
 
@@ -91,7 +114,7 @@ public sealed class BrewPlanLifecycleCommandsTests
     public async Task SchedulePlanAsync_validates_precision_fields_and_timezone_and_normalizes()
     {
         var repo = new LifecycleWriteRepoFake();
-        var commands = new BrewPlanLifecycleCommands(new ActorFake(ownerId), repo);
+        var commands = CreateSut(ownerId, repo);
 
         // Invalid null command
         Assert.Equal("command", (await commands.SchedulePlanAsync(null!)).Error!.Field);
@@ -353,7 +376,7 @@ public sealed class BrewPlanLifecycleCommandsTests
     public async Task Confirm_Cancel_Retry_Archive_validate_inputs_and_produce_deterministic_hashes()
     {
         var repo = new LifecycleWriteRepoFake();
-        var commands = new BrewPlanLifecycleCommands(new ActorFake(ownerId), repo);
+        var commands = CreateSut(ownerId, repo);
 
         Assert.Equal("command", (await commands.ConfirmPlanAsync(null!)).Error!.Field);
         Assert.Equal(
@@ -540,9 +563,18 @@ public sealed class BrewPlanLifecycleCommandsTests
         Assert.NotEqual(archiveHash1, repo.LastArchive!.RequestHash);
     }
 
-    private sealed class ActorFake(Guid userId) : IApplicationActorContext
+    private static BrewPlanLifecycleCommands CreateSut(
+        Guid userId,
+        LifecycleWriteRepoFake repo,
+        bool canMutateDomain = true
+    ) => new(new CommandAccessService(new ActorFake(userId, canMutateDomain)), repo);
+
+    private sealed class ActorFake(Guid userId, bool canMutateDomain = true)
+        : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
+
+        public bool CanMutateDomain { get; } = canMutateDomain;
     }
 
     private sealed class LifecycleWriteRepoFake : IBrewPlanLifecycleWriteRepository

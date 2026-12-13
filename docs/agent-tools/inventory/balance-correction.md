@@ -16,11 +16,11 @@
 
 - Идентификатор владельца (`ownerId`) берётся только из доверенного серверного контекста `IApplicationActorContext.UserId`; tool и команда никогда не принимают и не переопределяют `UserId`.
 - Если `UserId == Guid.Empty`, команда немедленно (после проверки `CancellationToken`) возвращает ошибку `CommandFailureKind.AuthenticationRequired` с `Field = null`.
-- Перед вызовом команды будущий серверный адаптер обязан проверить право на запись. Сессия `Viewer` разрешает только чтение; одного скрытия кнопок в UI недостаточно. Адаптер передаёт `IdempotencyKey` из доверенных метаданных вызова.
+- Если `IApplicationActorContext.CanMutateDomain == false` (например, сессия `Viewer` / read-only), команда немедленно возвращает `CommandFailureKind.PermissionDenied` (`Field = null`) на границе Application через `ICommandAccessService`; одного скрытия кнопок в UI недостаточно. Будущий серверный адаптер также проверяет право на запись и передаёт `IdempotencyKey` из доверенных метаданных вызова.
 
 ### Входные параметры (`CorrectInventoryPackageBalanceCommand`)
 
-Порядок валидации: `CancellationToken`, аутентификация (`UserId`), `command != null`, `IdempotencyKey`, `PackageId`, `Unit`, `RemainingAmount`, `ExpectedConcurrencyVersion`, `Reason`.
+Порядок валидации: `CancellationToken`, аутентификация (`UserId`), право на мутацию (`CanMutateDomain`), `command != null`, `IdempotencyKey`, `PackageId`, `Unit`, `RemainingAmount`, `ExpectedConcurrencyVersion`, `Reason`.
 
 1. `IdempotencyKey` (`string`, обязательный)
    - Обрезается с краёв (`Trim()`), должен быть непустым (не состоящим только из пробелов), не содержать `'\0'`, а в кодировке UTF-8 после trim занимать не более `256` байт.
@@ -87,6 +87,7 @@
 | `CommandFailureKind` | `Field` | Когда возникает |
 | --- | --- | --- |
 | `AuthenticationRequired` | `null` | `IApplicationActorContext.UserId == Guid.Empty`. |
+| `PermissionDenied` | `null` | У актёра отсутствует право мутации (`IApplicationActorContext.CanMutateDomain == false`, например viewer/read-only сессия). |
 | `InvalidRequest` | `"command"`, `"IdempotencyKey"`, `"PackageId"`, `"Unit"`, `"RemainingAmount"`, `"ExpectedConcurrencyVersion"` или `"Reason"` | Некорректные входные данные, `command == null`, несовместимая с упаковкой размерность (`Unit`) или неизменённый остаток (`RemainingAmount`). |
 | `NotFound` | `"PackageId"` | Упаковка не найдена или принадлежит другому владельцу. |
 | `Conflict` | `"PackageId"` | Упаковка архивирована (`ArchivedAt != null`). |

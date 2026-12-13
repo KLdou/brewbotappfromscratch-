@@ -106,7 +106,7 @@ public sealed class RepositoryTestUnitOfWork : IUnitOfWork
     )
     {
         BeginTransactionCallCount++;
-        return Task.FromResult<IUnitOfWorkTransaction>(new DummyTransaction());
+        return Task.FromResult<IUnitOfWorkTransaction>(new DummyTransaction(this));
     }
 
     public ValueTask DisposeAsync()
@@ -115,10 +115,10 @@ public sealed class RepositoryTestUnitOfWork : IUnitOfWork
         return ValueTask.CompletedTask;
     }
 
-    private sealed class DummyTransaction : IUnitOfWorkTransaction
+    private sealed class DummyTransaction(RepositoryTestUnitOfWork owner) : IUnitOfWorkTransaction
     {
         public Task CommitAsync(CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
+            owner.SaveChangesAsync(cancellationToken);
 
         public Task RollbackAsync(CancellationToken cancellationToken = default) =>
             Task.CompletedTask;

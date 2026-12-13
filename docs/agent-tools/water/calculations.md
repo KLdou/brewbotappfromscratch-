@@ -37,7 +37,7 @@
 | Аргумент | JSON-тип | Обязательность и правила |
 | --- | --- | --- |
 | `brewPlanId` | uuid? | Необязательный (`!= Guid.Empty`). Подгружает `TargetVolumeMl`, `TargetVolumeBasis`, снимки оборудования/выкипания, длительность кипячения (из корневых шагов `BrewPlanStep` с упоминанием кипячения/`boil`/`кип` в названии или описании, либо `Timed`-шагов на этапе `Boil`) и массу зерна (`Malt` + `Adjunct` на этапе `Mash` в `g`; не-граммовые позиции попадают в `SkippedNonMassGrainNames`). |
-| `equipmentId` | uuid? | Необязательный (`!= Guid.Empty`). Подгружает рабочие лимиты и `BoilOffMlPerHour` активного оборудования. |
+| `equipmentId` | uuid? | Необязательный (`!= Guid.Empty`). Подгружает рабочие лимиты и `BoilOffMlPerHour` активного оборудования (для `Kind == "Fermenter"` не подменяет лимиты котла/затора и `BoilOffMlPerHour`, используя только лимит брожения; аналогично план с единственным снимком `Fermenter` не имитирует котёл). |
 | `targetCheckpoint` | VolumeCheckpoint? | `PreBoil`, `PostBoil`, `IntoFermenter`, `Packaged`. По умолчанию берётся из плана или `IntoFermenter`. |
 | `targetVolumeMl` | decimal? | Целевой объём (`ml`), переопределяет план. |
 | `grainMassG` | decimal? | Масса засыпи (`g`), переопределяет план. |
@@ -100,7 +100,7 @@
 | `includeInactiveStyle` | bool | По умолчанию `false`. Разрешает выбор неактивного `beerStyleId`. |
 | `allowedSalts` | SaltType[]? | При `null` и `useInventoryStock = false` используются стандартные соли (`Gypsum`, `CalciumChlorideDihydrate`, `EpsomSalt`, `BakingSoda`, `TableSalt`); при `useInventoryStock = true` и `null` выбираются доступные на складе классифицированные соли. |
 | `explicitMaxSaltMassesG` | map? | Явные верхние ограничения массы (`g`); при `useInventoryStock = true` комбинируются с остатком через `min(freeStock, explicitMax)`. |
-| `useInventoryStock` | bool | По умолчанию `false`. При `true` учитываются только упаковки в `g`, вычитаются активные резервы (`InventoryItemId` и `CanonicalIngredientId`). |
+| `useInventoryStock` | bool | По умолчанию `false`. При `true` учитываются только упаковки в `g`, вычитаются активные резервы (`InventoryItemId` и `CanonicalIngredientId`; канонические резервы при разделении одного `CanonicalIngredientId` между несколькими `SaltType` пропорционально распределяются по свободному остатку без двойного вычитания). |
 | `includeExpiredStock` | bool | По умолчанию `false`. |
 | `excludeBrewPlanId` | uuid? | План, чьи резервы не вычитаются из свободного остатка (например, при расчёте под этот же план). |
 | `inventorySaltBindings` | binding[]? | Явные привязки `{ saltType, canonicalIngredientId | inventoryItemId }` (ровно один из ID, без дублей). Неоднозначный `CaCl2` без подтверждённой формы (`Dihydrate`/`Anhydrous` или `% w/w`) никогда не угадывается и попадает в `InventoryIssues` (`AmbiguousSaltForm`). |

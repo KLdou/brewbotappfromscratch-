@@ -37,10 +37,12 @@ public sealed class QueryResultTests
                 property.Name.Contains("UserId", StringComparison.Ordinal)
                 || property.Name.Contains("Permission", StringComparison.Ordinal)
         );
-        var actorProperties = typeof(IApplicationActorContext).GetProperties();
-        Assert.Single(actorProperties);
-        Assert.Equal("UserId", actorProperties[0].Name);
-        Assert.Null(actorProperties[0].SetMethod);
+        var actorProperties = typeof(IApplicationActorContext)
+            .GetProperties()
+            .OrderBy(p => p.Name, StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(["CanMutateDomain", "UserId"], actorProperties.Select(p => p.Name).ToArray());
+        Assert.All(actorProperties, property => Assert.Null(property.SetMethod));
         Assert.DoesNotContain(typeof(IApplicationActorContext).GetMethods(), m => !m.IsSpecialName);
     }
 }

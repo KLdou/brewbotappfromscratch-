@@ -50,5 +50,7 @@ public sealed class InventoryPackageWriteRegistrationTests
     private sealed class Actor : IApplicationActorContext
     {
         public Guid UserId { get; } = Guid.NewGuid();
+
+        public bool CanMutateDomain => true;
     }
 }

@@ -240,9 +240,12 @@ public sealed class WaterCalculationQueries : IWaterCalculationQueries
             fermenterSnapshot
         );
 
+        var isExplicitFermenter =
+            equipmentContext is not null
+            && string.Equals(equipmentContext.Kind, "Fermenter", StringComparison.Ordinal);
         var resolvedBoilOff =
             query.BoilOffMlPerHour
-            ?? equipmentContext?.BoilOffMlPerHour
+            ?? (!isExplicitFermenter ? equipmentContext?.BoilOffMlPerHour : null)
             ?? kettleSnapshot?.BoilOffMlPerHour;
         var resolvedBoilDuration = query.BoilDuration ?? planContext?.BoilDuration;
 
@@ -1283,8 +1286,7 @@ public sealed class WaterCalculationQueries : IWaterCalculationQueries
             ?? snapshots.FirstOrDefault(s =>
                 IsMashRole(s.Role) && (s.WorkingMaxMl.HasValue || s.CapacityMl.HasValue)
             )
-            ?? snapshots.FirstOrDefault(s => IsMashRole(s.Role))
-            ?? snapshots[0];
+            ?? snapshots.FirstOrDefault(s => IsMashRole(s.Role));
     }
 
     private static WaterPlanEquipmentVolumeSnapshot? SelectMashSnapshot(
@@ -1337,15 +1339,20 @@ public sealed class WaterCalculationQueries : IWaterCalculationQueries
         WaterPlanEquipmentVolumeSnapshot? fermenterSnapshot
     )
     {
-        decimal? rawMin = explicitEquipment is not null
-            ? explicitEquipment.WorkingMinMl
+        var isExplicitFermenter =
+            explicitEquipment is not null
+            && string.Equals(explicitEquipment.Kind, "Fermenter", StringComparison.Ordinal);
+        var kettleSource = !isExplicitFermenter ? explicitEquipment : null;
+
+        decimal? rawMin = kettleSource is not null
+            ? kettleSource.WorkingMinMl
             : kettleSnapshot?.WorkingMinMl;
-        decimal? rawRec = explicitEquipment?.WorkingRecommendedMl;
-        decimal? rawMax = explicitEquipment is not null
-            ? (explicitEquipment.WorkingMaxMl ?? explicitEquipment.CapacityMl)
+        decimal? rawRec = kettleSource?.WorkingRecommendedMl;
+        decimal? rawMax = kettleSource is not null
+            ? (kettleSource.WorkingMaxMl ?? kettleSource.CapacityMl)
             : (kettleSnapshot?.WorkingMaxMl ?? kettleSnapshot?.CapacityMl);
-        decimal? rawMashMax = explicitEquipment is not null
-            ? (explicitEquipment.WorkingMaxMl ?? explicitEquipment.CapacityMl)
+        decimal? rawMashMax = kettleSource is not null
+            ? (kettleSource.WorkingMaxMl ?? kettleSource.CapacityMl)
             : (
                 mashSnapshot?.WorkingMaxMl
                 ?? mashSnapshot?.CapacityMl
@@ -1354,7 +1361,7 @@ public sealed class WaterCalculationQueries : IWaterCalculationQueries
             );
         decimal? rawFermMax = explicitEquipment is not null
             ? (
-                string.Equals(explicitEquipment.Kind, "Fermenter", StringComparison.Ordinal)
+                isExplicitFermenter
                     ? (
                         explicitEquipment.FermentationMaxMl
                         ?? explicitEquipment.WorkingMaxMl

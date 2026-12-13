@@ -137,6 +137,8 @@ public sealed class InventoryPackageReservationRegistrationTests
     private sealed class ImmutableActor(Guid userId) : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
+
+        public bool CanMutateDomain => true;
     }
 
     private sealed class ScopePackageReservationRepository : IInventoryRepository

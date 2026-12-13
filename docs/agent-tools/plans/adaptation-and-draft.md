@@ -17,7 +17,7 @@
 | «Чем и в каком количестве заменить этот ингредиент в плане?» | `brew_plan_calculate_substitution` | Read-only расчёт эквивалентного количества для замены (хмель по α-кислоте, солод по экстракту), остатков упаковки и известных отличий |
 | «Примени эту замену к ингредиенту в плане» | `brew_plan_apply_substitution` | Применение замены выбранного ингредиента в новой ревизии `Draft` с перепривязкой шагов и добавок воды к новому `IngredientId` |
 
-Все сценарии строго привязаны к доверенному идентификатору пользователя из контекста (`IApplicationActorContext.UserId`) и никогда не принимают `userId` или произвольный SQL. Команды изменения черновика (`brew_plan_create_draft`, `brew_plan_update_draft`, `brew_plan_set_equipment`, `brew_plan_set_water`, `brew_plan_apply_substitution`) работают только со статусом `Draft`, не создают резервов склада (`inventory_reservation`), не замораживают ревизию (`FrozenRevisionId = null`), идемпотентны по `(UserId, IdempotencyKey)` и защищены `ExpectedConcurrencyVersion` (`ConcurrencyVersion` увеличивается строго на `+1` при каждом успешном обновлении).
+Все сценарии строго привязаны к доверенному идентификатору пользователя из контекста (`IApplicationActorContext.UserId`) и никогда не принимают `userId` или произвольный SQL. Команды изменения черновика (`brew_plan_create_draft`, `brew_plan_update_draft`, `brew_plan_set_equipment`, `brew_plan_set_water`, `brew_plan_apply_substitution`) дополнительно требуют `IApplicationActorContext.CanMutateDomain == true` (`PermissionDenied`, `Field = null` для viewer/read-only сессии), работают только со статусом `Draft`, не создают резервов склада (`inventory_reservation`), не замораживают ревизию (`FrozenRevisionId = null`), идемпотентны по `(UserId, IdempotencyKey)` и защищены `ExpectedConcurrencyVersion` (`ConcurrencyVersion` увеличивается строго на `+1` при каждом успешном обновлении).
 
 ---
 
@@ -31,7 +31,7 @@
 и `CancellationToken`; возвращает `QueryResult<BrewPlanAdaptationPreview>`. Отмена через `CancellationToken` порождает `OperationCanceledException`.
 
 **Проектное описание для модели:**
-«Выполнить read-only предпросмотр адаптации версии рецепта под целевой объём, эффективность, политику расчётов, выбранное оборудование и водные профили. Возвращает отмасштабированные ингредиенты и шаги, рассчитанные целевые показатели (`CalculatedTargets`), сравнение со стилем (`StyleComparison`), доступность на складе по `(CanonicalIngredientId, Unit)` (физический остаток минус активные резервы), неблокирующие предупреждения по оборудованию (`EquipmentWarnings`), допущения (`Assumptions`), диагностики (`Diagnostics`) и недостающие входы (`MissingInputs`) без изменения базы данных».
+«Выполнить read-only предпросмотр адаптации версии рецепта под целевой объём, эффективность, политику расчётов, выбранное оборудование и водные профили. Возвращает отмасштабированные ингредиенты и шаги, рассчитанные целевые показатели (`CalculatedTargets`, с раздельной обработкой `Boil` и `Whirlpool` хмеля и учётом температуры whirlpool-шага), сравнение со стилем (`StyleComparison`), последовательную оценку доступности на складе по `(CanonicalIngredientId, Unit)` (с последовательным вычитанием потребляемого остатка из пула для повторяющихся позиций и округлением вниз для `"each"`), неблокирующие предупреждения по оборудованию (`EquipmentWarnings`), допущения (`Assumptions`), диагностики (`Diagnostics`, включая `MissingHopWhirlpoolTime` при отсутствии длительности whirlpool-шага) и недостающие входы (`MissingInputs`) без изменения базы данных».
 
 **Аргументы:**
 
@@ -94,6 +94,7 @@
 
 **Ошибки:**
 - `AuthenticationRequired`: неаутентифицированный пользователь.
+- `PermissionDenied`: отсутствует право на доменные мутации (`IApplicationActorContext.CanMutateDomain == false`, `Field = null`).
 - `InvalidRequest`: нарушения валидации полей, циклы шагов, дубликаты позиций или ключей, несовпадение `IngredientKind` канонического справочника.
 - `NotFound`: `SourceRecipeVersionId` (не найден, чужой или не принят), `BeerStyleId`, `CalculationPolicyId`, `CanonicalIngredientId`, `UnmappedPackageId`, `IngredientReferenceId`, `SourceIngredientId`, `SourceStepId`, `EquipmentId`, `PowerId`, `WaterProfileId`.
 - `Conflict`: `SourceRecipeVersionId` (исходный рецепт архивирован), `IdempotencyKey` (повтор с другим `RequestHash`).
@@ -132,7 +133,7 @@
 | `ingredients` | `array?` | Опциональная полная замена списка ингредиентов (если передан без `steps`, прежние шаги клонируются с `IngredientId = null`, а прежние `waterAdditions` не переносятся со старыми ID). |
 | `steps` | `array?` | Опциональная полная замена шагов. |
 
-**Ошибки:** `AuthenticationRequired`, `InvalidRequest` (нет ни одного патча или невалидные данные), `NotFound` (`BrewPlanId`, `BeerStyleId`, `CalculationPolicyId`, `CanonicalIngredientId`, `UnmappedPackageId`, `IngredientReferenceId`, `SourceIngredientId`, `SourceStepId`), `Conflict` (`ArchivedAt`, `Status` — не `Draft` или заморожен, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`CurrentRevisionId`, повреждённый audit).
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (нет ни одного патча или невалидные данные), `NotFound` (`BrewPlanId`, `BeerStyleId`, `CalculationPolicyId`, `CanonicalIngredientId`, `UnmappedPackageId`, `IngredientReferenceId`, `SourceIngredientId`, `SourceStepId`), `Conflict` (`ArchivedAt`, `Status` — не `Draft` или заморожен, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`CurrentRevisionId`, повреждённый audit).
 
 **Успешный ответ:** [`UpdateBrewPlanDraftResult`](../../../server/src/BrewBotApp.Application/BrewPlans/Models/Results/UpdateBrewPlanDraftResult.cs):
 `OperationId`, `PlanDetails` (`BrewPlanDetails` с `Metadata.ConcurrencyVersion = ExpectedConcurrencyVersion + 1`), `CreatedNewRevision` (`bool`), `CommittedAt`, `WasReplayed`.
@@ -161,7 +162,7 @@
 | `equipment` | `array` | Обязательный (допускается `[]`, до `50` элементов) список [`BrewPlanEquipmentSelectionInput`](../../../server/src/BrewBotApp.Application/BrewPlans/Models/Commands/BrewPlanEquipmentSelectionInput.cs) `{ equipmentId, role, powerId? }`. |
 | `revisionName` | `string?` | Необязательный, `1..200` символов (по умолчанию переносится `NameSnapshot` предыдущей ревизии). |
 
-**Ошибки:** `AuthenticationRequired`, `InvalidRequest`, `NotFound` (`BrewPlanId`, `EquipmentId`, `PowerId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`CurrentRevisionId`, повреждённый audit).
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest`, `NotFound` (`BrewPlanId`, `EquipmentId`, `PowerId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`CurrentRevisionId`, повреждённый audit).
 
 **Успешный ответ:** [`SetBrewPlanEquipmentResult`](../../../server/src/BrewBotApp.Application/BrewPlans/Models/Results/SetBrewPlanEquipmentResult.cs):
 `OperationId`, `BrewPlanId`, `RevisionId`, `RevisionNumber`, `ConcurrencyVersion` (`ExpectedConcurrencyVersion + 1`), `Equipment` (`BrewPlanEquipmentSnapshot[]`), `EquipmentWarnings` (`BrewPlanEquipmentWarning[]`), `CommittedAt`, `WasReplayed`. Занятость оборудования активной варкой (`EquipmentOccupied`) не блокирует сохранение.
@@ -190,7 +191,7 @@
 | `waterGroups` | `array` | Обязательный (допускается `[]`) список [`BrewPlanWaterGroupInput`](../../../server/src/BrewBotApp.Application/BrewPlans/Models/Commands/BrewPlanWaterGroupInput.cs): `kind` (`Mash`/`Sparge`), `waterProfileId?`, `sourceName?`, `volumeMl?`, исходные/целевые/прогнозируемые ионы, `treatmentState` (`NotCalculated`/`Calculated`/`UnknownSource`/`Incomplete`), `calculationMethod?`, `notes?`, `additions` (до `100` добавок воды в группе с `inlineIngredient` или `linkedIngredientClientKey`). |
 | `revisionName` | `string?` | Необязательный, `1..200` символов (по умолчанию `NameSnapshot` предыдущей ревизии). |
 
-**Ошибки:** `AuthenticationRequired`, `InvalidRequest`, `NotFound` (`BrewPlanId`, `WaterProfileId`, `CanonicalIngredientId`, `UnmappedPackageId`, `IngredientReferenceId`, `SourceIngredientId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`CurrentRevisionId`, повреждённый audit).
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest`, `NotFound` (`BrewPlanId`, `WaterProfileId`, `CanonicalIngredientId`, `UnmappedPackageId`, `IngredientReferenceId`, `SourceIngredientId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`CurrentRevisionId`, повреждённый audit).
 
 **Успешный ответ:** [`SetBrewPlanWaterResult`](../../../server/src/BrewBotApp.Application/BrewPlans/Models/Results/SetBrewPlanWaterResult.cs):
 `OperationId`, `BrewPlanId`, `RevisionId`, `RevisionNumber`, `ConcurrencyVersion` (`ExpectedConcurrencyVersion + 1`), `WaterGroups` (`BrewPlanWaterGroup[]`), `CommittedAt`, `WasReplayed`.
@@ -234,7 +235,7 @@
 - `Status` (`Success`, `Partial`, `Unavailable`, `InvalidInput`), `BrewPlanId`, `RevisionId`, `PlanIngredientId`, `OriginalName`, `OriginalAmount`, `OriginalUnit`, `IngredientKind`
 - `ReplacementName`, `ReplacementPackageId`, `ReplacementCanonicalIngredientId`, `ReplacementReferenceId`, `ReplacementPropertyBasis` (`Package`, `Reference`, `Explicit`, `Unknown`)
 - `RecommendedAmount` (`decimal?`, округление калькулятора до 2 знаков; `null` при невозможности эквивалентного расчёта: неуказанный AA%/экстракт, не-граммовая единица `GramQuantityRequired`, неподдерживаемый вид `EquivalenceNotApplicableForKind`), `RecommendedUnit`, `MassRatio`
-- `PackageAvailability` (`BrewPlanSubstitutionPackageAvailability?`: `PackageId`, `OriginalName`, `CurrentAmount`, `ReservedByOtherPlansAmount`, `FreeAmount`, `Unit`, `IsOpened`, `BestBeforeDate`, `IsExpired`)
+- `PackageAvailability` (`BrewPlanSubstitutionPackageAvailability?`: `PackageId`, `OriginalName`, `CurrentAmount`, `ReservedByOtherPlansAmount` с учётом `RequiredUnit == InitialUnit` и канонических резервов `INV-13` без утечки избыточного резерва соседних упаковок, `FreeAmount`, `Unit`, `IsOpened`, `BestBeforeDate`, `IsExpired`)
 - `KnownDifferences` (`BrewPlanSubstitutionDifference[]`), `Assumptions`, `Diagnostics`, `MissingInputs` (`string[]`, включая коды калькулятора)
 
 ---
@@ -267,7 +268,7 @@
 | `canonicalIngredientId`, `unmappedPackageId`, `ingredientReferenceId` | `string?` (UUID) | Необязательные ссылки (проверяется принадлежность и активность). |
 | `ingredientKind`, `stage`, `manufacturerName`, `countryOfOrigin`, `form`, `cropYear`, `alphaAcidPercent`, `colorEbc`, `extractPercent`, `extractBasis`, `moisturePercent`, `concentrationPercent`, `concentrationBasis`, `densityGPerMl`, `grainState`, `revisionName` | опциональные | Необязательные свойства заменяющего ингредиента и имя новой ревизии (`stage` по умолчанию сохраняется от заменяемого ингредиента). |
 
-**Ошибки:** `AuthenticationRequired`, `InvalidRequest`, `NotFound` (`BrewPlanId`, `TargetPlanIngredientId`, `CanonicalIngredientId`, `UnmappedPackageId`, `IngredientReferenceId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`CurrentRevisionId`, повреждённый audit).
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest`, `NotFound` (`BrewPlanId`, `TargetPlanIngredientId`, `CanonicalIngredientId`, `UnmappedPackageId`, `IngredientReferenceId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`CurrentRevisionId`, повреждённый audit).
 
 **Успешный ответ:** [`ApplyBrewPlanSubstitutionResult`](../../../server/src/BrewBotApp.Application/BrewPlans/Models/Results/ApplyBrewPlanSubstitutionResult.cs):
 `OperationId`, `BrewPlanId`, `RevisionId`, `RevisionNumber`, `ConcurrencyVersion` (`ExpectedConcurrencyVersion + 1`), `ReplacedPlanIngredientId`, `AppliedIngredient` (`BrewPlanIngredient`), `CommittedAt`, `WasReplayed`.

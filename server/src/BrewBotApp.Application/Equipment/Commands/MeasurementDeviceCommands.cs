@@ -8,16 +8,17 @@ namespace BrewBotApp.Application.Equipment.Commands;
 public sealed class MeasurementDeviceCommands : IMeasurementDeviceCommands
 {
     private readonly IMeasurementDeviceWriteRepository writeRepository;
-    private readonly IApplicationActorContext actorContext;
+    private readonly ICommandAccessService commandAccessService;
 
     public MeasurementDeviceCommands(
         IMeasurementDeviceWriteRepository writeRepository,
-        IApplicationActorContext actorContext
+        ICommandAccessService commandAccessService
     )
     {
         this.writeRepository =
             writeRepository ?? throw new ArgumentNullException(nameof(writeRepository));
-        this.actorContext = actorContext ?? throw new ArgumentNullException(nameof(actorContext));
+        this.commandAccessService =
+            commandAccessService ?? throw new ArgumentNullException(nameof(commandAccessService));
     }
 
     public async Task<CommandResult<CreateMeasurementDeviceResult>> CreateDeviceAsync(
@@ -25,15 +26,13 @@ public sealed class MeasurementDeviceCommands : IMeasurementDeviceCommands
         CancellationToken cancellationToken = default
     )
     {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var ownerId = this.actorContext.UserId;
-        if (ownerId == Guid.Empty)
+        var access = this.commandAccessService.CheckMutationAccess(cancellationToken);
+        if (access.Error is not null)
         {
-            return CommandResult<CreateMeasurementDeviceResult>.Failure(
-                new CommandError(CommandFailureKind.AuthenticationRequired)
-            );
+            return CommandResult<CreateMeasurementDeviceResult>.Failure(access.Error);
         }
+
+        var ownerId = access.UserId;
 
         if (command is null)
         {
@@ -269,15 +268,13 @@ public sealed class MeasurementDeviceCommands : IMeasurementDeviceCommands
         CancellationToken cancellationToken = default
     )
     {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var ownerId = this.actorContext.UserId;
-        if (ownerId == Guid.Empty)
+        var access = this.commandAccessService.CheckMutationAccess(cancellationToken);
+        if (access.Error is not null)
         {
-            return CommandResult<UpdateMeasurementDeviceResult>.Failure(
-                new CommandError(CommandFailureKind.AuthenticationRequired)
-            );
+            return CommandResult<UpdateMeasurementDeviceResult>.Failure(access.Error);
         }
+
+        var ownerId = access.UserId;
 
         if (command is null)
         {

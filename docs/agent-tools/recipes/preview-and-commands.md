@@ -130,6 +130,7 @@
 
 **Ошибки:**
 - `AuthenticationRequired`: пустой контекст пользователя.
+- `PermissionDenied`: отсутствует право на доменные мутации (`IApplicationActorContext.CanMutateDomain == false`, `Field = null`).
 - `InvalidRequest`: нарушение правил валидации/схемы (в т.ч. дробное количество при `unit = "each"`, отсутствие `extractBasis` при заданном `extractPercent`, невалидный JSON в `sourceRawJson`, цикл в шагах, несовпадение `IngredientKind` с каноническим типом).
 - `NotFound`: пользователь не найден, либо не найден/неактивен `BeerStyleId` или `CanonicalIngredientId`, либо не найден `CalculationPolicyId`.
 - `Conflict`: пользователь архивирован (`UserId`) или повторно использован `IdempotencyKey` с другим payload (`IdempotencyKey`).
@@ -192,7 +193,7 @@
 Создаёт новую `recipe_version` (`RevisionNumber = max + 1`, `ParentVersionId = прежняя CurrentVersionId`), переводит указатель `recipe.current_version_id`, увеличивает `recipe.concurrency_version` на `+1`, пишет `domain_operation` и `domain_audit`. Предыдущие ревизии и существующие `brew_plan` не изменяются.
 
 **Ошибки:**
-- `AuthenticationRequired`, `InvalidRequest`, `NotFound` (`RecipeId`, `BeerStyleId`, `CalculationPolicyId`, `CanonicalIngredientId`), `Conflict` (`UserId` если пользователь архивирован, `RecipeId` если рецепт архивирован, `ExpectedConcurrencyVersion` при устаревшей версии, `IdempotencyKey` при несовпадении hash), `InvalidData`.
+- `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest`, `NotFound` (`RecipeId`, `BeerStyleId`, `CalculationPolicyId`, `CanonicalIngredientId`), `Conflict` (`UserId` если пользователь архивирован, `RecipeId` если рецепт архивирован, `ExpectedConcurrencyVersion` при устаревшей версии, `IdempotencyKey` при несовпадении hash), `InvalidData`.
 
 **Успешный ответ:**
 [CreateRecipeRevisionResult](../../../server/src/BrewBotApp.Application/Recipes/Models/Results/CreateRecipeRevisionResult.cs):
@@ -252,7 +253,7 @@
 Требует владения активным сохранённым рецептом и совпадения `ExpectedConcurrencyVersion`. Всегда продвигает `ConcurrencyVersion` на `+1`, пишет `domain_operation` и `domain_audit`. Если затронуты `BeerStyleId` или `Source`, создаёт новую неизменяемую `recipe_version` с полной копией ингредиентов и шагов, не изменяя прошлые ревизии и существующие планы.
 
 **Ошибки:**
-- `AuthenticationRequired`, `InvalidRequest` (включая полностью пустой набор патчей), `NotFound`, `Conflict` (`UserId` если пользователь архивирован, `RecipeId` если рецепт архивирован, устаревший `ExpectedConcurrencyVersion`, конфликт `IdempotencyKey`), `InvalidData`.
+- `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (включая полностью пустой набор патчей), `NotFound`, `Conflict` (`UserId` если пользователь архивирован, `RecipeId` если рецепт архивирован, устаревший `ExpectedConcurrencyVersion`, конфликт `IdempotencyKey`), `InvalidData`.
 
 **Успешный ответ:**
 [UpdateRecipeMetadataResult](../../../server/src/BrewBotApp.Application/Recipes/Models/Results/UpdateRecipeMetadataResult.cs):
@@ -295,7 +296,7 @@
 Проставляет `recipe.archived_at`, обновляет `updated_at`, увеличивает `concurrency_version` на `+1`, подсчитывает число связанных планов владельца (`LinkedBrewPlanCount`), записывает `domain_operation` и `domain_audit`. Повторная архивация другим `idempotencyKey` возвращает `Conflict("RecipeId")`.
 
 **Ошибки:**
-- `AuthenticationRequired`, `InvalidRequest`, `NotFound` (`RecipeId` не найден или чужой / `State != "Saved"`), `Conflict` (`UserId` если пользователь архивирован, рецепт уже архивирован `RecipeId`, конфликт `ExpectedConcurrencyVersion`, конфликт `IdempotencyKey`), `InvalidData`.
+- `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest`, `NotFound` (`RecipeId` не найден или чужой / `State != "Saved"`), `Conflict` (`UserId` если пользователь архивирован, рецепт уже архивирован `RecipeId`, конфликт `ExpectedConcurrencyVersion`, конфликт `IdempotencyKey`), `InvalidData`.
 
 **Успешный ответ:**
 [ArchiveRecipeResult](../../../server/src/BrewBotApp.Application/Recipes/Models/Results/ArchiveRecipeResult.cs):

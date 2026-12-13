@@ -17,7 +17,7 @@
 
 - Идентификатор владельца (`ownerId`) берётся только из доверенного серверного контекста `IApplicationActorContext.UserId`; tool и команда никогда не принимают и не переопределяют `UserId`.
 - Если `UserId == Guid.Empty`, команда немедленно (после проверки `CancellationToken`) возвращает `CommandFailureKind.AuthenticationRequired` с `Field = null`.
-- Перед вызовом команды будущий серверный адаптер обязан проверить право на запись. Сессия `Viewer` разрешает только чтение. Адаптер передаёт `IdempotencyKey` из доверенных метаданных вызова.
+- Если `IApplicationActorContext.CanMutateDomain == false` (например, сессия `Viewer` / read-only), команда немедленно возвращает `CommandFailureKind.PermissionDenied` (`Field = null`) на границе Application через `ICommandAccessService`; будущий серверный адаптер также проверяет право на запись и передаёт `IdempotencyKey` из доверенных метаданных вызова.
 
 ### Когда вызывать
 
@@ -25,7 +25,7 @@
 
 ### Входные параметры (`MapInventoryPackageCanonicalCommand`)
 
-Порядок валидации: `CancellationToken`, аутентификация (`UserId`), `command != null`, `IdempotencyKey`, `PackageId`, `CanonicalIngredientId`, `ExpectedConcurrencyVersion`.
+Порядок валидации: `CancellationToken`, аутентификация (`UserId`), право на мутацию (`CanMutateDomain`), `command != null`, `IdempotencyKey`, `PackageId`, `CanonicalIngredientId`, `ExpectedConcurrencyVersion`.
 
 1. `IdempotencyKey` (`string`, обязательный): обрезается (`Trim()`), непустой, без `'\0'`, `<= 256` байт UTF-8 после trim.
 2. `PackageId` (`Guid`, обязательный): `!= Guid.Empty`.
@@ -66,6 +66,7 @@
 | `CommandFailureKind` | `Field` | Когда возникает |
 | --- | --- | --- |
 | `AuthenticationRequired` | `null` | `IApplicationActorContext.UserId == Guid.Empty`. |
+| `PermissionDenied` | `null` | У актёра отсутствует право мутации (`IApplicationActorContext.CanMutateDomain == false`, например viewer/read-only сессия). |
 | `InvalidRequest` | `"command"`, `"IdempotencyKey"`, `"PackageId"`, `"CanonicalIngredientId"` или `"ExpectedConcurrencyVersion"` | Некорректные входные данные или `command == null`. |
 | `NotFound` | `"CanonicalIngredientId"` | Целевой канонический ингредиент не найден или неактивен (`IsActive == false`). |
 | `NotFound` | `"PackageId"` | Упаковка не найдена или принадлежит другому владельцу. |

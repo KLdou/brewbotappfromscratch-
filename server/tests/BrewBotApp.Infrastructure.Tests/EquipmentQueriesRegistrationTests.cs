@@ -95,5 +95,7 @@ public sealed class EquipmentQueriesRegistrationTests
     private sealed class Actor(Guid userId) : IApplicationActorContext
     {
         public Guid UserId => userId;
+
+        public bool CanMutateDomain => true;
     }
 }

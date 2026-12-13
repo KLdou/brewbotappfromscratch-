@@ -87,6 +87,8 @@ public sealed class InventoryBalanceDatabaseTests(
     private sealed class TestActor(Guid userId) : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
+
+        public bool CanMutateDomain => false;
     }
 
     [Fact]

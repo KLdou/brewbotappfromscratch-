@@ -1083,6 +1083,7 @@ public sealed class RecipePreviewQueries : IRecipePreviewQueries
             {
                 CommandFailureKind.AuthenticationRequired =>
                     QueryFailureKind.AuthenticationRequired,
+                CommandFailureKind.PermissionDenied => QueryFailureKind.PermissionDenied,
                 CommandFailureKind.NotFound => QueryFailureKind.NotFound,
                 CommandFailureKind.InvalidData => QueryFailureKind.InvalidData,
                 _ => QueryFailureKind.InvalidRequest,

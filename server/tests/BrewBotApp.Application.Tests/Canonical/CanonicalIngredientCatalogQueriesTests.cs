@@ -370,6 +370,8 @@ public sealed class CanonicalIngredientCatalogQueriesTests
     private sealed class Actor(Guid userId) : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
+
+        public bool CanMutateDomain => false;
     }
 
     private sealed class CatalogRepositoryFake : ICanonicalIngredientCatalogRepository

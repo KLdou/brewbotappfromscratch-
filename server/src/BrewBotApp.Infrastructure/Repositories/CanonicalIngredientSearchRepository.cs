@@ -68,6 +68,7 @@ public sealed class CanonicalIngredientSearchRepository : ICanonicalIngredientSe
         if (
             query.Text is null
             || string.IsNullOrWhiteSpace(query.Text)
+            || query.Text.Contains('\0', StringComparison.Ordinal)
             || query.Text != query.Text.Trim()
             || query.Text.Length > 200
         )

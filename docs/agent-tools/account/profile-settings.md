@@ -52,11 +52,11 @@
 ### Аутентификация и права доступа (`account_update_profile`)
 
 - Идентификатор владельца берётся только из `IApplicationActorContext.UserId`; tool никогда не принимает `UserId`.
-- Перед вызовом команды адаптер обязан проверить право на запись (в режиме `Viewer` мутации запрещены) и передать `IdempotencyKey` из доверенных метаданных вызова.
+- Если `IApplicationActorContext.CanMutateDomain == false` (например, режим `Viewer` / read-only), команда немедленно возвращает `CommandFailureKind.PermissionDenied` (`Field = null`) на границе Application через `ICommandAccessService`; будущий адаптер также обязан проверять право на запись и передавать `IdempotencyKey` из доверенных метаданных вызова.
 
 ### Входные параметры (`UpdateAccountProfileCommand`)
 
-Порядок валидации: `CancellationToken`, аутентификация (`UserId`), `command != null`, `IdempotencyKey`, наличие указанного patch-поля (`DisplayName.IsSpecified == true`), значение `DisplayName`, `ExpectedConcurrencyVersion >= 1`.
+Порядок валидации: `CancellationToken`, аутентификация (`UserId`), право на мутацию (`CanMutateDomain`), `command != null`, `IdempotencyKey`, наличие указанного patch-поля (`DisplayName.IsSpecified == true`), значение `DisplayName`, `ExpectedConcurrencyVersion >= 1`.
 
 1. `IdempotencyKey` (`string`, обязательный): `Trim()`, непустой, без `'\0'`, `<= 256` байт UTF-8 после trim.
 2. `ExpectedConcurrencyVersion` (`long`, обязательный): `>= 1`.
@@ -81,6 +81,7 @@
 | `CommandFailureKind` | `Field` | Когда возникает |
 | --- | --- | --- |
 | `AuthenticationRequired` | `null` | `IApplicationActorContext.UserId == Guid.Empty`. |
+| `PermissionDenied` | `null` | У актёра отсутствует право на доменные мутации (`IApplicationActorContext.CanMutateDomain == false`, например viewer/read-only сессия). |
 | `InvalidRequest` | `"command"`, `"IdempotencyKey"`, `"DisplayName"` или `"ExpectedConcurrencyVersion"` | Нарушение контракта входных параметров или пустой patch (`!DisplayName.IsSpecified`). |
 | `NotFound` | `"UserId"` | Запись `app_user` не найдена. |
 | `Conflict` | `"UserId"` | Профиль архивирован (`ArchivedAt != null`). |
@@ -101,11 +102,11 @@
 ### Аутентификация и права доступа (`account_update_settings`)
 
 - Идентификатор владельца берётся только из `IApplicationActorContext.UserId`; tool никогда не принимает `UserId`.
-- Будущий адаптер обязан отклонять вызов в сессии `Viewer`.
+- Если `IApplicationActorContext.CanMutateDomain == false` (например, сессия `Viewer` / read-only), команда немедленно возвращает `CommandFailureKind.PermissionDenied` (`Field = null`) на границе Application через `ICommandAccessService`; будущий адаптер также обязан отклонять вызов в сессии `Viewer`.
 
 ### Входные параметры (`UpdateAccountSettingsCommand`)
 
-Порядок валидации: `CancellationToken`, аутентификация, `command != null`, `IdempotencyKey`, хотя бы одно заданное patch-поле (`IsSpecified == true`), нормализация и проверка каждого указанного поля, затем проверка пары `(ExpectedConcurrencyVersion, TimeZone)`.
+Порядок валидации: `CancellationToken`, аутентификация (`UserId`), право на мутацию (`CanMutateDomain`), `command != null`, `IdempotencyKey`, хотя бы одно заданное patch-поле (`IsSpecified == true`), нормализация и проверка каждого указанного поля, затем проверка пары `(ExpectedConcurrencyVersion, TimeZone)`.
 
 1. `IdempotencyKey` (`string`, обязательный): `Trim()`, непустой, без `'\0'`, `<= 256` байт UTF-8 после trim.
 2. `ExpectedConcurrencyVersion` (`long?`): `null` для первичного создания `user_settings`, либо `>= 1` для обновления существующих настроек.
@@ -138,6 +139,7 @@
 | `CommandFailureKind` | `Field` | Когда возникает |
 | --- | --- | --- |
 | `AuthenticationRequired` | `null` | `IApplicationActorContext.UserId == Guid.Empty`. |
+| `PermissionDenied` | `null` | У актёра отсутствует право на доменные мутации (`IApplicationActorContext.CanMutateDomain == false`). |
 | `InvalidRequest` | `"command"`, `"IdempotencyKey"`, `"TimeZone"`, `"Language"`, `"UnitSystem"`, `"DensityUnit"`, `"DensityMethod"`, `"DefaultDensityDeviceId"`, `"RemindersEnabled"`, `"RepeatSeconds"` или `"ExpectedConcurrencyVersion"` | Некорректные входные данные, отсутствие `TimeZone` при создании или пустой patch. |
 | `NotFound` | `"UserId"` | Запись `app_user` не найдена. |
 | `Conflict` | `"UserId"` | Пользователь архивирован (`ArchivedAt != null`). |

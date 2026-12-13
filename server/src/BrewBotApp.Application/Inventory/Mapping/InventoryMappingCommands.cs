@@ -8,15 +8,16 @@ namespace BrewBotApp.Application.Inventory.Mapping;
 public sealed class InventoryMappingCommands : IInventoryMappingCommands
 {
     private readonly IInventoryMappingRepository repository;
-    private readonly IApplicationActorContext actorContext;
+    private readonly ICommandAccessService commandAccessService;
 
     public InventoryMappingCommands(
         IInventoryMappingRepository repository,
-        IApplicationActorContext actorContext
+        ICommandAccessService commandAccessService
     )
     {
         this.repository = repository ?? throw new ArgumentNullException(nameof(repository));
-        this.actorContext = actorContext ?? throw new ArgumentNullException(nameof(actorContext));
+        this.commandAccessService =
+            commandAccessService ?? throw new ArgumentNullException(nameof(commandAccessService));
     }
 
     public Task<CommandResult<MapInventoryPackageCanonicalResult>> MapPackageToCanonicalAsync(
@@ -24,17 +25,15 @@ public sealed class InventoryMappingCommands : IInventoryMappingCommands
         CancellationToken cancellationToken = default
     )
     {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var ownerId = this.actorContext.UserId;
-        if (ownerId == Guid.Empty)
+        var access = this.commandAccessService.CheckMutationAccess(cancellationToken);
+        if (access.Error is not null)
         {
             return Task.FromResult(
-                CommandResult<MapInventoryPackageCanonicalResult>.Failure(
-                    new CommandError(CommandFailureKind.AuthenticationRequired)
-                )
+                CommandResult<MapInventoryPackageCanonicalResult>.Failure(access.Error)
             );
         }
+
+        var ownerId = access.UserId;
 
         if (command is null)
         {

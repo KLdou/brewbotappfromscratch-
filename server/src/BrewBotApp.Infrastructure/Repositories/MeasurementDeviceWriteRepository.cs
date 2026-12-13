@@ -105,6 +105,7 @@ public sealed class MeasurementDeviceWriteRepository : IMeasurementDeviceWriteRe
                 );
             }
 
+            await transaction.CommitAsync(cancellationToken);
             return CommandResult<CreateMeasurementDeviceResult>.Success(
                 new CreateMeasurementDeviceResult(
                     existingOperation.Id,
@@ -302,7 +303,6 @@ public sealed class MeasurementDeviceWriteRepository : IMeasurementDeviceWriteRe
         );
 
         var commitError = await CommitWithDeviceConflictMappingAsync(
-            this.unitOfWork,
             transaction,
             cancellationToken
         );
@@ -380,6 +380,7 @@ public sealed class MeasurementDeviceWriteRepository : IMeasurementDeviceWriteRe
                 );
             }
 
+            await transaction.CommitAsync(cancellationToken);
             return CommandResult<UpdateMeasurementDeviceResult>.Success(
                 new UpdateMeasurementDeviceResult(
                     existingOperation.Id,
@@ -537,7 +538,6 @@ public sealed class MeasurementDeviceWriteRepository : IMeasurementDeviceWriteRe
         );
 
         var commitError = await CommitWithDeviceConflictMappingAsync(
-            this.unitOfWork,
             transaction,
             cancellationToken
         );
@@ -759,7 +759,6 @@ public sealed class MeasurementDeviceWriteRepository : IMeasurementDeviceWriteRe
         };
 
     private static async Task<CommandError?> CommitWithDeviceConflictMappingAsync(
-        IUnitOfWork unitOfWork,
         IUnitOfWorkTransaction transaction,
         CancellationToken cancellationToken
     )
@@ -767,7 +766,6 @@ public sealed class MeasurementDeviceWriteRepository : IMeasurementDeviceWriteRe
         try
         {
             return await InventoryOperationPersistence.ExecuteCommitWithConflictMappingAsync(
-                unitOfWork,
                 transaction,
                 cancellationToken
             );

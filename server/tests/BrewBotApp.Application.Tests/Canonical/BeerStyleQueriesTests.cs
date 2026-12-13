@@ -328,6 +328,8 @@ public sealed class BeerStyleQueriesTests
     private sealed class Actor(Guid userId) : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
+
+        public bool CanMutateDomain => false;
     }
 
     private sealed class StyleRepositoryFake : IBeerStyleReadRepository

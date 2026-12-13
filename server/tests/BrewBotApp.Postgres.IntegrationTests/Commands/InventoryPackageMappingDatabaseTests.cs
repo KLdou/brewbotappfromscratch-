@@ -168,6 +168,11 @@ public sealed class InventoryPackageMappingDatabaseTests(OwnedPersistenceFixture
                     )
                 ).Error
             );
+        }
+
+        await using (var scope = this.CreateScopedSession(ownerId))
+        {
+            var cmds = scope.ServiceProvider.GetRequiredService<IInventoryMappingCommands>();
             Assert.Equal(
                 new CommandError(CommandFailureKind.Conflict, "CanonicalIngredientId"),
                 (
@@ -750,6 +755,8 @@ public sealed class InventoryPackageMappingDatabaseTests(OwnedPersistenceFixture
     private sealed class TestActor(Guid userId) : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
+
+        public bool CanMutateDomain => true;
     }
 
     private sealed class ScopedSession(

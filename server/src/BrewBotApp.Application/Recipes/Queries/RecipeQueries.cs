@@ -87,7 +87,7 @@ public sealed class RecipeQueries : IRecipeQueries
         if (query.Text is not null)
         {
             var trimmed = query.Text.Trim();
-            if (trimmed.Length > 200)
+            if (trimmed.Contains('\0', StringComparison.Ordinal) || trimmed.Length > 200)
             {
                 return (null, new QueryError(QueryFailureKind.InvalidRequest, nameof(query.Text)));
             }

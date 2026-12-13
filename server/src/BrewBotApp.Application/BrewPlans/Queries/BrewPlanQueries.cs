@@ -64,7 +64,7 @@ public sealed class BrewPlanQueries : IBrewPlanQueries
         if (query.Text is not null)
         {
             var trimmed = query.Text.Trim();
-            if (trimmed.Length > 200)
+            if (trimmed.Contains('\0', StringComparison.Ordinal) || trimmed.Length > 200)
             {
                 return QueryResult<BrewPlanPage>.Failure(
                     new QueryError(QueryFailureKind.InvalidRequest, "Text")

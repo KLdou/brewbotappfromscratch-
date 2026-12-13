@@ -20,9 +20,9 @@ public sealed class RecipeCommandsTests
     public void Constructor_null_arguments_throw()
     {
         var repo = new WriteRepoFake();
-        var actor = new ActorFake(ownerId);
+        var accessService = new CommandAccessService(new ActorFake(ownerId));
 
-        Assert.Throws<ArgumentNullException>(() => new RecipeCommands(null!, actor));
+        Assert.Throws<ArgumentNullException>(() => new RecipeCommands(null!, accessService));
         Assert.Throws<ArgumentNullException>(() => new RecipeCommands(repo, null!));
     }
 
@@ -30,8 +30,9 @@ public sealed class RecipeCommandsTests
     public async Task Commands_check_cancellation_and_authentication()
     {
         var repo = new WriteRepoFake();
-        var authed = new RecipeCommands(repo, new ActorFake(ownerId));
-        var unauthed = new RecipeCommands(repo, new ActorFake(Guid.Empty));
+        var authed = CreateSut(repo, ownerId);
+        var unauthed = CreateSut(repo, Guid.Empty);
+        var viewer = CreateSut(repo, ownerId, canMutateDomain: false);
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
@@ -74,6 +75,22 @@ public sealed class RecipeCommandsTests
             CommandFailureKind.AuthenticationRequired,
             (await unauthed.ArchiveRecipeAsync(archCmd)).Error!.Kind
         );
+        Assert.Equal(
+            CommandFailureKind.PermissionDenied,
+            (await viewer.CreateRecipeAsync(createCmd)).Error!.Kind
+        );
+        Assert.Equal(
+            CommandFailureKind.PermissionDenied,
+            (await viewer.CreateRecipeRevisionAsync(revCmd)).Error!.Kind
+        );
+        Assert.Equal(
+            CommandFailureKind.PermissionDenied,
+            (await viewer.UpdateRecipeMetadataAsync(metaCmd)).Error!.Kind
+        );
+        Assert.Equal(
+            CommandFailureKind.PermissionDenied,
+            (await viewer.ArchiveRecipeAsync(archCmd)).Error!.Kind
+        );
         Assert.Equal(0, repo.CallCount);
     }
 
@@ -81,7 +98,7 @@ public sealed class RecipeCommandsTests
     public async Task CreateRecipeAsync_validates_inputs_and_enforces_schema_checks()
     {
         var repo = new WriteRepoFake();
-        var commands = new RecipeCommands(repo, new ActorFake(ownerId));
+        var commands = CreateSut(repo, ownerId);
 
         Assert.Equal(
             CommandFailureKind.InvalidRequest,
@@ -229,7 +246,7 @@ public sealed class RecipeCommandsTests
     public async Task CreateRecipeAsync_normalizes_resolves_step_hierarchy_and_hashes_deterministically()
     {
         var repo = new WriteRepoFake();
-        var commands = new RecipeCommands(repo, new ActorFake(ownerId));
+        var commands = CreateSut(repo, ownerId);
 
         var cmdA = new CreateRecipeCommand(
             IdempotencyKey: "  rec-create-1  ",
@@ -338,7 +355,7 @@ public sealed class RecipeCommandsTests
     public async Task CreateRecipeRevisionAsync_validates_and_prepares_revision_with_optional_inheritance_patches()
     {
         var repo = new WriteRepoFake();
-        var commands = new RecipeCommands(repo, new ActorFake(ownerId));
+        var commands = CreateSut(repo, ownerId);
 
         Assert.Equal(
             "RecipeId",
@@ -404,7 +421,7 @@ public sealed class RecipeCommandsTests
     public async Task UpdateRecipeMetadataAsync_and_ArchiveRecipeAsync_validate_and_normalize()
     {
         var repo = new WriteRepoFake();
-        var commands = new RecipeCommands(repo, new ActorFake(ownerId));
+        var commands = CreateSut(repo, ownerId);
 
         // Empty patch must fail.
         var emptyUpdate = await commands.UpdateRecipeMetadataAsync(
@@ -490,9 +507,18 @@ public sealed class RecipeCommandsTests
     private static RecipeIngredientInput ValidMalt() =>
         new("Pilsner Malt", 4500m, "g", 0, "Mash", IngredientKind: "Malt");
 
-    private sealed class ActorFake(Guid userId) : IApplicationActorContext
+    private static RecipeCommands CreateSut(
+        WriteRepoFake repo,
+        Guid userId,
+        bool canMutateDomain = true
+    ) => new(repo, new CommandAccessService(new ActorFake(userId, canMutateDomain)));
+
+    private sealed class ActorFake(Guid userId, bool canMutateDomain = true)
+        : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
+
+        public bool CanMutateDomain { get; } = canMutateDomain;
     }
 
     private sealed class WriteRepoFake : IRecipeWriteRepository

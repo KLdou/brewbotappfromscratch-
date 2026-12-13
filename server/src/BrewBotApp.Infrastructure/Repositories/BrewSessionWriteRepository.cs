@@ -534,7 +534,8 @@ public sealed class BrewSessionWriteRepository : IBrewSessionWriteRepository
                 opEntry.Property(nameof(DomainOperationRow.TargetSessionId)).IsModified = true;
             }
 
-            saveErr = await this.SaveWithExceptionMappingAsync(
+            saveErr = await this.CommitWithExceptionMappingAsync(
+                transaction,
                 "ExpectedPlanConcurrencyVersion",
                 cancellationToken
             );
@@ -543,8 +544,6 @@ public sealed class BrewSessionWriteRepository : IBrewSessionWriteRepository
                 return CommandResult<StartBrewSessionResult>.Failure(saveErr);
             }
         }
-
-        await transaction.CommitAsync(cancellationToken);
 
         return CommandResult<StartBrewSessionResult>.Success(
             new StartBrewSessionResult(
@@ -752,7 +751,8 @@ public sealed class BrewSessionWriteRepository : IBrewSessionWriteRepository
             )
         );
 
-        var saveErr = await this.SaveWithExceptionMappingAsync(
+        var saveErr = await this.CommitWithExceptionMappingAsync(
+            transaction,
             "ExpectedConcurrencyVersion",
             cancellationToken
         );
@@ -760,8 +760,6 @@ public sealed class BrewSessionWriteRepository : IBrewSessionWriteRepository
         {
             return CommandResult<UpdateBrewSessionMetadataResult>.Failure(saveErr);
         }
-
-        await transaction.CommitAsync(cancellationToken);
 
         return CommandResult<UpdateBrewSessionMetadataResult>.Success(
             new UpdateBrewSessionMetadataResult(
@@ -1701,7 +1699,8 @@ public sealed class BrewSessionWriteRepository : IBrewSessionWriteRepository
                 CreateAuditRow(ownerId, operationId, sessionRow.Id, auditAction, auditDoc, now)
             );
 
-            var saveErr = await this.SaveWithExceptionMappingAsync(
+            var saveErr = await this.CommitWithExceptionMappingAsync(
+                transaction,
                 "ExpectedSessionConcurrencyVersion",
                 cancellationToken
             );
@@ -1709,8 +1708,6 @@ public sealed class BrewSessionWriteRepository : IBrewSessionWriteRepository
             {
                 return CommandResult<BrewSessionStepTransitionResult>.Failure(saveErr);
             }
-
-            await transaction.CommitAsync(cancellationToken);
 
             return CommandResult<BrewSessionStepTransitionResult>.Success(
                 new BrewSessionStepTransitionResult(
@@ -2546,14 +2543,33 @@ public sealed class BrewSessionWriteRepository : IBrewSessionWriteRepository
         }
     }
 
-    private async Task<CommandError?> SaveWithExceptionMappingAsync(
+    private Task<CommandError?> SaveWithExceptionMappingAsync(
         string concurrencyErrorField,
         CancellationToken cancellationToken
+    ) =>
+        this.ExecuteWithExceptionMappingAsync(
+            () => this.unitOfWork.SaveChangesAsync(cancellationToken),
+            concurrencyErrorField
+        );
+
+    private Task<CommandError?> CommitWithExceptionMappingAsync(
+        IUnitOfWorkTransaction transaction,
+        string concurrencyErrorField,
+        CancellationToken cancellationToken
+    ) =>
+        this.ExecuteWithExceptionMappingAsync(
+            () => transaction.CommitAsync(cancellationToken),
+            concurrencyErrorField
+        );
+
+    private async Task<CommandError?> ExecuteWithExceptionMappingAsync(
+        Func<Task> action,
+        string concurrencyErrorField
     )
     {
         try
         {
-            await this.unitOfWork.SaveChangesAsync(cancellationToken);
+            await action();
             return null;
         }
         catch (DbUpdateConcurrencyException)

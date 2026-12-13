@@ -18,9 +18,9 @@ public sealed class WaterProfileCommandsTests
     public void Constructor_null_arguments_throw()
     {
         var repo = new WriteRepositoryFake();
-        var actor = new Actor(ownerA);
+        var accessService = new CommandAccessService(new Actor(ownerA));
 
-        Assert.Throws<ArgumentNullException>(() => new WaterProfileCommands(null!, actor));
+        Assert.Throws<ArgumentNullException>(() => new WaterProfileCommands(null!, accessService));
         Assert.Throws<ArgumentNullException>(() => new WaterProfileCommands(repo, null!));
     }
 
@@ -28,7 +28,7 @@ public sealed class WaterProfileCommandsTests
     public async Task Cancellation_precedes_authentication_and_validation()
     {
         var repo = new WriteRepositoryFake();
-        var sut = new WaterProfileCommands(repo, new Actor(Guid.Empty));
+        var sut = CreateSut(repo, Guid.Empty);
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
@@ -50,7 +50,7 @@ public sealed class WaterProfileCommandsTests
     public async Task Unauthenticated_actor_precedes_validation_and_repository()
     {
         var repo = new WriteRepositoryFake();
-        var sut = new WaterProfileCommands(repo, new Actor(Guid.Empty));
+        var sut = CreateSut(repo, Guid.Empty);
 
         Assert.Equal(
             new CommandError(CommandFailureKind.AuthenticationRequired),
@@ -70,10 +70,33 @@ public sealed class WaterProfileCommandsTests
     }
 
     [Fact]
+    public async Task ReadOnly_viewer_returns_permission_denied_before_validation_and_repository()
+    {
+        var repo = new WriteRepositoryFake();
+        var sut = CreateSut(repo, ownerA, canMutateDomain: false);
+
+        Assert.Equal(
+            new CommandError(CommandFailureKind.PermissionDenied),
+            (await sut.CreateProfileAsync(null!)).Error
+        );
+        Assert.Equal(
+            new CommandError(CommandFailureKind.PermissionDenied),
+            (await sut.UpdateProfileAsync(null!)).Error
+        );
+        Assert.Equal(
+            new CommandError(CommandFailureKind.PermissionDenied),
+            (await sut.ArchiveProfileAsync(null!)).Error
+        );
+        Assert.Empty(repo.CreateCalls);
+        Assert.Empty(repo.UpdateCalls);
+        Assert.Empty(repo.ArchiveCalls);
+    }
+
+    [Fact]
     public async Task CreateProfileAsync_validates_all_fields_and_bounds()
     {
         var repo = new WriteRepositoryFake();
-        var sut = new WaterProfileCommands(repo, new Actor(ownerA));
+        var sut = CreateSut(repo, ownerA);
 
         Assert.Equal(
             new CommandError(CommandFailureKind.InvalidRequest, "command"),
@@ -178,7 +201,7 @@ public sealed class WaterProfileCommandsTests
     public async Task CreateProfileAsync_normalizes_rounds_to_6dp_and_allows_unknown_or_ro_chemistry()
     {
         var repo = new WriteRepositoryFake();
-        var sut = new WaterProfileCommands(repo, new Actor(ownerA));
+        var sut = CreateSut(repo, ownerA);
 
         var unknown = await sut.CreateProfileAsync(
             new CreateWaterProfileCommand(
@@ -233,7 +256,7 @@ public sealed class WaterProfileCommandsTests
     public async Task UpdateProfileAsync_validates_patches_and_rejects_empty_update_or_blank_notes_set()
     {
         var repo = new WriteRepositoryFake();
-        var sut = new WaterProfileCommands(repo, new Actor(ownerA));
+        var sut = CreateSut(repo, ownerA);
 
         Assert.Equal(
             new CommandError(CommandFailureKind.InvalidRequest, "command"),
@@ -387,7 +410,7 @@ public sealed class WaterProfileCommandsTests
     public async Task ArchiveProfileAsync_validates_inputs_and_normalizes_reason()
     {
         var repo = new WriteRepositoryFake();
-        var sut = new WaterProfileCommands(repo, new Actor(ownerA));
+        var sut = CreateSut(repo, ownerA);
 
         Assert.Equal(
             new CommandError(CommandFailureKind.InvalidRequest, "command"),
@@ -424,9 +447,17 @@ public sealed class WaterProfileCommandsTests
         Assert.Equal("Moved house", call.Prepared.Reason);
     }
 
-    private sealed class Actor(Guid userId) : IApplicationActorContext
+    private static WaterProfileCommands CreateSut(
+        WriteRepositoryFake repo,
+        Guid userId,
+        bool canMutateDomain = true
+    ) => new(repo, new CommandAccessService(new Actor(userId, canMutateDomain)));
+
+    private sealed class Actor(Guid userId, bool canMutateDomain = true) : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
+
+        public bool CanMutateDomain { get; } = canMutateDomain;
     }
 
     private sealed class WriteRepositoryFake : IWaterProfileWriteRepository

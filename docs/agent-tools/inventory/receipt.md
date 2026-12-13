@@ -16,7 +16,7 @@
 
 - Идентификатор владельца (`ownerId`) берётся только из серверного контекста `IApplicationActorContext.UserId`; tool и команда никогда не принимают и не переопределяют `UserId`.
 - Если `UserId == Guid.Empty`, команда немедленно (после проверки `CancellationToken`) возвращает ошибку `CommandFailureKind.AuthenticationRequired` с `Field = null`.
-- Перед вызовом команды будущий серверный адаптер проверяет право на запись. Сессия viewer разрешает только чтение. Адаптер передаёт ключ идемпотентности из доверенных метаданных вызова.
+- Если `IApplicationActorContext.CanMutateDomain == false` (например, сессия `Viewer` / read-only), команда немедленно возвращает `CommandFailureKind.PermissionDenied` (`Field = null`) на границе Application через `ICommandAccessService`; будущий серверный адаптер также проверяет право на запись и передаёт ключ идемпотентности из доверенных метаданных вызова.
 
 ### Входные параметры (`RecordInventoryReceiptCommand`)
 
@@ -66,6 +66,7 @@
 | `CommandFailureKind` | `Field` | Когда возникает |
 | --- | --- | --- |
 | `AuthenticationRequired` | `null` | `IApplicationActorContext.UserId == Guid.Empty`. |
+| `PermissionDenied` | `null` | У актёра отсутствует право мутации (`IApplicationActorContext.CanMutateDomain == false`, например viewer/read-only сессия). |
 | `InvalidRequest` | `"command"`, `"IdempotencyKey"`, `"OriginalName"`, `"Unit"`, `"Amount"`, `"CanonicalIngredientId"` или `"IngredientKind"` | Некорректные входные данные или `command == null`. |
 | `NotFound` | `"CanonicalIngredientId"` | Канонический ингредиент не найден или неактивен (`IsActive = false`). |
 | `Conflict` | `"IdempotencyKey"` | Ключ уже использован с другим `Kind`, `Status != "Committed"` или другим `RequestHash`, либо перехвачено нарушение `uq_domain_operation_idempotency`. |

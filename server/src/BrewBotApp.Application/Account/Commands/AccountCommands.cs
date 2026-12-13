@@ -11,16 +11,17 @@ namespace BrewBotApp.Application.Account.Commands;
 public sealed class AccountCommands : IAccountCommands
 {
     private readonly IAccountWriteRepository writeRepository;
-    private readonly IApplicationActorContext actorContext;
+    private readonly ICommandAccessService commandAccessService;
 
     public AccountCommands(
         IAccountWriteRepository writeRepository,
-        IApplicationActorContext actorContext
+        ICommandAccessService commandAccessService
     )
     {
         this.writeRepository =
             writeRepository ?? throw new ArgumentNullException(nameof(writeRepository));
-        this.actorContext = actorContext ?? throw new ArgumentNullException(nameof(actorContext));
+        this.commandAccessService =
+            commandAccessService ?? throw new ArgumentNullException(nameof(commandAccessService));
     }
 
     public async Task<CommandResult<UpdateAccountProfileResult>> UpdateProfileAsync(
@@ -28,15 +29,13 @@ public sealed class AccountCommands : IAccountCommands
         CancellationToken cancellationToken = default
     )
     {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var ownerId = this.actorContext.UserId;
-        if (ownerId == Guid.Empty)
+        var access = this.commandAccessService.CheckMutationAccess(cancellationToken);
+        if (access.Error is not null)
         {
-            return CommandResult<UpdateAccountProfileResult>.Failure(
-                new CommandError(CommandFailureKind.AuthenticationRequired)
-            );
+            return CommandResult<UpdateAccountProfileResult>.Failure(access.Error);
         }
+
+        var ownerId = access.UserId;
 
         if (command is null)
         {
@@ -101,15 +100,13 @@ public sealed class AccountCommands : IAccountCommands
         CancellationToken cancellationToken = default
     )
     {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var ownerId = this.actorContext.UserId;
-        if (ownerId == Guid.Empty)
+        var access = this.commandAccessService.CheckMutationAccess(cancellationToken);
+        if (access.Error is not null)
         {
-            return CommandResult<UpdateAccountSettingsResult>.Failure(
-                new CommandError(CommandFailureKind.AuthenticationRequired)
-            );
+            return CommandResult<UpdateAccountSettingsResult>.Failure(access.Error);
         }
+
+        var ownerId = access.UserId;
 
         if (command is null)
         {

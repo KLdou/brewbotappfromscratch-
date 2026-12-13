@@ -18,18 +18,21 @@ public sealed class BrewSessionStepCommandsTests
     public void Constructor_null_arguments_throw()
     {
         var repo = new FakeStepWriteRepo();
-        var actor = new ActorFake(ownerId);
+        var accessService = new CommandAccessService(new ActorFake(ownerId));
 
         Assert.Throws<ArgumentNullException>(() => new BrewSessionStepCommands(null!, repo));
-        Assert.Throws<ArgumentNullException>(() => new BrewSessionStepCommands(actor, null!));
+        Assert.Throws<ArgumentNullException>(() =>
+            new BrewSessionStepCommands(accessService, null!)
+        );
     }
 
     [Fact]
     public async Task Step_commands_check_cancellation_and_authentication()
     {
         var repo = new FakeStepWriteRepo();
-        var authed = new BrewSessionStepCommands(new ActorFake(ownerId), repo);
-        var unauthed = new BrewSessionStepCommands(new ActorFake(Guid.Empty), repo);
+        var authed = CreateSut(ownerId, repo);
+        var unauthed = CreateSut(Guid.Empty, repo);
+        var viewer = CreateSut(ownerId, repo, canMutateDomain: false);
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
@@ -73,6 +76,22 @@ public sealed class BrewSessionStepCommandsTests
             CommandFailureKind.AuthenticationRequired,
             (await unauthed.CorrectStepTimingAsync(correctCmd)).Error!.Kind
         );
+        Assert.Equal(
+            CommandFailureKind.PermissionDenied,
+            (await viewer.StartStepAsync(startCmd)).Error!.Kind
+        );
+        Assert.Equal(
+            CommandFailureKind.PermissionDenied,
+            (await viewer.CompleteStepAsync(completeCmd)).Error!.Kind
+        );
+        Assert.Equal(
+            CommandFailureKind.PermissionDenied,
+            (await viewer.ReportTemperatureReachedAsync(tempCmd)).Error!.Kind
+        );
+        Assert.Equal(
+            CommandFailureKind.PermissionDenied,
+            (await viewer.CorrectStepTimingAsync(correctCmd)).Error!.Kind
+        );
         Assert.Equal(0, repo.CallCount);
     }
 
@@ -80,7 +99,7 @@ public sealed class BrewSessionStepCommandsTests
     public async Task Step_commands_validate_inputs_normalize_and_produce_deterministic_hashes()
     {
         var repo = new FakeStepWriteRepo();
-        var commands = new BrewSessionStepCommands(new ActorFake(ownerId), repo);
+        var commands = CreateSut(ownerId, repo);
 
         // StartStep validation
         Assert.Equal("command", (await commands.StartStepAsync(null!)).Error!.Field);
@@ -401,9 +420,18 @@ public sealed class BrewSessionStepCommandsTests
         Assert.Null(repo.LastCorrect.Reason);
     }
 
-    private sealed class ActorFake(Guid userId) : IApplicationActorContext
+    private static BrewSessionStepCommands CreateSut(
+        Guid userId,
+        FakeStepWriteRepo repo,
+        bool canMutateDomain = true
+    ) => new(new CommandAccessService(new ActorFake(userId, canMutateDomain)), repo);
+
+    private sealed class ActorFake(Guid userId, bool canMutateDomain = true)
+        : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
+
+        public bool CanMutateDomain { get; } = canMutateDomain;
     }
 
     private sealed class FakeStepWriteRepo : IBrewSessionWriteRepository

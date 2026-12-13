@@ -295,6 +295,22 @@ public sealed class EquipmentQueriesTests
         Assert.Null(item.ArchivedAt);
     }
 
+    [Theory]
+    [InlineData("\0")]
+    [InlineData(" \0 ")]
+    [InlineData("kettle\0a")]
+    public async Task List_rejects_null_character_in_text(string text)
+    {
+        var repository = new EquipmentRepositoryFake();
+        var result = await Create(repository)
+            .ListEquipmentAsync(new EquipmentListQuery(Text: text));
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(QueryFailureKind.InvalidRequest, result.Error!.Kind);
+        Assert.Equal("Text", result.Error.Field);
+        Assert.Equal(0, repository.CallCount);
+    }
+
     [Fact]
     public void Constructor_requires_each_behavioral_dependency()
     {

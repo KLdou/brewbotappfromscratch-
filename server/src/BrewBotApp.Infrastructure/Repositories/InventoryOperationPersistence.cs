@@ -179,7 +179,7 @@ internal static class InventoryOperationPersistence
             CreatedAt = committedAt,
         };
 
-    internal static async Task<(bool Ok, T? Parsed)> LoadAndParseSingleAuditAsync<T>(
+    internal static Task<(bool Ok, T? Parsed)> LoadAndParseSingleAuditAsync<T>(
         IUnitOfWork unitOfWork,
         Guid ownerId,
         Guid operationId,
@@ -187,20 +187,46 @@ internal static class InventoryOperationPersistence
         string action,
         AuditDocumentParser<T> parser,
         CancellationToken cancellationToken
+    ) =>
+        LoadAndParseSingleAuditAsync(
+            unitOfWork,
+            ownerId,
+            operationId,
+            AuditEntityKindInventoryItem,
+            packageId,
+            action,
+            parser,
+            cancellationToken
+        );
+
+    internal static async Task<(bool Ok, T? Parsed)> LoadAndParseSingleAuditAsync<T>(
+        IUnitOfWork unitOfWork,
+        Guid ownerId,
+        Guid operationId,
+        string entityKind,
+        Guid? entityId,
+        string action,
+        AuditDocumentParser<T> parser,
+        CancellationToken cancellationToken
     )
     {
-        var auditRows = await unitOfWork
+        var query = unitOfWork
             .GetTable<DomainAuditRow>()
             .AsNoTracking()
             .Where(a =>
                 a.UserId == ownerId
                 && a.OperationId == operationId
-                && a.EntityKind == AuditEntityKindInventoryItem
-                && a.EntityId == packageId
+                && a.EntityKind == entityKind
                 && a.Action == action
-            )
-            .Select(a => a.Details)
-            .ToListAsync(cancellationToken);
+            );
+
+        if (entityId.HasValue)
+        {
+            var id = entityId.Value;
+            query = query.Where(a => a.EntityId == id);
+        }
+
+        var auditRows = await query.Select(a => a.Details).ToListAsync(cancellationToken);
 
         try
         {
@@ -221,14 +247,12 @@ internal static class InventoryOperationPersistence
     }
 
     internal static async Task<CommandError?> ExecuteCommitWithConflictMappingAsync(
-        IUnitOfWork unitOfWork,
         IUnitOfWorkTransaction transaction,
         CancellationToken cancellationToken
     )
     {
         try
         {
-            await unitOfWork.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return null;
         }

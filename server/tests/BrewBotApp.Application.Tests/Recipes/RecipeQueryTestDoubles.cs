@@ -25,6 +25,8 @@ internal sealed class ActorFake : IApplicationActorContext
             return this.userId;
         }
     }
+
+    public bool CanMutateDomain => false;
 }
 
 internal sealed class RecipeRepositoryFake : IRecipeRepository

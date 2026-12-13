@@ -18,9 +18,11 @@ public sealed class MeasurementDeviceCommandsTests
     public void Constructor_null_arguments_throw()
     {
         var repo = new WriteRepositoryFake();
-        var actor = new Actor(ownerA);
+        var accessService = new CommandAccessService(new Actor(ownerA));
 
-        Assert.Throws<ArgumentNullException>(() => new MeasurementDeviceCommands(null!, actor));
+        Assert.Throws<ArgumentNullException>(() =>
+            new MeasurementDeviceCommands(null!, accessService)
+        );
         Assert.Throws<ArgumentNullException>(() => new MeasurementDeviceCommands(repo, null!));
     }
 
@@ -37,6 +39,24 @@ public sealed class MeasurementDeviceCommandsTests
         );
         await Assert.ThrowsAsync<OperationCanceledException>(() =>
             sut.UpdateDeviceAsync(null!, cts.Token)
+        );
+        Assert.Empty(repo.CreateCalls);
+        Assert.Empty(repo.UpdateCalls);
+    }
+
+    [Fact]
+    public async Task ReadOnly_viewer_returns_permission_denied_before_validation_and_repository()
+    {
+        var repo = new WriteRepositoryFake();
+        var sut = CreateSut(repo, ownerA, canMutateDomain: false);
+
+        Assert.Equal(
+            new CommandError(CommandFailureKind.PermissionDenied),
+            (await sut.CreateDeviceAsync(null!)).Error
+        );
+        Assert.Equal(
+            new CommandError(CommandFailureKind.PermissionDenied),
+            (await sut.UpdateDeviceAsync(null!)).Error
         );
         Assert.Empty(repo.CreateCalls);
         Assert.Empty(repo.UpdateCalls);
@@ -622,12 +642,17 @@ public sealed class MeasurementDeviceCommandsTests
         Assert.Equal(-273.15m, prepared.CalibrationTemperatureC);
     }
 
-    private static MeasurementDeviceCommands CreateSut(WriteRepositoryFake repo, Guid actorId) =>
-        new(repo, new Actor(actorId));
+    private static MeasurementDeviceCommands CreateSut(
+        WriteRepositoryFake repo,
+        Guid actorId,
+        bool canMutateDomain = true
+    ) => new(repo, new CommandAccessService(new Actor(actorId, canMutateDomain)));
 
-    private sealed class Actor(Guid userId) : IApplicationActorContext
+    private sealed class Actor(Guid userId, bool canMutateDomain = true) : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
+
+        public bool CanMutateDomain { get; } = canMutateDomain;
     }
 
     private sealed class WriteRepositoryFake : IMeasurementDeviceWriteRepository

@@ -47,6 +47,7 @@ public sealed class CanonicalIngredientQueries : ICanonicalIngredientQueries
         if (
             query.Text is null
             || string.IsNullOrWhiteSpace(query.Text)
+            || query.Text.Contains('\0', StringComparison.Ordinal)
             || query.Text.Trim().Length > 200
         )
         {

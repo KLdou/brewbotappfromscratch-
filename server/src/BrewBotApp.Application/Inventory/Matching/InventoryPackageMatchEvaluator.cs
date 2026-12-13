@@ -57,8 +57,15 @@ internal static class InventoryPackageMatchEvaluator
         var usablePinnedTotal = orderedUsable.Sum(x =>
             pinnedByPackage.GetValueOrDefault(x.Details.Package.Id)
         );
+        var sumUnpinnedUsable = orderedUsable.Sum(x =>
+            Math.Max(
+                0m,
+                x.Details.Package.CurrentAmount
+                    - pinnedByPackage.GetValueOrDefault(x.Details.Package.Id)
+            )
+        );
         var totalReservedOnUsable = usablePinnedTotal + unboundReserved;
-        var freeUsablePool = Math.Max(0m, totalUsablePhysical - totalReservedOnUsable);
+        var freeUsablePool = Math.Max(0m, sumUnpinnedUsable - unboundReserved);
         var cutoff = InventoryOwnerDateResolver.AddDaysClamped(asOfDate, expiringSoonWindowDays);
 
         var usableCandidates = orderedUsable
@@ -245,9 +252,16 @@ internal static class InventoryPackageMatchEvaluator
             var pinnedTotal = candidatePackages.Sum(p =>
                 pinnedByPackage.GetValueOrDefault(p.Details.Package.Id)
             );
+            var sumUnpinned = candidatePackages.Sum(p =>
+                Math.Max(
+                    0m,
+                    p.Details.Package.CurrentAmount
+                        - pinnedByPackage.GetValueOrDefault(p.Details.Package.Id)
+                )
+            );
             var unbound = unboundByCanonical.GetValueOrDefault(candidateCanonicalId);
             var totalReserved = pinnedTotal + unbound;
-            var freeUsable = Math.Max(0m, totalPhysical - totalReserved);
+            var freeUsable = Math.Max(0m, sumUnpinned - unbound);
 
             var candidates = candidatePackages
                 .Select(record =>

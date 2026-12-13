@@ -107,6 +107,7 @@ public sealed class RecipeWriteRepository : IRecipeWriteRepository
                 );
             }
 
+            await transaction.CommitAsync(cancellationToken);
             return CommandResult<CreateRecipeResult>.Success(
                 new CreateRecipeResult(
                     existingOperation.Id,
@@ -379,6 +380,7 @@ public sealed class RecipeWriteRepository : IRecipeWriteRepository
                 );
             }
 
+            await transaction.CommitAsync(cancellationToken);
             return CommandResult<CreateRecipeRevisionResult>.Success(
                 new CreateRecipeRevisionResult(
                     existingOperation.Id,
@@ -709,6 +711,7 @@ public sealed class RecipeWriteRepository : IRecipeWriteRepository
                 );
             }
 
+            await transaction.CommitAsync(cancellationToken);
             return CommandResult<UpdateRecipeMetadataResult>.Success(
                 new UpdateRecipeMetadataResult(
                     existingOperation.Id,
@@ -1368,6 +1371,7 @@ public sealed class RecipeWriteRepository : IRecipeWriteRepository
                 );
             }
 
+            await transaction.CommitAsync(cancellationToken);
             return CommandResult<ArchiveRecipeResult>.Success(
                 new ArchiveRecipeResult(
                     existingOperation.Id,
@@ -1749,12 +1753,6 @@ public sealed class RecipeWriteRepository : IRecipeWriteRepository
     {
         try
         {
-            var saveError = await this.SaveWithExceptionMappingAsync(cancellationToken);
-            if (saveError is not null)
-            {
-                return saveError;
-            }
-
             await transaction.CommitAsync(cancellationToken);
             return null;
         }

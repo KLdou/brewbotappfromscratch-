@@ -24,6 +24,8 @@ public sealed class CanonicalSearchActorFake : IApplicationActorContext
             return this.actorId;
         }
     }
+
+    public bool CanMutateDomain => false;
 }
 
 public sealed class CanonicalSearchRepositoryFake : ICanonicalIngredientSearchRepository

@@ -678,7 +678,19 @@ public sealed class WaterProfileWriteReplayTests
 
         public Task<IUnitOfWorkTransaction> BeginTransactionAsync(
             CancellationToken cancellationToken = default
-        ) => this.inner.BeginTransactionAsync(cancellationToken);
+        ) => Task.FromResult<IUnitOfWorkTransaction>(new CapturingTransaction(this));
+
+        private sealed class CapturingTransaction(AuditCapturingUnitOfWork owner)
+            : IUnitOfWorkTransaction
+        {
+            public Task CommitAsync(CancellationToken cancellationToken = default) =>
+                owner.SaveChangesAsync(cancellationToken);
+
+            public Task RollbackAsync(CancellationToken cancellationToken = default) =>
+                Task.CompletedTask;
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
 
         public Task<T> ExecuteAsync<T>(
             Func<IUnitOfWorkScope, CancellationToken, Task<T>> action,
@@ -735,14 +747,15 @@ public sealed class WaterProfileWriteReplayTests
 
         public Task<IUnitOfWorkTransaction> BeginTransactionAsync(
             CancellationToken cancellationToken = default
-        ) => Task.FromResult<IUnitOfWorkTransaction>(new DummyTransaction());
+        ) => Task.FromResult<IUnitOfWorkTransaction>(new DummyTransaction(this));
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-        private sealed class DummyTransaction : IUnitOfWorkTransaction
+        private sealed class DummyTransaction(TrackedWaterProfileUnitOfWork owner)
+            : IUnitOfWorkTransaction
         {
             public Task CommitAsync(CancellationToken cancellationToken = default) =>
-                Task.CompletedTask;
+                owner.SaveChangesAsync(cancellationToken);
 
             public Task RollbackAsync(CancellationToken cancellationToken = default) =>
                 Task.CompletedTask;

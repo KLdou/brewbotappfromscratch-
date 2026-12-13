@@ -120,7 +120,9 @@ public sealed class BrewBotDbContext(
             var updatedAt = entry.Metadata.FindProperty("UpdatedAt");
             if (updatedAt is not null && !entry.Property(updatedAt.Name).IsModified)
             {
-                entry.Property(updatedAt.Name).CurrentValue = this.timeProvider.GetUtcNow();
+                entry.Property(updatedAt.Name).CurrentValue = this
+                    .timeProvider.GetUtcNow()
+                    .ToUniversalTime();
             }
         }
     }

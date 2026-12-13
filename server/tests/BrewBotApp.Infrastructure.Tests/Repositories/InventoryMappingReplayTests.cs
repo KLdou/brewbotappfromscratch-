@@ -1096,7 +1096,19 @@ public sealed class InventoryMappingReplayTests
 
         public Task<IUnitOfWorkTransaction> BeginTransactionAsync(
             CancellationToken cancellationToken = default
-        ) => this.inner.BeginTransactionAsync(cancellationToken);
+        ) => Task.FromResult<IUnitOfWorkTransaction>(new CapturingTransaction(this));
+
+        private sealed class CapturingTransaction(AuditCapturingUnitOfWork owner)
+            : IUnitOfWorkTransaction
+        {
+            public Task CommitAsync(CancellationToken cancellationToken = default) =>
+                owner.SaveChangesAsync(cancellationToken);
+
+            public Task RollbackAsync(CancellationToken cancellationToken = default) =>
+                Task.CompletedTask;
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
 
         public Task<T> ExecuteAsync<T>(
             Func<IUnitOfWorkScope, CancellationToken, Task<T>> action,

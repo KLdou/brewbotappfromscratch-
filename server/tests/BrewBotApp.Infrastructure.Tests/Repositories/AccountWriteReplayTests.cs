@@ -237,6 +237,166 @@ public sealed class AccountWriteReplayTests
             new CommandError(CommandFailureKind.InvalidData, "IdempotencyKey"),
             corrupt.Error
         );
+
+        // Duplicate audit rows for same OperationId -> InvalidData (and disposes all JsonDocuments)
+        var dupUow = new AuditCapturingUnitOfWork();
+        var dupOpId = Guid.NewGuid();
+        dupUow.RegisterTable([
+            new DomainOperationRow
+            {
+                Id = dupOpId,
+                UserId = ownerId,
+                Kind = "UpdateAccountProfile",
+                IdempotencyKey = "k-dup",
+                RequestHash = validRequestHash,
+                Status = "Committed",
+                CommittedAt = now,
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+        ]);
+        using var dupProfileDoc1 = AccountProfileAuditSnapshot.CreateAuditDetails(
+            ownerId,
+            "A",
+            2L,
+            now
+        );
+        using var dupProfileDoc2 = AccountProfileAuditSnapshot.CreateAuditDetails(
+            ownerId,
+            "B",
+            3L,
+            now.AddSeconds(1)
+        );
+        dupUow.RegisterTable([
+            new DomainAuditRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                OperationId = dupOpId,
+                EntityKind = "AppUser",
+                EntityId = ownerId,
+                Action = "AccountProfileUpdated",
+                Details = dupProfileDoc1,
+                CreatedAt = now,
+            },
+            new DomainAuditRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                OperationId = dupOpId,
+                EntityKind = "AppUser",
+                EntityId = ownerId,
+                Action = "AccountProfileUpdated",
+                Details = dupProfileDoc2,
+                CreatedAt = now.AddSeconds(1),
+            },
+        ]);
+        var dupProfileRes = await CreateRepository(dupUow, now)
+            .UpdateProfileAsync(
+                ownerId,
+                new PreparedAccountProfileUpdate(
+                    "k-dup",
+                    validRequestHash,
+                    1L,
+                    AccountFieldPatch<string>.Set("A")
+                )
+            );
+        Assert.Equal(
+            new CommandError(CommandFailureKind.InvalidData, "IdempotencyKey"),
+            dupProfileRes.Error
+        );
+
+        var dupSettingsUow = new AuditCapturingUnitOfWork();
+        var dupSettingsOpId = Guid.NewGuid();
+        dupSettingsUow.RegisterTable([
+            new DomainOperationRow
+            {
+                Id = dupSettingsOpId,
+                UserId = ownerId,
+                Kind = "UpdateAccountSettings",
+                IdempotencyKey = "k-dup-settings",
+                RequestHash = validRequestHash,
+                Status = "Committed",
+                CommittedAt = now,
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+        ]);
+        using var dupSettingsDoc1 = AccountSettingsAuditSnapshot.CreateAuditDetails(
+            new AccountSettingsDetails(
+                settingsId,
+                "UTC",
+                "en",
+                "Metric",
+                "SG",
+                null,
+                null,
+                null,
+                false,
+                300,
+                now,
+                now,
+                2L
+            ),
+            wasCreated: false
+        );
+        using var dupSettingsDoc2 = AccountSettingsAuditSnapshot.CreateAuditDetails(
+            new AccountSettingsDetails(
+                settingsId,
+                "UTC",
+                "ru",
+                "Metric",
+                "SG",
+                null,
+                null,
+                null,
+                false,
+                300,
+                now,
+                now.AddSeconds(1),
+                3L
+            ),
+            wasCreated: false
+        );
+        dupSettingsUow.RegisterTable([
+            new DomainAuditRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                OperationId = dupSettingsOpId,
+                EntityKind = "UserSettings",
+                EntityId = settingsId,
+                Action = "AccountSettingsUpdated",
+                Details = dupSettingsDoc1,
+                CreatedAt = now,
+            },
+            new DomainAuditRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                OperationId = dupSettingsOpId,
+                EntityKind = "UserSettings",
+                EntityId = settingsId,
+                Action = "AccountSettingsUpdated",
+                Details = dupSettingsDoc2,
+                CreatedAt = now.AddSeconds(1),
+            },
+        ]);
+        var dupSettingsRes = await CreateRepository(dupSettingsUow, now)
+            .UpdateSettingsAsync(
+                ownerId,
+                CreatePreparedSettings(
+                    "k-dup-settings",
+                    expectedVersion: 1L,
+                    language: AccountFieldPatch<string>.Set("en")
+                )
+            );
+        Assert.Equal(
+            new CommandError(CommandFailureKind.InvalidData, "IdempotencyKey"),
+            dupSettingsRes.Error
+        );
     }
 
     [Fact]
@@ -785,14 +945,14 @@ public sealed class AccountWriteReplayTests
 
         public Task<IUnitOfWorkTransaction> BeginTransactionAsync(
             CancellationToken cancellationToken = default
-        ) => Task.FromResult<IUnitOfWorkTransaction>(new DummyTransaction());
+        ) => Task.FromResult<IUnitOfWorkTransaction>(new DummyTransaction(this));
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-        private sealed class DummyTransaction : IUnitOfWorkTransaction
+        private sealed class DummyTransaction(TrackedUserUnitOfWork owner) : IUnitOfWorkTransaction
         {
             public Task CommitAsync(CancellationToken cancellationToken = default) =>
-                Task.CompletedTask;
+                owner.SaveChangesAsync(cancellationToken);
 
             public Task RollbackAsync(CancellationToken cancellationToken = default) =>
                 Task.CompletedTask;
@@ -847,7 +1007,19 @@ public sealed class AccountWriteReplayTests
 
         public Task<IUnitOfWorkTransaction> BeginTransactionAsync(
             CancellationToken cancellationToken = default
-        ) => this.inner.BeginTransactionAsync(cancellationToken);
+        ) => Task.FromResult<IUnitOfWorkTransaction>(new CapturingTransaction(this));
+
+        private sealed class CapturingTransaction(AuditCapturingUnitOfWork owner)
+            : IUnitOfWorkTransaction
+        {
+            public Task CommitAsync(CancellationToken cancellationToken = default) =>
+                owner.SaveChangesAsync(cancellationToken);
+
+            public Task RollbackAsync(CancellationToken cancellationToken = default) =>
+                Task.CompletedTask;
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
 
         public Task<T> ExecuteAsync<T>(
             Func<IUnitOfWorkScope, CancellationToken, Task<T>> action,

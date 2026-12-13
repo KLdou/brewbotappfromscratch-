@@ -471,6 +471,10 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
                 );
 
         var poolLookup = stockPools.ToDictionary(p => (p.CanonicalIngredientId, p.Unit));
+        var remainingFreeByPool = stockPools.ToDictionary(
+            p => (p.CanonicalIngredientId, p.Unit),
+            p => Math.Max(0m, p.TotalPhysicalAmount - p.ReservedAmount)
+        );
         var availability = new List<BrewPlanIngredientAvailabilityPreview>(
             adaptedIngredients.Count
         );
@@ -498,14 +502,17 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
                 continue;
             }
 
-            poolLookup.TryGetValue(
-                (item.Identity.CanonicalIngredientId.Value, item.Unit),
-                out var pool
-            );
+            var poolKey = (item.Identity.CanonicalIngredientId.Value, item.Unit);
+            poolLookup.TryGetValue(poolKey, out var pool);
             var total = pool?.TotalPhysicalAmount ?? 0m;
             var reserved = pool?.ReservedAmount ?? 0m;
-            var free = Math.Max(0m, total - reserved);
-            var shortfall = Math.Max(0m, item.AdaptedAmount - free);
+            var freeRemaining = remainingFreeByPool.GetValueOrDefault(poolKey);
+            var usableForItem = string.Equals(item.Unit, "each", StringComparison.Ordinal)
+                ? Math.Truncate(freeRemaining)
+                : freeRemaining;
+            var covered = Math.Min(item.AdaptedAmount, usableForItem);
+            remainingFreeByPool[poolKey] = Math.Max(0m, freeRemaining - covered);
+            var shortfall = Math.Max(0m, item.AdaptedAmount - covered);
             var statusText = shortfall > 0m ? "Shortfall" : "Sufficient";
 
             availability.Add(
@@ -519,7 +526,7 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
                     "Tracked",
                     total,
                     reserved,
-                    free,
+                    freeRemaining,
                     shortfall,
                     statusText,
                     RequiresCanonicalMapping: false
@@ -1429,23 +1436,57 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
             else if (
                 massG.HasValue
                 && string.Equals(kind, "Hop", StringComparison.Ordinal)
-                && (
-                    string.Equals(ing.Stage, "Boil", StringComparison.Ordinal)
-                    || string.Equals(ing.Stage, "Whirlpool", StringComparison.Ordinal)
-                )
+                && string.Equals(ing.Stage, "Boil", StringComparison.Ordinal)
             )
             {
-                var boilTime = ResolveBoilTime(ing, stepByIngId, parentById);
+                var (durationSeconds, _) = ResolveHopTimingAndTemperature(
+                    ing.IngredientId,
+                    stepByIngId,
+                    parentById
+                );
                 hops.Add(
                     new HopAdditionInput(
                         key,
                         ing.OriginalName,
                         massG.Value,
                         ing.AlphaAcidPercent,
-                        boilTime,
+                        TimeSpan.FromSeconds(durationSeconds ?? 0),
                         ParseHopForm(ing.Form)
                     )
                 );
+            }
+            else if (
+                massG.HasValue
+                && string.Equals(kind, "Hop", StringComparison.Ordinal)
+                && string.Equals(ing.Stage, "Whirlpool", StringComparison.Ordinal)
+            )
+            {
+                var (durationSeconds, tempC) = ResolveHopTimingAndTemperature(
+                    ing.IngredientId,
+                    stepByIngId,
+                    parentById
+                );
+                if (durationSeconds.HasValue)
+                {
+                    hops.Add(
+                        new HopAdditionInput(
+                            key,
+                            ing.OriginalName,
+                            massG.Value,
+                            ing.AlphaAcidPercent,
+                            TimeSpan.Zero,
+                            ParseHopForm(ing.Form),
+                            WhirlpoolTime: TimeSpan.FromSeconds(durationSeconds.Value),
+                            WhirlpoolTemperatureC: tempC
+                        )
+                    );
+                }
+                else
+                {
+                    others.Add(
+                        new ScalableAdditionInput(key, ing.OriginalName, ing.Amount, ing.Unit)
+                    );
+                }
             }
             else
             {
@@ -1618,22 +1659,61 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
             }
             else if (
                 string.Equals(kind, "Hop", StringComparison.Ordinal)
-                && (
-                    string.Equals(ing.Stage, "Boil", StringComparison.Ordinal)
-                    || string.Equals(ing.Stage, "Whirlpool", StringComparison.Ordinal)
-                )
+                && string.Equals(ing.Stage, "Boil", StringComparison.Ordinal)
             )
             {
                 var origIng = source.Ingredients[i];
-                var boilTime = ResolveBoilTime(origIng, stepByIngId, parentById);
+                var (durationSeconds, _) = ResolveHopTimingAndTemperature(
+                    origIng.IngredientId,
+                    stepByIngId,
+                    parentById
+                );
                 hops.Add(
                     new HopAdditionInput(
                         ing.SourceIngredientId.ToString("D"),
                         ing.OriginalName,
                         massG.Value,
                         ing.AlphaAcidPercent,
-                        boilTime,
+                        TimeSpan.FromSeconds(durationSeconds ?? 0),
                         ParseHopForm(ing.Form)
+                    )
+                );
+            }
+            else if (
+                string.Equals(kind, "Hop", StringComparison.Ordinal)
+                && string.Equals(ing.Stage, "Whirlpool", StringComparison.Ordinal)
+            )
+            {
+                var origIng = source.Ingredients[i];
+                var (durationSeconds, tempC) = ResolveHopTimingAndTemperature(
+                    origIng.IngredientId,
+                    stepByIngId,
+                    parentById
+                );
+                if (!durationSeconds.HasValue)
+                {
+                    missingInputs.Add("MissingHopWhirlpoolTime");
+                    diagnostics.Add(
+                        new CalculationDiagnostic(
+                            "MissingHopWhirlpoolTime",
+                            DiagnosticSeverity.MissingInput,
+                            $"Ingredients[{i}]",
+                            $"Link whirlpool hop '{ing.OriginalName}' to a step with DurationSeconds."
+                        )
+                    );
+                    continue;
+                }
+
+                hops.Add(
+                    new HopAdditionInput(
+                        ing.SourceIngredientId.ToString("D"),
+                        ing.OriginalName,
+                        massG.Value,
+                        ing.AlphaAcidPercent,
+                        TimeSpan.Zero,
+                        ParseHopForm(ing.Form),
+                        WhirlpoolTime: TimeSpan.FromSeconds(durationSeconds.Value),
+                        WhirlpoolTemperatureC: tempC
                     )
                 );
             }
@@ -1839,40 +1919,62 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
         return null;
     }
 
-    private static TimeSpan ResolveBoilTime(
-        BrewPlanSourceRecipeIngredientRead ing,
+    private static (int? DurationSeconds, decimal? TemperatureC) ResolveHopTimingAndTemperature(
+        Guid ingredientId,
         Dictionary<Guid, List<BrewPlanSourceRecipeStepRead>> stepByIngId,
         Dictionary<Guid, BrewPlanSourceRecipeStepRead> parentById
     )
     {
-        if (!stepByIngId.TryGetValue(ing.IngredientId, out var linkedSteps))
+        if (!stepByIngId.TryGetValue(ingredientId, out var linkedSteps))
         {
-            return TimeSpan.Zero;
+            return (null, null);
         }
 
         foreach (var step in linkedSteps)
         {
-            if (step.DurationSeconds.HasValue && step.DurationSeconds.Value > 0)
+            int? duration = null;
+            if (step.DurationSeconds.HasValue)
             {
-                return TimeSpan.FromSeconds(step.DurationSeconds.Value);
+                duration = step.DurationSeconds.Value;
             }
-
-            if (
+            else if (
                 step.ParentStepId.HasValue
                 && parentById.TryGetValue(step.ParentStepId.Value, out var parent)
                 && parent.DurationSeconds.HasValue
-                && step.RelativeOffsetSeconds.HasValue
             )
             {
-                var remaining = Math.Max(
-                    0,
-                    parent.DurationSeconds.Value - step.RelativeOffsetSeconds.Value
-                );
-                return TimeSpan.FromSeconds(remaining);
+                duration = step.RelativeOffsetSeconds.HasValue
+                    ? Math.Max(0, parent.DurationSeconds.Value - step.RelativeOffsetSeconds.Value)
+                    : parent.DurationSeconds.Value;
+            }
+
+            var temp = ResolveStepTemperature(step);
+            if (
+                !temp.HasValue
+                && step.ParentStepId.HasValue
+                && parentById.TryGetValue(step.ParentStepId.Value, out var parentForTemp)
+            )
+            {
+                temp = ResolveStepTemperature(parentForTemp);
+            }
+
+            if (duration.HasValue)
+            {
+                return (duration, temp);
             }
         }
 
-        return TimeSpan.Zero;
+        return (null, null);
+    }
+
+    private static decimal? ResolveStepTemperature(BrewPlanSourceRecipeStepRead step)
+    {
+        if (step.TemperatureMinC.HasValue && step.TemperatureMaxC.HasValue)
+        {
+            return (step.TemperatureMinC.Value + step.TemperatureMaxC.Value) / 2m;
+        }
+
+        return step.TemperatureMinC ?? step.TemperatureMaxC;
     }
 
     private static void RecordDifferences(
@@ -2012,6 +2114,10 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
         {
             CommandFailureKind.AuthenticationRequired => new QueryError(
                 QueryFailureKind.AuthenticationRequired,
+                error.Field
+            ),
+            CommandFailureKind.PermissionDenied => new QueryError(
+                QueryFailureKind.PermissionDenied,
                 error.Field
             ),
             CommandFailureKind.NotFound => new QueryError(QueryFailureKind.NotFound, error.Field),

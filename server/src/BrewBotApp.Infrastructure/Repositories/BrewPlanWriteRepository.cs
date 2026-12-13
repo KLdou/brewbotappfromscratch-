@@ -111,6 +111,7 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
                 );
             }
 
+            await transaction.CommitAsync(cancellationToken);
             return CommandResult<CreateBrewPlanDraftResult>.Success(
                 new CreateBrewPlanDraftResult(
                     existingOperation.Id,
@@ -456,14 +457,12 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
                 }
             );
 
-            saveErr = await this.SaveWithExceptionMappingAsync(cancellationToken);
+            saveErr = await this.CommitWithExceptionMappingAsync(transaction, cancellationToken);
             if (saveErr is not null)
             {
                 return CommandResult<CreateBrewPlanDraftResult>.Failure(saveErr);
             }
         }
-
-        await transaction.CommitAsync(cancellationToken);
 
         return CommandResult<CreateBrewPlanDraftResult>.Success(
             new CreateBrewPlanDraftResult(
@@ -533,6 +532,7 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
                 );
             }
 
+            await transaction.CommitAsync(cancellationToken);
             return CommandResult<UpdateBrewPlanDraftResult>.Success(
                 new UpdateBrewPlanDraftResult(
                     existingOperation.Id,
@@ -670,13 +670,15 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
                 }
             );
 
-            var saveErr = await this.SaveWithExceptionMappingAsync(cancellationToken);
+            var saveErr = await this.CommitWithExceptionMappingAsync(
+                transaction,
+                cancellationToken
+            );
             if (saveErr is not null)
             {
                 return CommandResult<UpdateBrewPlanDraftResult>.Failure(saveErr);
             }
 
-            await transaction.CommitAsync(cancellationToken);
             return CommandResult<UpdateBrewPlanDraftResult>.Success(
                 new UpdateBrewPlanDraftResult(
                     operationId,
@@ -982,13 +984,11 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
             }
         );
 
-        phaseSaveErr = await this.SaveWithExceptionMappingAsync(cancellationToken);
+        phaseSaveErr = await this.CommitWithExceptionMappingAsync(transaction, cancellationToken);
         if (phaseSaveErr is not null)
         {
             return CommandResult<UpdateBrewPlanDraftResult>.Failure(phaseSaveErr);
         }
-
-        await transaction.CommitAsync(cancellationToken);
 
         return CommandResult<UpdateBrewPlanDraftResult>.Success(
             new UpdateBrewPlanDraftResult(
@@ -1057,6 +1057,7 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
                 );
             }
 
+            await transaction.CommitAsync(cancellationToken);
             return CommandResult<SetBrewPlanEquipmentResult>.Success(
                 new SetBrewPlanEquipmentResult(
                     existingOperation.Id,
@@ -1256,13 +1257,11 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
             }
         );
 
-        saveErr = await this.SaveWithExceptionMappingAsync(cancellationToken);
+        saveErr = await this.CommitWithExceptionMappingAsync(transaction, cancellationToken);
         if (saveErr is not null)
         {
             return CommandResult<SetBrewPlanEquipmentResult>.Failure(saveErr);
         }
-
-        await transaction.CommitAsync(cancellationToken);
 
         return CommandResult<SetBrewPlanEquipmentResult>.Success(
             new SetBrewPlanEquipmentResult(
@@ -1335,6 +1334,7 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
                 );
             }
 
+            await transaction.CommitAsync(cancellationToken);
             return CommandResult<SetBrewPlanWaterResult>.Success(
                 new SetBrewPlanWaterResult(
                     existingOperation.Id,
@@ -1564,13 +1564,11 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
             }
         );
 
-        saveErr = await this.SaveWithExceptionMappingAsync(cancellationToken);
+        saveErr = await this.CommitWithExceptionMappingAsync(transaction, cancellationToken);
         if (saveErr is not null)
         {
             return CommandResult<SetBrewPlanWaterResult>.Failure(saveErr);
         }
-
-        await transaction.CommitAsync(cancellationToken);
 
         return CommandResult<SetBrewPlanWaterResult>.Success(
             new SetBrewPlanWaterResult(
@@ -1642,6 +1640,7 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
                 );
             }
 
+            await transaction.CommitAsync(cancellationToken);
             return CommandResult<ApplyBrewPlanSubstitutionResult>.Success(
                 new ApplyBrewPlanSubstitutionResult(
                     existingOperation.Id,
@@ -1931,13 +1930,11 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
             }
         );
 
-        saveErr = await this.SaveWithExceptionMappingAsync(cancellationToken);
+        saveErr = await this.CommitWithExceptionMappingAsync(transaction, cancellationToken);
         if (saveErr is not null)
         {
             return CommandResult<ApplyBrewPlanSubstitutionResult>.Failure(saveErr);
         }
-
-        await transaction.CommitAsync(cancellationToken);
 
         return CommandResult<ApplyBrewPlanSubstitutionResult>.Success(
             new ApplyBrewPlanSubstitutionResult(
@@ -3390,13 +3387,23 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
         }
     }
 
-    private async Task<CommandError?> SaveWithExceptionMappingAsync(
+    private Task<CommandError?> SaveWithExceptionMappingAsync(
         CancellationToken cancellationToken
-    )
+    ) =>
+        this.ExecuteWithExceptionMappingAsync(() =>
+            this.unitOfWork.SaveChangesAsync(cancellationToken)
+        );
+
+    private Task<CommandError?> CommitWithExceptionMappingAsync(
+        IUnitOfWorkTransaction transaction,
+        CancellationToken cancellationToken
+    ) => this.ExecuteWithExceptionMappingAsync(() => transaction.CommitAsync(cancellationToken));
+
+    private async Task<CommandError?> ExecuteWithExceptionMappingAsync(Func<Task> action)
     {
         try
         {
-            await this.unitOfWork.SaveChangesAsync(cancellationToken);
+            await action();
             return null;
         }
         catch (DbUpdateConcurrencyException)

@@ -1262,6 +1262,7 @@ public sealed class InventoryBalanceDatabaseTests(OwnedPersistenceFixture fixtur
         var reservationId = Guid.NewGuid();
 
         await using var context = this.fixture.CreateRuntimeContext();
+        await using var tx = await context.Database.BeginTransactionAsync();
         var plan = new BrewPlanRow
         {
             Id = brewPlanId,
@@ -1273,6 +1274,7 @@ public sealed class InventoryBalanceDatabaseTests(OwnedPersistenceFixture fixtur
             ScheduledOn = new DateOnly(2026, 12, 15),
             ScheduleTimeZone = "UTC",
             SchedulePrecision = "Date",
+            CurrentRevisionId = revisionId,
             CreatedAt = now,
             UpdatedAt = now,
             ConcurrencyVersion = 1L,
@@ -1300,7 +1302,6 @@ public sealed class InventoryBalanceDatabaseTests(OwnedPersistenceFixture fixtur
             );
         await context.SaveChangesAsync();
 
-        plan.CurrentRevisionId = revisionId;
         context
             .Set<BrewPlanIngredientRow>()
             .Add(
@@ -1347,6 +1348,7 @@ public sealed class InventoryBalanceDatabaseTests(OwnedPersistenceFixture fixtur
                 }
             );
         await context.SaveChangesAsync();
+        await tx.CommitAsync();
         return reservationId;
     }
 
@@ -1476,6 +1478,8 @@ public sealed class InventoryBalanceDatabaseTests(OwnedPersistenceFixture fixtur
     private sealed class TestActor(Guid userId) : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
+
+        public bool CanMutateDomain => true;
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider

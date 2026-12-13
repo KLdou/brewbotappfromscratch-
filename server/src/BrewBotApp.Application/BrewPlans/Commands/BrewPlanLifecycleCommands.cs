@@ -7,15 +7,16 @@ namespace BrewBotApp.Application.BrewPlans.Commands;
 
 public sealed class BrewPlanLifecycleCommands : IBrewPlanLifecycleCommands
 {
-    private readonly IApplicationActorContext actorContext;
+    private readonly ICommandAccessService commandAccessService;
     private readonly IBrewPlanLifecycleWriteRepository writeRepository;
 
     public BrewPlanLifecycleCommands(
-        IApplicationActorContext actorContext,
+        ICommandAccessService commandAccessService,
         IBrewPlanLifecycleWriteRepository writeRepository
     )
     {
-        this.actorContext = actorContext ?? throw new ArgumentNullException(nameof(actorContext));
+        this.commandAccessService =
+            commandAccessService ?? throw new ArgumentNullException(nameof(commandAccessService));
         this.writeRepository =
             writeRepository ?? throw new ArgumentNullException(nameof(writeRepository));
     }
@@ -422,14 +423,7 @@ public sealed class BrewPlanLifecycleCommands : IBrewPlanLifecycleCommands
 
     private bool TryGetAuthenticatedOwner(out Guid ownerId, out CommandError? error)
     {
-        ownerId = this.actorContext.UserId;
-        if (ownerId == Guid.Empty)
-        {
-            error = new CommandError(CommandFailureKind.AuthenticationRequired);
-            return false;
-        }
-
-        error = null;
-        return true;
+        (ownerId, error) = this.commandAccessService.CheckMutationAccess();
+        return error is null;
     }
 }

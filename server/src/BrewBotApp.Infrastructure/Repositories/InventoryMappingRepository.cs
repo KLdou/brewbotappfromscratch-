@@ -59,12 +59,18 @@ public sealed class InventoryMappingRepository : IInventoryMappingRepository
         );
         if (existingOperation is not null)
         {
-            return await this.ReplayExistingOperationAsync(
+            var replayResult = await this.ReplayExistingOperationAsync(
                 ownerId,
                 mapping,
                 existingOperation,
                 cancellationToken
             );
+            if (replayResult.IsSuccess)
+            {
+                await transaction.CommitAsync(cancellationToken);
+            }
+
+            return replayResult;
         }
 
         await InventoryWriteLocks.AcquireOwnerStockLockAsync(
@@ -191,7 +197,6 @@ public sealed class InventoryMappingRepository : IInventoryMappingRepository
         );
 
         var commitError = await InventoryOperationPersistence.ExecuteCommitWithConflictMappingAsync(
-            this.unitOfWork,
             transaction,
             cancellationToken
         );

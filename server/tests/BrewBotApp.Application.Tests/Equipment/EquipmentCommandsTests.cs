@@ -17,9 +17,9 @@ public sealed class EquipmentCommandsTests
     public void Constructor_null_arguments_throw()
     {
         var repo = new WriteRepositoryFake();
-        var actor = new Actor(ownerA);
+        var accessService = new CommandAccessService(new Actor(ownerA));
 
-        Assert.Throws<ArgumentNullException>(() => new EquipmentCommands(null!, actor));
+        Assert.Throws<ArgumentNullException>(() => new EquipmentCommands(null!, accessService));
         Assert.Throws<ArgumentNullException>(() => new EquipmentCommands(repo, null!));
     }
 
@@ -42,6 +42,34 @@ public sealed class EquipmentCommandsTests
         );
         await Assert.ThrowsAsync<OperationCanceledException>(() =>
             sut.ArchiveEquipmentAsync(null!, cts.Token)
+        );
+        Assert.Empty(repo.CreateCalls);
+        Assert.Empty(repo.UpdateCalls);
+        Assert.Empty(repo.SetPowersCalls);
+        Assert.Empty(repo.ArchiveCalls);
+    }
+
+    [Fact]
+    public async Task ReadOnly_viewer_returns_permission_denied_before_validation_and_repository()
+    {
+        var repo = new WriteRepositoryFake();
+        var sut = CreateSut(repo, ownerA, canMutateDomain: false);
+
+        Assert.Equal(
+            new CommandError(CommandFailureKind.PermissionDenied),
+            (await sut.CreateEquipmentAsync(null!)).Error
+        );
+        Assert.Equal(
+            new CommandError(CommandFailureKind.PermissionDenied),
+            (await sut.UpdateEquipmentAsync(null!)).Error
+        );
+        Assert.Equal(
+            new CommandError(CommandFailureKind.PermissionDenied),
+            (await sut.SetEquipmentPowersAsync(null!)).Error
+        );
+        Assert.Equal(
+            new CommandError(CommandFailureKind.PermissionDenied),
+            (await sut.ArchiveEquipmentAsync(null!)).Error
         );
         Assert.Empty(repo.CreateCalls);
         Assert.Empty(repo.UpdateCalls);
@@ -527,12 +555,17 @@ public sealed class EquipmentCommandsTests
     private static UpdateEquipmentCommand ValidUpdate() =>
         new("key-1", equipmentA, 1L, Name: EquipmentFieldPatch<string>.Set("Kettle A"));
 
-    private static EquipmentCommands CreateSut(WriteRepositoryFake repo, Guid userId) =>
-        new(repo, new Actor(userId));
+    private static EquipmentCommands CreateSut(
+        WriteRepositoryFake repo,
+        Guid userId,
+        bool canMutateDomain = true
+    ) => new(repo, new CommandAccessService(new Actor(userId, canMutateDomain)));
 
-    private sealed class Actor(Guid userId) : IApplicationActorContext
+    private sealed class Actor(Guid userId, bool canMutateDomain = true) : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
+
+        public bool CanMutateDomain { get; } = canMutateDomain;
     }
 
     private sealed class WriteRepositoryFake : IEquipmentWriteRepository

@@ -810,6 +810,253 @@ public sealed class BrewPlanAdaptationQueriesTests
         Assert.Equal(QueryFailureKind.InvalidRequest, badIds.Error!.Kind);
     }
 
+    [Fact]
+    public async Task PreviewAdaptationAsync_deducts_canonical_stock_pool_sequentially_for_repeated_ingredients()
+    {
+        var hopId1 = Guid.Parse("10000000-0000-0000-0000-000000000011");
+        var hopId2 = Guid.Parse("10000000-0000-0000-0000-000000000012");
+        var yeastId1 = Guid.Parse("10000000-0000-0000-0000-000000000013");
+        var yeastId2 = Guid.Parse("10000000-0000-0000-0000-000000000014");
+
+        var baseRecipe = CreateStandardRecipeVersion(
+            targetVolumeMl: 20000m,
+            efficiencyPercent: 75m
+        );
+        var repeatedSource = baseRecipe with
+        {
+            Ingredients =
+            [
+                baseRecipe.Ingredients[1] with
+                {
+                    IngredientId = hopId1,
+                    OriginalName = "Magnum Bittering",
+                    Amount = 60m,
+                    Position = 0,
+                },
+                baseRecipe.Ingredients[1] with
+                {
+                    IngredientId = hopId2,
+                    OriginalName = "Magnum Flavor",
+                    Amount = 60m,
+                    Position = 1,
+                },
+                baseRecipe.Ingredients[2] with
+                {
+                    IngredientId = yeastId1,
+                    OriginalName = "Yeast Primary",
+                    Amount = 1m,
+                    Unit = "each",
+                    Position = 2,
+                },
+                baseRecipe.Ingredients[2] with
+                {
+                    IngredientId = yeastId2,
+                    OriginalName = "Yeast Backup",
+                    Amount = 1m,
+                    Unit = "each",
+                    Position = 3,
+                },
+            ],
+            Steps = [],
+        };
+
+        var repo = new AdaptationReadRepoFake
+        {
+            SourceRecipeResult = QueryResult<BrewPlanSourceRecipeVersionRead>.Success(
+                repeatedSource
+            ),
+            StockPools =
+            [
+                new BrewPlanCanonicalStockPoolRead(magnumCanonicalId, "g", 100m, 0m),
+                new BrewPlanCanonicalStockPoolRead(yeastCanonicalId, "each", 1.5m, 0m),
+            ],
+        };
+
+        var result = await CreateQueries(repo, new StyleReadRepoFake(), ownerId)
+            .PreviewAdaptationAsync(new BrewPlanAdaptationPreviewQuery(recipeVersionId));
+
+        Assert.True(result.IsSuccess, $"Unexpected error: {result.Error}");
+        var avail = result.Value!.Availability;
+        Assert.Equal(4, avail.Count);
+
+        Assert.Equal(100m, avail[0].FreeAmount);
+        Assert.Equal(0m, avail[0].ShortfallAmount);
+        Assert.Equal("Sufficient", avail[0].AvailabilityStatus);
+
+        Assert.Equal(40m, avail[1].FreeAmount);
+        Assert.Equal(20m, avail[1].ShortfallAmount);
+        Assert.Equal("Shortfall", avail[1].AvailabilityStatus);
+
+        Assert.Equal(1.5m, avail[2].FreeAmount);
+        Assert.Equal(0m, avail[2].ShortfallAmount);
+        Assert.Equal("Sufficient", avail[2].AvailabilityStatus);
+
+        Assert.Equal(0.5m, avail[3].FreeAmount);
+        Assert.Equal(1m, avail[3].ShortfallAmount);
+        Assert.Equal("Shortfall", avail[3].AvailabilityStatus);
+    }
+
+    [Fact]
+    public async Task PreviewAdaptationAsync_uses_whirlpool_utilization_with_temperature_and_reports_missing_whirlpool_time()
+    {
+        var malt = CreateStandardRecipeVersion(20000m, 75m).Ingredients[0];
+        var hop = CreateStandardRecipeVersion(20000m, 75m).Ingredients[1] with
+        {
+            Stage = "Whirlpool",
+            Position = 1,
+        };
+        var boilHop = hop with { Stage = "Boil" };
+
+        var boilStepId = Guid.Parse("20000000-0000-0000-0000-000000000011");
+        var wpParentStepId = Guid.Parse("20000000-0000-0000-0000-000000000012");
+        var wpChildStepId = Guid.Parse("20000000-0000-0000-0000-000000000013");
+
+        var boilSource = CreateStandardRecipeVersion(20000m, 75m) with
+        {
+            Ingredients = [malt, boilHop],
+            Steps =
+            [
+                new(
+                    boilStepId,
+                    null,
+                    boilHop.IngredientId,
+                    "Action",
+                    0,
+                    "Boil 20m",
+                    null,
+                    1200,
+                    null,
+                    100m,
+                    100m,
+                    null,
+                    null,
+                    null
+                ),
+            ],
+        };
+
+        var whirlpoolSource = CreateStandardRecipeVersion(20000m, 75m) with
+        {
+            Ingredients = [malt, hop],
+            Steps =
+            [
+                new(
+                    wpParentStepId,
+                    null,
+                    null,
+                    "Timed",
+                    0,
+                    "Whirlpool 20m at 80C",
+                    null,
+                    1200,
+                    null,
+                    80m,
+                    80m,
+                    null,
+                    null,
+                    null
+                ),
+                new(
+                    wpChildStepId,
+                    wpParentStepId,
+                    hop.IngredientId,
+                    "Action",
+                    1,
+                    "Add Magnum",
+                    null,
+                    null,
+                    0,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null
+                ),
+            ],
+        };
+
+        var missingWpSource = CreateStandardRecipeVersion(20000m, 75m) with
+        {
+            Ingredients = [malt, hop],
+            Steps = [],
+        };
+
+        var boilRes = await CreateQueries(
+                new AdaptationReadRepoFake
+                {
+                    SourceRecipeResult = QueryResult<BrewPlanSourceRecipeVersionRead>.Success(
+                        boilSource
+                    ),
+                },
+                new StyleReadRepoFake(),
+                ownerId
+            )
+            .PreviewAdaptationAsync(
+                new BrewPlanAdaptationPreviewQuery(recipeVersionId, PreBoilVolumeMl: 24000m)
+            );
+        var wpRes = await CreateQueries(
+                new AdaptationReadRepoFake
+                {
+                    SourceRecipeResult = QueryResult<BrewPlanSourceRecipeVersionRead>.Success(
+                        whirlpoolSource
+                    ),
+                },
+                new StyleReadRepoFake(),
+                ownerId
+            )
+            .PreviewAdaptationAsync(
+                new BrewPlanAdaptationPreviewQuery(recipeVersionId, PreBoilVolumeMl: 24000m)
+            );
+        var wpScaledRes = await CreateQueries(
+                new AdaptationReadRepoFake
+                {
+                    SourceRecipeResult = QueryResult<BrewPlanSourceRecipeVersionRead>.Success(
+                        whirlpoolSource
+                    ),
+                },
+                new StyleReadRepoFake(),
+                ownerId
+            )
+            .PreviewAdaptationAsync(
+                new BrewPlanAdaptationPreviewQuery(
+                    recipeVersionId,
+                    TargetVolumeMl: 40000m,
+                    PreBoilVolumeMl: 48000m
+                )
+            );
+        var missingRes = await CreateQueries(
+                new AdaptationReadRepoFake
+                {
+                    SourceRecipeResult = QueryResult<BrewPlanSourceRecipeVersionRead>.Success(
+                        missingWpSource
+                    ),
+                },
+                new StyleReadRepoFake(),
+                ownerId
+            )
+            .PreviewAdaptationAsync(
+                new BrewPlanAdaptationPreviewQuery(recipeVersionId, PreBoilVolumeMl: 24000m)
+            );
+
+        Assert.True(boilRes.IsSuccess);
+        Assert.True(wpRes.IsSuccess);
+        Assert.NotNull(wpRes.Value!.CalculatedTargets.TargetIbu);
+        Assert.True(wpRes.Value.CalculatedTargets.TargetIbu > 0m);
+        Assert.True(
+            wpRes.Value.CalculatedTargets.TargetIbu < boilRes.Value!.CalculatedTargets.TargetIbu
+        );
+        Assert.True(wpScaledRes.IsSuccess);
+        Assert.InRange(
+            wpScaledRes.Value!.CalculatedTargets.TargetIbu!.Value,
+            wpRes.Value.CalculatedTargets.TargetIbu.Value - 0.5m,
+            wpRes.Value.CalculatedTargets.TargetIbu.Value + 0.5m
+        );
+
+        Assert.True(missingRes.IsSuccess);
+        Assert.Contains("MissingHopWhirlpoolTime", missingRes.Value!.MissingInputs);
+        Assert.Contains(missingRes.Value.Diagnostics, d => d.Code == "MissingHopWhirlpoolTime");
+    }
+
     private static BrewPlanAdaptationQueries CreateQueries(
         AdaptationReadRepoFake repo,
         StyleReadRepoFake styleRepo,
@@ -1084,6 +1331,8 @@ public sealed class BrewPlanAdaptationQueriesTests
     private sealed class ActorFake(Guid userId) : IApplicationActorContext
     {
         public Guid UserId => userId;
+
+        public bool CanMutateDomain => false;
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider

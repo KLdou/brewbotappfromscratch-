@@ -708,6 +708,131 @@ public sealed class InventoryMatchingQueriesTests
         Assert.Empty(suppressedResult.Value.Substitutes);
     }
 
+    [Fact]
+    public async Task Over_reserved_package_does_not_reduce_sibling_free_stock_in_same_or_substitute_pool()
+    {
+        var sameOverPkg = Guid.NewGuid();
+        var sameFreePkg = Guid.NewGuid();
+        var subOverPkg = Guid.NewGuid();
+        var subFreePkg = Guid.NewGuid();
+        var repo = new MatchingRepositoryFake
+        {
+            TargetCanonical = new InventoryMatchingCanonicalInfo(
+                targetId,
+                parentId,
+                "Malt",
+                "Pilsner",
+                true
+            ),
+            SameCanonicalPackages =
+            [
+                CreatePkg(sameOverPkg, targetId, "Malt", "Pilsner", 50m, "g", "Sealed"),
+                CreatePkg(sameFreePkg, targetId, "Malt", "Pilsner", 100m, "g", "Open"),
+            ],
+            OtherCanonicalPackages =
+            [
+                CreatePkg(subOverPkg, siblingId, "Malt", "Vienna", 50m, "g", "Sealed"),
+                CreatePkg(subFreePkg, siblingId, "Malt", "Vienna", 100m, "g", "Open"),
+            ],
+            Reservations =
+            [
+                new InventoryMatchingReservationRecord(
+                    Guid.NewGuid(),
+                    sameOverPkg,
+                    targetId,
+                    100m,
+                    "g"
+                ),
+                new InventoryMatchingReservationRecord(
+                    Guid.NewGuid(),
+                    subOverPkg,
+                    siblingId,
+                    100m,
+                    "g"
+                ),
+            ],
+        };
+        var hierarchy = new CanonicalHierarchyRepositoryFake([
+            new CanonicalHierarchyNode(parentId, null, "Malt", "Base Malts"),
+            new CanonicalHierarchyNode(targetId, parentId, "Malt", "Pilsner"),
+            new CanonicalHierarchyNode(siblingId, parentId, "Malt", "Vienna"),
+        ]);
+
+        var result = await CreateSut(repo, ownerA, hierarchy)
+            .MatchPackagesAsync(
+                new InventoryPackageMatchQuery(
+                    targetId,
+                    100m,
+                    "g",
+                    AsOfDate: defaultDate,
+                    IncludeSubstitutes: true
+                )
+            );
+
+        Assert.True(result.IsSuccess, $"Unexpected error: {result.Error}");
+        Assert.Equal(100m, result.Value!.SameCanonicalFreeUsableAmount);
+        Assert.Equal(sameFreePkg, result.Value.RecommendedPackageId);
+        Assert.False(result.Value.RequiresReservationConfirmation);
+        var freeCandidate = Assert.Single(
+            result.Value.SameCanonicalPackages,
+            c => c.Package.Package.Id == sameFreePkg
+        );
+        Assert.Equal(100m, freeCandidate.AvailableWithoutReservationImpact);
+        Assert.False(freeCandidate.WouldAffectOtherReservations);
+
+        var subGroup = Assert.Single(result.Value.Substitutes);
+        Assert.Equal(100m, subGroup.FreeUsableAmount);
+        Assert.True(subGroup.CoversRequiredFreely);
+        var freeSubCandidate = Assert.Single(
+            subGroup.Packages,
+            c => c.Package.Package.Id == subFreePkg
+        );
+        Assert.Equal(100m, freeSubCandidate.AvailableWithoutReservationImpact);
+        Assert.False(freeSubCandidate.WouldAffectOtherReservations);
+    }
+
+    [Fact]
+    public async Task Canonical_reservations_are_reported_even_when_no_same_canonical_packages_exist()
+    {
+        var repo = new MatchingRepositoryFake
+        {
+            TargetCanonical = new InventoryMatchingCanonicalInfo(
+                targetId,
+                null,
+                "Malt",
+                "Pilsner",
+                true
+            ),
+            SameCanonicalPackages = [],
+            Reservations =
+            [
+                new InventoryMatchingReservationRecord(
+                    Guid.NewGuid(),
+                    InventoryItemId: null,
+                    CanonicalIngredientId: targetId,
+                    ReservedAmount: 400m,
+                    Unit: "g"
+                ),
+            ],
+        };
+
+        var result = await CreateSut(repo, ownerA)
+            .MatchPackagesAsync(
+                new InventoryPackageMatchQuery(
+                    targetId,
+                    200m,
+                    "g",
+                    AsOfDate: defaultDate,
+                    IncludeSubstitutes: false
+                )
+            );
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(InventoryMatchSelectionOutcome.NoUsableStock, result.Value!.SelectionOutcome);
+        Assert.Equal(400m, result.Value.SameCanonicalReservedAmount);
+        Assert.Equal(0m, result.Value.SameCanonicalFreeUsableAmount);
+    }
+
     private static InventoryMatchingQueries CreateSut(
         MatchingRepositoryFake repo,
         Guid userId,

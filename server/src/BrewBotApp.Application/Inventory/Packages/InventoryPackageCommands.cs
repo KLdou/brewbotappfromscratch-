@@ -60,15 +60,16 @@ public sealed class InventoryPackageCommands : IInventoryPackageCommands
     };
 
     private readonly IInventoryPackageWriteRepository repository;
-    private readonly IApplicationActorContext actorContext;
+    private readonly ICommandAccessService commandAccessService;
 
     public InventoryPackageCommands(
         IInventoryPackageWriteRepository repository,
-        IApplicationActorContext actorContext
+        ICommandAccessService commandAccessService
     )
     {
         this.repository = repository ?? throw new ArgumentNullException(nameof(repository));
-        this.actorContext = actorContext ?? throw new ArgumentNullException(nameof(actorContext));
+        this.commandAccessService =
+            commandAccessService ?? throw new ArgumentNullException(nameof(commandAccessService));
     }
 
     public Task<CommandResult<UpdateInventoryPackageResult>> UpdatePackageAsync(
@@ -76,17 +77,15 @@ public sealed class InventoryPackageCommands : IInventoryPackageCommands
         CancellationToken cancellationToken = default
     )
     {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var ownerId = this.actorContext.UserId;
-        if (ownerId == Guid.Empty)
+        var access = this.commandAccessService.CheckMutationAccess(cancellationToken);
+        if (access.Error is not null)
         {
             return Task.FromResult(
-                CommandResult<UpdateInventoryPackageResult>.Failure(
-                    new CommandError(CommandFailureKind.AuthenticationRequired)
-                )
+                CommandResult<UpdateInventoryPackageResult>.Failure(access.Error)
             );
         }
+
+        var ownerId = access.UserId;
 
         if (command is null)
         {
@@ -360,17 +359,15 @@ public sealed class InventoryPackageCommands : IInventoryPackageCommands
         CancellationToken cancellationToken = default
     )
     {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var ownerId = this.actorContext.UserId;
-        if (ownerId == Guid.Empty)
+        var access = this.commandAccessService.CheckMutationAccess(cancellationToken);
+        if (access.Error is not null)
         {
             return Task.FromResult(
-                CommandResult<ArchiveInventoryPackageResult>.Failure(
-                    new CommandError(CommandFailureKind.AuthenticationRequired)
-                )
+                CommandResult<ArchiveInventoryPackageResult>.Failure(access.Error)
             );
         }
+
+        var ownerId = access.UserId;
 
         if (command is null)
         {

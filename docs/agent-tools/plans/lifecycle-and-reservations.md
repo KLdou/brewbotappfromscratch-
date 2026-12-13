@@ -121,7 +121,7 @@
 | `scheduledAt` | `string?` (`DateTimeOffset`) | Обязателен для `Instant` (нормализуется к UTC); запрещён для `Unscheduled` и `Date`. |
 | `scheduleTimeZone` | `string?` | Запрещён для `Unscheduled`; для `Date`/`Instant` — `"UTC"` или валидный IANA ID (не пустая строка после `Trim()`, до `100` символов); при `null` берётся из `UserSettings.TimeZone` (по умолчанию `"UTC"`). |
 
-**Ошибки:** `AuthenticationRequired`, `InvalidRequest` (`command`, `IdempotencyKey`, `BrewPlanId`, `ExpectedConcurrencyVersion`, `SchedulePrecision`, `ScheduledOn`, `ScheduledAt`, `ScheduleTimeZone`), `NotFound` (`BrewPlanId`), `Conflict` (`ArchivedAt`, `Status` — только `Draft`/`Planned` с `FrozenRevisionId == null`, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`, `CurrentRevisionId`).
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `BrewPlanId`, `ExpectedConcurrencyVersion`, `SchedulePrecision`, `ScheduledOn`, `ScheduledAt`, `ScheduleTimeZone`), `NotFound` (`BrewPlanId`), `Conflict` (`ArchivedAt`, `Status` — только `Draft`/`Planned` с `FrozenRevisionId == null`, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`, `CurrentRevisionId`).
 
 **Успешный ответ:** [`ScheduleBrewPlanResult`](../../../server/src/BrewBotApp.Application/BrewPlans/Models/Results/ScheduleBrewPlanResult.cs):
 `OperationId`, `PlanDetails` (`Metadata.Schedule` обновлён, `Status` и резервы сохранены, `ConcurrencyVersion + 1`), `CommittedAt`, `WasReplayed`.
@@ -162,7 +162,7 @@
   - Недостаток свободного остатка **не блокирует** переход в `Planned`: выделяется доступная часть (включая `0`), а дефицит виден в `Coverage` и `DeficitAmount`.
   - Строки `AssumedAvailable` не создают записей `inventory_reservation`.
 
-**Ошибки:** `AuthenticationRequired`, `InvalidRequest` (`command`, `IdempotencyKey`, `BrewPlanId`, `ExpectedConcurrencyVersion`), `NotFound` (`BrewPlanId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`, `CurrentRevisionId`, `Status` — при наличии сиротских резервов у `Draft`, `Ingredients`).
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `BrewPlanId`, `ExpectedConcurrencyVersion`), `NotFound` (`BrewPlanId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`, `CurrentRevisionId`, `Status` — при наличии сиротских резервов у `Draft`, `Ingredients`).
 
 **Успешный ответ:** [`ConfirmBrewPlanResult`](../../../server/src/BrewBotApp.Application/BrewPlans/Models/Results/ConfirmBrewPlanResult.cs):
 `OperationId`, `PlanDetails`, `Coverage`, `Reservations`, `CommittedAt`, `WasReplayed`.
@@ -199,7 +199,7 @@
 - Разрешено только для `Draft` или `Planned` с `FrozenRevisionId == null` (отмена уже начатой варки выполняется отдельным сценарием `BRE-18`).
 - Переводит план в `Cancelled` (`FrozenRevisionId` остаётся `null`), все активные `InventoryReservation` переводит в `Status = "Cancelled"` (`ReservedAmount = 0`, `ConcurrencyVersion + 1`) и добавляет `ReservationEvent` с `ReservedDelta <= 0`. Физический остаток на складе не меняется.
 
-**Ошибки:** `AuthenticationRequired`, `InvalidRequest` (`command`, `IdempotencyKey`, `BrewPlanId`, `ExpectedConcurrencyVersion`, `Reason`), `NotFound` (`BrewPlanId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`, `CurrentRevisionId`).
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `BrewPlanId`, `ExpectedConcurrencyVersion`, `Reason`), `NotFound` (`BrewPlanId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`, `CurrentRevisionId`).
 
 **Успешный ответ:** [`CancelBrewPlanResult`](../../../server/src/BrewBotApp.Application/BrewPlans/Models/Results/CancelBrewPlanResult.cs):
 `OperationId`, `PlanDetails`, `ReleasedReservations`, `CommittedAt`, `WasReplayed`.
@@ -237,7 +237,7 @@
 - Создаёт новый план в статусе `Draft` (`SchedulePrecision = "Unscheduled"`, `ConcurrencyVersion = 1`, `RevisionNumber = 1`), копируя цели, ингредиенты, иерархию шагов, оборудование (с оценкой актуальных предупреждений `EquipmentWarnings`, включая `EquipmentArchived` и занятость) и водные группы из `CurrentRevisionId` (или `FrozenRevisionId`, если исходный план был заморожен при отмене сессии) исходного плана.
 - Исходный план `Cancelled` остаётся неизменным; складские резервы не создаются.
 
-**Ошибки:** `AuthenticationRequired`, `InvalidRequest` (`command`, `IdempotencyKey`, `SourceBrewPlanId`, `Name`, `Notes`), `NotFound` (`SourceBrewPlanId`), `Conflict` (`ArchivedAt`, `Status` — если исходный план не `Cancelled`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`, `CurrentRevisionId`).
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `SourceBrewPlanId`, `Name`, `Notes`), `NotFound` (`SourceBrewPlanId`), `Conflict` (`ArchivedAt`, `Status` — если исходный план не `Cancelled`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`, `CurrentRevisionId`).
 
 **Успешный ответ:** [`RetryBrewPlanResult`](../../../server/src/BrewBotApp.Application/BrewPlans/Models/Results/RetryBrewPlanResult.cs):
 `OperationId`, `SourceBrewPlanId`, `PlanDetails`, `Resources`, `EquipmentWarnings`, `CommittedAt`, `WasReplayed`.
@@ -269,7 +269,7 @@
 | `brewPlanId` | `string` (UUID) | Обязательный, не пустой GUID плана владельца. |
 | `expectedConcurrencyVersion` | `long` | Обязательный, `>= 1`. |
 
-**Ошибки:** `AuthenticationRequired`, `InvalidRequest` (`command`, `IdempotencyKey`, `BrewPlanId`, `ExpectedConcurrencyVersion`), `NotFound` (`BrewPlanId`), `Conflict` (`ArchivedAt`, `Status` — запрещено для `Planned` и `Started`, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`, `CurrentRevisionId`).
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `BrewPlanId`, `ExpectedConcurrencyVersion`), `NotFound` (`BrewPlanId`), `Conflict` (`ArchivedAt`, `Status` — запрещено для `Planned` и `Started`, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`, `CurrentRevisionId`).
 
 **Успешный ответ:** [`ArchiveBrewPlanResult`](../../../server/src/BrewBotApp.Application/BrewPlans/Models/Results/ArchiveBrewPlanResult.cs):
 `OperationId`, `PlanDetails` (`ArchivedAt` заполнен, `SessionReference` сохранён при наличии сессии, `ConcurrencyVersion + 1`), `CommittedAt`, `WasReplayed`.

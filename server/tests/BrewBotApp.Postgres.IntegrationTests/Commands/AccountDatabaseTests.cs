@@ -144,7 +144,11 @@ public sealed class AccountDatabaseTests(OwnedPersistenceFixture fixture)
                     )
                 ).Error
             );
+        }
 
+        await using (var scope = this.CreateScopedSession(ownerA))
+        {
+            var cmds = scope.ServiceProvider.GetRequiredService<IAccountCommands>();
             var updated = await cmds.UpdateSettingsAsync(
                 new UpdateAccountSettingsCommand(
                     "set-upd-1",
@@ -325,7 +329,7 @@ public sealed class AccountDatabaseTests(OwnedPersistenceFixture fixture)
                 {
                     Id = equipmentId,
                     UserId = ownerId,
-                    Kind = "MeasurementDevice",
+                    Kind = "MeasuringDevice",
                     Name = name,
                     OperationalStatus = "Serviceable",
                     CreatedAt = now,
@@ -426,6 +430,8 @@ public sealed class AccountDatabaseTests(OwnedPersistenceFixture fixture)
     private sealed class TestActor(Guid userId) : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
+
+        public bool CanMutateDomain => true;
     }
 
     private sealed class ScopedSession(

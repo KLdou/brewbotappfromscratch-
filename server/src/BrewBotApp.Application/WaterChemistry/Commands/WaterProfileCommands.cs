@@ -8,16 +8,17 @@ namespace BrewBotApp.Application.WaterChemistry.Commands;
 public sealed class WaterProfileCommands : IWaterProfileCommands
 {
     private readonly IWaterProfileWriteRepository writeRepository;
-    private readonly IApplicationActorContext actorContext;
+    private readonly ICommandAccessService commandAccessService;
 
     public WaterProfileCommands(
         IWaterProfileWriteRepository writeRepository,
-        IApplicationActorContext actorContext
+        ICommandAccessService commandAccessService
     )
     {
         this.writeRepository =
             writeRepository ?? throw new ArgumentNullException(nameof(writeRepository));
-        this.actorContext = actorContext ?? throw new ArgumentNullException(nameof(actorContext));
+        this.commandAccessService =
+            commandAccessService ?? throw new ArgumentNullException(nameof(commandAccessService));
     }
 
     public async Task<CommandResult<CreateWaterProfileResult>> CreateProfileAsync(
@@ -25,15 +26,13 @@ public sealed class WaterProfileCommands : IWaterProfileCommands
         CancellationToken cancellationToken = default
     )
     {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var ownerId = this.actorContext.UserId;
-        if (ownerId == Guid.Empty)
+        var access = this.commandAccessService.CheckMutationAccess(cancellationToken);
+        if (access.Error is not null)
         {
-            return CommandResult<CreateWaterProfileResult>.Failure(
-                new CommandError(CommandFailureKind.AuthenticationRequired)
-            );
+            return CommandResult<CreateWaterProfileResult>.Failure(access.Error);
         }
+
+        var ownerId = access.UserId;
 
         if (command is null)
         {
@@ -147,15 +146,13 @@ public sealed class WaterProfileCommands : IWaterProfileCommands
         CancellationToken cancellationToken = default
     )
     {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var ownerId = this.actorContext.UserId;
-        if (ownerId == Guid.Empty)
+        var access = this.commandAccessService.CheckMutationAccess(cancellationToken);
+        if (access.Error is not null)
         {
-            return CommandResult<UpdateWaterProfileResult>.Failure(
-                new CommandError(CommandFailureKind.AuthenticationRequired)
-            );
+            return CommandResult<UpdateWaterProfileResult>.Failure(access.Error);
         }
+
+        var ownerId = access.UserId;
 
         if (command is null)
         {
@@ -298,15 +295,13 @@ public sealed class WaterProfileCommands : IWaterProfileCommands
         CancellationToken cancellationToken = default
     )
     {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var ownerId = this.actorContext.UserId;
-        if (ownerId == Guid.Empty)
+        var access = this.commandAccessService.CheckMutationAccess(cancellationToken);
+        if (access.Error is not null)
         {
-            return CommandResult<ArchiveWaterProfileResult>.Failure(
-                new CommandError(CommandFailureKind.AuthenticationRequired)
-            );
+            return CommandResult<ArchiveWaterProfileResult>.Failure(access.Error);
         }
+
+        var ownerId = access.UserId;
 
         if (command is null)
         {

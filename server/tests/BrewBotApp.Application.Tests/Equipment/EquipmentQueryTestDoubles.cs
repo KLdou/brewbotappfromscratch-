@@ -18,6 +18,8 @@ internal sealed class EquipmentActorFake(Guid userId) : IApplicationActorContext
             return this.userId;
         }
     }
+
+    public bool CanMutateDomain => false;
 }
 
 internal sealed class EquipmentRepositoryFake : IEquipmentRepository

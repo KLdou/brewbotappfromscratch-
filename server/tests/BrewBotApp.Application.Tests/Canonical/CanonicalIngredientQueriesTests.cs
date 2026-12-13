@@ -106,6 +106,9 @@ public sealed class CanonicalIngredientQueriesTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("   ")]
+    [InlineData("\0")]
+    [InlineData(" \0 ")]
+    [InlineData("pale\0malt")]
     public async Task SearchAsync_NullOrWhitespaceText_ReturnsInvalidRequest_Text(string? text)
     {
         var queries = CreateQueries(

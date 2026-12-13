@@ -693,6 +693,206 @@ public sealed class WaterCalculationQueriesTests
     }
 
     [Fact]
+    public async Task CalculateWaterVolumesAsync_does_not_leak_fermenter_limits_or_boiloff_into_kettle_or_mash()
+    {
+        var standaloneFermenter = await CreateSut(
+                calcRepo: new CalcRepoFake
+                {
+                    EquipmentVolumeContext = new WaterEquipmentVolumeContext(
+                        equipmentId,
+                        "Fermenter",
+                        CapacityMl: 25000m,
+                        WorkingMinMl: 10000m,
+                        WorkingRecommendedMl: 20000m,
+                        WorkingMaxMl: 22000m,
+                        FermentationMaxMl: 22000m,
+                        BoilOffMlPerHour: 3500m
+                    ),
+                }
+            )
+            .CalculateWaterVolumesAsync(
+                new WaterVolumeCalculationQuery(
+                    EquipmentId: equipmentId,
+                    TargetVolumeMl: 20000m,
+                    GrainMassG: 5000m,
+                    WaterToGrainRatioMlPerG: 3.0m,
+                    MaltAbsorptionMlPerG: 1.0m,
+                    BoilDuration: TimeSpan.FromMinutes(60),
+                    BoilOffMlPerHour: 2500m,
+                    MashTunDeadspaceMl: 0m,
+                    HopAbsorptionMl: 0m,
+                    KettleTrubLossMl: 0m,
+                    FermenterTrubLossMl: 0m,
+                    ThermalShrinkagePercent: 4m
+                )
+            );
+        Assert.True(standaloneFermenter.IsSuccess);
+        Assert.Equal(CalculationStatus.Success, standaloneFermenter.Value!.Calculation.Status);
+        Assert.DoesNotContain(
+            standaloneFermenter.Value.Calculation.Warnings,
+            w =>
+                w.Code == DiagnosticCodes.KettleCapacityExceeded
+                || w.Code == DiagnosticCodes.MashTunCapacityExceeded
+        );
+
+        var standaloneFermenterMissingBoilOff = await CreateSut(
+                calcRepo: new CalcRepoFake
+                {
+                    EquipmentVolumeContext = new WaterEquipmentVolumeContext(
+                        equipmentId,
+                        "Fermenter",
+                        CapacityMl: 25000m,
+                        WorkingMinMl: 10000m,
+                        WorkingRecommendedMl: 20000m,
+                        WorkingMaxMl: 22000m,
+                        FermentationMaxMl: 22000m,
+                        BoilOffMlPerHour: 3500m
+                    ),
+                }
+            )
+            .CalculateWaterVolumesAsync(
+                new WaterVolumeCalculationQuery(
+                    EquipmentId: equipmentId,
+                    TargetVolumeMl: 20000m,
+                    GrainMassG: 5000m,
+                    WaterToGrainRatioMlPerG: 3.0m,
+                    MaltAbsorptionMlPerG: 1.0m,
+                    BoilDuration: TimeSpan.FromMinutes(60),
+                    MashTunDeadspaceMl: 0m,
+                    HopAbsorptionMl: 0m,
+                    KettleTrubLossMl: 0m,
+                    FermenterTrubLossMl: 0m,
+                    ThermalShrinkagePercent: 4m
+                )
+            );
+        Assert.True(standaloneFermenterMissingBoilOff.IsSuccess);
+        Assert.Null(standaloneFermenterMissingBoilOff.Value!.Calculation.Data!.BoilOffMl.Value);
+
+        var planWithFermenterOnly = await CreateSut(
+                calcRepo: new CalcRepoFake
+                {
+                    PlanVolumeContext = new WaterPlanVolumeContext(
+                        planId,
+                        revisionId,
+                        TargetVolumeMl: 20000m,
+                        TargetVolumeBasis: "IntoFermenter",
+                        EquipmentSnapshots:
+                        [
+                            new WaterPlanEquipmentVolumeSnapshot(
+                                equipmentId,
+                                "Fermenter",
+                                CapacityMl: 25000m,
+                                WorkingMinMl: 10000m,
+                                WorkingMaxMl: 22000m,
+                                FermentationMaxMl: 22000m,
+                                BoilOffMlPerHour: 3000m
+                            ),
+                        ],
+                        BoilDuration: TimeSpan.FromMinutes(60),
+                        Grains:
+                        [
+                            new WaterPlanGrainRow(
+                                Guid.NewGuid(),
+                                "Pilsner Malt",
+                                5000m,
+                                "g",
+                                "Malt",
+                                "Mash"
+                            ),
+                        ]
+                    ),
+                }
+            )
+            .CalculateWaterVolumesAsync(
+                new WaterVolumeCalculationQuery(
+                    BrewPlanId: planId,
+                    WaterToGrainRatioMlPerG: 3.0m,
+                    MaltAbsorptionMlPerG: 1.0m,
+                    MashTunDeadspaceMl: 0m,
+                    HopAbsorptionMl: 0m,
+                    KettleTrubLossMl: 0m,
+                    FermenterTrubLossMl: 0m,
+                    ThermalShrinkagePercent: 4m
+                )
+            );
+        Assert.True(planWithFermenterOnly.IsSuccess);
+        Assert.Null(planWithFermenterOnly.Value!.Calculation.Data!.BoilOffMl.Value);
+        Assert.DoesNotContain(
+            planWithFermenterOnly.Value.Calculation.Warnings,
+            w =>
+                w.Code == DiagnosticCodes.KettleCapacityExceeded
+                || w.Code == DiagnosticCodes.MashTunCapacityExceeded
+        );
+
+        var fermenterWithKettlePlan = await CreateSut(
+                calcRepo: new CalcRepoFake
+                {
+                    EquipmentVolumeContext = new WaterEquipmentVolumeContext(
+                        equipmentId,
+                        "Fermenter",
+                        CapacityMl: 25000m,
+                        WorkingMinMl: 10000m,
+                        WorkingRecommendedMl: 20000m,
+                        WorkingMaxMl: 22000m,
+                        FermentationMaxMl: 22000m,
+                        BoilOffMlPerHour: 4500m
+                    ),
+                    PlanVolumeContext = new WaterPlanVolumeContext(
+                        planId,
+                        revisionId,
+                        TargetVolumeMl: 20000m,
+                        TargetVolumeBasis: "IntoFermenter",
+                        EquipmentSnapshots:
+                        [
+                            new WaterPlanEquipmentVolumeSnapshot(
+                                Guid.NewGuid(),
+                                "Kettle",
+                                CapacityMl: 40000m,
+                                WorkingMinMl: 10000m,
+                                WorkingMaxMl: 35000m,
+                                FermentationMaxMl: null,
+                                BoilOffMlPerHour: 2800m
+                            ),
+                        ],
+                        BoilDuration: TimeSpan.FromMinutes(60),
+                        Grains:
+                        [
+                            new WaterPlanGrainRow(
+                                Guid.NewGuid(),
+                                "Pilsner Malt",
+                                5000m,
+                                "g",
+                                "Malt",
+                                "Mash"
+                            ),
+                        ]
+                    ),
+                }
+            )
+            .CalculateWaterVolumesAsync(
+                new WaterVolumeCalculationQuery(
+                    BrewPlanId: planId,
+                    EquipmentId: equipmentId,
+                    WaterToGrainRatioMlPerG: 3.0m,
+                    MaltAbsorptionMlPerG: 1.0m,
+                    MashTunDeadspaceMl: 0m,
+                    HopAbsorptionMl: 0m,
+                    KettleTrubLossMl: 0m,
+                    FermenterTrubLossMl: 0m,
+                    ThermalShrinkagePercent: 4m
+                )
+            );
+        Assert.True(fermenterWithKettlePlan.IsSuccess);
+        Assert.Equal(2800m, fermenterWithKettlePlan.Value!.Calculation.Data!.BoilOffMl.Value);
+        Assert.DoesNotContain(
+            fermenterWithKettlePlan.Value.Calculation.Warnings,
+            w =>
+                w.Code == DiagnosticCodes.KettleCapacityExceeded
+                || w.Code == DiagnosticCodes.MashTunCapacityExceeded
+        );
+    }
+
+    [Fact]
     public async Task PredictMashPhAsync_evaluates_direct_inputs_and_reports_missing_plan_grain_properties()
     {
         var calcRepo = new CalcRepoFake
@@ -825,6 +1025,8 @@ public sealed class WaterCalculationQueriesTests
     private sealed class Actor(Guid userId) : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
+
+        public bool CanMutateDomain => false;
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider

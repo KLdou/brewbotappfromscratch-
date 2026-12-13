@@ -1,4 +1,4 @@
-﻿using BrewBotApp.Application.BrewPlans;
+using BrewBotApp.Application.BrewPlans;
 using BrewBotApp.Application.BrewPlans.Queries;
 using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Persistence;
@@ -89,5 +89,7 @@ public sealed class BrewPlanQueriesRegistrationTests
     private sealed class Actor(Guid userId) : IApplicationActorContext
     {
         public Guid UserId => userId;
+
+        public bool CanMutateDomain => true;
     }
 }

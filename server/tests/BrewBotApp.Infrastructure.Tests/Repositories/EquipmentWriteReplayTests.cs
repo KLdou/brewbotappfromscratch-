@@ -187,6 +187,7 @@ public sealed class EquipmentWriteReplayTests
             StartedAt = now.AddHours(-2),
             EndedAt = null,
         };
+        uow.RegisterTable([ActiveUser(now)]);
         uow.RegisterTable([eq, foreignEq]);
         uow.RegisterTable([openUse]);
         var repo = CreateRepository(uow, now);
@@ -349,6 +350,7 @@ public sealed class EquipmentWriteReplayTests
             ConcurrencyVersion = 2L,
             ArchivedAt = now.AddDays(-1),
         };
+        uow.RegisterTable([ActiveUser(now)]);
         uow.RegisterTable([eq]);
         uow.RegisterTable([p1000, p1800, p2500Archived]);
         var repo = CreateRepository(uow, now);
@@ -423,6 +425,7 @@ public sealed class EquipmentWriteReplayTests
             StartedAt = now.AddDays(-2),
             EndedAt = null,
         };
+        uow.RegisterTable([ActiveUser(now)]);
         uow.RegisterTable([eq]);
         uow.RegisterTable([session]);
         uow.RegisterTable([openUse]);
@@ -529,6 +532,139 @@ public sealed class EquipmentWriteReplayTests
         );
         Assert.Equal(new CommandError(CommandFailureKind.Conflict, "UserId"), createArchived.Error);
 
+        // Update, SetPowers, and Archive also reject missing or archived owner
+        var existingEqForOwnerCheck = new EquipmentRow
+        {
+            Id = equipmentId,
+            UserId = ownerId,
+            Kind = "Kettle",
+            Name = "Kettle Missing Owner",
+            OperationalStatus = "Serviceable",
+            CreatedAt = now,
+            UpdatedAt = now,
+            ConcurrencyVersion = 1L,
+        };
+        var archivedUserEq = new EquipmentRow
+        {
+            Id = Guid.NewGuid(),
+            UserId = otherOwnerId,
+            Kind = "Kettle",
+            Name = "Kettle Archived Owner",
+            OperationalStatus = "Serviceable",
+            CreatedAt = now,
+            UpdatedAt = now,
+            ConcurrencyVersion = 1L,
+        };
+        uow.RegisterTable([existingEqForOwnerCheck, archivedUserEq]);
+
+        var updateMissingOwner = await repo.UpdateEquipmentAsync(
+            ownerId,
+            new PreparedUpdateEquipment(
+                "k-upd-missing-user",
+                validRequestHash,
+                existingEqForOwnerCheck.Id,
+                1L,
+                EquipmentFieldPatch<string>.Set("Renamed"),
+                default,
+                default,
+                default,
+                default,
+                default,
+                default,
+                default,
+                default,
+                default
+            )
+        );
+        Assert.Equal(
+            new CommandError(CommandFailureKind.NotFound, "UserId"),
+            updateMissingOwner.Error
+        );
+
+        var updateArchivedOwner = await repo.UpdateEquipmentAsync(
+            otherOwnerId,
+            new PreparedUpdateEquipment(
+                "k-upd-arch-user",
+                validRequestHash,
+                archivedUserEq.Id,
+                1L,
+                EquipmentFieldPatch<string>.Set("Renamed"),
+                default,
+                default,
+                default,
+                default,
+                default,
+                default,
+                default,
+                default,
+                default
+            )
+        );
+        Assert.Equal(
+            new CommandError(CommandFailureKind.Conflict, "UserId"),
+            updateArchivedOwner.Error
+        );
+
+        var powersMissingOwner = await repo.SetEquipmentPowersAsync(
+            ownerId,
+            new PreparedSetEquipmentPowers(
+                "k-pwr-missing-user",
+                validRequestHash,
+                existingEqForOwnerCheck.Id,
+                1L,
+                [1500]
+            )
+        );
+        Assert.Equal(
+            new CommandError(CommandFailureKind.NotFound, "UserId"),
+            powersMissingOwner.Error
+        );
+
+        var powersArchivedOwner = await repo.SetEquipmentPowersAsync(
+            otherOwnerId,
+            new PreparedSetEquipmentPowers(
+                "k-pwr-arch-user",
+                validRequestHash,
+                archivedUserEq.Id,
+                1L,
+                [1500]
+            )
+        );
+        Assert.Equal(
+            new CommandError(CommandFailureKind.Conflict, "UserId"),
+            powersArchivedOwner.Error
+        );
+
+        var archiveMissingOwner = await repo.ArchiveEquipmentAsync(
+            ownerId,
+            new PreparedArchiveEquipment(
+                "k-arch-missing-user",
+                validRequestHash,
+                existingEqForOwnerCheck.Id,
+                1L,
+                null
+            )
+        );
+        Assert.Equal(
+            new CommandError(CommandFailureKind.NotFound, "UserId"),
+            archiveMissingOwner.Error
+        );
+
+        var archiveArchivedOwner = await repo.ArchiveEquipmentAsync(
+            otherOwnerId,
+            new PreparedArchiveEquipment(
+                "k-arch-arch-user",
+                validRequestHash,
+                archivedUserEq.Id,
+                1L,
+                null
+            )
+        );
+        Assert.Equal(
+            new CommandError(CommandFailureKind.Conflict, "UserId"),
+            archiveArchivedOwner.Error
+        );
+
         // long.MaxValue version guard on parent and power row
         var eqMax = new EquipmentRow
         {
@@ -562,6 +698,7 @@ public sealed class EquipmentWriteReplayTests
             UpdatedAt = now,
             ConcurrencyVersion = long.MaxValue,
         };
+        uow.RegisterTable([archivedUser, ActiveUser(now)]);
         uow.RegisterTable([eqMax, eqNormal]);
         uow.RegisterTable([powerMax]);
 
@@ -723,6 +860,7 @@ public sealed class EquipmentWriteReplayTests
             UpdatedAt = now.AddDays(-1),
             ConcurrencyVersion = 1L,
         };
+        uow.RegisterTable([ActiveUser(now)]);
         uow.RegisterTable([eq]);
         uow.RegisterTable([dev]);
         var repo = CreateRepository(uow, now);
@@ -841,6 +979,7 @@ public sealed class EquipmentWriteReplayTests
                 )
             )
         );
+        conflictUow.RegisterTable([ActiveUser(now)]);
         conflictUow.RegisterTable([
             new EquipmentRow
             {
@@ -864,6 +1003,16 @@ public sealed class EquipmentWriteReplayTests
             powerDupRes.Error
         );
     }
+
+    private static AppUserRow ActiveUser(DateTimeOffset now) =>
+        new()
+        {
+            Id = ownerId,
+            DisplayName = "Brewer",
+            CreatedAt = now.AddDays(-5),
+            UpdatedAt = now.AddDays(-5),
+            ConcurrencyVersion = 1L,
+        };
 
     private static DomainAuditRow CloneAuditWithDocument(
         DomainAuditRow original,
@@ -1079,7 +1228,19 @@ public sealed class EquipmentWriteReplayTests
 
         public Task<IUnitOfWorkTransaction> BeginTransactionAsync(
             CancellationToken cancellationToken = default
-        ) => this.inner.BeginTransactionAsync(cancellationToken);
+        ) => Task.FromResult<IUnitOfWorkTransaction>(new CapturingTransaction(this));
+
+        private sealed class CapturingTransaction(AuditCapturingUnitOfWork owner)
+            : IUnitOfWorkTransaction
+        {
+            public Task CommitAsync(CancellationToken cancellationToken = default) =>
+                owner.SaveChangesAsync(cancellationToken);
+
+            public Task RollbackAsync(CancellationToken cancellationToken = default) =>
+                Task.CompletedTask;
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
 
         public Task<T> ExecuteAsync<T>(
             Func<IUnitOfWorkScope, CancellationToken, Task<T>> action,
@@ -1137,6 +1298,11 @@ public sealed class EquipmentWriteReplayTests
         public IQueryable<T> GetTable<T>()
             where T : class
         {
+            if (typeof(T) == typeof(AppUserRow))
+            {
+                return new[] { ActiveUser(DateTimeOffset.UtcNow) }.Cast<T>().AsTestAsyncQueryable();
+            }
+
             if (typeof(T) == typeof(EquipmentRow))
             {
                 return equipment.Cast<T>().AsTestAsyncQueryable();
@@ -1182,14 +1348,15 @@ public sealed class EquipmentWriteReplayTests
 
         public Task<IUnitOfWorkTransaction> BeginTransactionAsync(
             CancellationToken cancellationToken = default
-        ) => Task.FromResult<IUnitOfWorkTransaction>(new DummyTransaction());
+        ) => Task.FromResult<IUnitOfWorkTransaction>(new DummyTransaction(this));
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-        private sealed class DummyTransaction : IUnitOfWorkTransaction
+        private sealed class DummyTransaction(TrackedEquipmentUnitOfWork owner)
+            : IUnitOfWorkTransaction
         {
             public Task CommitAsync(CancellationToken cancellationToken = default) =>
-                Task.CompletedTask;
+                owner.SaveChangesAsync(cancellationToken);
 
             public Task RollbackAsync(CancellationToken cancellationToken = default) =>
                 Task.CompletedTask;
@@ -1233,7 +1400,19 @@ public sealed class EquipmentWriteReplayTests
 
         public Task<IUnitOfWorkTransaction> BeginTransactionAsync(
             CancellationToken cancellationToken = default
-        ) => this.inner.BeginTransactionAsync(cancellationToken);
+        ) => Task.FromResult<IUnitOfWorkTransaction>(new FailingTransaction(this));
+
+        private sealed class FailingTransaction(FailingSaveUnitOfWork owner)
+            : IUnitOfWorkTransaction
+        {
+            public Task CommitAsync(CancellationToken cancellationToken = default) =>
+                owner.SaveChangesAsync(cancellationToken);
+
+            public Task RollbackAsync(CancellationToken cancellationToken = default) =>
+                Task.CompletedTask;
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
 
         public ValueTask DisposeAsync() => this.inner.DisposeAsync();
     }

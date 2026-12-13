@@ -102,6 +102,7 @@ public sealed class AccountWriteRepository : IAccountWriteRepository
                 );
             }
 
+            await transaction.CommitAsync(cancellationToken);
             return CommandResult<UpdateAccountProfileResult>.Success(
                 new UpdateAccountProfileResult(
                     existingOperation.Id,
@@ -189,7 +190,6 @@ public sealed class AccountWriteRepository : IAccountWriteRepository
         this.unitOfWork.Add(auditRow);
 
         var commitError = await CommitWithAccountConflictMappingAsync(
-            this.unitOfWork,
             transaction,
             cancellationToken
         );
@@ -272,6 +272,7 @@ public sealed class AccountWriteRepository : IAccountWriteRepository
                 );
             }
 
+            await transaction.CommitAsync(cancellationToken);
             return CommandResult<UpdateAccountSettingsResult>.Success(
                 new UpdateAccountSettingsResult(
                     existingOperation.Id,
@@ -476,7 +477,6 @@ public sealed class AccountWriteRepository : IAccountWriteRepository
         this.unitOfWork.Add(auditRow);
 
         var commitError = await CommitWithAccountConflictMappingAsync(
-            this.unitOfWork,
             transaction,
             cancellationToken
         );
@@ -658,24 +658,18 @@ public sealed class AccountWriteRepository : IAccountWriteRepository
         CancellationToken cancellationToken
     )
     {
-        var auditRow = await this
-            .unitOfWork.GetTable<DomainAuditRow>()
-            .AsNoTracking()
-            .Where(a =>
-                a.UserId == ownerId
-                && a.OperationId == operationId
-                && a.EntityKind == profileAuditEntityKind
-                && a.EntityId == ownerId
-                && a.Action == profileAuditAction
-            )
-            .OrderByDescending(a => a.CreatedAt)
-            .FirstOrDefaultAsync(cancellationToken);
-
-        return
-            auditRow is not null
-            && AccountProfileAuditSnapshot.TryParse(auditRow.Details, out var snapshot)
-            ? snapshot
-            : null;
+        var (ok, snapshot) =
+            await InventoryOperationPersistence.LoadAndParseSingleAuditAsync<AccountProfileAuditSnapshot>(
+                this.unitOfWork,
+                ownerId,
+                operationId,
+                profileAuditEntityKind,
+                ownerId,
+                profileAuditAction,
+                AccountProfileAuditSnapshot.TryParse,
+                cancellationToken
+            );
+        return ok ? snapshot : null;
     }
 
     private async Task<AccountSettingsAuditSnapshot?> LoadSettingsAuditSnapshotAsync(
@@ -684,23 +678,18 @@ public sealed class AccountWriteRepository : IAccountWriteRepository
         CancellationToken cancellationToken
     )
     {
-        var auditRow = await this
-            .unitOfWork.GetTable<DomainAuditRow>()
-            .AsNoTracking()
-            .Where(a =>
-                a.UserId == ownerId
-                && a.OperationId == operationId
-                && a.EntityKind == settingsAuditEntityKind
-                && a.Action == settingsAuditAction
-            )
-            .OrderByDescending(a => a.CreatedAt)
-            .FirstOrDefaultAsync(cancellationToken);
-
-        return
-            auditRow is not null
-            && AccountSettingsAuditSnapshot.TryParse(auditRow.Details, out var snapshot)
-            ? snapshot
-            : null;
+        var (ok, snapshot) =
+            await InventoryOperationPersistence.LoadAndParseSingleAuditAsync<AccountSettingsAuditSnapshot>(
+                this.unitOfWork,
+                ownerId,
+                operationId,
+                settingsAuditEntityKind,
+                entityId: null,
+                settingsAuditAction,
+                AccountSettingsAuditSnapshot.TryParse,
+                cancellationToken
+            );
+        return ok ? snapshot : null;
     }
 
     private static DomainAuditRow CreateAuditRow(
@@ -725,7 +714,6 @@ public sealed class AccountWriteRepository : IAccountWriteRepository
         };
 
     private static async Task<CommandError?> CommitWithAccountConflictMappingAsync(
-        IUnitOfWork unitOfWork,
         IUnitOfWorkTransaction transaction,
         CancellationToken cancellationToken
     )
@@ -733,7 +721,6 @@ public sealed class AccountWriteRepository : IAccountWriteRepository
         try
         {
             return await InventoryOperationPersistence.ExecuteCommitWithConflictMappingAsync(
-                unitOfWork,
                 transaction,
                 cancellationToken
             );

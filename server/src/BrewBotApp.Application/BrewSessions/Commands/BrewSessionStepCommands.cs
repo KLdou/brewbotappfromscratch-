@@ -7,15 +7,16 @@ namespace BrewBotApp.Application.BrewSessions.Commands;
 
 public sealed class BrewSessionStepCommands : IBrewSessionStepCommands
 {
-    private readonly IApplicationActorContext actorContext;
+    private readonly ICommandAccessService commandAccessService;
     private readonly IBrewSessionWriteRepository writeRepository;
 
     public BrewSessionStepCommands(
-        IApplicationActorContext actorContext,
+        ICommandAccessService commandAccessService,
         IBrewSessionWriteRepository writeRepository
     )
     {
-        this.actorContext = actorContext ?? throw new ArgumentNullException(nameof(actorContext));
+        this.commandAccessService =
+            commandAccessService ?? throw new ArgumentNullException(nameof(commandAccessService));
         this.writeRepository =
             writeRepository ?? throw new ArgumentNullException(nameof(writeRepository));
     }
@@ -416,15 +417,8 @@ public sealed class BrewSessionStepCommands : IBrewSessionStepCommands
 
     private bool TryGetAuthenticatedOwner(out Guid ownerId, out CommandError? error)
     {
-        ownerId = this.actorContext.UserId;
-        if (ownerId == Guid.Empty)
-        {
-            error = new CommandError(CommandFailureKind.AuthenticationRequired);
-            return false;
-        }
-
-        error = null;
-        return true;
+        (ownerId, error) = this.commandAccessService.CheckMutationAccess();
+        return error is null;
     }
 
     private static bool TryValidateStepIdentifiers(

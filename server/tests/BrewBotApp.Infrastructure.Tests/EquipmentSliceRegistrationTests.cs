@@ -91,5 +91,7 @@ public sealed class EquipmentSliceRegistrationTests
     private sealed class Actor : IApplicationActorContext
     {
         public Guid UserId { get; } = Guid.NewGuid();
+
+        public bool CanMutateDomain => true;
     }
 }

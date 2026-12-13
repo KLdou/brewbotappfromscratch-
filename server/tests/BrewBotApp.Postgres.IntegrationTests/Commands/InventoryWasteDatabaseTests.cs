@@ -1374,6 +1374,7 @@ public sealed class InventoryWasteDatabaseTests(OwnedPersistenceFixture fixture)
         var reqAmt = requiredAmount ?? (reservedAmount > 0m ? reservedAmount : 100m);
 
         await using var context = this.fixture.CreateRuntimeContext();
+        await using var tx = await context.Database.BeginTransactionAsync();
         var plan = new BrewPlanRow
         {
             Id = brewPlanId,
@@ -1385,6 +1386,7 @@ public sealed class InventoryWasteDatabaseTests(OwnedPersistenceFixture fixture)
             ScheduledOn = new DateOnly(2026, 12, 15),
             ScheduleTimeZone = "UTC",
             SchedulePrecision = "Date",
+            CurrentRevisionId = revisionId,
             CreatedAt = now,
             UpdatedAt = now,
             ConcurrencyVersion = 1L,
@@ -1412,7 +1414,6 @@ public sealed class InventoryWasteDatabaseTests(OwnedPersistenceFixture fixture)
             );
         await context.SaveChangesAsync();
 
-        plan.CurrentRevisionId = revisionId;
         context
             .Set<BrewPlanIngredientRow>()
             .Add(
@@ -1423,6 +1424,7 @@ public sealed class InventoryWasteDatabaseTests(OwnedPersistenceFixture fixture)
                     BrewPlanId = brewPlanId,
                     SourceRecipeVersionId = seed.RecipeVersionId,
                     CanonicalIngredientId = canonicalId,
+                    UnmappedPackageId = canonicalId.HasValue ? null : inventoryItemId,
                     OriginalName = "Seeded Hop",
                     Amount = reqAmt,
                     Unit = unit,
@@ -1459,6 +1461,7 @@ public sealed class InventoryWasteDatabaseTests(OwnedPersistenceFixture fixture)
                 }
             );
         await context.SaveChangesAsync();
+        await tx.CommitAsync();
         return reservationId;
     }
 
@@ -1588,6 +1591,8 @@ public sealed class InventoryWasteDatabaseTests(OwnedPersistenceFixture fixture)
     private sealed class TestActor(Guid userId) : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
+
+        public bool CanMutateDomain => true;
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider

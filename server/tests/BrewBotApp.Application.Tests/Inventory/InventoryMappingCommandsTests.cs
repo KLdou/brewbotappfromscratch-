@@ -25,7 +25,7 @@ public sealed class InventoryMappingCommandsTests
     public void Constructor_null_arguments_throw()
     {
         Assert.Throws<ArgumentNullException>(() =>
-            new InventoryMappingCommands(null!, new Actor(ownerId))
+            new InventoryMappingCommands(null!, new CommandAccessService(new Actor(ownerId)))
         );
         Assert.Throws<ArgumentNullException>(() =>
             new InventoryMappingCommands(new Repository(), null!)
@@ -42,6 +42,19 @@ public sealed class InventoryMappingCommandsTests
 
         await Assert.ThrowsAsync<OperationCanceledException>(() =>
             commands.MapPackageToCanonicalAsync(null!, source.Token)
+        );
+        Assert.Empty(repository.Calls);
+    }
+
+    [Fact]
+    public async Task ReadOnly_viewer_returns_permission_denied_before_validation_and_repository()
+    {
+        var repository = new Repository();
+        var commands = Create(repository, ownerId, canMutateDomain: false);
+
+        Assert.Equal(
+            new CommandError(CommandFailureKind.PermissionDenied),
+            (await commands.MapPackageToCanonicalAsync(null!)).Error
         );
         Assert.Empty(repository.Calls);
     }
@@ -291,12 +304,17 @@ public sealed class InventoryMappingCommandsTests
         );
     }
 
-    private static InventoryMappingCommands Create(Repository repository, Guid userId) =>
-        new(repository, new Actor(userId));
+    private static InventoryMappingCommands Create(
+        Repository repository,
+        Guid userId,
+        bool canMutateDomain = true
+    ) => new(repository, new CommandAccessService(new Actor(userId, canMutateDomain)));
 
-    private sealed class Actor(Guid userId) : IApplicationActorContext
+    private sealed class Actor(Guid userId, bool canMutateDomain = true) : IApplicationActorContext
     {
         public Guid UserId => userId;
+
+        public bool CanMutateDomain => canMutateDomain;
     }
 
     private sealed class Repository : IInventoryMappingRepository

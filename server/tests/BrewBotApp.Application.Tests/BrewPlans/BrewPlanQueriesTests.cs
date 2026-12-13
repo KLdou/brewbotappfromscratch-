@@ -222,6 +222,18 @@ public sealed class BrewPlanQueriesTests
         Assert.Equal(owner, repository.OwnerId);
     }
 
+    [Theory]
+    [InlineData("\0")]
+    [InlineData(" \0 ")]
+    [InlineData("plan\0a")]
+    public async Task Null_character_in_text_is_invalid(string text)
+    {
+        var repository = new Repository();
+        var result = await Create(repository).ListPlansAsync(new BrewPlanListQuery(Text: text));
+        Assert.Equal(new QueryError(QueryFailureKind.InvalidRequest, "Text"), result.Error);
+        Assert.Equal(0, repository.CallCount);
+    }
+
     [Fact]
     public async Task Repository_list_error_and_cancellation_token_are_preserved()
     {
@@ -242,7 +254,8 @@ public sealed class BrewPlanQueriesTests
             new QueryRequestValidator()
         );
 
-    private sealed record Actor(Guid UserId) : IApplicationActorContext;
+    private sealed record Actor(Guid UserId, bool CanMutateDomain = false)
+        : IApplicationActorContext;
 
     private sealed class Repository : IBrewPlanRepository
     {

@@ -73,7 +73,7 @@ public sealed class InventoryWasteRepository : IInventoryWasteRepository
 
         if (existingOperation is not null)
         {
-            return await ReplayExistingOperationAsync(
+            var replayResult = await ReplayExistingOperationAsync(
                 ownerId,
                 waste,
                 existingOperation.Id,
@@ -83,6 +83,12 @@ public sealed class InventoryWasteRepository : IInventoryWasteRepository
                 existingOperation.CommittedAt,
                 cancellationToken
             );
+            if (replayResult.IsSuccess)
+            {
+                await transaction.CommitAsync(cancellationToken);
+            }
+
+            return replayResult;
         }
 
         await InventoryWriteLocks.AcquireOwnerStockLockAsync(
@@ -135,6 +141,7 @@ public sealed class InventoryWasteRepository : IInventoryWasteRepository
             )
         )
         {
+            await transaction.CommitAsync(cancellationToken);
             return CommandResult<RecordInventoryWasteResult>.Success(
                 new RecordInventoryWasteResult(
                     RecordInventoryWasteStatus.InsufficientPhysicalStock,
@@ -169,6 +176,7 @@ public sealed class InventoryWasteRepository : IInventoryWasteRepository
             == RecordInventoryWasteStatus.ConfirmationRequired
         )
         {
+            await transaction.CommitAsync(cancellationToken);
             return CommandResult<RecordInventoryWasteResult>.Success(
                 new RecordInventoryWasteResult(
                     RecordInventoryWasteStatus.ConfirmationRequired,
@@ -255,7 +263,6 @@ public sealed class InventoryWasteRepository : IInventoryWasteRepository
 
         try
         {
-            await this.unitOfWork.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
         catch (DbUpdateConcurrencyException)

@@ -368,6 +368,9 @@ public sealed class EquipmentAndDeviceDatabaseTests(OwnedPersistenceFixture fixt
                     new Application.Account.Models.Commands.UpdateAccountSettingsCommand(
                         "md-pg-set-default",
                         ExpectedConcurrencyVersion: null,
+                        TimeZone: Application.Account.Models.Commands.AccountFieldPatch<string>.Set(
+                            "UTC"
+                        ),
                         DensityMethod: Application.Account.Models.Commands.AccountFieldPatch<string>.Set(
                             "Hydrometer"
                         ),
@@ -495,16 +498,17 @@ public sealed class EquipmentAndDeviceDatabaseTests(OwnedPersistenceFixture fixt
             SourceRecipeVersionId = recipeVersionId,
             SourceRecipeName = "Test Recipe",
             Name = "Test Plan",
-            Status = "Started",
+            Status = "Draft",
             SchedulePrecision = "Unscheduled",
             CurrentRevisionId = planRevisionId,
-            FrozenRevisionId = planRevisionId,
-            FrozenAt = now,
+            FrozenRevisionId = null,
+            FrozenAt = null,
             CreatedAt = now,
             UpdatedAt = now,
             ConcurrencyVersion = 1L,
         };
         context.BrewPlans.Add(plan);
+        await context.SaveChangesAsync();
         context
             .Set<BrewPlanRevisionRow>()
             .Add(
@@ -520,6 +524,10 @@ public sealed class EquipmentAndDeviceDatabaseTests(OwnedPersistenceFixture fixt
                     CreatedAt = now,
                 }
             );
+        await context.SaveChangesAsync();
+        plan.Status = "Started";
+        plan.FrozenRevisionId = planRevisionId;
+        plan.FrozenAt = now;
         context
             .Set<BrewSessionRow>()
             .Add(
@@ -628,6 +636,8 @@ public sealed class EquipmentAndDeviceDatabaseTests(OwnedPersistenceFixture fixt
     private sealed class TestActor(Guid userId) : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
+
+        public bool CanMutateDomain => true;
     }
 
     private sealed class ScopedSession(

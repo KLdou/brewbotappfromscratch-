@@ -861,6 +861,8 @@ public sealed class InventoryReceiptDatabaseTests(OwnedPersistenceFixture fixtur
     private sealed class TestActor(Guid userId) : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
+
+        public bool CanMutateDomain => true;
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider

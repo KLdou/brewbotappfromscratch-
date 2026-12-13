@@ -20,18 +20,21 @@ public sealed class BrewSessionLifecycleCommandsTests
     public void Constructor_null_arguments_throw()
     {
         var repo = new FakeSessionWriteRepo();
-        var actor = new ActorFake(ownerId);
+        var accessService = new CommandAccessService(new ActorFake(ownerId));
 
         Assert.Throws<ArgumentNullException>(() => new BrewSessionLifecycleCommands(null!, repo));
-        Assert.Throws<ArgumentNullException>(() => new BrewSessionLifecycleCommands(actor, null!));
+        Assert.Throws<ArgumentNullException>(() =>
+            new BrewSessionLifecycleCommands(accessService, null!)
+        );
     }
 
     [Fact]
     public async Task Commands_check_cancellation_and_authentication()
     {
         var repo = new FakeSessionWriteRepo();
-        var authed = new BrewSessionLifecycleCommands(new ActorFake(ownerId), repo);
-        var unauthed = new BrewSessionLifecycleCommands(new ActorFake(Guid.Empty), repo);
+        var authed = CreateSut(ownerId, repo);
+        var unauthed = CreateSut(Guid.Empty, repo);
+        var viewer = CreateSut(ownerId, repo, canMutateDomain: false);
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
@@ -58,6 +61,14 @@ public sealed class BrewSessionLifecycleCommandsTests
             CommandFailureKind.AuthenticationRequired,
             (await unauthed.UpdateSessionMetadataAsync(metaCmd)).Error!.Kind
         );
+        Assert.Equal(
+            CommandFailureKind.PermissionDenied,
+            (await viewer.StartSessionAsync(startCmd)).Error!.Kind
+        );
+        Assert.Equal(
+            CommandFailureKind.PermissionDenied,
+            (await viewer.UpdateSessionMetadataAsync(metaCmd)).Error!.Kind
+        );
         Assert.Equal(0, repo.CallCount);
     }
 
@@ -65,7 +76,7 @@ public sealed class BrewSessionLifecycleCommandsTests
     public async Task StartSessionAsync_validates_normalizes_and_hashes_deterministically()
     {
         var repo = new FakeSessionWriteRepo();
-        var commands = new BrewSessionLifecycleCommands(new ActorFake(ownerId), repo);
+        var commands = CreateSut(ownerId, repo);
 
         Assert.Equal("command", (await commands.StartSessionAsync(null!)).Error!.Field);
         Assert.Equal(
@@ -196,7 +207,7 @@ public sealed class BrewSessionLifecycleCommandsTests
     public async Task UpdateSessionMetadataAsync_validates_patches_normalizes_and_hashes()
     {
         var repo = new FakeSessionWriteRepo();
-        var commands = new BrewSessionLifecycleCommands(new ActorFake(ownerId), repo);
+        var commands = CreateSut(ownerId, repo);
 
         Assert.Equal("command", (await commands.UpdateSessionMetadataAsync(null!)).Error!.Field);
         Assert.Equal(
@@ -330,9 +341,18 @@ public sealed class BrewSessionLifecycleCommandsTests
         Assert.NotEqual(hash1, repo.LastMetadata!.RequestHash);
     }
 
-    private sealed class ActorFake(Guid userId) : IApplicationActorContext
+    private static BrewSessionLifecycleCommands CreateSut(
+        Guid userId,
+        FakeSessionWriteRepo repo,
+        bool canMutateDomain = true
+    ) => new(new CommandAccessService(new ActorFake(userId, canMutateDomain)), repo);
+
+    private sealed class ActorFake(Guid userId, bool canMutateDomain = true)
+        : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
+
+        public bool CanMutateDomain { get; } = canMutateDomain;
     }
 
     private sealed class FakeSessionWriteRepo : IBrewSessionWriteRepository

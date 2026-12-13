@@ -7,9 +7,13 @@ public sealed class BrewBotDbContextFactory : IDesignTimeDbContextFactory<BrewBo
 {
     public BrewBotDbContext CreateDbContext(string[] args)
     {
-        var connectionString =
-            Environment.GetEnvironmentVariable("BREWBOT_DESIGN_CONNECTION")
-            ?? "Host=localhost;Database=design_only;Username=design_only;Password=design_only";
+        var connectionString = Environment.GetEnvironmentVariable("BREWBOT_DESIGN_CONNECTION");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            throw new InvalidOperationException(
+                "BREWBOT_DESIGN_CONNECTION environment variable must be set to create design-time BrewBotDbContext."
+            );
+        }
         var options = new DbContextOptionsBuilder<BrewBotDbContext>()
             .UseNpgsql(
                 connectionString,

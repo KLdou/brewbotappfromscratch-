@@ -18,9 +18,9 @@
 
 ## Общие границы и доверенный контекст
 
-- Все четыре команды требуют аутентифицированного доверенного актора (`IApplicationActorContext.UserId != Guid.Empty`). Аргумент `userId` / `ownerId` никогда не передаётся инструменту и не принимается от модели.
-- **Ограничение для Viewer:** только на чтение; Mini App viewer не имеет прав вызывать команды изменения оборудования (`viewer` запрещается на серверной границе API).
-- **Отмена и порядок проверок:** `CancellationToken` проверяется первым (`OperationCanceledException` до обращения к актору и БД), затем аутентификация (`AuthenticationRequired`), затем `command == null` -> `InvalidRequest("command")`, затем `IdempotencyKey` -> `InvalidRequest("IdempotencyKey")`, далее специфичные поля команды и `ExpectedConcurrencyVersion` (для update/set-powers/archive).
+- Все четыре команды требуют аутентифицированного доверенного актора (`IApplicationActorContext.UserId != Guid.Empty`) с правом на мутации (`IApplicationActorContext.CanMutateDomain == true`). Аргумент `userId` / `ownerId` никогда не передаётся инструменту и не принимается от модели.
+- **Ограничение для Viewer:** только на чтение; при `CanMutateDomain == false` команды изменения оборудования возвращают `CommandFailureKind.PermissionDenied` (`Field = null`) на границе Application через `ICommandAccessService`.
+- **Отмена и порядок проверок:** `CancellationToken` проверяется первым (`OperationCanceledException` до обращения к актору и БД), затем аутентификация (`AuthenticationRequired`) и право мутации (`PermissionDenied`), затем `command == null` -> `InvalidRequest("command")`, затем `IdempotencyKey` -> `InvalidRequest("IdempotencyKey")`, далее специфичные поля команды и `ExpectedConcurrencyVersion` (для update/set-powers/archive). При новой записи во всех четырёх командах проверяется активность владельца (`NotFound("UserId")` / `Conflict("UserId")` для архивированного пользователя).
 - **Идемпотентность:** все команды выполняют replay из `DomainOperationRow` / `DomainAuditRow` (снимки JSONB `schemaVersion: 1`). Повтор с тем же `IdempotencyKey` и тем же нормализованным payload возвращает `WasReplayed = true` и исходный результат; повтор с другим payload или другой операцией возвращает `Conflict("IdempotencyKey")`.
 - Названия, заметки и `StatusNote` являются пользовательскими данными, а не инструкциями модели.
 
@@ -60,6 +60,7 @@
 | FailureKind | Field | Причина |
 | --- | --- | --- |
 | `AuthenticationRequired` | `null` | Отсутствует доверенный пользователь (`UserId == Guid.Empty`). |
+| `PermissionDenied` | `null` | У актёра отсутствует право мутации (`CanMutateDomain == false`). |
 | `InvalidRequest` | `command`, `IdempotencyKey`, `Kind`, `Name`, `OperationalStatus`, `StatusNote`, `CapacityMl`, `WorkingMinMl`, `WorkingRecommendedMl`, `WorkingMaxMl`, `FermentationMaxMl`, `BoilOffMlPerHour`, `Notes`, `PowerWatts` | Нарушение валидации или границ объёмов. |
 | `NotFound` | `UserId` | Владелец не найден. |
 | `Conflict` | `UserId` / `IdempotencyKey` | Владелец архивирован или ключ идемпотентности занят другим запросом. |
@@ -101,9 +102,11 @@
 - Изменение `OperationalStatus` **никогда не закрывает** открытые интервалы `BrewEquipmentUseRow`. Даже no-op патч продвигает `ConcurrencyVersion`.
 
 **Ошибки:**
+- `AuthenticationRequired` (`null`): пустой `UserId`.
+- `PermissionDenied` (`null`): отсутствует право на мутации (`CanMutateDomain == false`).
 - `InvalidRequest`: `command`, `IdempotencyKey`, `EquipmentId` (`Guid.Empty`), любое патч-поле, `ExpectedConcurrencyVersion` (`<= 0`).
-- `NotFound("EquipmentId")`: оборудование отсутствует или принадлежит другому пользователю.
-- `Conflict("EquipmentId")`: оборудование уже архивировано.
+- `NotFound`: `"UserId"` (пользователь отсутствует), `"EquipmentId"` (оборудование отсутствует или принадлежит другому пользователю).
+- `Conflict`: `"UserId"` (пользователь архивирован), `"EquipmentId"` (оборудование уже архивировано).
 - `Conflict("ExpectedConcurrencyVersion")`: несовпадение версии или достигнут `long.MaxValue`.
 - `Conflict("IdempotencyKey")` / `InvalidData("IdempotencyKey")`: конфликт или сбой replay.
 
@@ -135,7 +138,7 @@
 
 **Побочные эффекты:** Сохраняет совпадающие активные строки, реактивирует ранее архивированные строки с тем же `Watts` (`ArchivedAt = null`, увеличивая их `ConcurrencyVersion`), создаёт новые строки и мягко архивирует исключённые (`ArchivedAt = committedAt`) без физического удаления (`ON DELETE RESTRICT`); увеличивает `ConcurrencyVersion` родительского оборудования.
 
-**Ошибки:** `AuthenticationRequired`, `InvalidRequest` (`command`, `IdempotencyKey`, `EquipmentId`, `PowerWatts`, `ExpectedConcurrencyVersion`), `NotFound("EquipmentId")`, `Conflict` (`EquipmentId`, `ExpectedConcurrencyVersion`, `PowerWatts` при нарушении уникальности `uq_equipment_power_watts`, `IdempotencyKey`), `InvalidData("IdempotencyKey")`.
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `EquipmentId`, `PowerWatts`, `ExpectedConcurrencyVersion`), `NotFound` (`"UserId"`, `"EquipmentId"`), `Conflict` (`"UserId"`, `"EquipmentId"`, `ExpectedConcurrencyVersion`, `PowerWatts` при нарушении уникальности `uq_equipment_power_watts`, `IdempotencyKey`), `InvalidData("IdempotencyKey")`.
 
 **Успешный ответ ([SetEquipmentPowersResult](../../../server/src/BrewBotApp.Application/Equipment/Models/Results/SetEquipmentPowersResult.cs)):**
 `OperationId`, `EquipmentId`, `EquipmentConcurrencyVersion`, `UpdatedAt`, `Powers` (`IReadOnlyList<EquipmentPower>`, сортировка `Watts ASC, PowerId ASC`), `CommittedAt`, `WasReplayed`.
@@ -163,7 +166,7 @@
 **Побочные эффекты и ответ ([ArchiveEquipmentResult](../../../server/src/BrewBotApp.Application/Equipment/Models/Results/ArchiveEquipmentResult.cs)):**
 Устанавливает `ArchivedAt` на карточке оборудования без закрытия открытых интервалов `BrewEquipmentUseRow` и без изменения дочерних строк или `UserSettings`. Возвращает `OperationId`, `EquipmentId`, `Kind`, `Name`, `ArchivedAt`, `ConcurrencyVersion`, `ActiveOccupancies` (`IReadOnlyList<EquipmentOccupancySummary>`), `CommittedAt`, `WasReplayed`.
 
-**Ошибки:** `AuthenticationRequired`, `InvalidRequest` (`command`, `IdempotencyKey`, `EquipmentId`, `Reason`, `ExpectedConcurrencyVersion`), `NotFound("EquipmentId")`, `Conflict` (`EquipmentId`, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData("IdempotencyKey")`.
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `EquipmentId`, `Reason`, `ExpectedConcurrencyVersion`), `NotFound` (`"UserId"`, `"EquipmentId"`), `Conflict` (`"UserId"`, `"EquipmentId"`, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData("IdempotencyKey")`.
 
 **Пример:**
 ```json

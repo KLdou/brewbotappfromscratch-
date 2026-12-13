@@ -13,15 +13,16 @@ public sealed class InventoryBalanceCommands : IInventoryBalanceCommands
     private const string defaultReason = "Manual balance correction";
 
     private readonly IInventoryBalanceRepository repository;
-    private readonly IApplicationActorContext actorContext;
+    private readonly ICommandAccessService commandAccessService;
 
     public InventoryBalanceCommands(
         IInventoryBalanceRepository repository,
-        IApplicationActorContext actorContext
+        ICommandAccessService commandAccessService
     )
     {
         this.repository = repository ?? throw new ArgumentNullException(nameof(repository));
-        this.actorContext = actorContext ?? throw new ArgumentNullException(nameof(actorContext));
+        this.commandAccessService =
+            commandAccessService ?? throw new ArgumentNullException(nameof(commandAccessService));
     }
 
     public Task<CommandResult<CorrectInventoryPackageBalanceResult>> CorrectPackageBalanceAsync(
@@ -29,17 +30,15 @@ public sealed class InventoryBalanceCommands : IInventoryBalanceCommands
         CancellationToken cancellationToken = default
     )
     {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var ownerId = this.actorContext.UserId;
-        if (ownerId == Guid.Empty)
+        var access = this.commandAccessService.CheckMutationAccess(cancellationToken);
+        if (access.Error is not null)
         {
             return Task.FromResult(
-                CommandResult<CorrectInventoryPackageBalanceResult>.Failure(
-                    new CommandError(CommandFailureKind.AuthenticationRequired)
-                )
+                CommandResult<CorrectInventoryPackageBalanceResult>.Failure(access.Error)
             );
         }
+
+        var ownerId = access.UserId;
 
         if (command is null)
         {

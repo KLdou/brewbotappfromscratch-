@@ -9,7 +9,7 @@
 
 - Идентификатор владельца (`ownerId`) берётся только из доверенного серверного контекста `IApplicationActorContext.UserId`; tools и команды никогда не принимают и не переопределяют `UserId`.
 - Если `UserId == Guid.Empty`, команда немедленно (после проверки `CancellationToken`) возвращает `CommandFailureKind.AuthenticationRequired` с `Field = null`.
-- Перед вызовом команд будущий серверный адаптер обязан проверить право на запись. Сессия `Viewer` разрешает только чтение; одного скрытия кнопок в UI недостаточно. Адаптер передаёт `IdempotencyKey` из доверенных метаданных вызова.
+- Если `IApplicationActorContext.CanMutateDomain == false` (например, режим `Viewer` / read-only), команда немедленно возвращает `CommandFailureKind.PermissionDenied` (`Field = null`) на границе Application через `ICommandAccessService`. Перед вызовом адаптер также проверяет право на запись и передаёт `IdempotencyKey` из доверенных метаданных.
 
 ---
 
@@ -29,7 +29,7 @@
 
 ### Входные параметры (`UpdateInventoryPackageCommand`)
 
-Порядок валидации: `CancellationToken`, аутентификация (`UserId`), `command != null`, `IdempotencyKey`, `PackageId`, наличие хотя бы одного заданного поля patch (`IsSpecified == true`, иначе `InvalidRequest`, `Field = "command"`), поочерёдная валидация заданных полей patch, stateless перекрёстные проверки, `ExpectedConcurrencyVersion >= 1`.
+Порядок валидации: `CancellationToken`, аутентификация (`UserId`), право на мутацию (`CanMutateDomain`), `command != null`, `IdempotencyKey`, `PackageId`, наличие хотя бы одного заданного поля patch (`IsSpecified == true`, иначе `InvalidRequest`, `Field = "command"`), поочерёдная валидация заданных полей patch, stateless перекрёстные проверки, `ExpectedConcurrencyVersion >= 1`.
 
 1. `IdempotencyKey` (`string`, обязательный)
    - Обрезается с краёв (`Trim()`), непустой, без `'\0'`, не более `256` байт в UTF-8 после trim.
@@ -78,6 +78,7 @@
 | `CommandFailureKind` | `Field` | Когда возникает |
 | --- | --- | --- |
 | `AuthenticationRequired` | `null` | `IApplicationActorContext.UserId == Guid.Empty`. |
+| `PermissionDenied` | `null` | У актёра отсутствует право на доменные мутации (`IApplicationActorContext.CanMutateDomain == false`). |
 | `InvalidRequest` | `"command"`, `"IdempotencyKey"`, `"PackageId"`, имя некорректного поля patch, `"ExtractBasis"`, `"ConcentrationBasis"`, `"OpenedOn"`, `"MilledOn"` или `"ExpectedConcurrencyVersion"` | Пустой patch, некорректное значение, попытка `Clear` на `OriginalName`/`PackageState`, нарушение правил базиса, вскрытия или помола. |
 | `NotFound` | `"PackageId"` | Упаковка не найдена или принадлежит другому владельцу. |
 | `Conflict` | `"PackageId"` | Упаковка уже архивирована (`ArchivedAt != null`). |
@@ -168,7 +169,7 @@
 
 ### Входные параметры (`ArchiveInventoryPackageCommand`)
 
-Порядок валидации: `CancellationToken`, аутентификация (`UserId`), `command != null`, `IdempotencyKey`, `PackageId`, `Reason`, `ExpectedConcurrencyVersion >= 1`.
+Порядок валидации: `CancellationToken`, аутентификация (`UserId`), право на мутацию (`CanMutateDomain`), `command != null`, `IdempotencyKey`, `PackageId`, `Reason`, `ExpectedConcurrencyVersion >= 1`.
 
 1. `IdempotencyKey` (`string`, обязательный): trim, непустой, без `'\0'`, `<= 256` байт UTF-8.
 2. `PackageId` (`Guid`, обязательный): `!= Guid.Empty`.
@@ -199,6 +200,7 @@
 | `CommandFailureKind` | `Field` | Когда возникает |
 | --- | --- | --- |
 | `AuthenticationRequired` | `null` | `IApplicationActorContext.UserId == Guid.Empty`. |
+| `PermissionDenied` | `null` | У актёра отсутствует право на доменные мутации (`IApplicationActorContext.CanMutateDomain == false`). |
 | `InvalidRequest` | `"command"`, `"IdempotencyKey"`, `"PackageId"`, `"Reason"`, `"ExpectedConcurrencyVersion"` | Некорректные входные данные или `'\0'` в `Reason`. |
 | `NotFound` | `"PackageId"` | Упаковка не найдена или принадлежит другому владельцу. |
 | `Conflict` | `"PackageId"` | Упаковка уже архивирована, `CurrentAmount != 0`, либо есть активный резерв на этой упаковке. |

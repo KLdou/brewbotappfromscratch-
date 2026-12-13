@@ -631,6 +631,8 @@ public sealed class RecipePreviewQueriesTests
     private sealed class ActorFake(Guid userId) : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
+
+        public bool CanMutateDomain => false;
     }
 
     private sealed class PreviewRepoFake : IRecipePreviewReadRepository

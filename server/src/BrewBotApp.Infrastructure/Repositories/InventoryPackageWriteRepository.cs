@@ -60,12 +60,18 @@ public sealed class InventoryPackageWriteRepository : IInventoryPackageWriteRepo
         );
         if (existingOperation is not null)
         {
-            return await this.ReplayUpdateAsync(
+            var replayResult = await this.ReplayUpdateAsync(
                 ownerId,
                 update,
                 existingOperation,
                 cancellationToken
             );
+            if (replayResult.IsSuccess)
+            {
+                await transaction.CommitAsync(cancellationToken);
+            }
+
+            return replayResult;
         }
 
         await InventoryWriteLocks.AcquireOwnerStockLockAsync(
@@ -139,7 +145,6 @@ public sealed class InventoryPackageWriteRepository : IInventoryPackageWriteRepo
         );
 
         var commitError = await InventoryOperationPersistence.ExecuteCommitWithConflictMappingAsync(
-            this.unitOfWork,
             transaction,
             cancellationToken
         );
@@ -181,12 +186,18 @@ public sealed class InventoryPackageWriteRepository : IInventoryPackageWriteRepo
         );
         if (existingOperation is not null)
         {
-            return await this.ReplayArchiveAsync(
+            var replayResult = await this.ReplayArchiveAsync(
                 ownerId,
                 archive,
                 existingOperation,
                 cancellationToken
             );
+            if (replayResult.IsSuccess)
+            {
+                await transaction.CommitAsync(cancellationToken);
+            }
+
+            return replayResult;
         }
 
         await InventoryWriteLocks.AcquireOwnerStockLockAsync(
@@ -257,7 +268,6 @@ public sealed class InventoryPackageWriteRepository : IInventoryPackageWriteRepo
         );
 
         var commitError = await InventoryOperationPersistence.ExecuteCommitWithConflictMappingAsync(
-            this.unitOfWork,
             transaction,
             cancellationToken
         );

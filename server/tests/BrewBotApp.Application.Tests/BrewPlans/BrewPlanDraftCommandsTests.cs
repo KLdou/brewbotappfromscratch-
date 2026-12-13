@@ -32,18 +32,19 @@ public sealed class BrewPlanDraftCommandsTests
     public void Constructor_null_arguments_throw()
     {
         var repo = new WriteRepoFake();
-        var actor = new ActorFake(ownerId);
+        var accessService = new CommandAccessService(new ActorFake(ownerId));
 
         Assert.Throws<ArgumentNullException>(() => new BrewPlanDraftCommands(null!, repo));
-        Assert.Throws<ArgumentNullException>(() => new BrewPlanDraftCommands(actor, null!));
+        Assert.Throws<ArgumentNullException>(() => new BrewPlanDraftCommands(accessService, null!));
     }
 
     [Fact]
     public async Task Commands_check_cancellation_and_authentication()
     {
         var repo = new WriteRepoFake();
-        var authed = new BrewPlanDraftCommands(new ActorFake(ownerId), repo);
-        var unauthed = new BrewPlanDraftCommands(new ActorFake(Guid.Empty), repo);
+        var authed = CreateSut(ownerId, repo);
+        var unauthed = CreateSut(Guid.Empty, repo);
+        var viewer = CreateSut(ownerId, repo, canMutateDomain: false);
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
@@ -113,6 +114,26 @@ public sealed class BrewPlanDraftCommandsTests
             CommandFailureKind.AuthenticationRequired,
             (await unauthed.ApplyDraftSubstitutionAsync(subCmd)).Error!.Kind
         );
+        Assert.Equal(
+            CommandFailureKind.PermissionDenied,
+            (await viewer.CreateDraftPlanAsync(createCmd)).Error!.Kind
+        );
+        Assert.Equal(
+            CommandFailureKind.PermissionDenied,
+            (await viewer.UpdateDraftPlanAsync(updateCmd)).Error!.Kind
+        );
+        Assert.Equal(
+            CommandFailureKind.PermissionDenied,
+            (await viewer.SetDraftEquipmentAsync(equipCmd)).Error!.Kind
+        );
+        Assert.Equal(
+            CommandFailureKind.PermissionDenied,
+            (await viewer.SetDraftWaterAsync(waterCmd)).Error!.Kind
+        );
+        Assert.Equal(
+            CommandFailureKind.PermissionDenied,
+            (await viewer.ApplyDraftSubstitutionAsync(subCmd)).Error!.Kind
+        );
         Assert.Equal(0, repo.CallCount);
     }
 
@@ -120,7 +141,7 @@ public sealed class BrewPlanDraftCommandsTests
     public async Task CreateDraftPlanAsync_validates_schema_constraints_and_defaults_volume_basis()
     {
         var repo = new WriteRepoFake();
-        var commands = new BrewPlanDraftCommands(new ActorFake(ownerId), repo);
+        var commands = CreateSut(ownerId, repo);
 
         // Null command, empty SourceRecipeVersionId, blank Name, bad IdempotencyKey
         Assert.Equal(
@@ -275,7 +296,7 @@ public sealed class BrewPlanDraftCommandsTests
     public async Task UpdateDraftPlanAsync_validates_concurrency_patch_presence_and_hashes_deterministically()
     {
         var repo = new WriteRepoFake();
-        var commands = new BrewPlanDraftCommands(new ActorFake(ownerId), repo);
+        var commands = CreateSut(ownerId, repo);
 
         // No fields specified -> InvalidRequest
         var emptyUpdate = await commands.UpdateDraftPlanAsync(
@@ -338,7 +359,7 @@ public sealed class BrewPlanDraftCommandsTests
     public async Task SetDraftEquipmentAsync_and_SetDraftWaterAsync_validate_groups_unknown_chemistry_and_additions()
     {
         var repo = new WriteRepoFake();
-        var commands = new BrewPlanDraftCommands(new ActorFake(ownerId), repo);
+        var commands = CreateSut(ownerId, repo);
 
         var duplicateWaterKind = await commands.SetDraftWaterAsync(
             new SetBrewPlanWaterCommand(
@@ -424,7 +445,7 @@ public sealed class BrewPlanDraftCommandsTests
     public async Task ApplyDraftSubstitutionAsync_validates_target_and_quantity()
     {
         var repo = new WriteRepoFake();
-        var commands = new BrewPlanDraftCommands(new ActorFake(ownerId), repo);
+        var commands = CreateSut(ownerId, repo);
 
         var missingTarget = await commands.ApplyDraftSubstitutionAsync(
             new ApplyBrewPlanSubstitutionCommand(
@@ -462,9 +483,18 @@ public sealed class BrewPlanDraftCommandsTests
         Assert.Equal(64, repo.LastSubstitution.RequestHash.Length);
     }
 
-    private sealed class ActorFake(Guid userId) : IApplicationActorContext
+    private static BrewPlanDraftCommands CreateSut(
+        Guid userId,
+        WriteRepoFake repo,
+        bool canMutateDomain = true
+    ) => new(new CommandAccessService(new ActorFake(userId, canMutateDomain)), repo);
+
+    private sealed class ActorFake(Guid userId, bool canMutateDomain = true)
+        : IApplicationActorContext
     {
         public Guid UserId => userId;
+
+        public bool CanMutateDomain => canMutateDomain;
     }
 
     private sealed class WriteRepoFake : IBrewPlanWriteRepository

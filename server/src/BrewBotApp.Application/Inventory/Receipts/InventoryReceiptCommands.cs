@@ -24,15 +24,16 @@ public sealed class InventoryReceiptCommands : IInventoryReceiptCommands
     };
 
     private readonly IInventoryReceiptRepository repository;
-    private readonly IApplicationActorContext actorContext;
+    private readonly ICommandAccessService commandAccessService;
 
     public InventoryReceiptCommands(
         IInventoryReceiptRepository repository,
-        IApplicationActorContext actorContext
+        ICommandAccessService commandAccessService
     )
     {
         this.repository = repository ?? throw new ArgumentNullException(nameof(repository));
-        this.actorContext = actorContext ?? throw new ArgumentNullException(nameof(actorContext));
+        this.commandAccessService =
+            commandAccessService ?? throw new ArgumentNullException(nameof(commandAccessService));
     }
 
     public Task<CommandResult<RecordInventoryReceiptResult>> RecordReceiptAsync(
@@ -40,17 +41,15 @@ public sealed class InventoryReceiptCommands : IInventoryReceiptCommands
         CancellationToken cancellationToken = default
     )
     {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var ownerId = this.actorContext.UserId;
-        if (ownerId == Guid.Empty)
+        var access = this.commandAccessService.CheckMutationAccess(cancellationToken);
+        if (access.Error is not null)
         {
             return Task.FromResult(
-                CommandResult<RecordInventoryReceiptResult>.Failure(
-                    new CommandError(CommandFailureKind.AuthenticationRequired)
-                )
+                CommandResult<RecordInventoryReceiptResult>.Failure(access.Error)
             );
         }
+
+        var ownerId = access.UserId;
 
         if (command is null)
         {

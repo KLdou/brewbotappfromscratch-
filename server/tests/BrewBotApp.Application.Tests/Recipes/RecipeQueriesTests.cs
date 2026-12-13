@@ -282,6 +282,26 @@ public sealed class RecipeQueriesTests
         Assert.Equal(0, repo.CallCount);
     }
 
+    [Theory]
+    [InlineData("\0")]
+    [InlineData(" \0 ")]
+    [InlineData("ipa\0a")]
+    public async Task ListRecipesAsync_Returns_InvalidRequest_When_Text_Contains_Null_Char(
+        string text
+    )
+    {
+        var actor = new ActorFake(this.ownerId);
+        var repo = new RecipeRepositoryFake();
+        var queries = CreateQueries(repo, actor);
+
+        var result = await queries.ListRecipesAsync(new RecipeListQuery(Text: text));
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(QueryFailureKind.InvalidRequest, result.Error!.Kind);
+        Assert.Equal("Text", result.Error.Field);
+        Assert.Equal(0, repo.CallCount);
+    }
+
     [Fact]
     public async Task GetVersionAsync_Passes_Unchanged_Detail_Selector_And_Forwards_Trusted_Owner()
     {

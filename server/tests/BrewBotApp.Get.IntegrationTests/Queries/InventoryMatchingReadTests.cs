@@ -221,7 +221,7 @@ public sealed class InventoryMatchingReadTests : IClassFixture<PersistentGetFixt
         Assert.Equal(InventoryMatchSelectionOutcome.NoUsableStock, rootVal.SelectionOutcome);
         Assert.False(rootVal.SubstitutesEvaluated);
         Assert.Empty(rootVal.SameCanonicalPackages);
-        Assert.Equal(2, recorderA.SelectCount);
+        Assert.Equal(3, recorderA.SelectCount);
         VerifyReadBoundaries(recorderA, contextA);
     }
 

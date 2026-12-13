@@ -54,6 +54,19 @@ public sealed class InventoryWasteCommandsTests
         Assert.Empty(repository.Calls);
     }
 
+    [Fact]
+    public async Task ReadOnly_viewer_returns_permission_denied_before_validation_and_repository()
+    {
+        var repository = new Repository();
+        var commands = Create(repository, ownerId, canMutateDomain: false);
+
+        Assert.Equal(
+            new CommandError(CommandFailureKind.PermissionDenied),
+            (await commands.RecordWasteAsync(null!)).Error
+        );
+        Assert.Empty(repository.Calls);
+    }
+
     [Theory]
     [InlineData("command")]
     [InlineData("IdempotencyKey-empty")]
@@ -707,12 +720,17 @@ public sealed class InventoryWasteCommandsTests
         );
     }
 
-    private static InventoryWasteCommands Create(Repository repository, Guid userId) =>
-        new(repository, new Actor(userId));
+    private static InventoryWasteCommands Create(
+        Repository repository,
+        Guid userId,
+        bool canMutateDomain = true
+    ) => new(repository, new CommandAccessService(new Actor(userId, canMutateDomain)));
 
-    private sealed class Actor(Guid userId) : IApplicationActorContext
+    private sealed class Actor(Guid userId, bool canMutateDomain = true) : IApplicationActorContext
     {
         public Guid UserId => userId;
+
+        public bool CanMutateDomain => canMutateDomain;
     }
 
     private sealed class Repository : IInventoryWasteRepository

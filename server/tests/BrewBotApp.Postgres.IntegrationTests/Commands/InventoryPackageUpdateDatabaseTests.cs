@@ -234,6 +234,11 @@ public sealed class InventoryPackageUpdateDatabaseTests(OwnedPersistenceFixture 
                     )
                 ).Error
             );
+        }
+
+        await using (var scope = this.CreateScopedSession(ownerA))
+        {
+            var cmds = scope.ServiceProvider.GetRequiredService<IInventoryPackageCommands>();
             Assert.Equal(
                 new CommandError(CommandFailureKind.Conflict, "ExpectedConcurrencyVersion"),
                 (
@@ -247,6 +252,10 @@ public sealed class InventoryPackageUpdateDatabaseTests(OwnedPersistenceFixture 
                     )
                 ).Error
             );
+        }
+
+        await using (var scope = this.CreateScopedSession(ownerA))
+        {
             Assert.Equal(
                 new CommandError(CommandFailureKind.Conflict, "PackageId"),
                 (
@@ -257,6 +266,11 @@ public sealed class InventoryPackageUpdateDatabaseTests(OwnedPersistenceFixture 
                         )
                 ).Error
             );
+        }
+
+        await using (var scope = this.CreateScopedSession(ownerA))
+        {
+            var cmds = scope.ServiceProvider.GetRequiredService<IInventoryPackageCommands>();
             Assert.Equal(
                 new CommandError(CommandFailureKind.Conflict, "IdempotencyKey"),
                 (
@@ -362,7 +376,11 @@ public sealed class InventoryPackageUpdateDatabaseTests(OwnedPersistenceFixture 
                 new CommandError(CommandFailureKind.Conflict, "PackageId"),
                 updateArchived.Error
             );
+        }
 
+        await using (var scope = this.CreateScopedSession(ownerId))
+        {
+            var cmds = scope.ServiceProvider.GetRequiredService<IInventoryPackageCommands>();
             var replay = await cmds.ArchivePackageAsync(
                 new ArchiveInventoryPackageCommand("arch-ok", packageId, 2L, "Finished batch")
             );
@@ -852,6 +870,8 @@ public sealed class InventoryPackageUpdateDatabaseTests(OwnedPersistenceFixture 
     private sealed class TestActor(Guid userId) : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
+
+        public bool CanMutateDomain => true;
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider

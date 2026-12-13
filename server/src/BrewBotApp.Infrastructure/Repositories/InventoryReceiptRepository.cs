@@ -133,6 +133,7 @@ public sealed class InventoryReceiptRepository : IInventoryReceiptRepository
             }
 
             var replayed = replayedRows[0];
+            await transaction.CommitAsync(cancellationToken);
             return CommandResult<RecordInventoryReceiptResult>.Success(
                 new RecordInventoryReceiptResult(
                     existingOperation.Id,
@@ -251,7 +252,6 @@ public sealed class InventoryReceiptRepository : IInventoryReceiptRepository
 
         try
         {
-            await this.unitOfWork.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
         catch (DbUpdateException exception)

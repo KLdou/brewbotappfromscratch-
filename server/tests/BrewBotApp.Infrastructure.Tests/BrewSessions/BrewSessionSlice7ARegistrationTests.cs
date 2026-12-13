@@ -87,5 +87,7 @@ public sealed class BrewSessionSlice7ARegistrationTests
     private sealed class Actor : IApplicationActorContext
     {
         public Guid UserId => Guid.Parse("22222222-2222-2222-2222-222222222222");
+
+        public bool CanMutateDomain => true;
     }
 }

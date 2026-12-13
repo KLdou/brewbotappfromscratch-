@@ -72,5 +72,7 @@ public sealed class MeasurementDeviceRegistrationTests
     private sealed class Actor : IApplicationActorContext
     {
         public Guid UserId => Guid.Parse("11111111-1111-1111-1111-111111111111");
+
+        public bool CanMutateDomain => true;
     }
 }

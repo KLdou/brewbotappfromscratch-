@@ -18,9 +18,9 @@ public sealed class AccountCommandsTests
     public void Constructor_null_arguments_throw()
     {
         var repo = new WriteRepositoryFake();
-        var actor = new Actor(ownerA);
+        var accessService = new CommandAccessService(new Actor(ownerA));
 
-        Assert.Throws<ArgumentNullException>(() => new AccountCommands(null!, actor));
+        Assert.Throws<ArgumentNullException>(() => new AccountCommands(null!, accessService));
         Assert.Throws<ArgumentNullException>(() => new AccountCommands(repo, null!));
     }
 
@@ -54,6 +54,24 @@ public sealed class AccountCommandsTests
         );
         Assert.Equal(
             new CommandError(CommandFailureKind.AuthenticationRequired),
+            (await sut.UpdateSettingsAsync(null!)).Error
+        );
+        Assert.Empty(repo.ProfileCalls);
+        Assert.Empty(repo.SettingsCalls);
+    }
+
+    [Fact]
+    public async Task ReadOnly_viewer_returns_permission_denied_before_validation_and_repository()
+    {
+        var repo = new WriteRepositoryFake();
+        var sut = CreateSut(repo, ownerA, canMutateDomain: false);
+
+        Assert.Equal(
+            new CommandError(CommandFailureKind.PermissionDenied),
+            (await sut.UpdateProfileAsync(null!)).Error
+        );
+        Assert.Equal(
+            new CommandError(CommandFailureKind.PermissionDenied),
             (await sut.UpdateSettingsAsync(null!)).Error
         );
         Assert.Empty(repo.ProfileCalls);
@@ -387,12 +405,17 @@ public sealed class AccountCommandsTests
         Assert.Equal(ownerA, repo.ProfileCalls.Last().OwnerId);
     }
 
-    private static AccountCommands CreateSut(WriteRepositoryFake repo, Guid userId) =>
-        new(repo, new Actor(userId));
+    private static AccountCommands CreateSut(
+        WriteRepositoryFake repo,
+        Guid userId,
+        bool canMutateDomain = true
+    ) => new(repo, new CommandAccessService(new Actor(userId, canMutateDomain)));
 
-    private sealed class Actor(Guid userId) : IApplicationActorContext
+    private sealed class Actor(Guid userId, bool canMutateDomain = true) : IApplicationActorContext
     {
         public Guid UserId { get; } = userId;
+
+        public bool CanMutateDomain { get; } = canMutateDomain;
     }
 
     private sealed class WriteRepositoryFake : IAccountWriteRepository
