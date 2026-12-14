@@ -1,0 +1,130 @@
+# Варки: фактический расход ингредиентов, исправления, привязка списаний, прогноз и хронология
+
+Статус на 2026-12-14: Application (`IBrewSessionUsageCommands`, `IBrewSessionAnalysisQueries`) и Infrastructure (`BrewSessionUsageWriteRepository`, `BrewSessionAnalysisReadRepository`) реализованы и покрыты модульными, SQL-трансляционными, replay-тестами и целевой PostgreSQL GET-проверкой (`sessions.forecast`). Целевая GET-проверка `sessions.timeline` отложена до выдачи `GRANT SELECT` на `brew_event` для read-only роли `inventory-history-v1`. Мутирующие PostgreSQL-тесты (`BrewSessionSlice7BDatabaseTests`) скомпилированы и отложены по [политике целевых интеграционных тестов](../../decisions/2026-10-11-targeted-integration-tests.md). Runtime AI-адаптеры ещё не реализованы.
+
+Основание: [спецификация дизайна](../../superpowers/specs/2026-12-14-brew-session-usage-forecast-timeline-design.md).
+Контракты находятся в каталоге `server/src/BrewBotApp.Application/BrewSessions/`.
+
+## Общие границы
+
+- Все команды и запросы получают доверенного пользователя из `IApplicationActorContext`; аргументы tool не принимают и не переопределяют `UserId` или права доступа.
+- Все write-команды проверяют `ICommandAccessService.CheckMutationAccess()`: при `CanMutateDomain == false` возвращают `CommandFailureKind.PermissionDenied` (`Field = null`) сразу после `AuthenticationRequired`.
+- Read-only запросы (`brew_session_forecast_actual`, `brew_session_list_timeline`) используют `IQueryAccessService.CheckAccess()` и доступны в viewer-сессиях.
+- Физический остаток, резервы других планов и терминальные сессии (`Completed`/`Cancelled`) защищены явными шлюзами подтверждения с нулевой записью при отказе/ожидании.
+
+---
+
+## `brew_session_record_usage`
+
+- **Область:** Варки (фактический расход)
+- **Состояние:** Application и Infrastructure реализованы; адаптер отложен
+- **Application:** `IBrewSessionUsageCommands.RecordIngredientUsageAsync`
+- **Вход:** [`RecordBrewIngredientUsageCommand`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Commands/RecordBrewIngredientUsageCommand.cs)
+- **Выход:** `CommandResult<BrewIngredientUsageOperationResult>`
+
+**Когда вызывать:**
+Пользователь сообщает о фактическом внесении ингредиента в варку (из конкретной складской упаковки `StockMode = "Tracked"` или по политике `StockMode = "AssumedAvailable"`).
+
+**Ключевые аргументы:**
+- `idempotencyKey` (`string`, обязательный, 1..256 байт UTF-8, без `\0`)
+- `brewSessionId` (`string` UUID, обязательный)
+- `expectedSessionConcurrencyVersion` (`long`, обязательный, `>= 1`)
+- `stockMode` (`"Tracked" | "AssumedAvailable"`, обязательный)
+- `inventoryItemId` (`string?` UUID — обязателен для `"Tracked"`, должен быть `null` для `"AssumedAvailable"`)
+- `expectedPackageConcurrencyVersion` (`long?`, необязательный, запрещён для `"AssumedAvailable"`)
+- `canonicalIngredientId` (`string?` UUID — допускается только для `"AssumedAvailable"`; для `"Tracked"` берётся из упаковки)
+- `originalName` (`string?`, обязателен для `"AssumedAvailable"`, до `200` символов)
+- `planIngredientId` (`string?` UUID, необязательный)
+- `amount` (`decimal`, `> 0`, scale `<= 6`, целое при `unit == "each"`), `unit` (`"g" | "ml" | "each"`)
+- Свойства снимка (`ingredientKind`, `manufacturerName`, `countryOfOrigin`, `form`, `cropYear`, `alphaAcidPercent`, `colorEbc`, `extractPercent` + `extractBasis`, `moisturePercent`, `concentrationPercent` + `concentrationBasis`, `densityGPerMl`, `grainState`)
+- `occurredAt` (`string?` `DateTimeOffset`, необязательный, `1970-01-01..2999-12-31`; при `null` фактическое время не выдумывается)
+- `notes` (`string?`, до `4000` символов)
+- `confirmCrossPlanReservationImpact` (`bool`, по умолчанию `false`), `targetAffectedPlanId` (`string?` UUID), `confirmTerminalSessionMutation` (`bool`, по умолчанию `false`)
+
+**Ошибки и исходы:**
+- Ошибки: `AuthenticationRequired`, `PermissionDenied`, `InvalidRequest`, `NotFound` (`BrewSessionId`, `InventoryItemId`, `PlanIngredientId`), `Conflict` (`ArchivedAt`, `ExpectedSessionConcurrencyVersion`, `ExpectedPackageConcurrencyVersion`, `StockMode`, `IdempotencyKey`).
+- Статусы `BrewIngredientUsageOperationResult`: `Committed`, `InsufficientPhysicalStock` (при нехватке физического остатка — запись не выполняется), `ConfirmationRequired` (требуется `ConfirmTerminalSessionMutation` или `ConfirmCrossPlanReservationImpact`, с перечислением `AffectedPlans` и флагом `RequiresTargetPlanClarification` при одинаковых/неизвестных датах планов).
+
+---
+
+## `brew_session_correct_usage`
+
+- **Область:** Варки (исправление / отмена расхода, Пример E)
+- **Состояние:** Application и Infrastructure реализованы; адаптер отложен
+- **Application:** `IBrewSessionUsageCommands.CorrectIngredientUsageAsync`
+- **Вход:** [`CorrectBrewIngredientUsageCommand`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Commands/CorrectBrewIngredientUsageCommand.cs)
+- **Выход:** `CommandResult<BrewIngredientUsageOperationResult>`
+
+**Когда вызывать:**
+Пользователь исправляет количество, свойства, время, примечания, заменяет упаковку или аннулирует (`voidUsage = true`) ранее записанный расход (включая в `Completed` и `Cancelled` сессиях).
+
+**Ключевые аргументы:**
+- `idempotencyKey`, `brewSessionId`, `usageId`, `expectedSessionConcurrencyVersion` (`>= 1`)
+- `expectedUsageConcurrencyVersion`, `expectedPackageConcurrencyVersion`, `expectedReplacementPackageConcurrencyVersion` (необязательные, `>= 1`)
+- `voidUsage` (`bool`, несовместим с `newAmount` и `replacementInventoryItemId`)
+- `newAmount` (`decimal?`, `> 0`), `replacementInventoryItemId` (`string?` UUID)
+- Патчи `BrewSessionFieldPatch<T>`: `planIngredientId`, `originalName`, `ingredientKind`, `manufacturerName`, `countryOfOrigin`, `form`, `cropYear`, `alphaAcidPercent`, `colorEbc`, `extractPercent`, `extractBasis`, `moisturePercent`, `concentrationPercent`, `concentrationBasis`, `densityGPerMl`, `grainState`, `occurredAt`, `notes`
+- `reason` (`string?`, до `500` символов), `confirmCrossPlanReservationImpact`, `targetAffectedPlanId`, `confirmTerminalSessionMutation`
+
+**Побочные эффекты и инварианты:**
+- Создаёт новую неизменяемую `BrewUsageRevision` (`RevisionNumber + 1`) или аннулирует расход (`IsVoid = true, Amount = 0`).
+- Возврат/досписание склада идёт только по `StockEffect`-связям через `InventoryTransaction(Kind = "Correction")`; при отмене/уменьшении расхода, связанного через `Associate`, создаётся `UsageLedgerAllocation(Kind = "ReverseAssociation")` **без** возврата физического остатка.
+- Статус `Completed`/`Cancelled` и замороженный `BrewPlan` не меняются.
+
+---
+
+## `brew_session_associate_transaction`
+
+- **Область:** Варки (привязка самостоятельного списания)
+- **Состояние:** Application и Infrastructure реализованы; адаптер отложен
+- **Application:** `IBrewSessionUsageCommands.AssociateStandaloneTransactionAsync`
+- **Вход:** [`AssociateBrewUsageTransactionCommand`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Commands/AssociateBrewUsageTransactionCommand.cs)
+- **Выход:** `CommandResult<BrewIngredientUsageOperationResult>`
+
+**Когда вызывать:**
+Ингредиент уже был списан самостоятельной складской операцией (`ManualAdjustment`, `Waste`, `Correction`, `Other` с `AmountDelta < 0`) и должен быть привязан к варке без повторного списания со склада.
+
+**Ключевые аргументы:**
+- `idempotencyKey`, `brewSessionId`, `expectedSessionConcurrencyVersion` (`>= 1`)
+- `inventoryTransactionId` (`string` UUID, обязательный)
+- `amount` (`decimal`, `> 0`, scale `<= 6`)
+- `planIngredientId` (`string?` UUID), `notes` (`string?`, до `4000` символов)
+- `confirmAssociation` (`bool`, при `false` возвращает `ConfirmationRequired` с `AssociationPreview` и нулём записей)
+- `confirmTerminalSessionMutation` (`bool`)
+
+---
+
+## `brew_session_forecast_actual`
+
+- **Область:** Варки (прогноз по фактическому составу)
+- **Состояние:** Application и Infrastructure реализованы; адаптер отложен
+- **Application:** `IBrewSessionAnalysisQueries.ForecastActualCompositionAsync`
+- **Вход:** [`BrewSessionActualForecastQuery`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Queries/BrewSessionActualForecastQuery.cs)
+- **Выход:** `QueryResult<BrewSessionActualForecast>`
+
+**Когда вызывать:**
+Пользователь просит пересчитать/спрогнозировать объём, OG, FG, ABV, цвет (EBC) и горечь (IBU) по реально внесённым ингредиентам без изменения исходного `BrewPlan` или `RecipeVersion`.
+
+**Ключевые аргументы:**
+- `brewSessionId` (`string` UUID, обязательный)
+- `efficiencyPercentOverride` (`decimal?`, `(0, 100]`), `efficiencyBasisOverride` (`"IntoFermenter" | "MashExtraction"`)
+- `kettleLossMlOverride` (`decimal?`, `>= 0`), `ibuMethod` (`"Tinseth" | "Rager"`), `includeArchived` (`bool`)
+
+---
+
+## `brew_session_list_timeline`
+
+- **Область:** Варки (хронология событий и история расхода)
+- **Состояние:** Application и Infrastructure реализованы; адаптер отложен
+- **Application:** `IBrewSessionAnalysisQueries.ListSessionTimelineAsync`
+- **Вход:** [`BrewSessionTimelineQuery`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Queries/BrewSessionTimelineQuery.cs)
+- **Выход:** `QueryResult<BrewSessionTimelinePage>`
+
+**Когда вызывать:**
+Нужно посмотреть хронологию событий варки (`BrewEvent`), ревизии фактических внесений ингредиентов и связанные складские/ассоциативные аллокации (`UsageLedgerAllocation`).
+
+**Ключевые аргументы:**
+- `brewSessionId` (`string` UUID, обязательный)
+- `eventKinds` (`string[]?`, без пустых элементов и `\0`), `usageId` (`string?` UUID), `stepId` (`string?` UUID)
+- `includeVoidedUsages` (`bool`, по умолчанию `true`), `includeArchived` (`bool`, по умолчанию `false`)
+- `offset` (`int`, `>= 0`), `limit` (`int`, `1..200`, по умолчанию `50`)

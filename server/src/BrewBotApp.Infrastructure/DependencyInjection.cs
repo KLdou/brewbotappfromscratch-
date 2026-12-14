@@ -92,6 +92,8 @@ public static class DependencyInjection
         services.AddScoped<IBrewSessionProgressQueries, BrewSessionProgressQueries>();
         services.AddScoped<IBrewSessionLifecycleCommands, BrewSessionLifecycleCommands>();
         services.AddScoped<IBrewSessionStepCommands, BrewSessionStepCommands>();
+        services.AddScoped<IBrewSessionUsageCommands, BrewSessionUsageCommands>();
+        services.AddScoped<IBrewSessionAnalysisQueries, BrewSessionAnalysisQueries>();
         services.AddScoped<IBrewMeasurementQueries, BrewMeasurementQueries>();
         services.TryAddSingleton<ICarbonationCalculator, CarbonationCalculator>();
         services.TryAddSingleton<
@@ -174,6 +176,8 @@ public static class DependencyInjection
         services.AddScoped<IBrewSessionRepository, BrewSessionRepository>();
         services.AddScoped<IBrewSessionProgressReadRepository, BrewSessionProgressReadRepository>();
         services.AddScoped<IBrewSessionWriteRepository, BrewSessionWriteRepository>();
+        services.AddScoped<IBrewSessionUsageWriteRepository, BrewSessionUsageWriteRepository>();
+        services.AddScoped<IBrewSessionAnalysisReadRepository, BrewSessionAnalysisReadRepository>();
         services.AddScoped<IBrewMeasurementRepository, BrewMeasurementRepository>();
         services.AddScoped<IWaterProfileReadRepository, WaterProfileReadRepository>();
         services.AddScoped<IWaterProfileWriteRepository, WaterProfileWriteRepository>();

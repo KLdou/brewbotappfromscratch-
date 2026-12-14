@@ -1,0 +1,33 @@
+namespace BrewBotApp.Application.BrewSessions.Models.Results;
+
+public sealed record BrewSessionActualForecast(
+    Guid BrewSessionId,
+    string Status,
+    Guid BrewPlanId,
+    Guid PlanRevisionId,
+    string FrozenPlanNameSnapshot,
+    BrewSessionPlannedTargetsSummary PlannedTargets,
+    int ActualUsageCount,
+    int FermentableUsageCount,
+    int HopUsageCount,
+    decimal EffectiveEfficiencyPercent,
+    string EffectiveEfficiencyBasis,
+    string EfficiencySource,
+    decimal? PredictedIntoFermenterMl,
+    decimal? PredictedPostBoilMl,
+    decimal? VolumeDeltaFromPlanMl,
+    decimal? TargetOgSg,
+    decimal? TargetOgBrix,
+    decimal? OgAtOriginalVolumeSg,
+    decimal? OgAtOriginalVolumeBrix,
+    decimal? PredictedFgSg,
+    decimal? PredictedFgBrix,
+    decimal? PredictedAbvPercent,
+    decimal? PredictedColorEbc,
+    decimal? PredictedIbu,
+    string IbuMethod,
+    bool IsBitternessIncomplete,
+    IReadOnlyList<BrewSessionForecastAssumption> Assumptions,
+    IReadOnlyList<string> Diagnostics,
+    IReadOnlyList<Guid> ExcludedUsageIds
+);
