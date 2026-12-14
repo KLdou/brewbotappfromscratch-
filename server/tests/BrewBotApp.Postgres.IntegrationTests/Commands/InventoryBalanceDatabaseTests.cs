@@ -1397,110 +1397,34 @@ public sealed class InventoryBalanceDatabaseTests(OwnedPersistenceFixture fixtur
         }
     }
 
-    private ScopedSession CreateScopedSession(
+    private PostgresCommandTestServiceCollectionExtensions.ScopedCommandTestSession CreateScopedSession(
         Guid ownerId,
         TimeProvider? timeProvider = null,
         IInterceptor? interceptor = null,
         IInterceptor[]? interceptors = null
     )
     {
-        var optionsBuilder = new DbContextOptionsBuilder<BrewBotDbContext>().UseNpgsql(
-            this.fixture.Lease.RuntimeDataSource
-        );
+        var combined = new List<IInterceptor>();
         if (interceptor is not null)
         {
-            optionsBuilder.AddInterceptors(interceptor);
+            combined.Add(interceptor);
         }
 
         if (interceptors is { Length: > 0 })
         {
-            optionsBuilder.AddInterceptors(interceptors);
+            combined.AddRange(interceptors);
         }
 
-        var context = new BrewBotDbContext(optionsBuilder.Options, timeProvider);
-        var services = new ServiceCollection();
-        services.AddBrewBotApplication();
-        services.AddSingleton(timeProvider ?? TimeProvider.System);
-        services.AddScoped<BrewBotDbContext>(_ => context);
-        services.AddScoped<IUnitOfWork, EfUnitOfWork>();
-        services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
-        services.AddScoped<IAccountReadRepository, AccountReadRepository>();
-        services.AddScoped<IAccountWriteRepository, AccountWriteRepository>();
-        services.AddScoped<IInventoryRepository, InventoryRepository>();
-        services.AddScoped<IInventoryFreshnessRepository, InventoryFreshnessRepository>();
-        services.AddScoped<IInventoryMatchingRepository, InventoryMatchingRepository>();
-        services.AddScoped<ICanonicalHierarchyRepository, CanonicalHierarchyRepository>();
-        services.AddScoped<
-            ICanonicalIngredientSearchRepository,
-            CanonicalIngredientSearchRepository
-        >();
-        services.AddScoped<
-            ICanonicalIngredientCatalogRepository,
-            CanonicalIngredientCatalogRepository
-        >();
-        services.AddScoped<IBeerStyleReadRepository, BeerStyleReadRepository>();
-        services.AddScoped<IInventoryReceiptRepository, InventoryReceiptRepository>();
-        services.AddScoped<IInventoryBalanceRepository, InventoryBalanceRepository>();
-        services.AddScoped<IInventoryWasteRepository, InventoryWasteRepository>();
-        services.AddScoped<IInventoryPackageWriteRepository, InventoryPackageWriteRepository>();
-        services.AddScoped<IInventoryMappingRepository, InventoryMappingRepository>();
-        services.AddScoped<IRecipeRepository, RecipeRepository>();
-        services.AddScoped<IEquipmentRepository, EquipmentRepository>();
-        services.AddScoped<IEquipmentWriteRepository, EquipmentWriteRepository>();
-        services.AddScoped<IEquipmentOccupancyRepository, EquipmentOccupancyRepository>();
-        services.AddScoped<IEquipmentMatchingRepository, EquipmentMatchingRepository>();
-        services.AddScoped<IMeasurementDeviceReadRepository, MeasurementDeviceReadRepository>();
-        services.AddScoped<IMeasurementDeviceWriteRepository, MeasurementDeviceWriteRepository>();
-        services.AddScoped<IBrewPlanRepository, BrewPlanRepository>();
-        services.AddScoped<IBrewPlanResourcesRepository, BrewPlanResourcesRepository>();
-        services.AddScoped<IBrewPlanAdaptationReadRepository, BrewPlanAdaptationReadRepository>();
-        services.AddScoped<IBrewPlanWriteRepository, BrewPlanWriteRepository>();
-        services.AddScoped<IBrewPlanReservationReadRepository, BrewPlanReservationReadRepository>();
-        services.AddScoped<IBrewPlanLifecycleWriteRepository, BrewPlanLifecycleWriteRepository>();
-        services.AddScoped<IBrewSessionRepository, BrewSessionRepository>();
-        services.AddScoped<IBrewSessionProgressReadRepository, BrewSessionProgressReadRepository>();
-        services.AddScoped<IBrewSessionWriteRepository, BrewSessionWriteRepository>();
-        services.AddScoped<IBrewMeasurementRepository, BrewMeasurementRepository>();
-        services.AddScoped<IWaterProfileReadRepository, WaterProfileReadRepository>();
-        services.AddScoped<IWaterProfileWriteRepository, WaterProfileWriteRepository>();
-        services.AddScoped<IWaterCalculationReadRepository, WaterCalculationReadRepository>();
-        services.AddScoped<IRecipePreviewReadRepository, RecipePreviewReadRepository>();
-        services.AddScoped<IRecipeWriteRepository, RecipeWriteRepository>();
-        services.AddScoped<IApplicationActorContext>(_ => new TestActor(ownerId));
-
-        var provider = services.BuildServiceProvider(
-            new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true }
+        return this.fixture.CreateCommandTestSession(
+            ownerId,
+            timeProvider,
+            interceptors: [.. combined]
         );
-        var scope = provider.CreateAsyncScope();
-        return new ScopedSession(provider, scope, context);
-    }
-
-    private sealed class TestActor(Guid userId) : IApplicationActorContext
-    {
-        public Guid UserId { get; } = userId;
-
-        public bool CanMutateDomain => true;
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => utcNow;
-    }
-
-    private sealed class ScopedSession(
-        ServiceProvider provider,
-        AsyncServiceScope scope,
-        BrewBotDbContext context
-    ) : IAsyncDisposable
-    {
-        public IServiceProvider ServiceProvider => scope.ServiceProvider;
-
-        public async ValueTask DisposeAsync()
-        {
-            await scope.DisposeAsync();
-            await context.DisposeAsync();
-            await provider.DisposeAsync();
-        }
     }
 
     private sealed class CommitBarrierInterceptor(

@@ -3,6 +3,7 @@ namespace BrewBotApp.Infrastructure.Persistence;
 internal interface IUnitOfWorkSession : IAsyncDisposable
 {
     bool HasQueryFault { get; }
+    bool HasPendingChanges => false;
     IQueryable<T> GetTable<T>()
         where T : class;
     void Add<T>(T entity)

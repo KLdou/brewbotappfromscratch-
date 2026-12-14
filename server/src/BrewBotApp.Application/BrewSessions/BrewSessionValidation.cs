@@ -1,5 +1,6 @@
 using System.Text;
 using BrewBotApp.Application.Common.Commands;
+using BrewBotApp.Application.Common.Queries;
 
 namespace BrewBotApp.Application.BrewSessions;
 
@@ -85,6 +86,119 @@ internal static class BrewSessionValidation
         var utc = value.ToUniversalTime();
         var truncatedTicks = utc.Ticks - (utc.Ticks % 10L);
         return new DateTimeOffset(truncatedTicks, TimeSpan.Zero);
+    }
+
+    internal static readonly DateTimeOffset MinTimestampUtc = new(
+        1970,
+        1,
+        1,
+        0,
+        0,
+        0,
+        TimeSpan.Zero
+    );
+    internal static readonly DateTimeOffset MaxTimestampUtc = new(
+        2999,
+        12,
+        31,
+        23,
+        59,
+        59,
+        TimeSpan.Zero
+    );
+
+    public static bool TryNormalizeTimestamp(
+        DateTimeOffset value,
+        string fieldName,
+        out DateTimeOffset normalized,
+        out CommandError? error
+    )
+    {
+        if (!IsValidTimestamp(value, out normalized))
+        {
+            error = new CommandError(CommandFailureKind.InvalidRequest, fieldName);
+            return false;
+        }
+
+        error = null;
+        return true;
+    }
+
+    public static bool TryNormalizeOptionalTimestamp(
+        DateTimeOffset? value,
+        string fieldName,
+        out DateTimeOffset? normalized,
+        out CommandError? error
+    )
+    {
+        if (!value.HasValue)
+        {
+            normalized = null;
+            error = null;
+            return true;
+        }
+
+        if (!TryNormalizeTimestamp(value.Value, fieldName, out var utc, out error))
+        {
+            normalized = null;
+            return false;
+        }
+
+        normalized = utc;
+        return true;
+    }
+
+    public static bool TryNormalizeOptionalQueryTimestamp(
+        DateTimeOffset? value,
+        string fieldName,
+        out DateTimeOffset? normalized,
+        out QueryError? error
+    )
+    {
+        if (!value.HasValue)
+        {
+            normalized = null;
+            error = null;
+            return true;
+        }
+
+        if (!IsValidTimestamp(value.Value, out var utc))
+        {
+            normalized = null;
+            error = new QueryError(QueryFailureKind.InvalidRequest, fieldName);
+            return false;
+        }
+
+        normalized = utc;
+        error = null;
+        return true;
+    }
+
+    public static DateTimeOffset? AddSecondsOrNull(DateTimeOffset anchor, int seconds)
+    {
+        var utc = anchor.ToUniversalTime();
+        var targetTicks = utc.Ticks + ((long)seconds * TimeSpan.TicksPerSecond);
+        if (
+            targetTicks < DateTimeOffset.MinValue.Ticks
+            || targetTicks > DateTimeOffset.MaxValue.Ticks
+        )
+        {
+            return null;
+        }
+
+        return new DateTimeOffset(targetTicks, TimeSpan.Zero);
+    }
+
+    private static bool IsValidTimestamp(DateTimeOffset value, out DateTimeOffset normalized)
+    {
+        if (value == default)
+        {
+            normalized = default;
+            return false;
+        }
+
+        normalized = NormalizeUtcToMicroseconds(value);
+        return normalized >= MinTimestampUtc && normalized <= MaxTimestampUtc;
     }
 
     private static bool TryNormalizeOptionalText(

@@ -18,6 +18,7 @@ public sealed class EfUnitOfWork : IUnitOfWork
     private bool disposed;
     private bool callbackActive;
     private bool callbackUsed;
+    private bool activeTransactionFlushed;
 
     public EfUnitOfWork(
         BrewBotDbContext context,
@@ -310,6 +311,11 @@ public sealed class EfUnitOfWork : IUnitOfWork
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
+            lock (this.gate)
+            {
+                this.activeTransactionFlushed = true;
+            }
+
             await this.session.FlushAsync(cancellationToken);
         }
         catch (Exception failure)
@@ -351,6 +357,7 @@ public sealed class EfUnitOfWork : IUnitOfWork
             lock (this.gate)
             {
                 this.activeTransaction = transaction;
+                this.activeTransactionFlushed = false;
             }
 
             return transaction;
@@ -458,6 +465,88 @@ public sealed class EfUnitOfWork : IUnitOfWork
             }
 
             PersistenceDiagnostics.ReportCleanupFailure("post-commit session cleanup", failure);
+        }
+    }
+
+    private async Task RollbackCleanCoreAsync(
+        TransactionHandle transaction,
+        CancellationToken cancellationToken
+    )
+    {
+        CheckAccess(callbackInternal: false);
+        EnsureActive(transaction);
+        bool dirty;
+        lock (this.gate)
+        {
+            dirty =
+                this.poisoned
+                || this.session.HasQueryFault
+                || this.activeTransactionFlushed
+                || this.session.HasPendingChanges;
+        }
+
+        if (dirty)
+        {
+            var failure = new InvalidOperationException(
+                "Cannot cleanly roll back a transaction with pending or flushed changes, or after a fault."
+            );
+            await RollbackTransactionPreservingAsync(transaction, failure, poison: true);
+            throw failure;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            using var rollbackTimeout = new CancellationTokenSource(
+                cleanupTimeout,
+                this.timeProvider
+            );
+            await this
+                .session.RollbackAsync(rollbackTimeout.Token)
+                .WaitAsync(rollbackTimeout.Token);
+        }
+        catch (Exception failure)
+        {
+            lock (this.gate)
+            {
+                this.poisoned = true;
+                this.activeTransaction = null;
+                this.activeTransactionFlushed = false;
+                transaction.MarkCompleted();
+            }
+
+            await RunCleanupPreservingAsync(
+                failure,
+                token => this.session.DisposeTransactionAsync(token)
+            );
+            throw;
+        }
+
+        lock (this.gate)
+        {
+            this.activeTransaction = null;
+            this.activeTransactionFlushed = false;
+            transaction.MarkCompleted();
+        }
+
+        try
+        {
+            using var disposalTimeout = new CancellationTokenSource(
+                cleanupTimeout,
+                this.timeProvider
+            );
+            await this
+                .session.DisposeTransactionAsync(disposalTimeout.Token)
+                .WaitAsync(disposalTimeout.Token);
+        }
+        catch
+        {
+            lock (this.gate)
+            {
+                this.poisoned = true;
+            }
+
+            throw;
         }
     }
 
@@ -742,6 +831,24 @@ public sealed class EfUnitOfWork : IUnitOfWork
             }
 
             await owner.DisposeTransactionAsync(this);
+        }
+
+        public Task RollbackCleanAsync(CancellationToken cancellationToken = default)
+        {
+            owner.EnterOperation();
+            return RollbackCleanAsyncCore(cancellationToken);
+        }
+
+        private async Task RollbackCleanAsyncCore(CancellationToken cancellationToken)
+        {
+            try
+            {
+                await owner.RollbackCleanCoreAsync(this, cancellationToken);
+            }
+            finally
+            {
+                owner.ExitOperation();
+            }
         }
     }
 

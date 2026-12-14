@@ -110,9 +110,17 @@ public sealed class BrewSessionLifecycleCommands : IBrewSessionLifecycleCommands
             return Task.FromResult(CommandResult<StartBrewSessionResult>.Failure(error!));
         }
 
-        DateTimeOffset? normalizedStartedAt = command.StartedAt.HasValue
-            ? BrewSessionValidation.NormalizeUtcToMicroseconds(command.StartedAt.Value)
-            : null;
+        if (
+            !BrewSessionValidation.TryNormalizeOptionalTimestamp(
+                command.StartedAt,
+                "StartedAt",
+                out var normalizedStartedAt,
+                out error
+            )
+        )
+        {
+            return Task.FromResult(CommandResult<StartBrewSessionResult>.Failure(error!));
+        }
 
         var requestHash = BrewSessionStartRequestHash.Compute(
             command.BrewPlanId,

@@ -3,9 +3,12 @@ using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using BrewBotApp.Application.BrewPlans;
+using BrewBotApp.Application.BrewPlans.Models.Queries;
 using BrewBotApp.Application.BrewPlans.Models.Results;
 using BrewBotApp.Application.BrewSessions.Models.Commands;
 using BrewBotApp.Application.Common.Commands;
+using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.BrewingCalculations.Volumes;
 using BrewBotApp.Infrastructure.Persistence;
@@ -1485,7 +1488,7 @@ public sealed class BrewSessionWriteReplayTests
         );
         Assert.False(cascadeMax.IsSuccess);
         Assert.Equal(CommandFailureKind.Conflict, cascadeMax.Error!.Kind);
-        Assert.Equal("ExpectedStepConcurrencyVersion", cascadeMax.Error.Field);
+        Assert.Equal("ExpectedSessionConcurrencyVersion", cascadeMax.Error.Field);
 
         // 3. Auto-started next sibling at long.MaxValue on ReportTemperatureReachedAsync -> Conflict
         step1.ConcurrencyVersion = 1L;
@@ -1507,7 +1510,7 @@ public sealed class BrewSessionWriteReplayTests
         );
         Assert.False(tempMaxSibling.IsSuccess);
         Assert.Equal(CommandFailureKind.Conflict, tempMaxSibling.Error!.Kind);
-        Assert.Equal("ExpectedStepConcurrencyVersion", tempMaxSibling.Error.Field);
+        Assert.Equal("ExpectedSessionConcurrencyVersion", tempMaxSibling.Error.Field);
     }
 
     [Fact]
@@ -1991,6 +1994,428 @@ public sealed class BrewSessionWriteReplayTests
         );
     }
 
+    [Fact]
+    public async Task Stabilization_fixes_cover_step_estimates_error_fields_cycles_fk_audit_cross_check_and_detachment()
+    {
+        // 1. MINOR-2: StartStepAsync clears stale EstimatedEndAt when DurationSeconds is null;
+        //    ReportTemperatureReachedAsync preserves original EstimatedStartAt on auto-started sibling.
+        var uow = new CapturingUnitOfWork();
+        var session = SeedBrewSessionWithSteps(uow, "Brewing");
+        var steps = uow.GetTable<BrewSessionStepRow>()
+            .Where(s => !s.ParentStepId.HasValue)
+            .OrderBy(s => s.Position)
+            .ToList();
+        var planSteps = uow.GetTable<BrewPlanStepRow>().ToList();
+
+        // Step 0: remove DurationSeconds on its plan step, give it stale EstimatedEndAt
+        planSteps.Single(p => p.Id == steps[0].PlanStepId).DurationSeconds = null;
+        steps[0].EstimatedEndAt = fixedNow.AddMinutes(99);
+        var origEstStart1 = steps[1].EstimatedStartAt;
+        var origEstStart2 = steps[2].EstimatedStartAt;
+
+        var db = CreateDummyDbContext(fixedNow);
+        var repo = new BrewSessionWriteRepository(
+            uow,
+            db,
+            new BrewPlanReservationReadRepository(uow),
+            new BrewVolumeAndEquipmentCalculator(),
+            new FixedTimeProvider(fixedNow)
+        );
+
+        var startOpen = await repo.StartStepAsync(
+            ownerId,
+            new PreparedStartBrewSessionStep(
+                "k-open-start",
+                validHash,
+                sessionId,
+                steps[0].Id,
+                1L,
+                1L,
+                fixedNow.AddMinutes(2),
+                null
+            )
+        );
+        Assert.True(startOpen.IsSuccess, $"Unexpected error: {startOpen.Error}");
+        Assert.Null(startOpen.Value!.UpdatedStep.EstimatedEndAt);
+
+        // 2. MINOR-3: CompleteStepAsync on Pending step with OccurredAt=null & ActualStartAt > now -> InvalidRequest("ActualStartAt")
+        var badStart = await repo.CompleteStepAsync(
+            ownerId,
+            new PreparedCompleteBrewSessionStep(
+                "k-bad-actual-start",
+                validHash,
+                sessionId,
+                steps[1].Id,
+                startOpen.Value.SessionConcurrencyVersion,
+                ExpectedStepConcurrencyVersion: null,
+                OccurredAt: null,
+                ActualStartAt: fixedNow.AddMinutes(10),
+                Notes: null
+            )
+        );
+        Assert.False(badStart.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidRequest, badStart.Error!.Kind);
+        Assert.Equal("ActualStartAt", badStart.Error.Field);
+        Assert.Equal(1, uow.CleanRolledBackTransactionCount);
+
+        // 3. NIT-2 + MINOR-2: ReportTemperatureReachedAsync with 72.345m preserves exact decimal & nextSibling.EstimatedStartAt
+        steps[2].EstimatedStartAt = origEstStart2;
+        var tempExact = await repo.ReportTemperatureReachedAsync(
+            ownerId,
+            new PreparedReportBrewTemperatureReached(
+                "k-temp-exact",
+                validHash,
+                sessionId,
+                steps[1].Id,
+                startOpen.Value.SessionConcurrencyVersion,
+                ExpectedStepConcurrencyVersion: null,
+                fixedNow.AddMinutes(44),
+                72.345m,
+                AutoStartNextStep: true,
+                Notes: null
+            )
+        );
+        Assert.True(tempExact.IsSuccess, $"Unexpected error: {tempExact.Error}");
+        Assert.Contains("72.345°C", tempExact.Value!.Events[0].Description);
+        Assert.Equal(origEstStart2, tempExact.Value.StartedNextStep!.EstimatedStartAt);
+        Assert.Equal(fixedNow.AddMinutes(44), tempExact.Value.StartedNextStep.ActualStartAt);
+        Assert.Equal(fixedNow.AddMinutes(64), tempExact.Value.StartedNextStep.EstimatedEndAt);
+
+        // Also check 72.00m strips trailing zeros ("72°C")
+        var tempTrailingZero = await repo.ReportTemperatureReachedAsync(
+            ownerId,
+            new PreparedReportBrewTemperatureReached(
+                "k-temp-zero",
+                validHash,
+                sessionId,
+                steps[2].Id,
+                tempExact.Value.SessionConcurrencyVersion,
+                ExpectedStepConcurrencyVersion: null,
+                fixedNow.AddMinutes(64),
+                72.00m,
+                AutoStartNextStep: false,
+                Notes: null
+            )
+        );
+        Assert.True(tempTrailingZero.IsSuccess);
+        Assert.Contains("72°C", tempTrailingZero.Value!.Events[0].Description);
+
+        // 4. MINOR-4: DomainAuditRow and BrewEventRow are detached after commit so DetectChanges never touches disposed JsonDocuments
+        Assert.Empty(db.ChangeTracker.Entries<DomainAuditRow>());
+        Assert.Empty(db.ChangeTracker.Entries<BrewEventRow>());
+        db.ChangeTracker.DetectChanges();
+
+        // 5. NIT-4: Replay audit payload with mismatched BrewSessionId -> InvalidData("IdempotencyKey")
+        var tempAudit = uow
+            .AddedEntities.OfType<DomainAuditRow>()
+            .Single(a =>
+                a.Action == "BrewSessionTemperatureReached"
+                && a.OperationId == tempExact.Value.OperationId
+            );
+        uow.OverrideAuditJson(
+            tempAudit.Id,
+            uow.GetTable<DomainAuditRow>()
+                .Where(a => a.Id == tempAudit.Id)
+                .Select(a => a.Details!)
+                .Single()
+                .RootElement.GetRawText()
+                .Replace(
+                    sessionId.ToString("D"),
+                    Guid.NewGuid().ToString("D"),
+                    StringComparison.Ordinal
+                )
+        );
+        var corruptReplay = await repo.ReportTemperatureReachedAsync(
+            ownerId,
+            new PreparedReportBrewTemperatureReached(
+                "k-temp-exact",
+                validHash,
+                sessionId,
+                steps[1].Id,
+                startOpen.Value.SessionConcurrencyVersion,
+                ExpectedStepConcurrencyVersion: null,
+                fixedNow.AddMinutes(44),
+                72.345m,
+                AutoStartNextStep: true,
+                Notes: null
+            )
+        );
+        Assert.False(corruptReplay.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, corruptReplay.Error!.Kind);
+        Assert.Equal("IdempotencyKey", corruptReplay.Error.Field);
+    }
+
+    [Fact]
+    public async Task StartSessionAsync_rejects_step_cycles_before_phase_1_and_maps_coverage_errors()
+    {
+        var uow = new CapturingUnitOfWork();
+        SeedStartablePlan(uow, "Planned");
+        var stepA = Guid.NewGuid();
+        var stepB = Guid.NewGuid();
+        uow.RegisterTable([
+            new BrewPlanStepRow
+            {
+                Id = stepA,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = revisionId,
+                SourceRecipeVersionId = recipeVersionId,
+                ParentStepId = stepB,
+                Kind = "Action",
+                Position = 0,
+                Name = "Cycle A",
+            },
+            new BrewPlanStepRow
+            {
+                Id = stepB,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = revisionId,
+                SourceRecipeVersionId = recipeVersionId,
+                ParentStepId = stepA,
+                Kind = "Action",
+                Position = 1,
+                Name = "Cycle B",
+            },
+        ]);
+
+        var db = CreateDummyDbContext(fixedNow);
+        var repo = new BrewSessionWriteRepository(
+            uow,
+            db,
+            new BrewPlanReservationReadRepository(uow),
+            new BrewVolumeAndEquipmentCalculator(),
+            new FixedTimeProvider(fixedNow)
+        );
+
+        var res = await repo.StartSessionAsync(
+            ownerId,
+            new PreparedStartBrewSession(
+                "k-cycle",
+                validHash,
+                planId,
+                1L,
+                true,
+                null,
+                null,
+                null,
+                null
+            )
+        );
+        Assert.False(res.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, res.Error!.Kind);
+        Assert.Equal("PlanSteps", res.Error.Field);
+        Assert.Empty(uow.PhaseStates);
+        Assert.Equal(1, uow.CleanRolledBackTransactionCount);
+
+        var authRepo = new BrewSessionWriteRepository(
+            uow,
+            db,
+            new StubCoverageReadRepo(new QueryError(QueryFailureKind.AuthenticationRequired)),
+            new BrewVolumeAndEquipmentCalculator(),
+            new FixedTimeProvider(fixedNow)
+        );
+        var authRes = await authRepo.StartSessionAsync(
+            ownerId,
+            new PreparedStartBrewSession(
+                "k-auth",
+                validHash,
+                planId,
+                1L,
+                true,
+                null,
+                null,
+                null,
+                null
+            )
+        );
+        Assert.Equal(CommandFailureKind.AuthenticationRequired, authRes.Error!.Kind);
+    }
+
+    [Fact]
+    public async Task UpdateSessionMetadataAsync_rejects_null_usage_revision_cleanly_without_mutating_session()
+    {
+        var uow = new CapturingUnitOfWork();
+        var session = SeedBrewSessionWithSteps(uow, "Brewing");
+        uow.RegisterTable([
+            new BrewIngredientUsageRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                BrewPlanId = planId,
+                PlanRevisionId = revisionId,
+                StockMode = "Tracked",
+                CurrentRevisionId = Guid.NewGuid(),
+                CreatedAt = fixedNow,
+                UpdatedAt = fixedNow,
+                ConcurrencyVersion = 1L,
+            },
+        ]);
+
+        var repo = new BrewSessionWriteRepository(
+            uow,
+            CreateDummyDbContext(fixedNow),
+            new BrewPlanReservationReadRepository(uow),
+            new BrewVolumeAndEquipmentCalculator(),
+            new FixedTimeProvider(fixedNow)
+        );
+
+        var res = await repo.UpdateSessionMetadataAsync(
+            ownerId,
+            new PreparedUpdateBrewSessionMetadata(
+                "k-null-rev",
+                validHash,
+                sessionId,
+                1L,
+                BrewSessionFieldPatch<string?>.Of("Changed"),
+                default,
+                default
+            )
+        );
+        Assert.False(res.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, res.Error!.Kind);
+        Assert.Equal("CurrentRevisionId", res.Error.Field);
+        Assert.Equal("Initial Name", session.Name);
+        Assert.Equal(1, uow.CleanRolledBackTransactionCount);
+    }
+
+    [Fact]
+    public async Task Real_EfUnitOfWork_is_not_poisoned_by_early_business_errors_in_BrewSessionWriteRepository()
+    {
+        var memSession = new NonPoisoningInMemorySession();
+        var plan = new BrewPlanRow
+        {
+            Id = planId,
+            UserId = ownerId,
+            SourceRecipeVersionId = recipeVersionId,
+            SourceRecipeName = "Pilsner",
+            Name = "Weekend Pilsner",
+            Status = "Planned",
+            SchedulePrecision = "Unscheduled",
+            CurrentRevisionId = revisionId,
+            ConcurrencyVersion = 1L,
+            CreatedAt = fixedNow,
+            UpdatedAt = fixedNow,
+        };
+        memSession.RegisterTable([plan]);
+
+        await using var uow = new EfUnitOfWork(memSession, new FixedTimeProvider(fixedNow));
+        var db = CreateDummyDbContext(fixedNow);
+        var repo = new BrewSessionWriteRepository(
+            uow,
+            db,
+            new BrewPlanReservationReadRepository(uow),
+            new BrewVolumeAndEquipmentCalculator(),
+            new FixedTimeProvider(fixedNow)
+        );
+
+        // 1. Early Conflict on StartSessionAsync -> RollbackCleanAsync -> UoW remains usable
+        var conflict = await repo.StartSessionAsync(
+            ownerId,
+            new PreparedStartBrewSession(
+                "k-conf",
+                validHash,
+                planId,
+                99L,
+                true,
+                null,
+                null,
+                null,
+                null
+            )
+        );
+        Assert.False(conflict.IsSuccess);
+        Assert.Equal(CommandFailureKind.Conflict, conflict.Error!.Kind);
+        Assert.Equal(1, memSession.RollbackCount);
+
+        // 2. Subsequent operation in the SAME EfUnitOfWork scope succeeds without InvalidOperationException
+        var notFound = await repo.UpdateSessionMetadataAsync(
+            ownerId,
+            new PreparedUpdateBrewSessionMetadata(
+                "k-nf",
+                validHash,
+                Guid.NewGuid(),
+                1L,
+                BrewSessionFieldPatch<string?>.Of("X"),
+                default,
+                default
+            )
+        );
+        Assert.False(notFound.IsSuccess);
+        Assert.Equal(CommandFailureKind.NotFound, notFound.Error!.Kind);
+        Assert.Equal(2, memSession.RollbackCount);
+
+        await uow.SaveChangesAsync();
+        Assert.Equal(1, memSession.FlushCount);
+    }
+
+    private sealed class StubCoverageReadRepo(QueryError error) : IBrewPlanReservationReadRepository
+    {
+        public Task<QueryResult<BrewPlanCoverage>> GetPlanCoverageAsync(
+            Guid ownerId,
+            BrewPlanCoverageQuery query,
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult(QueryResult<BrewPlanCoverage>.Failure(error));
+
+        public Task<QueryResult<BrewPlanReservationsDetails>> GetPlanReservationsAsync(
+            Guid ownerId,
+            BrewPlanReservationsQuery query,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
+    }
+
+    private sealed class NonPoisoningInMemorySession : IUnitOfWorkSession
+    {
+        private readonly Dictionary<Type, object> tables = new();
+        public bool HasQueryFault { get; set; }
+        public bool HasPendingChanges => false;
+        public int FlushCount { get; private set; }
+        public int RollbackCount { get; private set; }
+
+        public void RegisterTable<T>(IEnumerable<T> rows)
+            where T : class => this.tables[typeof(T)] = rows.ToList();
+
+        public IQueryable<T> GetTable<T>()
+            where T : class =>
+            this.tables.TryGetValue(typeof(T), out var rows) && rows is IEnumerable<T> typed
+                ? typed.AsTestAsyncQueryable()
+                : Enumerable.Empty<T>().AsTestAsyncQueryable();
+
+        public void Add<T>(T entity)
+            where T : class { }
+
+        public void AddRange<T>(IReadOnlyCollection<T> entities)
+            where T : class { }
+
+        public void Remove<T>(T entity)
+            where T : class { }
+
+        public void RemoveRange<T>(IReadOnlyCollection<T> entities)
+            where T : class { }
+
+        public Task BeginAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task FlushAsync(CancellationToken cancellationToken)
+        {
+            this.FlushCount++;
+            return Task.CompletedTask;
+        }
+
+        public Task CommitAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task RollbackAsync(CancellationToken cancellationToken)
+        {
+            this.RollbackCount++;
+            return Task.CompletedTask;
+        }
+
+        public Task DisposeTransactionAsync(CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
     private static BrewPlanRow SeedStartablePlan(CapturingUnitOfWork uow, string status)
     {
         var plan = new BrewPlanRow
@@ -2246,6 +2671,7 @@ public sealed class BrewSessionWriteReplayTests
         )> PhaseStates { get; } = [];
 
         public int CommittedTransactionCount { get; private set; }
+        public int CleanRolledBackTransactionCount { get; private set; }
         public int DisposedUncommittedTransactionCount { get; private set; }
 
         public IReadOnlyList<object> AddedEntities => this.inner.AddedEntities;
@@ -2349,6 +2775,7 @@ public sealed class BrewSessionWriteReplayTests
         ) : IUnitOfWorkTransaction
         {
             private bool committed;
+            private bool rolledBackClean;
 
             public async Task CommitAsync(CancellationToken cancellationToken = default)
             {
@@ -2358,9 +2785,16 @@ public sealed class BrewSessionWriteReplayTests
                 owner.CommittedTransactionCount++;
             }
 
+            public async Task RollbackCleanAsync(CancellationToken cancellationToken = default)
+            {
+                await inner.RollbackCleanAsync(cancellationToken);
+                this.rolledBackClean = true;
+                owner.CleanRolledBackTransactionCount++;
+            }
+
             public async ValueTask DisposeAsync()
             {
-                if (!this.committed)
+                if (!this.committed && !this.rolledBackClean)
                 {
                     owner.DisposedUncommittedTransactionCount++;
                 }

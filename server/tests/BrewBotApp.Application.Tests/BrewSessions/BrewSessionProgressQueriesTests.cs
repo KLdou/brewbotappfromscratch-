@@ -65,6 +65,33 @@ public sealed class BrewSessionProgressQueriesTests
         Assert.True(repo.LastQuery.IncludeArchived);
     }
 
+    [Theory]
+    [MemberData(nameof(InvalidTimestamps))]
+    public async Task GetSessionProgressAsync_rejects_default_and_out_of_range_as_of(
+        DateTimeOffset invalid
+    )
+    {
+        var repo = new FakeProgressReadRepo();
+        var authed = new BrewSessionProgressQueries(repo, new FakeQueryAccessService(ownerId));
+
+        var res = await authed.GetSessionProgressAsync(
+            new BrewSessionProgressQuery(sessionId, invalid)
+        );
+
+        Assert.False(res.IsSuccess);
+        Assert.Equal(QueryFailureKind.InvalidRequest, res.Error!.Kind);
+        Assert.Equal("AsOf", res.Error.Field);
+        Assert.Equal(0, repo.CallCount);
+    }
+
+    public static TheoryData<DateTimeOffset> InvalidTimestamps =>
+        [
+            default,
+            new DateTimeOffset(1969, 12, 31, 23, 59, 59, TimeSpan.Zero),
+            new DateTimeOffset(3000, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            DateTimeOffset.MaxValue,
+        ];
+
     private sealed class FakeQueryAccessService(Guid userId) : IQueryAccessService
     {
         public (Guid UserId, QueryError? Error) CheckAccess(

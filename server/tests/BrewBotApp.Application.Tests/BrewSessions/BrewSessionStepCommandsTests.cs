@@ -420,6 +420,67 @@ public sealed class BrewSessionStepCommandsTests
         Assert.Null(repo.LastCorrect.Reason);
     }
 
+    public static TheoryData<DateTimeOffset> InvalidTimestamps =>
+        [
+            default,
+            new DateTimeOffset(1969, 12, 31, 23, 59, 59, TimeSpan.Zero),
+            new DateTimeOffset(3000, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            DateTimeOffset.MaxValue,
+        ];
+
+    [Theory]
+    [MemberData(nameof(InvalidTimestamps))]
+    public async Task Step_commands_reject_default_and_out_of_range_timestamps(
+        DateTimeOffset invalid
+    )
+    {
+        var repo = new FakeStepWriteRepo();
+        var commands = CreateSut(ownerId, repo);
+
+        var start = await commands.StartStepAsync(
+            new StartBrewSessionStepCommand("k", sessionId, stepId, 1L, OccurredAt: invalid)
+        );
+        Assert.Equal(CommandFailureKind.InvalidRequest, start.Error!.Kind);
+        Assert.Equal("OccurredAt", start.Error.Field);
+
+        var completeEnd = await commands.CompleteStepAsync(
+            new CompleteBrewSessionStepCommand("k", sessionId, stepId, 1L, OccurredAt: invalid)
+        );
+        Assert.Equal("OccurredAt", completeEnd.Error!.Field);
+
+        var completeStart = await commands.CompleteStepAsync(
+            new CompleteBrewSessionStepCommand("k", sessionId, stepId, 1L, ActualStartAt: invalid)
+        );
+        Assert.Equal("ActualStartAt", completeStart.Error!.Field);
+
+        var reached = await commands.ReportTemperatureReachedAsync(
+            new ReportBrewTemperatureReachedCommand("k", sessionId, stepId, 1L, ReachedAt: invalid)
+        );
+        Assert.Equal("ReachedAt", reached.Error!.Field);
+
+        var correctStart = await commands.CorrectStepTimingAsync(
+            new CorrectBrewSessionStepTimingCommand(
+                "k",
+                sessionId,
+                stepId,
+                1L,
+                ActualStartAt: BrewSessionFieldPatch<DateTimeOffset>.Of(invalid)
+            )
+        );
+        Assert.Equal("ActualStartAt", correctStart.Error!.Field);
+
+        var correctEnd = await commands.CorrectStepTimingAsync(
+            new CorrectBrewSessionStepTimingCommand(
+                "k",
+                sessionId,
+                stepId,
+                1L,
+                ActualEndAt: BrewSessionFieldPatch<DateTimeOffset>.Of(invalid)
+            )
+        );
+        Assert.Equal("ActualEndAt", correctEnd.Error!.Field);
+    }
+
     private static BrewSessionStepCommands CreateSut(
         Guid userId,
         FakeStepWriteRepo repo,

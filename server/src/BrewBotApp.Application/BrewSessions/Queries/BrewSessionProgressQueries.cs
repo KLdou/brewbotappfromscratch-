@@ -52,12 +52,19 @@ public sealed class BrewSessionProgressQueries : IBrewSessionProgressQueries
             );
         }
 
-        var normalizedQuery = query.AsOf.HasValue
-            ? query with
-            {
-                AsOf = BrewSessionValidation.NormalizeUtcToMicroseconds(query.AsOf.Value),
-            }
-            : query;
+        if (
+            !BrewSessionValidation.TryNormalizeOptionalQueryTimestamp(
+                query.AsOf,
+                "AsOf",
+                out var normalizedAsOf,
+                out var asOfError
+            )
+        )
+        {
+            return Task.FromResult(QueryResult<BrewSessionProgress>.Failure(asOfError!));
+        }
+
+        var normalizedQuery = query with { AsOf = normalizedAsOf };
 
         return this.readRepository.GetSessionProgressAsync(
             access.UserId,

@@ -176,7 +176,10 @@ public static class BrewSessionStepScheduler
             DateTimeOffset? stepStart = null;
             if (parentAnchor.HasValue && node.PlannedRelativeOffsetSeconds.HasValue)
             {
-                stepStart = parentAnchor.Value.AddSeconds(node.PlannedRelativeOffsetSeconds.Value);
+                stepStart = BrewSessionValidation.AddSecondsOrNull(
+                    parentAnchor.Value,
+                    node.PlannedRelativeOffsetSeconds.Value
+                );
             }
             else if (canChain)
             {
@@ -185,7 +188,10 @@ public static class BrewSessionStepScheduler
 
             DateTimeOffset? stepEnd =
                 stepStart.HasValue && node.PlannedDurationSeconds.HasValue
-                    ? stepStart.Value.AddSeconds(node.PlannedDurationSeconds.Value)
+                    ? BrewSessionValidation.AddSecondsOrNull(
+                        stepStart.Value,
+                        node.PlannedDurationSeconds.Value
+                    )
                     : null;
 
             resultById[node.StepId] = new StepScheduleEstimate(node.StepId, stepStart, stepEnd);
@@ -199,6 +205,11 @@ public static class BrewSessionStepScheduler
                 resultById
             );
 
+            if (IsPointOffsetStep(parentAnchor, node))
+            {
+                continue;
+            }
+
             if (stepEnd.HasValue)
             {
                 cursor = stepEnd.Value;
@@ -211,6 +222,14 @@ public static class BrewSessionStepScheduler
             }
         }
     }
+
+    public static DateTimeOffset? AddSecondsOrNull(DateTimeOffset anchor, int seconds) =>
+        BrewSessionValidation.AddSecondsOrNull(anchor, seconds);
+
+    private static bool IsPointOffsetStep(DateTimeOffset? parentAnchor, StepScheduleNode node) =>
+        parentAnchor.HasValue
+        && node.PlannedRelativeOffsetSeconds.HasValue
+        && !node.PlannedDurationSeconds.HasValue;
 
     private static void RecalculateGroup(
         Guid parentId,
@@ -260,7 +279,8 @@ public static class BrewSessionStepScheduler
                 }
                 else if (effectiveStart.HasValue && node.PlannedDurationSeconds.HasValue)
                 {
-                    effectiveEnd = effectiveStart.Value.AddSeconds(
+                    effectiveEnd = BrewSessionValidation.AddSecondsOrNull(
+                        effectiveStart.Value,
                         node.PlannedDurationSeconds.Value
                     );
                 }
@@ -287,6 +307,11 @@ public static class BrewSessionStepScheduler
                     continue;
                 }
 
+                if (IsPointOffsetStep(parentAnchor, node))
+                {
+                    continue;
+                }
+
                 hasSeenPriorActiveOrCompleted = true;
                 if (effectiveEnd.HasValue)
                 {
@@ -306,7 +331,10 @@ public static class BrewSessionStepScheduler
             DateTimeOffset? stepStart = null;
             if (parentAnchor.HasValue && node.PlannedRelativeOffsetSeconds.HasValue)
             {
-                stepStart = parentAnchor.Value.AddSeconds(node.PlannedRelativeOffsetSeconds.Value);
+                stepStart = BrewSessionValidation.AddSecondsOrNull(
+                    parentAnchor.Value,
+                    node.PlannedRelativeOffsetSeconds.Value
+                );
             }
             else if (canChain)
             {
@@ -319,7 +347,10 @@ public static class BrewSessionStepScheduler
 
             DateTimeOffset? stepEnd =
                 stepStart.HasValue && node.PlannedDurationSeconds.HasValue
-                    ? stepStart.Value.AddSeconds(node.PlannedDurationSeconds.Value)
+                    ? BrewSessionValidation.AddSecondsOrNull(
+                        stepStart.Value,
+                        node.PlannedDurationSeconds.Value
+                    )
                     : null;
 
             resultById[node.StepId] = new StepScheduleEstimate(node.StepId, stepStart, stepEnd);
@@ -333,6 +364,11 @@ public static class BrewSessionStepScheduler
                 byParent,
                 resultById
             );
+
+            if (IsPointOffsetStep(parentAnchor, node))
+            {
+                continue;
+            }
 
             if (stepEnd.HasValue)
             {

@@ -8,6 +8,8 @@ internal sealed class EfUnitOfWorkSession(BrewBotDbContext context) : IUnitOfWor
 
     public bool HasQueryFault => context.QueryFaultState.IsFaulted;
 
+    public bool HasPendingChanges => context.ChangeTracker.HasChanges();
+
     public IQueryable<T> GetTable<T>()
         where T : class => context.Set<T>();
 

@@ -1,6 +1,6 @@
 # Варки: запуск сессии, шаги, тайминги, прогресс и метаданные
 
-Статус на 2026-12-11: Application (`IBrewSessionProgressQueries`, `IBrewSessionLifecycleCommands`, `IBrewSessionStepCommands`) и Infrastructure (`BrewSessionProgressReadRepository`, `BrewSessionWriteRepository`) реализованы и покрыты модульными, SQL-трансляционными, replay-тестами и целевой PostgreSQL GET-проверкой (`sessions.progress`). Runtime AI-адаптеры ещё не реализованы.
+Статус на 2026-12-13: Application (`IBrewSessionProgressQueries`, `IBrewSessionLifecycleCommands`, `IBrewSessionStepCommands`) и Infrastructure (`BrewSessionProgressReadRepository`, `BrewSessionWriteRepository`) реализованы и покрыты модульными, SQL-трансляционными, replay-тестами и целевой PostgreSQL-проверкой. Runtime AI-адаптеры ещё не реализованы.
 
 Основание: [спецификация дизайна](../../superpowers/specs/2026-12-11-brew-session-start-steps-and-progress-design.md), [план реализации](../../superpowers/plans/2026-12-11-brew-session-start-steps-and-progress.md).
 Контракты находятся в каталоге `server/src/BrewBotApp.Application/BrewSessions/`.
@@ -42,11 +42,11 @@
 | `expectedPlanConcurrencyVersion` | `long` | Обязательный, `>= 1`. |
 | `confirmStartWithShortfalls` | `bool` | Необязательный, по умолчанию `false`. Должен быть `true` только после явного подтверждения пользователем при нехватке. |
 | `name` | `string?` | Необязательный, до `200` символов после `Trim()`, без `\0` (пустая/пробельная строка нормализуется в `null`). |
-| `startedAt` | `string?` (`DateTimeOffset`) | Необязательный; нормализуется к UTC с точностью до микросекунд; при `null` используется текущее UTC-время. |
+| `startedAt` | `string?` (`DateTimeOffset`) | Необязательный; не `default`, диапазон UTC `1970-01-01..2999-12-31`, нормализуется к UTC с точностью до микросекунд; при `null` используется текущее UTC-время. |
 | `internalNotes` | `string?` | Необязательный, до `4000` символов после `Trim()`, без `\0`. |
 | `publicNotes` | `string?` | Необязательный, до `4000` символов после `Trim()`, без `\0`. |
 
-**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `BrewPlanId`, `ExpectedPlanConcurrencyVersion`, `Name`, `InternalNotes`, `PublicNotes`), `NotFound` (`BrewPlanId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedPlanConcurrencyVersion`, `BrewPlanId`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`, `CurrentRevisionId`, `BrewPlanId`, `RevisionId`, `FrozenRevisionId`).
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `BrewPlanId`, `ExpectedPlanConcurrencyVersion`, `Name`, `StartedAt`, `InternalNotes`, `PublicNotes`), `NotFound` (`BrewPlanId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedPlanConcurrencyVersion`, `BrewPlanId`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`, `CurrentRevisionId`, `BrewPlanId`, `RevisionId`, `FrozenRevisionId`, `PlanSteps`, `ParentStepId`).
 
 **Успешный ответ:** [`StartBrewSessionResult`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Results/StartBrewSessionResult.cs):
 `Started`, `RequiresShortfallConfirmation`, `OperationId`, `SessionDetails`, `SessionConcurrencyVersion`, `PlanConcurrencyVersion`, `Coverage`, `EquipmentWarnings`, `CommittedAt`, `WasReplayed`.
@@ -68,17 +68,17 @@
 и `CancellationToken`; возвращает `QueryResult<BrewSessionProgress>`. Отмена порождает `OperationCanceledException`.
 
 **Проектное описание для модели:**
-«Выполнить read-only расчёт текущего прогресса варки: активные шаги (`CurrentSteps`), ближайшие предстоящие шаги (`NextSteps` — дочерние проверки активного шага и следующий шаг; пусто на терминальных сессиях `Completed`/`Cancelled`), счётчики статусов, плановые целевые диапазоны и расчёт `ElapsedSeconds`/`RemainingSeconds` (`>= 0`, `0` при просрочке с `IsOverdue = true`; для терминальных сессий живые таймеры не тикают) относительно `asOf` или текущего времени без изменения БД».
+«Выполнить read-only расчёт текущего прогресса варки: активные шаги (`CurrentSteps` — шаги в сыром статусе `Active`, согласованном с `ActiveStepCount`, включая незавершённые шаги на отменённых сессиях), ближайшие предстоящие шаги (`NextSteps` — дочерние проверки активного шага и следующий шаг; пусто на терминальных сессиях `Completed`/`Cancelled`), счётчики статусов, плановые целевые диапазоны и расчёт `ElapsedSeconds`/`RemainingSeconds` (`>= 0`, `0` при просрочке с `IsOverdue = true`; для терминальных сессий живые таймеры не тикают) относительно `asOf` или текущего времени без изменения БД».
 
 **Аргументы:**
 
 | Имя аргумента | JSON-тип | Обязательность и правила |
 | --- | --- | --- |
 | `brewSessionId` | `string` (UUID) | Обязательный, не пустой GUID сессии владельца. |
-| `asOf` | `string?` (`DateTimeOffset`) | Необязательный; нормализуется к UTC; по умолчанию текущее время. |
+| `asOf` | `string?` (`DateTimeOffset`) | Необязательный; не `default`, диапазон UTC `1970-01-01..2999-12-31`, нормализуется к UTC; по умолчанию текущее время. |
 | `includeArchived` | `bool` | Необязательный, по умолчанию `false`. |
 
-**Ошибки:** `AuthenticationRequired`, `InvalidRequest` (`query`, `BrewSessionId`), `NotFound` (`BrewSessionId`), `InvalidData` (`PlanRevisionId`).
+**Ошибки:** `AuthenticationRequired`, `InvalidRequest` (`query`, `BrewSessionId`, `AsOf`), `NotFound` (`BrewSessionId`), `InvalidData` (`PlanRevisionId`).
 
 **Успешный ответ:** [`BrewSessionProgress`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Results/BrewSessionProgress.cs) и [`BrewSessionStepProgressItem`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Results/BrewSessionStepProgressItem.cs):
 - `BrewSessionId`, `BrewPlanId`, `PlanRevisionId`, `SessionName`, `FrozenPlanNameSnapshot`, `Status`, `SessionConcurrencyVersion`, `StartedAt`, `AsOf`
@@ -116,7 +116,7 @@
 | `internalNotes` | `BrewSessionFieldPatch<string?>` | Необязательный патч (если указан: до `4000` символов, без `\0`; пустое -> `null`). |
 | `publicNotes` | `BrewSessionFieldPatch<string?>` | Необязательный патч (если указан: до `4000` символов, без `\0`; пустое -> `null`). Хотя бы одно поле из трёх должно быть передано. |
 
-**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `BrewSessionId`, `ExpectedConcurrencyVersion`, `Name`, `InternalNotes`, `PublicNotes`), `NotFound` (`BrewSessionId`), `Conflict` (`ArchivedAt`, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`, `PlanRevisionId`).
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `BrewSessionId`, `ExpectedConcurrencyVersion`, `Name`, `InternalNotes`, `PublicNotes`), `NotFound` (`BrewSessionId`), `Conflict` (`ArchivedAt`, `ExpectedConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`, `PlanRevisionId`, `CurrentRevisionId`).
 
 **Успешный ответ:** [`UpdateBrewSessionMetadataResult`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Results/UpdateBrewSessionMetadataResult.cs):
 `OperationId`, `SessionDetails`, `SessionConcurrencyVersion`, `CommittedAt`, `WasReplayed`.
@@ -148,10 +148,10 @@
 | `stepId` | `string` (UUID) | Обязательный, не пустой GUID шага в статусе `Pending`. |
 | `expectedSessionConcurrencyVersion` | `long` | Обязательный, `>= 1`. |
 | `expectedStepConcurrencyVersion` | `long?` | Необязательный, при задании `>= 1`. |
-| `occurredAt` | `string?` (`DateTimeOffset`) | Необязательный; при `null` используется текущее UTC-время. |
+| `occurredAt` | `string?` (`DateTimeOffset`) | Необязательный; не `default`, диапазон UTC `1970-01-01..2999-12-31`; при `null` используется текущее UTC-время. |
 | `notes` | `string?` | Необязательный, до `4000` символов, без `\0`. Непустое значение перезаписывает `Notes` шага; `null`/пробелы оставляют существующее значение без изменений. |
 
-**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `BrewSessionId`, `StepId`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `Notes`), `NotFound` (`BrewSessionId`, `StepId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`).
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `BrewSessionId`, `StepId`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `OccurredAt`, `Notes`), `NotFound` (`BrewSessionId`, `StepId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`).
 
 **Успешный ответ:** [`BrewSessionStepTransitionResult`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Results/BrewSessionStepTransitionResult.cs):
 `OperationId`, `BrewSessionId`, `SessionStatus`, `SessionConcurrencyVersion`, `UpdatedStep`, `StartedNextStep` (`null`), `Steps`, `Events`, `CommittedAt`, `WasReplayed`.
@@ -183,11 +183,11 @@
 | `stepId` | `string` (UUID) | Обязательный, не пустой GUID шага в статусе `Active` или `Pending`. |
 | `expectedSessionConcurrencyVersion` | `long` | Обязательный, `>= 1`. |
 | `expectedStepConcurrencyVersion` | `long?` | Необязательный, при задании `>= 1`. |
-| `occurredAt` | `string?` (`DateTimeOffset`) | Необязательный момент завершения (`>= ActualStartAt`); по умолчанию текущее UTC-время. |
-| `actualStartAt` | `string?` (`DateTimeOffset`) | Необязательный (используется, если шаг ещё был `Pending` и не имел `ActualStartAt`). |
+| `occurredAt` | `string?` (`DateTimeOffset`) | Необязательный момент завершения (`>= ActualStartAt`, не `default`, диапазон UTC `1970-01-01..2999-12-31`); по умолчанию текущее UTC-время. |
+| `actualStartAt` | `string?` (`DateTimeOffset`) | Необязательный (не `default`, диапазон UTC `1970-01-01..2999-12-31`; используется, если шаг ещё был `Pending` и не имел `ActualStartAt`; на уже `Active` шаге игнорируется). |
 | `notes` | `string?` | Необязательный, до `4000` символов, без `\0`. Непустое значение перезаписывает `Notes` шага; `null`/пробелы оставляют существующее значение без изменений. |
 
-**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `BrewSessionId`, `StepId`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `OccurredAt`, `Notes`), `NotFound` (`BrewSessionId`, `StepId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`).
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `BrewSessionId`, `StepId`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `OccurredAt`, `ActualStartAt`, `Notes`), `NotFound` (`BrewSessionId`, `StepId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`).
 
 **Успешный ответ:** [`BrewSessionStepTransitionResult`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Results/BrewSessionStepTransitionResult.cs).
 
@@ -218,7 +218,7 @@
 | `stepId` | `string` (UUID) | Обязательный, не пустой GUID шага (`Active` или `Pending`). |
 | `expectedSessionConcurrencyVersion` | `long` | Обязательный, `>= 1`. |
 | `expectedStepConcurrencyVersion` | `long?` | Необязательный, при задании `>= 1`. |
-| `reachedAt` | `string?` (`DateTimeOffset`) | Необязательный фактический момент достижения (`>= ActualStartAt`); по умолчанию текущее UTC-время. |
+| `reachedAt` | `string?` (`DateTimeOffset`) | Необязательный фактический момент достижения (`>= ActualStartAt`, не `default`, диапазон UTC `1970-01-01..2999-12-31`); по умолчанию текущее UTC-время. |
 | `reportedTemperatureC` | `decimal?` | Необязательный, `-273.15..500` °C; сохраняется в `Metadata` события. |
 | `autoStartNextStep` | `bool` | Необязательный, по умолчанию `true`. |
 | `notes` | `string?` | Необязательный, до `4000` символов, без `\0`. Непустое значение перезаписывает `Notes` шага; `null`/пробелы оставляют существующее значение без изменений. |
@@ -255,8 +255,8 @@
 | `stepId` | `string` (UUID) | Обязательный, не пустой GUID шага в статусе `Active` или `Completed`. |
 | `expectedSessionConcurrencyVersion` | `long` | Обязательный, `>= 1`. |
 | `expectedStepConcurrencyVersion` | `long?` | Необязательный, при задании `>= 1`. |
-| `actualStartAt` | `BrewSessionFieldPatch<DateTimeOffset>` | Необязательный патч фактического начала (хотя бы один из `actualStartAt`/`actualEndAt` должен быть задан; `default(DateTimeOffset)` отклоняется с `InvalidRequest("ActualStartAt")`; сдвиг `ActualStartAt` позже существующего `ActualEndAt` возвращает `InvalidRequest("ActualEndAt")`). |
-| `actualEndAt` | `BrewSessionFieldPatch<DateTimeOffset>` | Необязательный патч фактического завершения (допустим только для шага `Completed`; должен быть `>= ActualStartAt`; `default(DateTimeOffset)` отклоняется с `InvalidRequest("ActualEndAt")`). |
+| `actualStartAt` | `BrewSessionFieldPatch<DateTimeOffset>` | Необязательный патч фактического начала (хотя бы один из `actualStartAt`/`actualEndAt` должен быть задан; `default(DateTimeOffset)` и даты вне `1970-01-01..2999-12-31` отклоняются с `InvalidRequest("ActualStartAt")`; сдвиг `ActualStartAt` позже существующего `ActualEndAt` возвращает `InvalidRequest("ActualEndAt")`). |
+| `actualEndAt` | `BrewSessionFieldPatch<DateTimeOffset>` | Необязательный патч фактического завершения (допустим только для шага `Completed`; должен быть `>= ActualStartAt`; `default(DateTimeOffset)` и даты вне `1970-01-01..2999-12-31` отклоняются с `InvalidRequest("ActualEndAt")`). |
 | `reason` | `string?` | Необязательный, до `500` символов после `Trim()`, без `\0`. |
 
 **Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `BrewSessionId`, `StepId`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `ActualStartAt`, `ActualEndAt`, `Reason`), `NotFound` (`BrewSessionId`, `StepId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`).

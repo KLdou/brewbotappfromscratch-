@@ -341,6 +341,30 @@ public sealed class BrewSessionLifecycleCommandsTests
         Assert.NotEqual(hash1, repo.LastMetadata!.RequestHash);
     }
 
+    [Theory]
+    [MemberData(nameof(InvalidTimestamps))]
+    public async Task StartSessionAsync_rejects_default_and_out_of_range_started_at(
+        DateTimeOffset invalid
+    )
+    {
+        var commands = CreateSut(ownerId, new FakeSessionWriteRepo());
+
+        var res = await commands.StartSessionAsync(
+            new StartBrewSessionCommand("k1", planId, 1L, StartedAt: invalid)
+        );
+
+        Assert.Equal(CommandFailureKind.InvalidRequest, res.Error!.Kind);
+        Assert.Equal("StartedAt", res.Error.Field);
+    }
+
+    public static TheoryData<DateTimeOffset> InvalidTimestamps =>
+        [
+            default,
+            new DateTimeOffset(1969, 12, 31, 23, 59, 59, TimeSpan.Zero),
+            new DateTimeOffset(3000, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            DateTimeOffset.MaxValue,
+        ];
+
     private static BrewSessionLifecycleCommands CreateSut(
         Guid userId,
         FakeSessionWriteRepo repo,

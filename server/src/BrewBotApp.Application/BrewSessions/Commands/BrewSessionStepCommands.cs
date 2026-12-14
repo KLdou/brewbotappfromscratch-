@@ -71,9 +71,17 @@ public sealed class BrewSessionStepCommands : IBrewSessionStepCommands
             return Task.FromResult(CommandResult<BrewSessionStepTransitionResult>.Failure(error!));
         }
 
-        DateTimeOffset? normalizedOccurredAt = command.OccurredAt.HasValue
-            ? BrewSessionValidation.NormalizeUtcToMicroseconds(command.OccurredAt.Value)
-            : null;
+        if (
+            !BrewSessionValidation.TryNormalizeOptionalTimestamp(
+                command.OccurredAt,
+                "OccurredAt",
+                out var normalizedOccurredAt,
+                out error
+            )
+        )
+        {
+            return Task.FromResult(CommandResult<BrewSessionStepTransitionResult>.Failure(error!));
+        }
 
         var requestHash = BrewSessionStepStartRequestHash.Compute(
             command.BrewSessionId,
@@ -148,12 +156,23 @@ public sealed class BrewSessionStepCommands : IBrewSessionStepCommands
             return Task.FromResult(CommandResult<BrewSessionStepTransitionResult>.Failure(error!));
         }
 
-        DateTimeOffset? normalizedOccurredAt = command.OccurredAt.HasValue
-            ? BrewSessionValidation.NormalizeUtcToMicroseconds(command.OccurredAt.Value)
-            : null;
-        DateTimeOffset? normalizedActualStartAt = command.ActualStartAt.HasValue
-            ? BrewSessionValidation.NormalizeUtcToMicroseconds(command.ActualStartAt.Value)
-            : null;
+        if (
+            !BrewSessionValidation.TryNormalizeOptionalTimestamp(
+                command.OccurredAt,
+                "OccurredAt",
+                out var normalizedOccurredAt,
+                out error
+            )
+            || !BrewSessionValidation.TryNormalizeOptionalTimestamp(
+                command.ActualStartAt,
+                "ActualStartAt",
+                out var normalizedActualStartAt,
+                out error
+            )
+        )
+        {
+            return Task.FromResult(CommandResult<BrewSessionStepTransitionResult>.Failure(error!));
+        }
 
         if (
             normalizedOccurredAt.HasValue
@@ -254,9 +273,17 @@ public sealed class BrewSessionStepCommands : IBrewSessionStepCommands
             return Task.FromResult(CommandResult<BrewSessionStepTransitionResult>.Failure(error!));
         }
 
-        DateTimeOffset? normalizedReachedAt = command.ReachedAt.HasValue
-            ? BrewSessionValidation.NormalizeUtcToMicroseconds(command.ReachedAt.Value)
-            : null;
+        if (
+            !BrewSessionValidation.TryNormalizeOptionalTimestamp(
+                command.ReachedAt,
+                "ReachedAt",
+                out var normalizedReachedAt,
+                out error
+            )
+        )
+        {
+            return Task.FromResult(CommandResult<BrewSessionStepTransitionResult>.Failure(error!));
+        }
 
         var requestHash = BrewSessionTemperatureReachedRequestHash.Compute(
             command.BrewSessionId,
@@ -336,22 +363,38 @@ public sealed class BrewSessionStepCommands : IBrewSessionStepCommands
             );
         }
 
-        if (command.ActualStartAt.IsSpecified && command.ActualStartAt.Value == default)
+        if (command.ActualStartAt.IsSpecified)
         {
-            return Task.FromResult(
-                CommandResult<BrewSessionStepTransitionResult>.Failure(
-                    new CommandError(CommandFailureKind.InvalidRequest, "ActualStartAt")
+            if (
+                !BrewSessionValidation.TryNormalizeTimestamp(
+                    command.ActualStartAt.Value,
+                    "ActualStartAt",
+                    out _,
+                    out error
                 )
-            );
+            )
+            {
+                return Task.FromResult(
+                    CommandResult<BrewSessionStepTransitionResult>.Failure(error!)
+                );
+            }
         }
 
-        if (command.ActualEndAt.IsSpecified && command.ActualEndAt.Value == default)
+        if (command.ActualEndAt.IsSpecified)
         {
-            return Task.FromResult(
-                CommandResult<BrewSessionStepTransitionResult>.Failure(
-                    new CommandError(CommandFailureKind.InvalidRequest, "ActualEndAt")
+            if (
+                !BrewSessionValidation.TryNormalizeTimestamp(
+                    command.ActualEndAt.Value,
+                    "ActualEndAt",
+                    out _,
+                    out error
                 )
-            );
+            )
+            {
+                return Task.FromResult(
+                    CommandResult<BrewSessionStepTransitionResult>.Failure(error!)
+                );
+            }
         }
 
         var normalizedStart = command.ActualStartAt.IsSpecified

@@ -375,4 +375,100 @@ public sealed class BrewSessionStepSchedulerTests
         Assert.Equal(2, dupRecalc.Count);
         Assert.All(dupRecalc, e => Assert.Equal(dupId, e.StepId));
     }
+
+    private static BrewSessionStepScheduler.StepScheduleNode Node(
+        Guid id,
+        Guid? parent,
+        int position,
+        string status,
+        int? duration,
+        int? offset,
+        DateTimeOffset? estStart = null,
+        DateTimeOffset? estEnd = null,
+        DateTimeOffset? actStart = null,
+        DateTimeOffset? actEnd = null
+    ) => new(id, parent, position, status, duration, offset, estStart, estEnd, actStart, actEnd);
+
+    [Fact]
+    public void Point_offset_child_does_not_break_sequential_chain_in_initial_and_recalculated_estimates()
+    {
+        var root = Guid.Parse("00000000-0000-0000-0000-000000000201");
+        var point = Guid.Parse("00000000-0000-0000-0000-000000000202");
+        var seq = Guid.Parse("00000000-0000-0000-0000-000000000203");
+
+        var pending = new[]
+        {
+            Node(root, null, 0, "Pending", 3600, null),
+            Node(point, root, 0, "Pending", null, 600),
+            Node(seq, root, 1, "Pending", 300, null),
+        };
+
+        var initial = BrewSessionStepScheduler
+            .ComputeInitialEstimates(t0, pending)
+            .ToDictionary(e => e.StepId);
+        Assert.Equal(t0.AddMinutes(10), initial[point].EstimatedStartAt);
+        Assert.Null(initial[point].EstimatedEndAt);
+        Assert.Equal(t0, initial[seq].EstimatedStartAt);
+        Assert.Equal(t0.AddMinutes(5), initial[seq].EstimatedEndAt);
+
+        foreach (var pointStatus in new[] { "Pending", "Active", "Completed" })
+        {
+            var nodes = new[]
+            {
+                Node(root, null, 0, "Active", 3600, null, t0, t0.AddHours(1), t0, null),
+                Node(
+                    point,
+                    root,
+                    0,
+                    pointStatus,
+                    null,
+                    600,
+                    t0.AddMinutes(10),
+                    null,
+                    pointStatus == "Pending" ? null : t0.AddMinutes(10),
+                    pointStatus == "Completed" ? t0.AddMinutes(10) : null
+                ),
+                Node(seq, root, 1, "Pending", 300, null),
+            };
+            var recalculated = BrewSessionStepScheduler
+                .RecalculateDependentEstimates(nodes)
+                .ToDictionary(e => e.StepId);
+            Assert.Equal(t0, recalculated[seq].EstimatedStartAt);
+            Assert.Equal(t0.AddMinutes(5), recalculated[seq].EstimatedEndAt);
+        }
+    }
+
+    [Fact]
+    public void Extreme_dates_do_not_throw_and_yield_null_estimates()
+    {
+        var root = Guid.Parse("00000000-0000-0000-0000-000000000301");
+        var child = Guid.Parse("00000000-0000-0000-0000-000000000302");
+        var nodes = new[]
+        {
+            Node(root, null, 0, "Pending", int.MaxValue, null),
+            Node(child, root, 0, "Pending", int.MaxValue, int.MaxValue),
+        };
+
+        var estimates = BrewSessionStepScheduler
+            .ComputeInitialEstimates(DateTimeOffset.MaxValue.AddDays(-1), nodes)
+            .ToDictionary(e => e.StepId);
+        Assert.Null(estimates[root].EstimatedEndAt);
+        Assert.Null(estimates[child].EstimatedStartAt);
+
+        var recalculated = BrewSessionStepScheduler.RecalculateDependentEstimates([
+            Node(
+                root,
+                null,
+                0,
+                "Active",
+                int.MaxValue,
+                null,
+                DateTimeOffset.MaxValue.AddDays(-1),
+                null,
+                DateTimeOffset.MaxValue.AddDays(-1),
+                null
+            ),
+        ]);
+        Assert.Single(recalculated);
+    }
 }

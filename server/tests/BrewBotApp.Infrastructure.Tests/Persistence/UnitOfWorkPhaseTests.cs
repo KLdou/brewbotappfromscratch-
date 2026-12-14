@@ -9,6 +9,77 @@ namespace BrewBotApp.Infrastructure.Tests.Persistence;
 public sealed class UnitOfWorkPhaseTests
 {
     [Fact]
+    public async Task Rollback_clean_on_read_only_transaction_does_not_poison_unit_of_work()
+    {
+        var session = new RecordingSession();
+        var unitOfWork = new EfUnitOfWork(session, TimeProvider.System);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+
+        await transaction.RollbackCleanAsync();
+        await transaction.DisposeAsync();
+
+        Assert.Equal(new[] { "begin", "rollback", "transaction-dispose" }, session.Events);
+
+        await unitOfWork.SaveChangesAsync();
+        await using var next = await unitOfWork.BeginTransactionAsync();
+        await next.CommitAsync();
+    }
+
+    [Fact]
+    public async Task Rollback_clean_fails_and_poisons_when_changes_are_pending()
+    {
+        var session = new RecordingSession { HasPendingChanges = true };
+        var unitOfWork = new EfUnitOfWork(session, TimeProvider.System);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transaction.RollbackCleanAsync());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => unitOfWork.SaveChangesAsync());
+    }
+
+    [Fact]
+    public async Task Rollback_clean_fails_and_poisons_after_a_flush_inside_the_transaction()
+    {
+        var session = new RecordingSession();
+        var unitOfWork = new EfUnitOfWork(session, TimeProvider.System);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+        await unitOfWork.SaveChangesAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transaction.RollbackCleanAsync());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => unitOfWork.SaveChangesAsync());
+    }
+
+    [Fact]
+    public async Task Rollback_clean_fails_and_poisons_after_query_fault()
+    {
+        var session = new RecordingSession();
+        var unitOfWork = new EfUnitOfWork(session, TimeProvider.System);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+        session.HasQueryFault = true;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transaction.RollbackCleanAsync());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            unitOfWork.BeginTransactionAsync()
+        );
+    }
+
+    [Fact]
+    public async Task Rollback_clean_rollback_failure_poisons_unit_of_work()
+    {
+        var failure = new IOException("rollback failed");
+        var session = new RecordingSession { RollbackFailure = failure };
+        var unitOfWork = new EfUnitOfWork(session, TimeProvider.System);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+
+        var actual = await Assert.ThrowsAsync<IOException>(() => transaction.RollbackCleanAsync());
+
+        Assert.Same(failure, actual);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => unitOfWork.SaveChangesAsync());
+    }
+
+    [Fact]
     public async Task Direct_saves_can_repeat_without_an_explicit_transaction()
     {
         var session = new RecordingSession();
@@ -767,6 +838,8 @@ public sealed class UnitOfWorkPhaseTests
     private sealed class RecordingSession : IUnitOfWorkSession
     {
         public bool HasQueryFault { get; set; }
+
+        public bool HasPendingChanges { get; set; }
 
         public IQueryable<T> GetTable<T>()
             where T : class => Array.Empty<T>().AsQueryable();
