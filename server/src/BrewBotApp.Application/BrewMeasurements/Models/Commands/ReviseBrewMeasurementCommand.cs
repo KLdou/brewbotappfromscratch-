@@ -6,6 +6,6 @@ public sealed record ReviseBrewMeasurementCommand(
     long ExpectedSessionConcurrencyVersion,
     Guid MeasurementId,
     Guid ExpectedCurrentRevisionId,
-    BrewObservationInput Observation,
+    BrewObservationReplacement Observation,
     string? ConfirmedPreviewHash = null
 );

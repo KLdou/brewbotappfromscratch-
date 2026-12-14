@@ -16,6 +16,7 @@ namespace BrewBotApp.Infrastructure.Repositories;
 public sealed partial class BrewMeasurementWriteRepository(
     IUnitOfWork unitOfWork,
     BrewBotDbContext dbContext,
+    IBrewMeasurementConfirmationContext confirmationContext,
     TimeProvider? timeProvider = null
 ) : IBrewMeasurementWriteRepository
 {
@@ -30,6 +31,8 @@ public sealed partial class BrewMeasurementWriteRepository(
         unitOfWork ?? throw new ArgumentNullException(nameof(unitOfWork));
     private readonly BrewBotDbContext dbContext =
         dbContext ?? throw new ArgumentNullException(nameof(dbContext));
+    private readonly IBrewMeasurementConfirmationContext confirmationContext =
+        confirmationContext ?? throw new ArgumentNullException(nameof(confirmationContext));
     private readonly TimeProvider timeProvider = timeProvider ?? TimeProvider.System;
 
     public async Task<CommandResult<BrewMeasurementWriteResult>> RecordAsync(
@@ -46,6 +49,10 @@ public sealed partial class BrewMeasurementWriteRepository(
             cancellationToken
         );
 
+        var obs = command.Command.Observation;
+        var needsAccountLock = NeedsOwnerSettingsForRecord(obs);
+        var needsEquipmentLock = NeedsEquipmentLockForRecord(obs);
+
         var (replayResult, beginError) = await this.TryBeginIdempotentOperationAsync(
             ownerId,
             command.Command.IdempotencyKey,
@@ -54,9 +61,11 @@ public sealed partial class BrewMeasurementWriteRepository(
             command.Command.BrewSessionId,
             expectedMeasurementId: null,
             command.Command.ExpectedSessionConcurrencyVersion,
-            command.Command.Observation,
+            obs,
             expectedConfirmedPreviewHash: null,
             isRevision: false,
+            needsAccountLock,
+            needsEquipmentLock,
             transaction,
             cancellationToken
         );
@@ -81,7 +90,6 @@ public sealed partial class BrewMeasurementWriteRepository(
             return await RollbackCleanAndFailAsync(transaction, sessionError, cancellationToken);
         }
 
-        var obs = command.Command.Observation;
         var stepError = await this.ValidateOwnedStepAsync(
             ownerId,
             session!.Id,
@@ -319,6 +327,34 @@ public sealed partial class BrewMeasurementWriteRepository(
         return CommandResult<BrewMeasurementWriteResult>.Failure(error);
     }
 
+    private static bool NeedsOwnerSettingsForRecord(BrewObservationInput obs) =>
+        obs.ObservedTimeZone is null
+        || (
+            string.Equals(obs.Kind, "Density", StringComparison.Ordinal)
+            && (obs.RawUnit is null || (obs.Method is null && obs.DeviceId is null))
+        );
+
+    private static bool NeedsEquipmentLockForRecord(BrewObservationInput obs) =>
+        obs.DeviceId.HasValue
+        || (string.Equals(obs.Kind, "Density", StringComparison.Ordinal) && obs.Method is null);
+
+    private static BrewObservationInput ToObservationInput(BrewObservationReplacement obs) =>
+        new(
+            obs.Kind,
+            obs.RawValue,
+            obs.ObservedOn,
+            obs.RawUnit,
+            obs.Method,
+            obs.DeviceId,
+            obs.ObservedTimeZone,
+            obs.ObservedAt,
+            obs.Stage,
+            obs.StepId,
+            obs.FermentationContext,
+            obs.TemperatureC,
+            obs.Notes
+        );
+
     private async Task<(
         CommandResult<BrewMeasurementWriteResult>? ReplayResult,
         CommandError? Error
@@ -333,6 +369,8 @@ public sealed partial class BrewMeasurementWriteRepository(
         BrewObservationInput intentObservation,
         string? expectedConfirmedPreviewHash,
         bool isRevision,
+        bool needsAccountLock,
+        bool needsEquipmentLock,
         IUnitOfWorkTransaction transaction,
         CancellationToken cancellationToken
     )
@@ -395,6 +433,24 @@ public sealed partial class BrewMeasurementWriteRepository(
 
             await transaction.CommitAsync(cancellationToken);
             return (CommandResult<BrewMeasurementWriteResult>.Success(payload!), null);
+        }
+
+        if (needsAccountLock)
+        {
+            await AccountWriteLocks.AcquireOwnerAccountLockAsync(
+                this.dbContext,
+                ownerId,
+                cancellationToken
+            );
+        }
+
+        if (needsEquipmentLock)
+        {
+            await EquipmentWriteLocks.AcquireOwnerEquipmentLockAsync(
+                this.dbContext,
+                ownerId,
+                cancellationToken
+            );
         }
 
         await BrewSessionWriteLocks.AcquireOwnerSessionLockAsync(
@@ -629,14 +685,7 @@ public sealed partial class BrewMeasurementWriteRepository(
     )
     {
         OwnerMeasurementSettingsProjection? settings = null;
-        var needsSettings =
-            obs.ObservedTimeZone is null
-            || (
-                string.Equals(obs.Kind, "Density", StringComparison.Ordinal)
-                && (obs.RawUnit is null || (obs.Method is null && obs.DeviceId is null))
-            );
-
-        if (needsSettings)
+        if (NeedsOwnerSettingsForRecord(obs))
         {
             settings = await BuildOwnerSettingsQueryable(
                     this.unitOfWork.GetTable<UserSettingsRow>(),

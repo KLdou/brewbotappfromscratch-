@@ -16,13 +16,13 @@ public sealed class BrewMeasurementRequestHashTests
     {
         var obsA = new BrewObservationInput(
             "Density",
-            1.020m,
+            1.0200m,
             new DateOnly(2026, 12, 14),
             "SG",
             "Hydrometer",
             deviceId,
             "Europe/Minsk",
-            new DateTimeOffset(2026, 12, 13, 22, 30, 0, TimeSpan.Zero),
+            new DateTimeOffset(2026, 12, 13, 22, 30, 0, TimeSpan.Zero).AddMicroseconds(123456),
             "Fermentation",
             stepId,
             "AlcoholPresent",
@@ -33,7 +33,15 @@ public sealed class BrewMeasurementRequestHashTests
         {
             RawValue = 1.02m,
             TemperatureC = 20m,
-            ObservedAt = new DateTimeOffset(2026, 12, 14, 1, 30, 0, TimeSpan.FromHours(3)),
+            ObservedAt = new DateTimeOffset(
+                2026,
+                12,
+                14,
+                1,
+                30,
+                0,
+                TimeSpan.FromHours(3)
+            ).AddMicroseconds(123456),
         };
 
         var hashA = BrewMeasurementRequestHash.ComputeRecordHash(
@@ -142,13 +150,28 @@ public sealed class BrewMeasurementRequestHashTests
             )
         );
 
+        var baseReplacement = new BrewObservationReplacement(
+            baseObs.Kind,
+            baseObs.RawValue,
+            baseObs.ObservedOn,
+            baseObs.RawUnit!,
+            baseObs.Method!,
+            baseObs.DeviceId,
+            baseObs.ObservedTimeZone!,
+            baseObs.ObservedAt,
+            baseObs.Stage,
+            baseObs.StepId,
+            baseObs.FermentationContext,
+            baseObs.TemperatureC,
+            baseObs.Notes
+        );
         var reviseBase = new ReviseBrewMeasurementCommand(
             "k",
             sessionId,
             4,
             measurementId,
             revisionId,
-            baseObs
+            baseReplacement
         );
         var reviseHash = BrewMeasurementRequestHash.ComputeReviseHash(reviseBase);
         Assert.NotEqual(baseHash, reviseHash);

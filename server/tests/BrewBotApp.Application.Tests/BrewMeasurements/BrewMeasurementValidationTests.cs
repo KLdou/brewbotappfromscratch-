@@ -179,8 +179,19 @@ public sealed class BrewMeasurementValidationTests
     [Fact]
     public void TryValidateRecord_validates_observed_at_calendar_date_in_iana_timezone_and_rejects_unknown_zone_or_submicroseconds()
     {
-        // 2026-12-13T22:30:00Z is 2026-12-14T01:30:00+03:00 in Europe/Minsk
-        var instantUtc = new DateTimeOffset(2026, 12, 13, 22, 30, 0, TimeSpan.Zero);
+        // 2026-12-13T22:30:00.123456Z is 2026-12-14T01:30:00.123456+03:00 in Europe/Minsk
+        var instantUtc = new DateTimeOffset(2026, 12, 13, 22, 30, 0, TimeSpan.Zero).AddMicroseconds(
+            123456
+        );
+        var instantMinsk = new DateTimeOffset(
+            2026,
+            12,
+            14,
+            1,
+            30,
+            0,
+            TimeSpan.FromHours(3)
+        ).AddMicroseconds(123456);
 
         var matchingDate = new RecordBrewMeasurementCommand(
             "tz-ok",
@@ -196,7 +207,22 @@ public sealed class BrewMeasurementValidationTests
                 ObservedAt: instantUtc
             )
         );
-        Assert.True(BrewMeasurementWriteValidation.TryValidateRecord(matchingDate, out _, out _));
+        Assert.True(
+            BrewMeasurementWriteValidation.TryValidateRecord(matchingDate, out var normUtc, out _)
+        );
+
+        var matchingMinskOffset = matchingDate with
+        {
+            Observation = matchingDate.Observation with { ObservedAt = instantMinsk },
+        };
+        Assert.True(
+            BrewMeasurementWriteValidation.TryValidateRecord(
+                matchingMinskOffset,
+                out var normMinsk,
+                out _
+            )
+        );
+        Assert.Equal(normUtc!.Observation.ObservedAt, normMinsk!.Observation.ObservedAt);
 
         var mismatchingDate = matchingDate with
         {
@@ -231,15 +257,77 @@ public sealed class BrewMeasurementValidationTests
     }
 
     [Fact]
+    public void TryValidateRecord_checks_numeric_28_12_volume_and_18_6_temperature_bounds()
+    {
+        var maxVolume = new RecordBrewMeasurementCommand(
+            "vol-max",
+            sessionId,
+            1,
+            new BrewObservationInput(
+                "Volume",
+                9999999999999999.999999999999m,
+                sampleDate,
+                "ml",
+                "Volumetric",
+                ObservedTimeZone: "Europe/Minsk"
+            )
+        );
+        Assert.True(BrewMeasurementWriteValidation.TryValidateRecord(maxVolume, out _, out _));
+
+        var overflowVolume = maxVolume with
+        {
+            Observation = maxVolume.Observation with { RawValue = 10000000000000000m },
+        };
+        Assert.False(
+            BrewMeasurementWriteValidation.TryValidateRecord(overflowVolume, out _, out var volErr)
+        );
+        Assert.Equal(CommandFailureKind.InvalidRequest, volErr?.Kind);
+        Assert.Equal("RawValue", volErr?.Field);
+
+        var maxTemp = new RecordBrewMeasurementCommand(
+            "temp-max",
+            sessionId,
+            1,
+            new BrewObservationInput(
+                "Density",
+                1.050m,
+                sampleDate,
+                "SG",
+                "Hydrometer",
+                ObservedTimeZone: "Europe/Minsk",
+                TemperatureC: 999999999999.999999m
+            )
+        );
+        Assert.True(BrewMeasurementWriteValidation.TryValidateRecord(maxTemp, out _, out _));
+
+        var overflowTemp = maxTemp with
+        {
+            Observation = maxTemp.Observation with { TemperatureC = 1000000000000m },
+        };
+        Assert.False(
+            BrewMeasurementWriteValidation.TryValidateRecord(overflowTemp, out _, out var tempErr)
+        );
+        Assert.Equal(CommandFailureKind.InvalidRequest, tempErr?.Kind);
+        Assert.Equal("TemperatureC", tempErr?.Field);
+    }
+
+    [Fact]
     public void TryValidateRevise_requires_explicit_unit_method_and_timezone()
     {
-        var baseObs = new BrewObservationInput(
+        var baseObs = new BrewObservationReplacement(
             "Density",
             1.018m,
             sampleDate,
             "SG",
             "Hydrometer",
-            ObservedTimeZone: "Europe/Minsk"
+            null,
+            "Europe/Minsk",
+            null,
+            "Unknown",
+            null,
+            "Unknown",
+            null,
+            null
         );
         var valid = new ReviseBrewMeasurementCommand(
             "rev-1",
@@ -251,13 +339,13 @@ public sealed class BrewMeasurementValidationTests
         );
         Assert.True(BrewMeasurementWriteValidation.TryValidateRevise(valid, out _, out _));
 
-        var missingUnit = valid with { Observation = baseObs with { RawUnit = null } };
+        var missingUnit = valid with { Observation = baseObs with { RawUnit = null! } };
         Assert.False(
             BrewMeasurementWriteValidation.TryValidateRevise(missingUnit, out _, out var unitErr)
         );
         Assert.Equal("RawUnit", unitErr?.Field);
 
-        var missingMethod = valid with { Observation = baseObs with { Method = null } };
+        var missingMethod = valid with { Observation = baseObs with { Method = null! } };
         Assert.False(
             BrewMeasurementWriteValidation.TryValidateRevise(
                 missingMethod,
@@ -267,7 +355,7 @@ public sealed class BrewMeasurementValidationTests
         );
         Assert.Equal("Method", methodErr?.Field);
 
-        var missingZone = valid with { Observation = baseObs with { ObservedTimeZone = null } };
+        var missingZone = valid with { Observation = baseObs with { ObservedTimeZone = null! } };
         Assert.False(
             BrewMeasurementWriteValidation.TryValidateRevise(missingZone, out _, out var tzErr)
         );
@@ -378,6 +466,21 @@ public sealed class BrewMeasurementValidationTests
             ObservedTimeZone: "Europe/Minsk",
             Stage: stage
         );
+        var replacement = new BrewObservationReplacement(
+            "PH",
+            5.31m,
+            sampleDate,
+            "pH",
+            "PhMeter",
+            null,
+            "Europe/Minsk",
+            null,
+            stage,
+            null,
+            "Unknown",
+            null,
+            null
+        );
 
         Assert.False(
             BrewMeasurementWriteValidation.TryValidateRecord(
@@ -397,7 +500,7 @@ public sealed class BrewMeasurementValidationTests
                     2,
                     measurementId,
                     revisionId,
-                    obs
+                    replacement
                 ),
                 out _,
                 out var revErr
@@ -417,7 +520,9 @@ public sealed class BrewMeasurementValidationTests
     [InlineData("FG", "Density", "Fermentation", "AlcoholPresent", true)]
     [InlineData("FG", "Density", "Packaging", "AlcoholPresent", true)]
     [InlineData("FG", "Density", "Fermentation", "BeforeAlcohol", true)]
+    [InlineData("FG", "Density", "Packaging", "BeforeAlcohol", true)]
     [InlineData("FG", "Density", "Fermentation", "Unknown", false)]
+    [InlineData("FG", "Density", "Packaging", "Unknown", false)]
     [InlineData("FG", "Density", "PostBoil", "AlcoholPresent", false)]
     [InlineData("PreBoilVolume", "Volume", "PreBoil", "Unknown", true)]
     [InlineData("PostBoilVolume", "Volume", "PostBoil", "BeforeAlcohol", true)]

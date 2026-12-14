@@ -31,7 +31,7 @@ public static class BrewMeasurementRequestHash
         writer.WriteInt64(normalizedCommand.ExpectedSessionConcurrencyVersion);
         writer.WriteGuid(normalizedCommand.MeasurementId);
         writer.WriteGuid(normalizedCommand.ExpectedCurrentRevisionId);
-        WriteObservation(writer, normalizedCommand.Observation);
+        WriteReplacement(writer, normalizedCommand.Observation);
         writer.WriteNullableString(normalizedCommand.ConfirmedPreviewHash);
         return writer.ComputeHexHash();
     }
@@ -46,24 +46,26 @@ public static class BrewMeasurementRequestHash
         BrewObservationSnapshot proposedSnapshot,
         IReadOnlyList<string> sortedRoles,
         Guid? currentCalculationId,
-        IReadOnlyList<string> consequences
+        IReadOnlyList<string> consequenceCodes,
+        DateTimeOffset issuedAtUtc,
+        DateTimeOffset expiresAtUtc
     )
     {
         ArgumentNullException.ThrowIfNull(normalizedCommand);
         ArgumentNullException.ThrowIfNull(currentSnapshot);
         ArgumentNullException.ThrowIfNull(proposedSnapshot);
         ArgumentNullException.ThrowIfNull(sortedRoles);
-        ArgumentNullException.ThrowIfNull(consequences);
+        ArgumentNullException.ThrowIfNull(consequenceCodes);
 
         var writer = new HashWriter();
-        writer.WriteString("BrewMeasurementRevisePreview:v1");
+        writer.WriteString("BrewMeasurementRevisePreview:v2");
         writer.WriteGuid(ownerId);
         writer.WriteString(normalizedCommand.IdempotencyKey);
         writer.WriteGuid(normalizedCommand.BrewSessionId);
         writer.WriteInt64(normalizedCommand.ExpectedSessionConcurrencyVersion);
         writer.WriteGuid(normalizedCommand.MeasurementId);
         writer.WriteGuid(normalizedCommand.ExpectedCurrentRevisionId);
-        WriteObservation(writer, normalizedCommand.Observation);
+        WriteReplacement(writer, normalizedCommand.Observation);
         writer.WriteInt64(currentSessionConcurrencyVersion);
         writer.WriteInt64(currentMeasurementConcurrencyVersion);
         writer.WriteGuid(currentRevisionId);
@@ -76,13 +78,33 @@ public static class BrewMeasurementRequestHash
         }
 
         writer.WriteNullableGuid(currentCalculationId);
-        writer.WriteInt32(consequences.Count);
-        foreach (var consequence in consequences)
+        writer.WriteInt32(consequenceCodes.Count);
+        foreach (var code in consequenceCodes)
         {
-            writer.WriteString(consequence);
+            writer.WriteString(code);
         }
 
+        writer.WriteInt64(issuedAtUtc.ToUniversalTime().Ticks);
+        writer.WriteInt64(expiresAtUtc.ToUniversalTime().Ticks);
+
         return writer.ComputeHexHash();
+    }
+
+    private static void WriteReplacement(HashWriter writer, BrewObservationReplacement observation)
+    {
+        writer.WriteString(observation.Kind);
+        writer.WriteDecimal(observation.RawValue);
+        writer.WriteDateOnly(observation.ObservedOn);
+        writer.WriteNullableString(observation.RawUnit);
+        writer.WriteNullableString(observation.Method);
+        writer.WriteNullableGuid(observation.DeviceId);
+        writer.WriteNullableString(observation.ObservedTimeZone);
+        writer.WriteNullableUtcDateTimeOffset(observation.ObservedAt);
+        writer.WriteString(observation.Stage);
+        writer.WriteNullableGuid(observation.StepId);
+        writer.WriteString(observation.FermentationContext);
+        writer.WriteNullableDecimal(observation.TemperatureC);
+        writer.WriteNullableString(observation.Notes);
     }
 
     private static void WriteObservation(HashWriter writer, BrewObservationInput observation)

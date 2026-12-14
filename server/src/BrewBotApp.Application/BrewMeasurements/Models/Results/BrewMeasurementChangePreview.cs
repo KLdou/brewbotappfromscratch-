@@ -6,5 +6,7 @@ public sealed record BrewMeasurementChangePreview(
     IReadOnlyList<string> AffectedRoles,
     Guid? CurrentCalculationId,
     IReadOnlyList<string> Consequences,
+    DateTimeOffset IssuedAtUtc,
+    DateTimeOffset ExpiresAtUtc,
     string PreviewHash
 );

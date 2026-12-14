@@ -1,8 +1,10 @@
 using System.IO;
+using BrewBotApp.Application.BrewMeasurements;
 using BrewBotApp.Application.BrewMeasurements.Models.Commands;
 using BrewBotApp.Application.Common.Commands;
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
+using BrewBotApp.Infrastructure.Persistence.Models.Communication;
 using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
 using BrewBotApp.Infrastructure.Persistence.Models.Identity;
 using BrewBotApp.Infrastructure.Repositories;
@@ -27,7 +29,12 @@ public sealed class BrewMeasurementWriteTransactionTests
         session.FlushFailure = new DbUpdateConcurrencyException("stale session");
         var uow = new EfUnitOfWork(session, new FixedTimeProvider(fixedNow));
         var db = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(fixedNow);
-        var repo = new BrewMeasurementWriteRepository(uow, db, new FixedTimeProvider(fixedNow));
+        var repo = new BrewMeasurementWriteRepository(
+            uow,
+            db,
+            new UnavailableBrewMeasurementConfirmationContext(),
+            new FixedTimeProvider(fixedNow)
+        );
 
         var result = await repo.RecordAsync(
             ownerId,
@@ -55,7 +62,12 @@ public sealed class BrewMeasurementWriteTransactionTests
         session.FlushFailure = originalFailure;
         var uow = new EfUnitOfWork(session, new FixedTimeProvider(fixedNow));
         var db = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(fixedNow);
-        var repo = new BrewMeasurementWriteRepository(uow, db, new FixedTimeProvider(fixedNow));
+        var repo = new BrewMeasurementWriteRepository(
+            uow,
+            db,
+            new UnavailableBrewMeasurementConfirmationContext(),
+            new FixedTimeProvider(fixedNow)
+        );
 
         var actual = await Assert.ThrowsAsync<IOException>(() =>
             repo.RecordAsync(
@@ -82,7 +94,12 @@ public sealed class BrewMeasurementWriteTransactionTests
         session.FlushFailure = new OperationCanceledException("cancelled during flush");
         var uow = new EfUnitOfWork(session, new FixedTimeProvider(fixedNow));
         var db = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(fixedNow);
-        var repo = new BrewMeasurementWriteRepository(uow, db, new FixedTimeProvider(fixedNow));
+        var repo = new BrewMeasurementWriteRepository(
+            uow,
+            db,
+            new UnavailableBrewMeasurementConfirmationContext(),
+            new FixedTimeProvider(fixedNow)
+        );
 
         await Assert.ThrowsAsync<OperationCanceledException>(() =>
             repo.RecordAsync(
@@ -111,18 +128,24 @@ public sealed class BrewMeasurementWriteTransactionTests
         var raceRepo = new BrewMeasurementWriteRepository(
             raceUow,
             BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(fixedNow),
+            new UnavailableBrewMeasurementConfirmationContext(),
             new FixedTimeProvider(fixedNow)
         );
 
-        var revObs = new BrewObservationInput(
+        var revObs = new BrewObservationReplacement(
             "Density",
             1.050m,
             observedDate,
             "SG",
             "Hydrometer",
-            ObservedTimeZone: "Europe/Minsk",
-            Stage: "PostBoil",
-            FermentationContext: "BeforeAlcohol"
+            null,
+            "Europe/Minsk",
+            null,
+            "PostBoil",
+            null,
+            "BeforeAlcohol",
+            null,
+            null
         );
         var raceRes = await raceRepo.ReviseAsync(
             ownerId,
@@ -150,6 +173,7 @@ public sealed class BrewMeasurementWriteTransactionTests
         var p2Repo = new BrewMeasurementWriteRepository(
             p2Uow,
             BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(fixedNow),
+            new UnavailableBrewMeasurementConfirmationContext(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -173,9 +197,11 @@ public sealed class BrewMeasurementWriteTransactionTests
         // 3. Preview clean rollback leaves the SAME EfUnitOfWork scope usable for subsequent confirmation
         var previewSession = CreateSeededSessionWithMeasurement(selectedAsOg: true);
         var previewUow = new EfUnitOfWork(previewSession, new FixedTimeProvider(fixedNow));
+        var confirmationContext = new TestBrewMeasurementConfirmationContext();
         var previewRepo = new BrewMeasurementWriteRepository(
             previewUow,
             BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(fixedNow),
+            confirmationContext,
             new FixedTimeProvider(fixedNow)
         );
 
@@ -195,6 +221,20 @@ public sealed class BrewMeasurementWriteTransactionTests
         Assert.Equal(1, previewSession.RollbackCount);
         Assert.Equal(0, previewSession.CommitCount);
 
+        confirmationContext.Current = new BrewMeasurementConfirmation(
+            ownerId,
+            "BrewMeasurementRevise",
+            "tx-rev-preview",
+            sessionId,
+            measurementId,
+            preview.Value.Preview!.PreviewHash,
+            preview.Value.Preview.IssuedAtUtc,
+            preview.Value.Preview.ExpiresAtUtc,
+            fixedNow,
+            SourceMessageId: null,
+            CallbackDigest: Enumerable.Repeat((byte)0x5A, 32).ToArray()
+        );
+
         var confirmed = await previewRepo.ReviseAsync(
             ownerId,
             BrewMeasurementWriteRepositoryTests.PrepareRevise(
@@ -204,7 +244,7 @@ public sealed class BrewMeasurementWriteTransactionTests
                 measurementId,
                 rev1Id,
                 revObs,
-                preview.Value.Preview!.PreviewHash
+                preview.Value.Preview.PreviewHash
             )
         );
         Assert.True(confirmed.IsSuccess, $"Unexpected error: {confirmed.Error}");
@@ -323,6 +363,7 @@ public sealed class BrewMeasurementWriteTransactionTests
         public List<MeasurementRevisionRow> Revisions { get; } = [];
         public List<BrewMeasurementSelectionRow> Selections { get; } = [];
         public List<BrewEventRow> Events { get; } = [];
+        public List<ConversationMessageRow> Messages { get; } = [];
 
         public bool HasQueryFault { get; set; }
         public bool HasPendingChanges { get; private set; }
@@ -390,6 +431,12 @@ public sealed class BrewMeasurementWriteTransactionTests
             if (typeof(T) == typeof(BrewEventRow))
             {
                 return (IQueryable<T>)new TestAsyncEnumerable<BrewEventRow>(this.Events);
+            }
+
+            if (typeof(T) == typeof(ConversationMessageRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<ConversationMessageRow>(this.Messages);
             }
 
             throw new NotSupportedException($"Unexpected table {typeof(T).Name}");

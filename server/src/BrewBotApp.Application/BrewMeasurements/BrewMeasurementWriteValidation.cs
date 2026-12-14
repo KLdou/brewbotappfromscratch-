@@ -227,9 +227,31 @@ public static class BrewMeasurementWriteValidation
             normalizedPreviewHash = trimmedHash;
         }
 
+        if (command.Observation is null)
+        {
+            error = new CommandError(CommandFailureKind.InvalidRequest, "Observation");
+            return false;
+        }
+
+        var asInput = new BrewObservationInput(
+            command.Observation.Kind,
+            command.Observation.RawValue,
+            command.Observation.ObservedOn,
+            command.Observation.RawUnit,
+            command.Observation.Method,
+            command.Observation.DeviceId,
+            command.Observation.ObservedTimeZone,
+            command.Observation.ObservedAt,
+            command.Observation.Stage,
+            command.Observation.StepId,
+            command.Observation.FermentationContext,
+            command.Observation.TemperatureC,
+            command.Observation.Notes
+        );
+
         if (
             !TryNormalizeObservation(
-                command.Observation,
+                asInput,
                 isRevision: true,
                 out var normalizedObservation,
                 out error
@@ -239,13 +261,29 @@ public static class BrewMeasurementWriteValidation
             return false;
         }
 
+        var normalizedReplacement = new BrewObservationReplacement(
+            normalizedObservation!.Kind,
+            normalizedObservation.RawValue,
+            normalizedObservation.ObservedOn,
+            normalizedObservation.RawUnit!,
+            normalizedObservation.Method!,
+            normalizedObservation.DeviceId,
+            normalizedObservation.ObservedTimeZone!,
+            normalizedObservation.ObservedAt,
+            normalizedObservation.Stage,
+            normalizedObservation.StepId,
+            normalizedObservation.FermentationContext,
+            normalizedObservation.TemperatureC,
+            normalizedObservation.Notes
+        );
+
         normalized = new ReviseBrewMeasurementCommand(
             normalizedKey,
             command.BrewSessionId,
             command.ExpectedSessionConcurrencyVersion,
             command.MeasurementId,
             command.ExpectedCurrentRevisionId,
-            normalizedObservation!,
+            normalizedReplacement,
             normalizedPreviewHash
         );
         error = null;

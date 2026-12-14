@@ -1,4 +1,8 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using BrewBotApp.Application.BrewMeasurements;
 using BrewBotApp.Application.BrewMeasurements.Models.Commands;
 using BrewBotApp.Application.Common.Commands;
 using BrewBotApp.Infrastructure.Repositories;
@@ -18,16 +22,20 @@ public sealed class BrewMeasurementWriteReplayTests
     {
         var uow = new BrewMeasurementWriteRepositoryTests.MeasurementCapturingUnitOfWork();
         var db = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(fixedNow);
+        var confirmation = new UnavailableBrewMeasurementConfirmationContext();
         var time = new BrewMeasurementWriteRepositoryTests.FixedTimeProvider(fixedNow);
 
         Assert.Throws<ArgumentNullException>(() =>
-            new BrewMeasurementWriteRepository(null!, db, time)
+            new BrewMeasurementWriteRepository(null!, db, confirmation, time)
         );
         Assert.Throws<ArgumentNullException>(() =>
-            new BrewMeasurementWriteRepository(uow, null!, time)
+            new BrewMeasurementWriteRepository(uow, null!, confirmation, time)
+        );
+        Assert.Throws<ArgumentNullException>(() =>
+            new BrewMeasurementWriteRepository(uow, db, null!, time)
         );
 
-        var repo = new BrewMeasurementWriteRepository(uow, db, time);
+        var repo = new BrewMeasurementWriteRepository(uow, db, confirmation, time);
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
@@ -63,6 +71,7 @@ public sealed class BrewMeasurementWriteReplayTests
         var repo = new BrewMeasurementWriteRepository(
             uow,
             db,
+            new UnavailableBrewMeasurementConfirmationContext(),
             new BrewMeasurementWriteRepositoryTests.FixedTimeProvider(fixedNow)
         );
 
@@ -77,20 +86,31 @@ public sealed class BrewMeasurementWriteReplayTests
         var first = await repo.RecordAsync(ownerId, prepared);
         Assert.True(first.IsSuccess, $"Unexpected error: {first.Error}");
         Assert.False(first.Value!.WasReplayed);
-        Assert.Equal(2, capturedLocks.Count);
-        Assert.Equal(
-            InventoryWriteLocks.ComputeIdempotencyLockKey(ownerId, "rec-1"),
-            capturedLocks[0]
+        // Omitted ObservedTimeZone reads UserSettings -> acquires Idempotency -> Account -> Session
+        var expectedAccountLockKey = BinaryPrimitives.ReadInt64BigEndian(
+            SHA256.HashData(Encoding.UTF8.GetBytes($"brewbot:account:v1:{ownerId:N}"))
         );
-        Assert.Equal(BrewSessionWriteLocks.ComputeOwnerSessionLockKey(ownerId), capturedLocks[1]);
+        Assert.Equal(
+            [
+                InventoryWriteLocks.ComputeIdempotencyLockKey(ownerId, "rec-1"),
+                expectedAccountLockKey,
+                BrewSessionWriteLocks.ComputeOwnerSessionLockKey(ownerId),
+            ],
+            capturedLocks
+        );
 
         // Cancel session and change settings; replay must still return original response before session/settings checks
         uow.Sessions[0].Status = "Cancelled";
         uow.Settings[0].TimeZone = "UTC";
+        capturedLocks.Clear();
 
         var replay = await repo.RecordAsync(ownerId, prepared);
         Assert.True(replay.IsSuccess, $"Unexpected error: {replay.Error}");
         Assert.True(replay.Value!.WasReplayed);
+        Assert.Equal(
+            [InventoryWriteLocks.ComputeIdempotencyLockKey(ownerId, "rec-1")],
+            capturedLocks
+        );
         Assert.Equal(first.Value.OperationId, replay.Value.OperationId);
         Assert.Equal(first.Value.MeasurementId, replay.Value.MeasurementId);
         Assert.Equal(first.Value.RevisionId, replay.Value.RevisionId);
@@ -134,6 +154,7 @@ public sealed class BrewMeasurementWriteReplayTests
         var repo = new BrewMeasurementWriteRepository(
             uow,
             db,
+            new UnavailableBrewMeasurementConfirmationContext(),
             new BrewMeasurementWriteRepositoryTests.FixedTimeProvider(fixedNow)
         );
 
@@ -194,6 +215,7 @@ public sealed class BrewMeasurementWriteReplayTests
         var repo = new BrewMeasurementWriteRepository(
             uow,
             db,
+            new UnavailableBrewMeasurementConfirmationContext(),
             new BrewMeasurementWriteRepositoryTests.FixedTimeProvider(fixedNow)
         );
 
@@ -312,9 +334,11 @@ public sealed class BrewMeasurementWriteReplayTests
             null
         );
         var db = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(fixedNow);
+        var confirmationContext = new TestBrewMeasurementConfirmationContext();
         var repo = new BrewMeasurementWriteRepository(
             uow,
             db,
+            confirmationContext,
             new BrewMeasurementWriteRepositoryTests.FixedTimeProvider(fixedNow)
         );
 
@@ -351,10 +375,12 @@ public sealed class BrewMeasurementWriteReplayTests
         );
 
         // Preview for 1.050
-        var obs2 = obs1 with
-        {
-            RawValue = 1.050m,
-        };
+        var obs2 = BrewMeasurementWriteRepositoryTests.ToReplacement(
+            obs1 with
+            {
+                RawValue = 1.050m,
+            }
+        );
         var prev = await repo.ReviseAsync(
             ownerId,
             BrewMeasurementWriteRepositoryTests.PrepareRevise(
@@ -369,10 +395,23 @@ public sealed class BrewMeasurementWriteReplayTests
         var oldPreviewHash = prev.Value!.Preview!.PreviewHash;
 
         // Stale preview: changed value (1.048) with same key and oldPreviewHash -> Conflict(ConfirmedPreviewHash), 0 writes
-        var obs2Modified = obs1 with
+        var obs2Modified = obs2 with
         {
             RawValue = 1.048m,
         };
+        confirmationContext.Current = new BrewMeasurementConfirmation(
+            ownerId,
+            "BrewMeasurementRevise",
+            "rev-og",
+            sessionId,
+            mId,
+            oldPreviewHash,
+            prev.Value.Preview.IssuedAtUtc,
+            prev.Value.Preview.ExpiresAtUtc,
+            fixedNow,
+            SourceMessageId: null,
+            CallbackDigest: Enumerable.Repeat((byte)0x11, 32).ToArray()
+        );
         var stale = await repo.ReviseAsync(
             ownerId,
             BrewMeasurementWriteRepositoryTests.PrepareRevise(
@@ -390,6 +429,7 @@ public sealed class BrewMeasurementWriteReplayTests
         Assert.Single(uow.Revisions);
 
         // Fresh preview for 1.048 succeeds, then confirm succeeds (R2)
+        confirmationContext.Current = null;
         var freshPrev = await repo.ReviseAsync(
             ownerId,
             BrewMeasurementWriteRepositoryTests.PrepareRevise(
@@ -402,6 +442,19 @@ public sealed class BrewMeasurementWriteReplayTests
             )
         );
         Assert.True(freshPrev.IsSuccess);
+        confirmationContext.Current = new BrewMeasurementConfirmation(
+            ownerId,
+            "BrewMeasurementRevise",
+            "rev-og",
+            sessionId,
+            mId,
+            freshPrev.Value!.Preview!.PreviewHash,
+            freshPrev.Value.Preview.IssuedAtUtc,
+            freshPrev.Value.Preview.ExpiresAtUtc,
+            fixedNow,
+            SourceMessageId: null,
+            CallbackDigest: Enumerable.Repeat((byte)0x22, 32).ToArray()
+        );
         var confirmCmd = BrewMeasurementWriteRepositoryTests.PrepareRevise(
             "rev-og",
             sessionId,
@@ -409,17 +462,18 @@ public sealed class BrewMeasurementWriteReplayTests
             mId,
             r1Id,
             obs2Modified,
-            freshPrev.Value!.Preview!.PreviewHash
+            freshPrev.Value.Preview.PreviewHash
         );
         var confirmedR2 = await repo.ReviseAsync(ownerId, confirmCmd);
         Assert.True(confirmedR2.IsSuccess);
         Assert.Equal(2, confirmedR2.Value!.RevisionNumber);
 
         // Apply a subsequent R3 revision
-        var obs3 = obs1 with
+        var obs3 = obs2 with
         {
             RawValue = 1.047m,
         };
+        confirmationContext.Current = null;
         var prevR3 = await repo.ReviseAsync(
             ownerId,
             BrewMeasurementWriteRepositoryTests.PrepareRevise(
@@ -431,6 +485,19 @@ public sealed class BrewMeasurementWriteReplayTests
                 obs3
             )
         );
+        confirmationContext.Current = new BrewMeasurementConfirmation(
+            ownerId,
+            "BrewMeasurementRevise",
+            "rev-og-3",
+            sessionId,
+            mId,
+            prevR3.Value!.Preview!.PreviewHash,
+            prevR3.Value.Preview.IssuedAtUtc,
+            prevR3.Value.Preview.ExpiresAtUtc,
+            fixedNow,
+            SourceMessageId: null,
+            CallbackDigest: Enumerable.Repeat((byte)0x33, 32).ToArray()
+        );
         var confirmedR3 = await repo.ReviseAsync(
             ownerId,
             BrewMeasurementWriteRepositoryTests.PrepareRevise(
@@ -440,7 +507,7 @@ public sealed class BrewMeasurementWriteReplayTests
                 mId,
                 confirmedR2.Value.RevisionId.Value,
                 obs3,
-                prevR3.Value!.Preview!.PreviewHash
+                prevR3.Value.Preview.PreviewHash
             )
         );
         Assert.True(confirmedR3.IsSuccess);
@@ -450,7 +517,8 @@ public sealed class BrewMeasurementWriteReplayTests
         var r2Audit = uow.Audits.Single(a => a.OperationId == confirmedR2.Value.OperationId);
         var r2AuditJson = r2Audit.Details!.RootElement.GetRawText();
 
-        // Replay exact confirmed R2 request after R3 -> returns R2 with WasReplayed=true
+        // Replay exact confirmed R2 request after R3 WITHOUT active confirmation context -> returns R2 with WasReplayed=true
+        confirmationContext.Current = null;
         var replayR2 = await repo.ReviseAsync(ownerId, confirmCmd);
         Assert.True(replayR2.IsSuccess, $"Unexpected error: {replayR2.Error}");
         Assert.True(replayR2.Value!.WasReplayed);

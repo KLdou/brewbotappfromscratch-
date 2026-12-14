@@ -34,6 +34,21 @@ public sealed class BrewMeasurementCommandsTests
             "Hydrometer",
             ObservedTimeZone: "Europe/Minsk"
         );
+        var replacement = new BrewObservationReplacement(
+            "Density",
+            1.020m,
+            new DateOnly(2026, 12, 13),
+            "SG",
+            "Hydrometer",
+            null,
+            "Europe/Minsk",
+            null,
+            "Unknown",
+            null,
+            "Unknown",
+            null,
+            null
+        );
         var recordCommand = new RecordBrewMeasurementCommand("read-1", sessionId, 4, observation);
         var reviseCommand = new ReviseBrewMeasurementCommand(
             "rev-1",
@@ -41,7 +56,7 @@ public sealed class BrewMeasurementCommandsTests
             5,
             measurementId,
             revisionId,
-            observation
+            replacement
         );
 
         await Assert.ThrowsAsync<OperationCanceledException>(() =>
@@ -170,13 +185,20 @@ public sealed class BrewMeasurementCommandsTests
             new FakeCommandAccessService(ownerId, null),
             repository
         );
-        var observation = new BrewObservationInput(
+        var observation = new BrewObservationReplacement(
             "Density",
             1.018m,
             new DateOnly(2026, 12, 13),
             "SG",
             "Hydrometer",
-            ObservedTimeZone: "Europe/Minsk"
+            null,
+            "Europe/Minsk",
+            null,
+            "Unknown",
+            null,
+            "Unknown",
+            null,
+            null
         );
         var validHash = new string('a', 64);
 
@@ -269,12 +291,34 @@ public sealed class BrewMeasurementCommandsTests
             ObservedTimeZone: "Europe/Minsk",
             Stage: stage
         );
+        var phReplacement = new BrewObservationReplacement(
+            "PH",
+            5.31m,
+            new DateOnly(2026, 12, 13),
+            "pH",
+            "PhMeter",
+            null,
+            "Europe/Minsk",
+            null,
+            stage,
+            null,
+            "Unknown",
+            null,
+            null
+        );
 
         var rec = await sut.RecordAsync(
             new RecordBrewMeasurementCommand("ph-1", sessionId, 1, phObs)
         );
         var rev = await sut.ReviseAsync(
-            new ReviseBrewMeasurementCommand("ph-2", sessionId, 2, measurementId, revisionId, phObs)
+            new ReviseBrewMeasurementCommand(
+                "ph-2",
+                sessionId,
+                2,
+                measurementId,
+                revisionId,
+                phReplacement
+            )
         );
 
         Assert.Equal(CommandFailureKind.InvalidRequest, rec.Error?.Kind);

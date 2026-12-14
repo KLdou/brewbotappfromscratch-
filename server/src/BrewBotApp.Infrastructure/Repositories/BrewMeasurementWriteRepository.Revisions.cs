@@ -33,9 +33,11 @@ public sealed partial class BrewMeasurementWriteRepository
             command.Command.BrewSessionId,
             command.Command.MeasurementId,
             command.Command.ExpectedSessionConcurrencyVersion,
-            command.Command.Observation,
+            ToObservationInput(command.Command.Observation),
             command.Command.ConfirmedPreviewHash,
             isRevision: true,
+            needsAccountLock: false,
+            needsEquipmentLock: command.Command.Observation.DeviceId.HasValue,
             transaction,
             cancellationToken
         );
@@ -194,7 +196,8 @@ public sealed partial class BrewMeasurementWriteRepository
             )
             .ToListAsync(cancellationToken);
 
-        string? confirmedPreviewHash = null;
+        var now = NormalizeUtcToMicroseconds(this.timeProvider.GetUtcNow());
+        VerifiedMeasurementConfirmation? verifiedConfirmation = null;
         if (selectedRoles.Count > 0)
         {
             foreach (var role in selectedRoles)
@@ -221,21 +224,39 @@ public sealed partial class BrewMeasurementWriteRepository
                 selectedRoles,
                 session.CurrentCalculationId
             );
-            var expectedPreviewHash = BrewMeasurementRequestHash.ComputeRevisePreviewHash(
-                ownerId,
-                command.Command,
-                session.ConcurrencyVersion,
-                measurement.ConcurrencyVersion,
-                currentRevisionId,
-                currentSnapshot,
-                proposedSnapshot!,
-                selectedRoles,
+            var consequenceCodes = BrewMeasurementRoleRules.BuildRevisionConsequenceCodes(
                 session.CurrentCalculationId,
-                consequences
+                selectedRoles
             );
 
             if (command.Command.ConfirmedPreviewHash is null)
             {
+                if (now > DateTimeOffset.MaxValue - confirmationLifetime)
+                {
+                    return await RollbackCleanAndFailAsync(
+                        transaction,
+                        new CommandError(CommandFailureKind.Conflict, "ConfirmedPreviewHash"),
+                        cancellationToken
+                    );
+                }
+
+                var issuedAtUtc = now;
+                var expiresAtUtc = issuedAtUtc + confirmationLifetime;
+                var previewHash = BrewMeasurementRequestHash.ComputeRevisePreviewHash(
+                    ownerId,
+                    command.Command,
+                    session.ConcurrencyVersion,
+                    measurement.ConcurrencyVersion,
+                    currentRevisionId,
+                    currentSnapshot,
+                    proposedSnapshot!,
+                    selectedRoles,
+                    session.CurrentCalculationId,
+                    consequenceCodes,
+                    issuedAtUtc,
+                    expiresAtUtc
+                );
+
                 await transaction.RollbackCleanAsync(cancellationToken);
                 var preview = new BrewMeasurementChangePreview(
                     currentRevisionId,
@@ -243,7 +264,9 @@ public sealed partial class BrewMeasurementWriteRepository
                     selectedRoles,
                     session.CurrentCalculationId,
                     consequences,
-                    expectedPreviewHash
+                    issuedAtUtc,
+                    expiresAtUtc,
+                    previewHash
                 );
                 return CommandResult<BrewMeasurementWriteResult>.Success(
                     new BrewMeasurementWriteResult(
@@ -262,22 +285,30 @@ public sealed partial class BrewMeasurementWriteRepository
                 );
             }
 
-            if (
-                !string.Equals(
-                    command.Command.ConfirmedPreviewHash,
-                    expectedPreviewHash,
-                    StringComparison.Ordinal
-                )
-            )
+            var (verified, confirmationError) = await this.ValidateTrustedConfirmationAsync(
+                ownerId,
+                command,
+                session.ConcurrencyVersion,
+                measurement.ConcurrencyVersion,
+                currentRevisionId,
+                currentSnapshot,
+                proposedSnapshot!,
+                selectedRoles,
+                session.CurrentCalculationId,
+                consequenceCodes,
+                now,
+                cancellationToken
+            );
+            if (confirmationError is not null)
             {
                 return await RollbackCleanAndFailAsync(
                     transaction,
-                    new CommandError(CommandFailureKind.Conflict, "ConfirmedPreviewHash"),
+                    confirmationError,
                     cancellationToken
                 );
             }
 
-            confirmedPreviewHash = expectedPreviewHash;
+            verifiedConfirmation = verified;
         }
         else if (command.Command.ConfirmedPreviewHash is not null)
         {
@@ -288,7 +319,6 @@ public sealed partial class BrewMeasurementWriteRepository
             );
         }
 
-        var now = NormalizeUtcToMicroseconds(this.timeProvider.GetUtcNow());
         var operationId = Guid.NewGuid();
         var newRevisionId = Guid.NewGuid();
         var newRevisionNumber = currentRevision.RevisionNumber + 1;
@@ -305,6 +335,13 @@ public sealed partial class BrewMeasurementWriteRepository
             now
         );
         operation.TargetSessionId = session.Id;
+        if (verifiedConfirmation is not null)
+        {
+            operation.ConfirmedAt = verifiedConfirmation.ConfirmedAtUtc;
+            operation.ConfirmedPreviewHash = verifiedConfirmation.PreviewHash;
+            operation.ConfirmationSourceMessageId = verifiedConfirmation.SourceMessageId;
+            operation.ConfirmationCallbackDigest = verifiedConfirmation.CallbackDigestCopy;
+        }
 
         var newRevision = CreateRevisionRow(
             newRevisionId,
@@ -361,7 +398,7 @@ public sealed partial class BrewMeasurementWriteRepository
             Action = reviseOperationKind,
             Details = BrewMeasurementAuditSnapshots.CreateOperationAudit(
                 result,
-                confirmedPreviewHash
+                verifiedConfirmation?.PreviewHash
             ),
             CreatedAt = now,
         };
@@ -400,7 +437,7 @@ public sealed partial class BrewMeasurementWriteRepository
         CommandError? Error
     )> ResolveReviseObservationSnapshotAsync(
         Guid ownerId,
-        BrewObservationInput obs,
+        BrewObservationReplacement obs,
         MeasurementRevisionRow currentRevision,
         CancellationToken cancellationToken
     )

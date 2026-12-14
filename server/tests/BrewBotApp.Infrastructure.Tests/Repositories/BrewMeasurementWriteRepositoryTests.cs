@@ -1,12 +1,14 @@
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
+using BrewBotApp.Application.BrewMeasurements;
 using BrewBotApp.Application.BrewMeasurements.Commands;
 using BrewBotApp.Application.BrewMeasurements.Models.Commands;
 using BrewBotApp.Application.Common.Commands;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
+using BrewBotApp.Infrastructure.Persistence.Models.Communication;
 using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
 using BrewBotApp.Infrastructure.Persistence.Models.Identity;
 using BrewBotApp.Infrastructure.Repositories;
@@ -41,7 +43,12 @@ public sealed class BrewMeasurementWriteRepositoryTests
         SeedDevice(uow, refDeviceId, refEquipId, "Refractometer", "ATC Refractometer", wcf: 1.04m);
 
         var db = CreateDummyDbContext(fixedNow);
-        var repo = new BrewMeasurementWriteRepository(uow, db, new FixedTimeProvider(fixedNow));
+        var repo = new BrewMeasurementWriteRepository(
+            uow,
+            db,
+            new UnavailableBrewMeasurementConfirmationContext(),
+            new FixedTimeProvider(fixedNow)
+        );
 
         var obs = new BrewObservationInput("Density", 1.020m, observedDate, "SG", "Hydrometer");
         var res = await repo.RecordAsync(ownerId, PrepareRecord("rec-1", sessionId, 4, obs));
@@ -86,7 +93,12 @@ public sealed class BrewMeasurementWriteRepositoryTests
         SeedDevice(uow, refDeviceId, refEquipId, "Refractometer", "ATC Refractometer", wcf: 1.04m);
 
         var db = CreateDummyDbContext(fixedNow);
-        var repo = new BrewMeasurementWriteRepository(uow, db, new FixedTimeProvider(fixedNow));
+        var repo = new BrewMeasurementWriteRepository(
+            uow,
+            db,
+            new UnavailableBrewMeasurementConfirmationContext(),
+            new FixedTimeProvider(fixedNow)
+        );
 
         // Omitted unit, method, deviceId, timezone -> resolved from settings & DefaultDensityDeviceId
         var obs = new BrewObservationInput(
@@ -135,7 +147,12 @@ public sealed class BrewMeasurementWriteRepositoryTests
         var uow = new MeasurementCapturingUnitOfWork();
         SeedSession(uow, "Cancelled", version: 1);
         var db = CreateDummyDbContext(fixedNow);
-        var repo = new BrewMeasurementWriteRepository(uow, db, new FixedTimeProvider(fixedNow));
+        var repo = new BrewMeasurementWriteRepository(
+            uow,
+            db,
+            new UnavailableBrewMeasurementConfirmationContext(),
+            new FixedTimeProvider(fixedNow)
+        );
 
         var obs = new BrewObservationInput(
             "Density",
@@ -215,7 +232,13 @@ public sealed class BrewMeasurementWriteRepositoryTests
         );
 
         var db = CreateDummyDbContext(fixedNow);
-        var repo = new BrewMeasurementWriteRepository(uow, db, new FixedTimeProvider(fixedNow));
+        var confirmationContext = new TestBrewMeasurementConfirmationContext();
+        var repo = new BrewMeasurementWriteRepository(
+            uow,
+            db,
+            confirmationContext,
+            new FixedTimeProvider(fixedNow)
+        );
 
         // 1. Record M1/R1 (v4 -> v5)
         var recObs = new BrewObservationInput(
@@ -254,11 +277,7 @@ public sealed class BrewMeasurementWriteRepositoryTests
         uow.Equipment[0].Name = "Renamed Hydrometer";
 
         // 2. Revise without ConfirmedPreviewHash -> Preview, zero new writes, session stays v5
-        var revObs = recObs with
-        {
-            RawValue = 1.050m,
-            Notes = "Corrected reading",
-        };
+        var revObs = ToReplacement(recObs with { RawValue = 1.050m, Notes = "Corrected reading" });
         var previewRes = await repo.ReviseAsync(
             ownerId,
             PrepareRevise("rev-og", sessionId, 5, m1Id, r1Id, revObs)
@@ -275,6 +294,8 @@ public sealed class BrewMeasurementWriteRepositoryTests
         Assert.Equal(r1Id, previewRes.Value.Preview!.CurrentRevisionId);
         Assert.Equal(["OG"], previewRes.Value.Preview.AffectedRoles);
         Assert.Equal(calcId, previewRes.Value.Preview.CurrentCalculationId);
+        Assert.Equal(fixedNow, previewRes.Value.Preview.IssuedAtUtc);
+        Assert.Equal(fixedNow.AddMinutes(30), previewRes.Value.Preview.ExpiresAtUtc);
         Assert.Contains(
             previewRes.Value.Preview.Consequences,
             c => c.Contains("refractometer", StringComparison.OrdinalIgnoreCase)
@@ -285,7 +306,21 @@ public sealed class BrewMeasurementWriteRepositoryTests
         Assert.Single(uow.Revisions);
         Assert.Single(uow.Operations);
 
-        // 3. Wrong preview hash -> Conflict(ConfirmedPreviewHash), zero writes
+        // 3. Wrong preview hash with trusted context -> Conflict(ConfirmedPreviewHash), zero writes
+        var digest = Enumerable.Repeat((byte)0xAB, 32).ToArray();
+        confirmationContext.Current = new BrewMeasurementConfirmation(
+            ownerId,
+            "BrewMeasurementRevise",
+            "rev-og",
+            sessionId,
+            m1Id,
+            previewRes.Value.Preview.PreviewHash,
+            previewRes.Value.Preview.IssuedAtUtc,
+            previewRes.Value.Preview.ExpiresAtUtc,
+            fixedNow,
+            SourceMessageId: null,
+            CallbackDigest: digest
+        );
         var wrongHash = await repo.ReviseAsync(
             ownerId,
             PrepareRevise("rev-og", sessionId, 5, m1Id, r1Id, revObs, new string('0', 64))
@@ -295,7 +330,7 @@ public sealed class BrewMeasurementWriteRepositoryTests
         Assert.Equal("ConfirmedPreviewHash", wrongHash.Error?.Field);
         Assert.True(uow.LastTransaction!.RolledBackCleanly);
 
-        // 4. Confirm with exact PreviewHash -> commits R2, session v6, role retained, CurrentCalculationId cleared
+        // 4. Confirm with exact PreviewHash + trusted confirmation -> commits R2, session v6, role retained, CurrentCalculationId cleared
         var confirmed = await repo.ReviseAsync(
             ownerId,
             PrepareRevise(
@@ -319,9 +354,11 @@ public sealed class BrewMeasurementWriteRepositoryTests
         Assert.Equal("OG", uow.Selections[0].Role);
         Assert.Null(uow.Sessions[0].CurrentCalculationId);
         Assert.Equal("MeasurementRevised", uow.Events[^1].Kind);
-        // DomainOperation confirmation evidence columns remain null to honor ck_domain_operation_confirmation_evidence
-        Assert.Null(uow.Operations[^1].ConfirmedPreviewHash);
-        Assert.Null(uow.Operations[^1].ConfirmedAt);
+        Assert.Equal(previewRes.Value.Preview.PreviewHash, uow.Operations[^1].ConfirmedPreviewHash);
+        Assert.Equal(fixedNow, uow.Operations[^1].ConfirmedAt);
+        Assert.Null(uow.Operations[^1].ConfirmationSourceMessageId);
+        Assert.Equal(digest, uow.Operations[^1].ConfirmationCallbackDigest);
+        Assert.NotSame(digest, uow.Operations[^1].ConfirmationCallbackDigest);
     }
 
     [Fact]
@@ -330,7 +367,12 @@ public sealed class BrewMeasurementWriteRepositoryTests
         var uow = new MeasurementCapturingUnitOfWork();
         SeedSession(uow, "Fermenting", version: 4);
         var db = CreateDummyDbContext(fixedNow);
-        var repo = new BrewMeasurementWriteRepository(uow, db, new FixedTimeProvider(fixedNow));
+        var repo = new BrewMeasurementWriteRepository(
+            uow,
+            db,
+            new UnavailableBrewMeasurementConfirmationContext(),
+            new FixedTimeProvider(fixedNow)
+        );
 
         var recObs = new BrewObservationInput(
             "Density",
@@ -349,7 +391,7 @@ public sealed class BrewMeasurementWriteRepositoryTests
         // No-op revise -> Conflict(Observation)
         var noop = await repo.ReviseAsync(
             ownerId,
-            PrepareRevise("rev-noop", sessionId, 5, m1Id, r1Id, recObs)
+            PrepareRevise("rev-noop", sessionId, 5, m1Id, r1Id, ToReplacement(recObs))
         );
         Assert.Equal(CommandFailureKind.Conflict, noop.Error?.Kind);
         Assert.Equal("Observation", noop.Error?.Field);
@@ -363,13 +405,20 @@ public sealed class BrewMeasurementWriteRepositoryTests
                 5,
                 m1Id,
                 r1Id,
-                new BrewObservationInput(
+                new BrewObservationReplacement(
                     "PH",
                     5.3m,
                     observedDate,
                     "pH",
                     "PhMeter",
-                    ObservedTimeZone: "UTC"
+                    null,
+                    "UTC",
+                    null,
+                    "Mash",
+                    null,
+                    "Unknown",
+                    null,
+                    null
                 )
             )
         );
@@ -385,10 +434,7 @@ public sealed class BrewMeasurementWriteRepositoryTests
                 5,
                 m1Id,
                 r1Id,
-                recObs with
-                {
-                    RawValue = 1.050m,
-                },
+                ToReplacement(recObs with { RawValue = 1.050m }),
                 new string('a', 64)
             )
         );
@@ -418,10 +464,7 @@ public sealed class BrewMeasurementWriteRepositoryTests
                 5,
                 m1Id,
                 r1Id,
-                recObs with
-                {
-                    Stage = "Fermentation",
-                }
+                ToReplacement(recObs with { Stage = "Fermentation" })
             )
         );
         Assert.Equal(CommandFailureKind.Conflict, incompatibleRole.Error?.Kind);
@@ -431,7 +474,14 @@ public sealed class BrewMeasurementWriteRepositoryTests
         uow.Revisions[0].IsVoid = true;
         var voidRev = await repo.ReviseAsync(
             ownerId,
-            PrepareRevise("rev-void", sessionId, 5, m1Id, r1Id, recObs with { RawValue = 1.049m })
+            PrepareRevise(
+                "rev-void",
+                sessionId,
+                5,
+                m1Id,
+                r1Id,
+                ToReplacement(recObs with { RawValue = 1.049m })
+            )
         );
         Assert.Equal(CommandFailureKind.Conflict, voidRev.Error?.Kind);
         Assert.Equal("MeasurementId", voidRev.Error?.Field);
@@ -455,7 +505,12 @@ public sealed class BrewMeasurementWriteRepositoryTests
         SeedDevice(uow, refDeviceId, refEquipId, "Refractometer", "ATC Refractometer", wcf: 1.04m);
 
         var db = CreateDummyDbContext(fixedNow);
-        var repo = new BrewMeasurementWriteRepository(uow, db, new FixedTimeProvider(fixedNow));
+        var repo = new BrewMeasurementWriteRepository(
+            uow,
+            db,
+            new UnavailableBrewMeasurementConfirmationContext(),
+            new FixedTimeProvider(fixedNow)
+        );
 
         var rec = await repo.RecordAsync(
             ownerId,
@@ -487,14 +542,20 @@ public sealed class BrewMeasurementWriteRepositoryTests
                 2,
                 mId,
                 r1Id,
-                new BrewObservationInput(
+                new BrewObservationReplacement(
                     "Density",
                     12.5m,
                     observedDate,
                     "Brix",
                     "Refractometer",
-                    DeviceId: refDeviceId,
-                    ObservedTimeZone: "UTC"
+                    refDeviceId,
+                    "UTC",
+                    null,
+                    "Unknown",
+                    null,
+                    "Unknown",
+                    null,
+                    null
                 )
             )
         );
@@ -512,14 +573,20 @@ public sealed class BrewMeasurementWriteRepositoryTests
                 3,
                 mId,
                 switched.Value.RevisionId!.Value,
-                new BrewObservationInput(
+                new BrewObservationReplacement(
                     "Density",
                     12.4m,
                     observedDate,
                     "Brix",
                     "Refractometer",
-                    DeviceId: null,
-                    ObservedTimeZone: "UTC"
+                    null,
+                    "UTC",
+                    null,
+                    "Unknown",
+                    null,
+                    "Unknown",
+                    null,
+                    null
                 )
             )
         );
@@ -538,13 +605,20 @@ public sealed class BrewMeasurementWriteRepositoryTests
                 4,
                 mId,
                 cleared.Value.RevisionId!.Value,
-                new BrewObservationInput(
+                new BrewObservationReplacement(
                     "Density",
                     12.3m,
                     observedDate,
                     "Brix",
                     "Refractometer",
-                    ObservedTimeZone: "UTC"
+                    null,
+                    "UTC",
+                    null,
+                    "Unknown",
+                    null,
+                    "Unknown",
+                    null,
+                    null
                 )
             )
         );
@@ -605,7 +679,12 @@ public sealed class BrewMeasurementWriteRepositoryTests
         );
 
         var db = CreateDummyDbContext(fixedNow);
-        var repo = new BrewMeasurementWriteRepository(uow, db, new FixedTimeProvider(fixedNow));
+        var repo = new BrewMeasurementWriteRepository(
+            uow,
+            db,
+            new UnavailableBrewMeasurementConfirmationContext(),
+            new FixedTimeProvider(fixedNow)
+        );
 
         // Cross-session step -> NotFound(StepId)
         var crossStep = await repo.RecordAsync(
@@ -699,13 +778,20 @@ public sealed class BrewMeasurementWriteRepositoryTests
                 2,
                 rec.Value!.MeasurementId,
                 rec.Value.RevisionId!.Value,
-                new BrewObservationInput(
+                new BrewObservationReplacement(
                     "Density",
                     1.049m,
                     observedDate,
                     "SG",
                     "Hydrometer",
-                    ObservedTimeZone: "UTC"
+                    null,
+                    "UTC",
+                    null,
+                    "Unknown",
+                    null,
+                    "Unknown",
+                    null,
+                    null
                 )
             )
         );
@@ -721,19 +807,190 @@ public sealed class BrewMeasurementWriteRepositoryTests
                 3,
                 rec.Value.MeasurementId,
                 revComp.Value!.RevisionId!.Value,
-                new BrewObservationInput(
+                new BrewObservationReplacement(
                     "Density",
                     1.048m,
                     observedDate,
                     "SG",
                     "Hydrometer",
-                    ObservedTimeZone: "UTC"
+                    null,
+                    "UTC",
+                    null,
+                    "Unknown",
+                    null,
+                    "Unknown",
+                    null,
+                    null
                 )
             )
         );
         Assert.Equal(CommandFailureKind.Conflict, revCancel.Error?.Kind);
         Assert.Equal("BrewSessionId", revCancel.Error?.Field);
     }
+
+    [Fact]
+    public async Task ReviseAsync_full_observation_preserves_all_fields_and_historical_device_snapshot_and_clears_only_device_when_null()
+    {
+        var uow = new MeasurementCapturingUnitOfWork();
+        SeedSession(uow, "Fermenting", version: 4);
+        SeedDevice(
+            uow,
+            hydroDeviceId,
+            hydroEquipId,
+            "Hydrometer",
+            "Glass Hydrometer v1",
+            rawOffset: -0.002m,
+            offsetUnit: "SG",
+            calTempC: 20m
+        );
+        uow.Steps.Add(
+            new BrewSessionStepRow
+            {
+                Id = stepId,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                BrewPlanId = Guid.NewGuid(),
+                PlanRevisionId = Guid.NewGuid(),
+                Kind = "Measurement",
+                NameSnapshot = "Post-boil OG step",
+                Position = 0,
+                Status = "Pending",
+                CreatedAt = fixedNow,
+                UpdatedAt = fixedNow,
+                ConcurrencyVersion = 1L,
+            }
+        );
+
+        var db = CreateDummyDbContext(fixedNow);
+        var repo = new BrewMeasurementWriteRepository(
+            uow,
+            db,
+            new UnavailableBrewMeasurementConfirmationContext(),
+            new FixedTimeProvider(fixedNow)
+        );
+
+        var observedAt = new DateTimeOffset(2026, 12, 13, 10, 15, 30, TimeSpan.Zero);
+        var fullInput = new BrewObservationInput(
+            "Density",
+            1.052m,
+            observedDate,
+            "SG",
+            "Hydrometer",
+            DeviceId: hydroDeviceId,
+            ObservedTimeZone: "Europe/Minsk",
+            ObservedAt: observedAt,
+            Stage: "PostBoil",
+            StepId: stepId,
+            FermentationContext: "BeforeAlcohol",
+            TemperatureC: 21.5m,
+            Notes: "Original full observation"
+        );
+
+        // Record at v4 -> R1 and v5, no automatic selection
+        var rec = await repo.RecordAsync(
+            ownerId,
+            PrepareRecord("full-rec-1", sessionId, 4, fullInput)
+        );
+        Assert.True(rec.IsSuccess, $"Unexpected error: {rec.Error}");
+        Assert.Equal(5L, rec.Value!.SessionConcurrencyVersion);
+        Assert.Equal(1, rec.Value.RevisionNumber);
+        Assert.Empty(uow.Selections);
+        var mId = rec.Value.MeasurementId;
+        var r1Id = rec.Value.RevisionId!.Value;
+
+        // Rename & recalibrate the same device after recording
+        uow.Equipment[0].Name = "Glass Hydrometer v2 Renamed";
+        uow.Devices[0].RawOffset = 0.005m;
+        uow.Devices[0].CalibrationTemperatureC = 15m;
+
+        // Ordinary revise (unselected) changing only RawValue -> R2 and v6 without preview, preserving historical snapshot and all fields
+        var r2Replacement = new BrewObservationReplacement(
+            "Density",
+            1.050m,
+            observedDate,
+            "SG",
+            "Hydrometer",
+            hydroDeviceId,
+            "Europe/Minsk",
+            observedAt,
+            "PostBoil",
+            stepId,
+            "BeforeAlcohol",
+            21.5m,
+            "Original full observation"
+        );
+        var rev2 = await repo.ReviseAsync(
+            ownerId,
+            PrepareRevise("full-rev-2", sessionId, 5, mId, r1Id, r2Replacement)
+        );
+        Assert.True(rev2.IsSuccess, $"Unexpected error: {rev2.Error}");
+        Assert.True(rev2.Value!.Committed);
+        Assert.Null(rev2.Value.Preview);
+        Assert.Equal(6L, rev2.Value.SessionConcurrencyVersion);
+        Assert.Equal(2, rev2.Value.RevisionNumber);
+        Assert.Equal("Glass Hydrometer v1", rev2.Value.Observation.DeviceNameSnapshot);
+        Assert.Equal(-0.002m, rev2.Value.Observation.InstrumentOffset);
+        Assert.Equal(20m, rev2.Value.Observation.CalibrationTemperatureC);
+        Assert.Equal("Hydrometer", rev2.Value.Observation.Method);
+        Assert.Equal(observedAt, rev2.Value.Observation.ObservedAt);
+        Assert.Equal("Europe/Minsk", rev2.Value.Observation.ObservedTimeZone);
+        Assert.Equal("Instant", rev2.Value.Observation.TimePrecision);
+        Assert.Equal(21.5m, rev2.Value.Observation.TemperatureC);
+        Assert.Equal(stepId, rev2.Value.Observation.StepId);
+        Assert.Equal("Original full observation", rev2.Value.Observation.Notes);
+        // R1 untouched
+        Assert.Equal(1.052m, uow.Revisions[0].RawValue);
+        Assert.Equal("Glass Hydrometer v1", uow.Revisions[0].DeviceNameSnapshot);
+
+        // Explicitly clearing DeviceId clears ONLY device fields, keeping everything else intact
+        var r3Replacement = r2Replacement with
+        {
+            DeviceId = null,
+        };
+        var rev3 = await repo.ReviseAsync(
+            ownerId,
+            PrepareRevise(
+                "full-rev-3",
+                sessionId,
+                6,
+                mId,
+                rev2.Value.RevisionId!.Value,
+                r3Replacement
+            )
+        );
+        Assert.True(rev3.IsSuccess, $"Unexpected error: {rev3.Error}");
+        Assert.Null(rev3.Value!.Observation.DeviceId);
+        Assert.Null(rev3.Value.Observation.DeviceNameSnapshot);
+        Assert.Null(rev3.Value.Observation.InstrumentOffset);
+        Assert.Null(rev3.Value.Observation.InstrumentOffsetUnit);
+        Assert.Null(rev3.Value.Observation.CalibrationTemperatureC);
+        Assert.Null(rev3.Value.Observation.WortCorrectionFactor);
+        Assert.Equal("Hydrometer", rev3.Value.Observation.Method);
+        Assert.Equal(observedAt, rev3.Value.Observation.ObservedAt);
+        Assert.Equal("Europe/Minsk", rev3.Value.Observation.ObservedTimeZone);
+        Assert.Equal("Instant", rev3.Value.Observation.TimePrecision);
+        Assert.Equal(21.5m, rev3.Value.Observation.TemperatureC);
+        Assert.Equal(stepId, rev3.Value.Observation.StepId);
+        Assert.Equal("Original full observation", rev3.Value.Observation.Notes);
+    }
+
+    internal static BrewObservationReplacement ToReplacement(BrewObservationInput input) =>
+        new(
+            input.Kind,
+            input.RawValue,
+            input.ObservedOn,
+            input.RawUnit ?? throw new ArgumentException("RawUnit required.", nameof(input)),
+            input.Method ?? throw new ArgumentException("Method required.", nameof(input)),
+            input.DeviceId,
+            input.ObservedTimeZone
+                ?? throw new ArgumentException("ObservedTimeZone required.", nameof(input)),
+            input.ObservedAt,
+            input.Stage,
+            input.StepId,
+            input.FermentationContext,
+            input.TemperatureC,
+            input.Notes
+        );
 
     internal static PreparedRecordBrewMeasurement PrepareRecord(
         string key,
@@ -755,7 +1012,7 @@ public sealed class BrewMeasurementWriteRepositoryTests
         long version,
         Guid measurementId,
         Guid expectedCurrentRevisionId,
-        BrewObservationInput observation,
+        BrewObservationReplacement observation,
         string? confirmedPreviewHash = null
     )
     {
@@ -894,6 +1151,7 @@ public sealed class BrewMeasurementWriteRepositoryTests
         public List<MeasurementRevisionRow> Revisions { get; } = [];
         public List<BrewMeasurementSelectionRow> Selections { get; } = [];
         public List<BrewEventRow> Events { get; } = [];
+        public List<ConversationMessageRow> Messages { get; } = [];
 
         public int SaveChangesCallCount { get; private set; }
         public Guid? MeasurementCurrentRevisionOnFirstSave { get; private set; }
@@ -965,6 +1223,12 @@ public sealed class BrewMeasurementWriteRepositoryTests
             if (typeof(TEntity) == typeof(BrewEventRow))
             {
                 return (IQueryable<TEntity>)new TestAsyncEnumerable<BrewEventRow>(this.Events);
+            }
+
+            if (typeof(TEntity) == typeof(ConversationMessageRow))
+            {
+                return (IQueryable<TEntity>)
+                    new TestAsyncEnumerable<ConversationMessageRow>(this.Messages);
             }
 
             throw new NotSupportedException($"Unexpected table {typeof(TEntity).Name}");

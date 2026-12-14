@@ -26,9 +26,9 @@
 | `idempotencyKey` | `string` | Обязателен. После `Trim()` не пустой, без `\0`, до 256 байт UTF-8. Генерируется адаптером/клиентом. |
 | `brewSessionId` | `string` (UUID) | Обязателен (`Guid.Empty` → `InvalidRequest`, поле `BrewSessionId`). |
 | `expectedSessionConcurrencyVersion` | `long` | Обязателен, `>= 1`. Текущая версия берётся из [`brew_session_get_progress`](../sessions/lifecycle-and-steps.md#brew_session_get_progress). |
-| `observation.kind` | `string` | Обязателен. Допустимы (без учёта регистра): `Density`, `PH`, `Temperature`, `Volume`. |
-| `observation.rawValue` | `decimal` | Обязателен. Точная представимость в `numeric(28,12)` без округления (до 12 значащих дробных и до 16 целых разрядов). Диапазоны: `SG > 0`; `Brix` — любое `numeric(28,12)` (включая отрицательное); `pH ∈ [0, 14]`; `C >= -273.15`; `F >= -459.67`; `Volume >= 0`. |
-| `observation.observedOn` | `string` (`DateOnly`) | Обязательная календарная дата наблюдения (не `default`). Достаточна для всех видов без указания времени суток. |
+| `observation.kind` | `string` | Обязателен (`[JsonRequired]`). Допустимы (без учёта регистра): `Density`, `PH`, `Temperature`, `Volume`. |
+| `observation.rawValue` | `decimal` | Обязателен (`[JsonRequired]`; пропуск ключа при JSON-десериализации вызывает `JsonException` и не превращается в `0`, явный `0` допустим для объёма/pH). Точная представимость в `numeric(28,12)` без округления (до 12 значащих дробных и до 16 целых разрядов). Диапазоны: `SG > 0`; `Brix` — любое `numeric(28,12)` (включая отрицательное); `pH ∈ [0, 14]`; `C >= -273.15`; `F >= -459.67`; `Volume >= 0`. |
+| `observation.observedOn` | `string` (`DateOnly`) | Обязательная календарная дата наблюдения (`[JsonRequired]`, не `default`). Достаточна для всех видов без указания времени суток. |
 | `observation.rawUnit` | `string?` | Для `Density` может быть опущен (берётся из `UserSettings.DensityUnit`: `SG` или `Brix`). Для остальных видов обязателен: `PH` → `pH`; `Temperature` → `C`, `F`; `Volume` → `ml`, `L`, `US_fl_oz`, `US_qt`, `US_gal` (неоднозначное `gal` отклоняется). |
 | `observation.method` | `string?` | Явные значения приоритетны. Допустимы: `Density` → `Hydrometer`, `Refractometer`; `PH` → `PhMeter`, `Other`, `Unknown`; `Temperature` → `Thermometer`, `Other`, `Unknown`; `Volume` → `Volumetric`, `Other`, `Unknown`. Если задан `deviceId`, метод должен совпадать с видом прибора (или может быть опущен — берётся вид прибора). Для `Density` при опущенных `method` и `deviceId` допускается согласованный `UserSettings.DefaultDensityDeviceId` либо `UserSettings.DensityMethod`; при отсутствии/противоречии → `InvalidRequest` (`Method`). Для остальных видов при отсутствии метода и прибора подставляется `Unknown`. |
 | `observation.deviceId` | `string?` (UUID) | Необязателен (`Guid.Empty` → `InvalidRequest`, `DeviceId`). Прибор и родительское оборудование должны принадлежать владельцу и быть активными. Снимок имени и калибровки берётся с сервера; клиент калибровку не передаёт. |
@@ -58,25 +58,31 @@
 
 ### Аргументы
 
-Помимо `idempotencyKey`, `brewSessionId`, `expectedSessionConcurrencyVersion` и полной замены `observation` (где `rawUnit`, `method` и `observedTimeZone` обязательны — скрытой подстановки из текущих настроек нет; для `PH` по-прежнему требуется `stage = "Mash"`):
+Помимо `idempotencyKey`, `brewSessionId`, `expectedSessionConcurrencyVersion`, поле `observation` имеет отдельный тип [`BrewObservationReplacement`](../../../server/src/BrewBotApp.Application/BrewMeasurements/Models/Commands/BrewObservationReplacement.cs) без значений по умолчанию и с обязательным присутствием **всех 13 ключей** (`[JsonRequired]`): `kind`, `rawValue`, `observedOn`, `rawUnit`, `method`, `deviceId`, `observedTimeZone`, `observedAt`, `stage`, `stepId`, `fermentationContext`, `temperatureC`, `notes`.
+Пропуск любого из 13 ключей отклоняется десериализацией (`JsonException`). Поля `rawUnit`, `method`, `observedTimeZone`, `kind`, `stage`, `fermentationContext` обязательны и non-nullable (скрытой подстановки из текущих настроек нет; для `PH` по-прежнему требуется `stage = "Mash"`). Nullable-поля (`deviceId`, `observedAt`, `stepId`, `temperatureC`, `notes`) допускают явный `null`, но сам ключ опускать нельзя.
 
 | Имя | Тип | Обязательность и правила |
 | --- | --- | --- |
 | `measurementId` | `string` (UUID) | Обязателен (`Guid.Empty` → `InvalidRequest`, `MeasurementId`). |
 | `expectedCurrentRevisionId` | `string` (UUID) | Обязателен (`Guid.Empty` → `InvalidRequest`, `ExpectedCurrentRevisionId`). Берётся из [`brew_measurement_get`](detail.md) или [`brew_measurement_list`](list.md). |
-| `confirmedPreviewHash` | `string?` | `null` при обычном исправлении невыбранного замера или на шаге предварительного просмотра выбранного замера; 64 строчных hex-символа (`^[0-9a-f]{64}$`) на шаге подтверждения. |
+| `confirmedPreviewHash` | `string?` | `null` при обычном исправлении невыбранного замера или на шаге предварительного просмотра выбранного замера; 64 строчных hex-символа (`^[0-9a-f]{64}$`) на шаге подтверждения. Сам по себе клиентский хеш означает лишь совпадение намерения и не даёт права на запись без доверенного серверного подтверждения. |
 
-При неизменном `deviceId` сохраняется прежний снимок имени и калибровки прибора (даже если прибор был архивирован или перенастроен). Смена `deviceId` делает свежий снимок активного прибора владельца; снятие `deviceId` (`null`) обнуляет все поля снимка.
+При неизменном `deviceId` сохраняется прежний снимок имени и калибровки прибора (даже если прибор был архивирован или перенастроен). Смена `deviceId` делает свежий снимок активного прибора владельца; снятие `deviceId` (`null`) обнуляет только поля снимка прибора.
 
 ---
 
 ## Доверие, ответ, ошибки и replay
 
-- **Доступ:** требуется аутентифицированный actor с правом доменной мутации (`ICommandAccessService.CheckMutationAccess`). Viewer получает `PermissionDenied` до валидации и БД. Отмена выбрасывает `OperationCanceledException`.
+- **Доступ:** требуется аутентифицированный actor с правом доменной мутации (`ICommandAccessService.CheckMutationAccess`). Проверка доступа выполняется до replay и валидации; отзыв права записи блокирует даже replay с `PermissionDenied`. Viewer получает `PermissionDenied` до валидации и БД. Отмена выбрасывает `OperationCanceledException`.
+- **Граница доверия и срок подтверждения выбранной правки:**
+  - Предварительный просмотр (`BrewMeasurementChangePreview`) выдаётся с временными метками `IssuedAtUtc` и `ExpiresAtUtc` (UTC до микросекунд, срок действия **ровно 30 минут**, `IssuedAtUtc <= ConfirmedAtUtc <= now < ExpiresAtUtc`), однозначными кодами последствий в хеше `BrewMeasurementRevisePreview:v2` и читабельными `Consequences`. Между preview и подтверждением открытых транзакций БД нет.
+  - Запись подтверждённой правки выбранного наблюдения требует доверенного серверного контекста [`IBrewMeasurementConfirmationContext`](../../../server/src/BrewBotApp.Application/BrewMeasurements/IBrewMeasurementConfirmationContext.cs) (передаётся через DI, **никогда** из аргументов tool, JSON клиента или LLM). По умолчанию зарегистрирован [`UnavailableBrewMeasurementConfirmationContext`](../../../server/src/BrewBotApp.Application/BrewMeasurements/UnavailableBrewMeasurementConfirmationContext.cs) (`Current = null`), поэтому до появления доверенного адаптера подтверждение закрыто (fail-closed → `PermissionDenied`, без записей).
+  - Доверенное свидетельство содержит ровно одно из двух: принадлежащий тому же владельцу `SourceMessageId` (`conversation_message` с `Role = "User"`, `Kind ∈ {"Text", "VoiceTranscript"}`, без противоречия `BrewSessionId`) либо 32-байтовый `CallbackDigest` проверенного адаптером ответа. Свидетельство сохраняется в колонках `domain_operation` (`confirmed_at`, `confirmed_preview_hash`, `confirmation_source_message_id` / `confirmation_callback_digest`) и никогда не попадает в аргументы/ответ tool, логи или JSON-аудит.
+  - Отсутствие доверенного согласия, неверный субъект или некорректное свидетельство → `PermissionDenied`. Несовпадающая цель/ключ/операция, изменённые данные/калибровка или истечение 30-минутного срока (начиная с `now >= ExpiresAtUtc`) → `Conflict` (`ConfirmedPreviewHash`), после чего можно запросить новый preview без подтверждения.
 - **Ответ (`BrewMeasurementWriteResult`):** `BrewSessionId`, `MeasurementId`, `SessionConcurrencyVersion`, `Committed`, `WasReplayed`, `OperationId?`, `RevisionId?`, `RevisionNumber?`, `CommittedAt?`, `Observation` ([`BrewObservationSnapshot`](../../../server/src/BrewBotApp.Application/BrewMeasurements/Models/Results/BrewObservationSnapshot.cs)), `Preview?` ([`BrewMeasurementChangePreview`](../../../server/src/BrewBotApp.Application/BrewMeasurements/Models/Results/BrewMeasurementChangePreview.cs)).
-  - При preview (`Committed = false`): `SessionConcurrencyVersion` не увеличен, `OperationId/RevisionId/RevisionNumber/CommittedAt = null`, `Observation` содержит предлагаемый снимок, `Preview` содержит `CurrentRevisionId`, `CurrentObservation`, отсортированные `AffectedRoles`, `CurrentCalculationId?`, `Consequences` и `PreviewHash`.
+  - При preview (`Committed = false`): `SessionConcurrencyVersion` не увеличен, `OperationId/RevisionId/RevisionNumber/CommittedAt = null`, `Observation` содержит предлагаемый снимок, `Preview` содержит `CurrentRevisionId`, `CurrentObservation`, отсортированные `AffectedRoles`, `CurrentCalculationId?`, `Consequences`, `IssuedAtUtc`, `ExpiresAtUtc` и `PreviewHash`.
   - При записи (`Committed = true`): `Preview = null`, все идентификаторы и `CommittedAt` заполнены.
-- **Идемпотентность (replay):** повторный вызов с тем же `idempotencyKey` и идентичным нормализованным намерением возвращает исходный сохранённый ответ с `WasReplayed = true` (до проверки изменившейся сессии/настроек, с проверкой целостности сохранённого аудита по `EntityId`, версии ответа `expected + 1`, номеру ревизии, признаку/хешу подтверждения и полям намерения). Другое намерение под тем же ключом → `Conflict` (`IdempotencyKey`). Повреждённый аудит → `InvalidData` (`IdempotencyKey`).
+- **Идемпотентность (replay):** повторный вызов с тем же `idempotencyKey` и идентичным нормализованным намерением возвращает исходный сохранённый ответ с `WasReplayed = true` (после проверки доступа actor, но до проверки изменившейся сессии/настроек и свежести подтверждения; сохранённое свидетельство операции не изменяется; целостность сохранённого аудита проверяется по `EntityId`, версии ответа `expected + 1`, номеру ревизии, признаку/хешу подтверждения и полям намерения). Другое намерение под тем же ключом → `Conflict` (`IdempotencyKey`). Повреждённый аудит → `InvalidData` (`IdempotencyKey`).
 - **Ошибки:** `AuthenticationRequired`, `PermissionDenied`, `InvalidRequest` (с конкретным полем), `NotFound` (`BrewSessionId`, `StepId`, `DeviceId`, `MeasurementId`), `Conflict` (`BrewSessionId`, `ExpectedSessionConcurrencyVersion`, `ExpectedCurrentRevisionId`, `DeviceId`, `MeasurementId`, `Kind`, `Observation`, `Selections`, `ConfirmedPreviewHash`, `IdempotencyKey`), `InvalidData` (`CurrentRevisionId`, `IdempotencyKey`).
 
 ### Пример вызова (`brew_measurement_record`)
@@ -103,7 +109,7 @@
 
 ### Пример предварительного просмотра и подтверждения (`brew_measurement_revise`)
 
-Шаг 1 — запрос предварительного просмотра для выбранного наблюдения (`OG`), `confirmedPreviewHash` опущен:
+Шаг 1 — запрос предварительного просмотра для выбранного наблюдения (`OG`), `confirmedPreviewHash` опущен; в `observation` переданы **все 13 ключей** (для отсутствующих nullable-значений передан явный `null`, пропуск любого ключа недопустим):
 
 ```json
 {
@@ -115,19 +121,23 @@
   "observation": {
     "kind": "Density",
     "rawValue": 1.050,
+    "observedOn": "2026-12-13",
     "rawUnit": "SG",
     "method": "Hydrometer",
-    "observedOn": "2026-12-13",
+    "deviceId": "00000040-0000-0000-0000-000000000001",
     "observedTimeZone": "Europe/Minsk",
+    "observedAt": null,
     "stage": "PostBoil",
+    "stepId": null,
     "fermentationContext": "BeforeAlcohol",
+    "temperatureC": 20.0,
     "notes": "Corrected post-boil reading"
   }
 }
 ```
 
-Возвращает `Committed = false`, `SessionConcurrencyVersion = 5`, `Preview.AffectedRoles = ["OG"]`, `Preview.Consequences` и `Preview.PreviewHash` (64 строчных hex). В БД ничего не записывается.
+Возвращает `Committed = false`, `SessionConcurrencyVersion = 5`, `Preview.AffectedRoles = ["OG"]`, `Preview.Consequences`, `Preview.IssuedAtUtc`, `Preview.ExpiresAtUtc` (`+30 минут`) и `Preview.PreviewHash` (64 строчных hex). В БД ничего не записывается.
 
-Шаг 2 — после подтверждения пользователем клиент повторяет тот же запрос с тем же `idempotencyKey`, теми же полями и добавляет `"confirmedPreviewHash": "<Preview.PreviewHash>"`. Команда фиксирует ревизию 2 (`Committed = true`, `SessionConcurrencyVersion = 6`, роль `OG` остаётся на том же `MeasurementId`, `CurrentCalculationId` очищается). Повтор этого подтверждённого вызова с тем же `idempotencyKey` вернёт сохранённый ответ с `WasReplayed = true`.
+Шаг 2 — после явного подтверждения пользователем в течение 30 минут доверенный серверный адаптер заполняет scoped `IBrewMeasurementConfirmationContext` (подтверждённый `SourceMessageId` или 32-байтовый `CallbackDigest`) и повторяет тот же запрос с тем же `idempotencyKey`, теми же 13 полями и `"confirmedPreviewHash": "<Preview.PreviewHash>"`. Команда фиксирует ревизию 2 (`Committed = true`, `SessionConcurrencyVersion = 6`, роль `OG` остаётся на том же `MeasurementId`, `CurrentCalculationId` очищается, свидетельство согласия пишется в `domain_operation`). Повтор этого подтверждённого вызова с тем же `idempotencyKey` (при сохранении права записи actor) вернёт сохранённый ответ с `WasReplayed = true` даже после истечения 30-минутного окна.
 
 Связанные сценарии: [`brew_measurement_list`](list.md), [`brew_measurement_get`](detail.md), [`brew_session_get_progress`](../sessions/lifecycle-and-steps.md#brew_session_get_progress).

@@ -26,6 +26,32 @@ public sealed class BrewMeasurementWriteRegistrationTests
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<IBrewMeasurementWriteRepository>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<IBrewMeasurementQueries>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<IBrewMeasurementRepository>());
+        var confirmationContext =
+            scope.ServiceProvider.GetRequiredService<IBrewMeasurementConfirmationContext>();
+        Assert.IsType<UnavailableBrewMeasurementConfirmationContext>(confirmationContext);
+        Assert.Null(confirmationContext.Current);
+    }
+
+    [Fact]
+    public async Task Custom_confirmation_context_registered_before_persistence_is_preserved_by_TryAddScoped()
+    {
+        var services = new ServiceCollection();
+        services.AddScoped<
+            IBrewMeasurementConfirmationContext,
+            TestBrewMeasurementConfirmationContext
+        >();
+        services.AddBrewBotApplication();
+        services.AddBrewBotPersistence("Host=localhost;Database=unused_di_test;Username=u");
+        services.AddScoped<IApplicationActorContext>(_ => new TestActor(Guid.NewGuid()));
+
+        await using var provider = services.BuildServiceProvider(
+            new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true }
+        );
+
+        await using var scope = provider.CreateAsyncScope();
+        var confirmationContext =
+            scope.ServiceProvider.GetRequiredService<IBrewMeasurementConfirmationContext>();
+        Assert.IsType<TestBrewMeasurementConfirmationContext>(confirmationContext);
     }
 
     private sealed class TestActor(Guid userId) : IApplicationActorContext

@@ -1,9 +1,11 @@
+using System.Text.Json.Serialization;
+
 namespace BrewBotApp.Application.BrewMeasurements.Models.Commands;
 
 public sealed record BrewObservationInput(
-    string Kind,
-    decimal RawValue,
-    DateOnly ObservedOn,
+    [property: JsonRequired] string Kind,
+    [property: JsonRequired] decimal RawValue,
+    [property: JsonRequired] DateOnly ObservedOn,
     string? RawUnit = null,
     string? Method = null,
     Guid? DeviceId = null,

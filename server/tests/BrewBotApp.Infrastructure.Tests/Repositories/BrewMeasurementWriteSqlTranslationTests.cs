@@ -1,5 +1,6 @@
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
+using BrewBotApp.Infrastructure.Persistence.Models.Communication;
 using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
 using BrewBotApp.Infrastructure.Persistence.Models.Identity;
 using BrewBotApp.Infrastructure.Repositories;
@@ -67,5 +68,15 @@ public sealed class BrewMeasurementWriteSqlTranslationTests
         Assert.Contains("brew_session_step", stepSql, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("user_id", stepSql, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("brew_session_id", stepSql, StringComparison.OrdinalIgnoreCase);
+
+        var msgSql = BrewMeasurementWriteRepository
+            .BuildOwnedConfirmationMessageQueryable(
+                db.Set<ConversationMessageRow>(),
+                ownerId,
+                stepId
+            )
+            .ToQueryString();
+        Assert.Contains("conversation_message", msgSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("user_id", msgSql, StringComparison.OrdinalIgnoreCase);
     }
 }

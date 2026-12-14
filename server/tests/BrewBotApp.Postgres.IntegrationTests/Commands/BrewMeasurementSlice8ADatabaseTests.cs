@@ -1,3 +1,8 @@
+using System.Buffers.Binary;
+using System.Data.Common;
+using System.Security.Cryptography;
+using System.Text;
+using BrewBotApp.Application.BrewMeasurements;
 using BrewBotApp.Application.BrewMeasurements.Commands;
 using BrewBotApp.Application.BrewMeasurements.Models.Commands;
 using BrewBotApp.Application.BrewMeasurements.Models.Queries;
@@ -28,7 +33,15 @@ public sealed class BrewMeasurementSlice8ADatabaseTests(OwnedPersistenceFixture 
         var clock = new FixedTimeProvider(t0);
         var seeded = await this.SeedSessionAsync(ownerId, t0);
 
-        await using (var scope = this.fixture.CreateCommandTestSession(ownerId, clock))
+        var confirmationContext = new TestPostgresConfirmationContext();
+        await using (
+            var scope = this.fixture.CreateCommandTestSession(
+                ownerId,
+                clock,
+                canMutateDomain: true,
+                confirmationContext
+            )
+        )
         {
             var commands = scope.ServiceProvider.GetRequiredService<IBrewMeasurementCommands>();
             var queries = scope.ServiceProvider.GetRequiredService<IBrewMeasurementQueries>();
@@ -112,17 +125,20 @@ public sealed class BrewMeasurementSlice8ADatabaseTests(OwnedPersistenceFixture 
             }
 
             // 4. Preview revise (clean rollback, zero new rows)
-            var reviseObs = new BrewObservationInput(
+            var reviseObs = new BrewObservationReplacement(
                 "Density",
                 1.050m,
                 new DateOnly(2026, 12, 13),
                 "SG",
                 "Hydrometer",
-                DeviceId: seeded.HydrometerDeviceId,
-                ObservedTimeZone: "Europe/Minsk",
-                Stage: "PostBoil",
-                FermentationContext: "BeforeAlcohol",
-                Notes: "Corrected post-boil reading"
+                seeded.HydrometerDeviceId,
+                "Europe/Minsk",
+                null,
+                "PostBoil",
+                null,
+                "BeforeAlcohol",
+                null,
+                "Corrected post-boil reading"
             );
             var preview = await commands.ReviseAsync(
                 new ReviseBrewMeasurementCommand(
@@ -139,7 +155,21 @@ public sealed class BrewMeasurementSlice8ADatabaseTests(OwnedPersistenceFixture 
             Assert.NotNull(preview.Value.Preview);
             Assert.Equal(["OG"], preview.Value.Preview!.AffectedRoles);
 
-            // 5. Confirm revise -> R2 committed, R1 preserved in history, role retained, anchor version = 2, session version = 3
+            // 5. Confirm revise with trusted confirmation evidence -> R2 committed, R1 preserved in history, role retained, anchor version = 2, session version = 3
+            var confirmDigest = Enumerable.Repeat((byte)0x3C, 32).ToArray();
+            confirmationContext.Current = new BrewMeasurementConfirmation(
+                ownerId,
+                "BrewMeasurementRevise",
+                "pg-8a-rev-1",
+                seeded.SessionId,
+                measurementId,
+                preview.Value.Preview.PreviewHash,
+                preview.Value.Preview.IssuedAtUtc,
+                preview.Value.Preview.ExpiresAtUtc,
+                t0,
+                SourceMessageId: null,
+                CallbackDigest: confirmDigest
+            );
             var confirmCmd = new ReviseBrewMeasurementCommand(
                 "pg-8a-rev-1",
                 seeded.SessionId,
@@ -150,6 +180,7 @@ public sealed class BrewMeasurementSlice8ADatabaseTests(OwnedPersistenceFixture 
                 preview.Value.Preview.PreviewHash
             );
             var confirmed = await commands.ReviseAsync(confirmCmd);
+            confirmationContext.Current = null;
             Assert.True(confirmed.IsSuccess, $"Unexpected error: {confirmed.Error}");
             Assert.True(confirmed.Value!.Committed);
             Assert.Equal(3L, confirmed.Value.SessionConcurrencyVersion);
@@ -169,6 +200,17 @@ public sealed class BrewMeasurementSlice8ADatabaseTests(OwnedPersistenceFixture 
                     .AsNoTracking()
                     .SingleAsync(s => s.UserId == ownerId && s.Id == seeded.SessionId);
                 Assert.Equal(3L, sess.ConcurrencyVersion);
+
+                var revOp = await verifyDb
+                    .Set<DomainOperationRow>()
+                    .AsNoTracking()
+                    .SingleAsync(o =>
+                        o.UserId == ownerId && o.Id == confirmed.Value.OperationId!.Value
+                    );
+                Assert.Equal(t0, revOp.ConfirmedAt);
+                Assert.Equal(preview.Value.Preview.PreviewHash, revOp.ConfirmedPreviewHash);
+                Assert.Null(revOp.ConfirmationSourceMessageId);
+                Assert.Equal(confirmDigest, revOp.ConfirmationCallbackDigest);
             }
 
             var detail2 = await queries.GetMeasurementAsync(
@@ -276,6 +318,7 @@ public sealed class BrewMeasurementSlice8ADatabaseTests(OwnedPersistenceFixture 
                 ownerId,
                 clock,
                 canMutateDomain: true,
+                confirmationContext: null,
                 failPhase2Interceptor
             )
         )
@@ -340,6 +383,155 @@ public sealed class BrewMeasurementSlice8ADatabaseTests(OwnedPersistenceFixture 
             .AsNoTracking()
             .SingleAsync(s => s.UserId == ownerId && s.Id == seeded.SessionId);
         Assert.Equal(1L, session.ConcurrencyVersion);
+    }
+
+    [Fact]
+    public async Task Slice8A_concurrent_same_idempotency_key_commits_once_and_replays_once()
+    {
+        var ownerId = Guid.NewGuid();
+        var t0 = new DateTimeOffset(2026, 12, 14, 10, 0, 0, TimeSpan.Zero);
+        var clock = new FixedTimeProvider(t0);
+        var seeded = await this.SeedSessionAsync(ownerId, t0);
+
+        using var startBarrier = new Barrier(2);
+        var cmd = new RecordBrewMeasurementCommand(
+            "pg-8a-same-key-race",
+            seeded.SessionId,
+            1L,
+            new BrewObservationInput(
+                "Density",
+                1.048m,
+                new DateOnly(2026, 12, 14),
+                "SG",
+                "Hydrometer",
+                ObservedTimeZone: "UTC"
+            )
+        );
+
+        async Task<
+            CommandResult<BrewBotApp.Application.BrewMeasurements.Models.Results.BrewMeasurementWriteResult>
+        > RunWorkerAsync()
+        {
+            await using var scope = this.fixture.CreateCommandTestSession(ownerId, clock);
+            var commands = scope.ServiceProvider.GetRequiredService<IBrewMeasurementCommands>();
+            Assert.True(startBarrier.SignalAndWait(TimeSpan.FromSeconds(20)));
+            return await commands.RecordAsync(cmd);
+        }
+
+        var results = await Task.WhenAll(Task.Run(RunWorkerAsync), Task.Run(RunWorkerAsync));
+        Assert.All(results, r => Assert.True(r.IsSuccess, $"Unexpected error: {r.Error}"));
+        Assert.Single(results, r => !r.Value!.WasReplayed);
+        Assert.Single(results, r => r.Value!.WasReplayed);
+        Assert.Equal(results[0].Value!.MeasurementId, results[1].Value!.MeasurementId);
+        Assert.Equal(results[0].Value!.RevisionId, results[1].Value!.RevisionId);
+    }
+
+    [Fact]
+    public async Task Slice8A_concurrent_settings_and_calibration_update_yields_only_consistent_snapshot_combination()
+    {
+        var ownerId = Guid.NewGuid();
+        var t0 = new DateTimeOffset(2026, 12, 14, 10, 0, 0, TimeSpan.Zero);
+        var clock = new FixedTimeProvider(t0);
+        var seeded = await this.SeedSessionAsync(ownerId, t0);
+
+        var accountLockKey = BinaryPrimitives.ReadInt64BigEndian(
+            SHA256.HashData(Encoding.UTF8.GetBytes($"brewbot:account:v1:{ownerId:N}"))
+        );
+        var equipmentLockKey = BinaryPrimitives.ReadInt64BigEndian(
+            SHA256.HashData(Encoding.UTF8.GetBytes($"brewbot:equipment:v1:{ownerId:N}"))
+        );
+
+        var locksAcquired = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var accountLockAttempted = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+
+        var settingsTask = Task.Run(async () =>
+        {
+            await using var db = this.fixture.CreateRuntimeContext();
+            await using var tx = await db.Database.BeginTransactionAsync();
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT pg_catalog.pg_advisory_xact_lock({accountLockKey})"
+            );
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT pg_catalog.pg_advisory_xact_lock({equipmentLockKey})"
+            );
+            locksAcquired.TrySetResult();
+            await accountLockAttempted.Task.WaitAsync(TimeSpan.FromSeconds(20));
+
+            var settings = await db.Set<UserSettingsRow>().SingleAsync(s => s.UserId == ownerId);
+            settings.TimeZone = "UTC";
+            settings.DensityUnit = "SG";
+            settings.DensityMethod = "Hydrometer";
+            settings.DefaultDensityDeviceId = seeded.HydrometerDeviceId;
+            var device = await db.Set<MeasurementDeviceRow>()
+                .SingleAsync(d => d.UserId == ownerId && d.Id == seeded.HydrometerDeviceId);
+            device.RawOffset = -0.004m;
+            await db.SaveChangesAsync();
+            await tx.CommitAsync();
+        });
+
+        await Task.WhenAny(locksAcquired.Task, settingsTask);
+        if (!locksAcquired.Task.IsCompleted)
+        {
+            await settingsTask;
+        }
+
+        var recordTask = Task.Run(async () =>
+        {
+            await using var scope = this.fixture.CreateCommandTestSession(
+                ownerId,
+                clock,
+                interceptors: [new AccountLockObserver(accountLockKey, accountLockAttempted)]
+            );
+            var commands = scope.ServiceProvider.GetRequiredService<IBrewMeasurementCommands>();
+            return await commands.RecordAsync(
+                new RecordBrewMeasurementCommand(
+                    "pg-8a-consistent-snap",
+                    seeded.SessionId,
+                    1L,
+                    new BrewObservationInput("Density", 1.050m, new DateOnly(2026, 12, 14))
+                )
+            );
+        });
+
+        await Task.WhenAll(settingsTask, recordTask);
+        var rec = await recordTask;
+
+        Assert.True(rec.IsSuccess, $"Unexpected error: {rec.Error}");
+        var obs = rec.Value!.Observation;
+        // The writer already owned both locks when Record attempted the account lock.
+        Assert.Equal("UTC", obs.ObservedTimeZone);
+        Assert.Equal(seeded.HydrometerDeviceId, obs.DeviceId);
+        Assert.Equal(-0.004m, obs.InstrumentOffset);
+        Assert.Equal("SG", obs.RawUnit);
+        Assert.Equal("Hydrometer", obs.Method);
+    }
+
+    private sealed class AccountLockObserver(long key, TaskCompletionSource attempted)
+        : DbCommandInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            if (
+                command.CommandText.Contains("pg_advisory_xact_lock", StringComparison.Ordinal)
+                && command.Parameters.Count == 1
+                && command.Parameters[0].Value is long actual
+                && actual == key
+            )
+            {
+                attempted.TrySetResult();
+            }
+
+            return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
+        }
     }
 
     private async Task<SeededMeasurementContext> SeedSessionAsync(Guid ownerId, DateTimeOffset t0)
@@ -550,6 +742,11 @@ public sealed class BrewMeasurementSlice8ADatabaseTests(OwnedPersistenceFixture 
             Assert.NotNull(entry.Entity.CurrentRevisionId);
             throw this.Failure;
         }
+    }
+
+    private sealed class TestPostgresConfirmationContext : IBrewMeasurementConfirmationContext
+    {
+        public BrewMeasurementConfirmation? Current { get; set; }
     }
 
     private sealed record SeededMeasurementContext(Guid SessionId, Guid HydrometerDeviceId);

@@ -1,4 +1,5 @@
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
+using BrewBotApp.Infrastructure.Persistence.Models.Communication;
 using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
 using BrewBotApp.Infrastructure.Persistence.Models.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -114,4 +115,20 @@ public sealed partial class BrewMeasurementWriteRepository
             .AsNoTracking()
             .Where(s => s.UserId == ownerId && s.BrewSessionId == sessionId && s.Id == stepId)
             .Select(s => s.Id);
+
+    internal sealed record OwnedConfirmationMessageProjection(
+        string Role,
+        string Kind,
+        Guid? BrewSessionId
+    );
+
+    internal static IQueryable<OwnedConfirmationMessageProjection> BuildOwnedConfirmationMessageQueryable(
+        IQueryable<ConversationMessageRow> messages,
+        Guid ownerId,
+        Guid messageId
+    ) =>
+        messages
+            .AsNoTracking()
+            .Where(m => m.UserId == ownerId && m.Id == messageId)
+            .Select(m => new OwnedConfirmationMessageProjection(m.Role, m.Kind, m.BrewSessionId));
 }

@@ -102,4 +102,44 @@ public static class BrewMeasurementRoleRules
 
         return consequences;
     }
+
+    public static IReadOnlyList<string> BuildRevisionConsequenceCodes(
+        Guid? currentCalculationId,
+        IReadOnlyList<string> sortedRoles
+    )
+    {
+        ArgumentNullException.ThrowIfNull(sortedRoles);
+
+        var codes = new List<string>
+        {
+            "PreviousCorrectionsStayOnPreviousRevision",
+            "SelectedRolesRetained",
+        };
+
+        if (currentCalculationId.HasValue)
+        {
+            codes.Add("CurrentCalculationInvalidated");
+        }
+
+        foreach (var role in sortedRoles)
+        {
+            switch (role)
+            {
+                case "OG":
+                    codes.Add("RoleOgInvalidatesFgRefractometerAndResults");
+                    break;
+                case "FG":
+                    codes.Add("RoleFgInvalidatesAbvAndResults");
+                    break;
+                case "PreBoilVolume":
+                case "PostBoilVolume":
+                case "IntoFermenterVolume":
+                case "PackagedVolume":
+                    codes.Add($"RoleVolumeCheckpointInvalidatesCalculations:{role}");
+                    break;
+            }
+        }
+
+        return codes;
+    }
 }

@@ -28,7 +28,8 @@ internal static class PostgresCommandTestServiceCollectionExtensions
         BrewBotDbContext context,
         Guid ownerId,
         TimeProvider? timeProvider = null,
-        bool canMutateDomain = true
+        bool canMutateDomain = true,
+        IBrewMeasurementConfirmationContext? confirmationContext = null
     )
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -36,6 +37,10 @@ internal static class PostgresCommandTestServiceCollectionExtensions
 
         services.AddBrewBotApplication();
         services.Replace(ServiceDescriptor.Singleton(timeProvider ?? TimeProvider.System));
+        if (confirmationContext is not null)
+        {
+            services.Replace(ServiceDescriptor.Scoped(_ => confirmationContext));
+        }
         services.TryAddSingleton<
             IBrewVolumeAndEquipmentCalculator,
             BrewVolumeAndEquipmentCalculator
@@ -103,6 +108,7 @@ internal static class PostgresCommandTestServiceCollectionExtensions
         Guid ownerId,
         TimeProvider? timeProvider = null,
         bool canMutateDomain = true,
+        IBrewMeasurementConfirmationContext? confirmationContext = null,
         params IInterceptor[] interceptors
     )
     {
@@ -116,7 +122,13 @@ internal static class PostgresCommandTestServiceCollectionExtensions
 
         var context = new BrewBotDbContext(optionsBuilder.Options, timeProvider);
         var services = new ServiceCollection();
-        services.AddBrewBotCommandTestServices(context, ownerId, timeProvider, canMutateDomain);
+        services.AddBrewBotCommandTestServices(
+            context,
+            ownerId,
+            timeProvider,
+            canMutateDomain,
+            confirmationContext
+        );
 
         var provider = services.BuildServiceProvider(
             new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true }
