@@ -1,0 +1,10 @@
+Path,SHA256,Status,Updated,Notes
+brewbot-review-1b01f23bae28.md,ae672200d8e5db5f53ae4f3b9e6126a72b7bdd85f12d366e5c7d42f6089730e8,NEW,2026-12-14,Stage R1 follow-up
+brewbot-review-5e6cd7eac907.md,17edff8be20fabea1621fd2e1be87de8db3f580aa9c9eabbae2fe3dd7f49b01b,NEW,2026-12-14,Workflow and roadmap
+brewbot-review-9177f6df36ed.md,dab0cd68c97bb726b90de86dc0afd046e74fa05aeaeeacb105fda6b851339870,PARTIAL,2026-12-14,8A a6ef7a0 separates preselected fixtures and tests rollback. Open P1 confirmation evidence / full replacement / locks and FG clarification. Check calculation dependencies in 8B and 8C.
+brewbot-review-997868254e11.md,f003fbe700d3ef7d8175d6a4d4f137471e7ce59bac768f48a5bf2c44a6e9cffa,NEW,2026-12-14,Slice 7C
+brewbot-review-d306c3c6a929.md,2c7cf90a52a2d6eab7d51ea06c9bbe449bd701e34f912d63737869123cc2d412,NEW,2026-12-14,Slice 7A
+brewbot-review-ed4d309aa452.md,993064c7f3858b57905a8c1692aed72f0fed74076d9d6f9361723f56e10e8251,NEW,2026-12-14,Slice 7B
+brewbotapp.md,dea31d56b18ded69b960ea5770e365d666853ae0ee42b70ec30df3d96eb1ed61,NEW,2026-12-14,Refactoring proposals
+brewbotapp_code_review.md,9afa30142fa63fbd26452e153e1e0d520cecd814ab0793adc4ba31da52b0cb19,PARTIAL,2026-12-14,1b01f23 R1 report covers MAJOR-01..15. Remaining items need individual assessment.
+brewbotapp_feat_application.md,a1074046471b5d7ae586cd613e1a6008edb36964ab64ef907c26487fcac97da0,PARTIAL,2026-12-14,1b01f23 R1 report covers SEC-01 SEC-05 PERF-06. Remaining items need individual assessment.

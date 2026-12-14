@@ -3,6 +3,19 @@
 This directory contains reusable test runners and database maintenance tooling adhering to the
 [targeted integration policy](../../docs/decisions/2026-10-11-targeted-integration-tests.md).
 
+## External review inbox
+
+From the project root in PowerShell 5.1 or newer, run
+`./artifacts/reusable/get-external-review-status.ps1 | Format-Table Status,Path,Registered`.
+The script only reads the local `ExternalReview/` inbox and the
+[versioned register](../../docs/development/external-reviews.csv). It requires no SDK or database.
+To see new or replaced submissions including their hashes, run
+`./artifacts/reusable/get-external-review-status.ps1 | Where-Object { !$_.Registered } | Format-List`.
+
+Append a CSV row for each new path/hash pair using forward slashes and a YYYY-MM-DD date.
+Update the matching row as findings are assessed. Preserve past versions and follow the
+[status definitions](../../AGENTS.md#external-code-reviews). Do not store report contents or credentials.
+
 ## Targeted integration policy summary
 
 During routine development, integration tests run selectively:
