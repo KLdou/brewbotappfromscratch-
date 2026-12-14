@@ -19,9 +19,11 @@
 
 ## Roles and handoff
 
-- Codex owns architecture, design documents, plans, task selection, independent acceptance
-  and commits. Antigravity/Gemini is the preferred external implementer; Luna (`gpt-6-luna`)
-  is the alternative internal Codex implementer. Codex may make trivial fixes directly.
+- Codex owns final architecture, design/plan approval, task selection, independent acceptance
+  and commits. Antigravity/Gemini is the preferred external implementer and may also be
+  assigned bounded codebase/Context7 discovery, draft plan/spec preparation, first-pass code
+  review/audit, and failure diagnosis; Luna (`gpt-6-luna`) is the alternative internal Codex
+  implementer. Codex may make trivial fixes directly.
 - At the start of each working session (a new chat or a new working period after a break), ask:
   "В этой сессии работаем с Antigravity (рекомендуется) или Luna внутри Codex?" Wait for the
   answer before assigning implementation. Another session's choice or silence is not consent.
@@ -46,6 +48,15 @@
   never silently substitute a model or fall back from Antigravity to Luna. If tools/model
   are unavailable, ask the user.
 - Assign one bounded task at a time with exact paths, contracts, exclusions, checks and report path.
+  Prefer cohesive vertical slices or logically connected multi-file units over tiny 1–3 class
+  micro-steps, unless schema boundaries, risk, or disjoint ownership justify splitting.
+- To balance quota usage, Codex may delegate preliminary codebase/schema discovery, Context7
+  verification and draft plan/ADR/spec preparation to Antigravity as a bounded task before
+  approving the final plan and writing RED tests. Codex may also delegate first-pass code
+  review/audit (correctness, N+1 queries, schema alignment, security, test gaps) or direct
+  build/test failure diagnosis and fixes within a bounded allowlist, reserving internal Codex
+  review subagents for high-risk stages (schema changes, security boundaries, core contracts)
+  or explicit user requests.
 - Only the implementer edits task source while running. Codex reviews after the implementer
   confirms all writes and commands have stopped. Do not inspect partial implementation.
 - The user may explicitly authorize parallel Codex work on disjoint tooling/documents.
@@ -84,7 +95,8 @@
 ## Requirement-driven test-first handoff
 
 - Before each new implementation step, Codex studies its original task, requirements, accepted
-  decisions, relevant architecture/UI contracts and existing models. Resolve contradictions and
+  decisions, relevant architecture/UI contracts and existing models (optionally using a
+  preliminary Antigravity discovery or plan-draft task). Resolve contradictions and
   define observable acceptance criteria before writing tests or assigning implementation.
 - If the intended product behavior or step boundaries remain unclear, ask the user and decide
   together before fixing those expectations in tests or handing off dependent implementation.
@@ -94,17 +106,20 @@
   the user. Cover the main scenario, relevant edge cases, expected results and exclusions as needed.
   Record the agreed answers in the feature contract/plan before deriving tests. Keep this lightweight;
   clear requirements do not require a ceremonial interview or repeated confirmation.
-- Codex writes meaningful behavioral tests from those requirements before the selected executor
-  implements the new behavior. Cover the required successful result, negative and boundary cases,
-  ownership and unknown values where applicable. Derive expected values independently from the
-  specification and reviewed examples, not from the implementation being tested.
-- Confirm RED by running the selected tests and recording the actual expected behavioral failures.
-  Compilation errors, broken setup, missing database configuration and zero discovered tests do not
-  prove RED. Minimal contract scaffolding may be needed to compile tests; it must not implement the
-  intended behavior or be accepted as completed functionality.
-- Codex prepares tests while it owns the source. Do not write tests into a shared solution during
-  another executor's build or inspect its partial implementation. Explicit parallel work remains
-  limited to the authorized disjoint files; wait for stopped handoff before shared builds/tests.
+- By default (especially when assigning to Antigravity/Gemini to balance quota), Codex defines
+  the required behavioral scenarios, invariants, boundary/negative cases, ownership rules and
+  independently derived expectations in the plan/contract, and delegates writing the behavioral
+  tests, test fixtures and scaffolds to the executor. Codex may still write and freeze critical
+  or high-risk contract RED tests itself before handoff when warranted.
+- Confirm RED before implementation by running the selected tests and recording the actual
+  expected behavioral failures. Compilation errors, broken setup, missing database configuration
+  and zero discovered tests do not prove RED. Minimal contract scaffolding may be needed to
+  compile tests; it must not implement the intended behavior or be accepted as completed
+  functionality. When the executor writes the tests, it executes this TDD cycle (tests ->
+  recorded RED -> implementation -> GREEN) in its report; when Codex writes the tests, Codex
+  prepares and runs RED while owning the source (never writing into a shared solution during
+  another executor's build or inspecting partial implementation; explicit parallel work remains
+  limited to authorized disjoint files).
 - The user authorizes a test-first pipeline: while the selected executor implements topic 1,
   Codex may study requirements, clarify scope and prepare tests for the next authorized topic 2,
   optionally in a separate Codex preparation thread. Record exact nonoverlapping file ownership
@@ -117,17 +132,22 @@
   cleanup and focused commit of the previous topic. A prepared draft is not verified RED until run.
 - Hand one bounded task to the session's explicitly selected Luna subagent or Antigravity/Gemini
   executor. Include the original objective, authoritative documents, contracts, acceptance criteria,
-  prepared tests and RED evidence, exact scope and verification commands. The executor implements
-  the requested functionality so these tests pass and may add tests for uncovered requirements.
+  required behavioral test scenarios/invariants (or Codex-prepared frozen tests and RED evidence),
+  exact scope and verification commands. The executor implements the requested functionality and
+  required tests (recording RED -> GREEN when authoring tests, and adding tests for uncovered
+  requirements).
 - Green tests are necessary evidence, not the definition of the task. Do not hard-code fixture
   answers, bypass real behavior, weaken assertions, remove/skip tests or change expectations merely
-  to obtain GREEN. If a test contradicts a requirement, report the conflict to Codex; Codex reviews
-  and corrects it against the authoritative requirement with a recorded reason.
-- After the executor stops, Codex independently compares the actual implementation with the original
-  task and requirements, checks whether the tests protect the required behavior, and runs the relevant
-  gates. Verify real persistence when selected by the integration policy; mock success is not proof
-  of correct SQL, ownership or database behavior. A function that passes tests but fails its intended
-  purpose is not accepted. Missing behavior requires correction and additional tests where needed.
+  to obtain GREEN. If a test or specification requirement contradicts another requirement, report
+  the conflict to Codex; Codex reviews and corrects it against the authoritative requirement with
+  a recorded reason.
+- After the executor stops, Codex independently compares both the tests and the actual
+  implementation against the original task and requirements, verifies that the tests derive
+  expected behavior from the specification (covering success, boundary, negative, ownership and
+  unknown cases) rather than echoing implementation code, and runs the relevant gates. Verify real
+  persistence when selected by the integration policy; mock success is not proof of correct SQL,
+  ownership or database behavior. A function that passes tests but fails its intended purpose is
+  not accepted. Missing behavior or weak tests require correction and additional tests where needed.
 - RED is an intermediate working state, not task acceptance or permission to merge placeholders.
   Keep the focused implementation commit until functionality, relevant tests and independent review
   pass. This workflow applies to subsequent assignments; it does not retroactively change an active
@@ -203,20 +223,9 @@
   Validate its identity, schema and fixed fixture version using SELECT only. Preserve this owned
   persistent database across runs and exclude it from disposable-lease cleanup. Missing/stale
   configuration fails a selected GET check explicitly; disclose pending verification during rollout.
-- Use the maximum available logical processors/cores for tests and other tasks that support
-  parallel execution, including builds, analysis and independent verification. Prefer each
-  tool's automatic/all-processors setting; do not introduce fixed worker caps. Preserve
-  dependency ordering, collection locks and resource ownership. Do not duplicate inherently
-  sequential work to simulate parallelism; lower concurrency needs a diagnosed reason.
 - New behavioral tests follow the new specification and its examples/invariants. Reuse calculation
   fixtures only after their semantics have been checked. No legacy test-count target applies here.
 - Record the actual available logical processor count, concurrency settings and elapsed time.
-- Select tests for each commit, ticket or step from the changed code and affected dependencies.
-  API-only or AI-adapter-only changes do not require PostgreSQL integration unless a persistence
-  contract or database workflow is affected. Run targeted tests first; broaden only for shared
-  contracts, schema/migrations, dependencies/configuration or a concrete unresolved regression.
-  Record selection and rationale. Documentation-only work uses relevant document/generator checks;
-  do not rerun unchanged passing suites solely for review, a checkpoint or a commit ceremony.
 - After the final source edit, build the new solution once with bare `-m`. Run independent test
   projects concurrently against the same configuration/framework with `--no-build`.
 - For VSTest/xUnit use `-- RunConfiguration.MaxCpuCount=0 xUnit.MaxParallelThreads=0`.

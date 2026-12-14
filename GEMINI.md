@@ -7,8 +7,16 @@ development instructions for this new repository. Old BrewBotApp contracts are r
 - Work only in the primary checkout `D:\Projects\brewbotappfromscratch` on the ordinary feature
   branch named by Codex. Do not create linked worktrees unless the user explicitly requests them.
   Never use the old migration mailbox or modify old application data.
-- Codex owns architecture, plans, assignments, independent acceptance and commits.
-  Execute exactly one bounded task from its written plan; do not commit, push or publish.
+- Codex owns final architecture/plan approval, assignments, independent acceptance and commits.
+  Execute exactly one bounded task assigned by Codex (a cohesive implementation slice with
+  executor-authored TDD tests or Codex-frozen RED tests, read-only codebase/Context7 discovery or
+  draft plan/spec, first-pass code review/audit report, or failure diagnosis/fix within the
+  assigned allowlist); do not commit, push or publish.
+- When authoring tests under TDD, derive expectations independently from the specification and plan
+  invariants (covering success, boundary, negative, ownership and unknown cases), run them to
+  confirm and record real behavioral RED failures before implementing, and then reach GREEN without
+  hard-coding, skipping or weakening assertions. When Codex provides frozen RED tests, keep them
+  unchanged and add tests for any uncovered requirements.
 - File mode starts only after the user's explicit activation in this IDE session. A file
   appearing does not start a model turn. Claim only a fresh READY assignment addressed to
   Gemini with the matching working-session selection, worktree, task ID and sequence.
