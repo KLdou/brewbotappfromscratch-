@@ -78,5 +78,22 @@ public sealed class BrewMeasurementWriteSqlTranslationTests
             .ToQueryString();
         Assert.Contains("conversation_message", msgSql, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("user_id", msgSql, StringComparison.OrdinalIgnoreCase);
+
+        var batchSql = BrewMeasurementWriteRepository
+            .BuildOwnedMeasurementCurrentRevisionBatchQueryable(
+                db.Set<BrewMeasurementRow>(),
+                db.Set<MeasurementRevisionRow>(),
+                ownerId,
+                sessionId,
+                [measurementId]
+            )
+            .ToQueryString();
+        Assert.Contains("brew_measurement", batchSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("measurement_revision", batchSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("user_id", batchSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("brew_session_id", batchSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("current_revision_id", batchSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("wort_correction_factor", batchSql, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("notes", batchSql, StringComparison.OrdinalIgnoreCase);
     }
 }

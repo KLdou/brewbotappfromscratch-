@@ -142,4 +142,94 @@ public static class BrewMeasurementRoleRules
 
         return codes;
     }
+
+    public static IReadOnlyList<string> BuildSelectionChangeConsequences(
+        string role,
+        string action,
+        Guid? currentCalculationId
+    )
+    {
+        var consequences = new List<string>();
+        if (string.Equals(action, "Clear", StringComparison.Ordinal))
+        {
+            consequences.Add(
+                $"Role {role} will be cleared from the current measurement while preserving all historical revisions and corrections."
+            );
+        }
+        else
+        {
+            consequences.Add(
+                $"Role {role} will be reassigned to the new measurement while preserving all historical revisions and corrections."
+            );
+        }
+
+        if (currentCalculationId.HasValue)
+        {
+            consequences.Add(
+                $"Current session calculation {currentCalculationId.Value:D} will be marked stale while keeping historical calculations."
+            );
+        }
+
+        switch (role)
+        {
+            case "OG":
+                consequences.Add(
+                    "Changing OG updates dependent refractometer FG correction (if selected) and invalidates dependent actual results (ABV, efficiency, IBU)."
+                );
+                break;
+            case "FG":
+                consequences.Add(
+                    "Changing FG invalidates dependent ABV and actual fermentation results."
+                );
+                break;
+            case "PreBoilVolume":
+            case "PostBoilVolume":
+            case "IntoFermenterVolume":
+            case "PackagedVolume":
+                consequences.Add(
+                    $"Changing {role} invalidates the {role} checkpoint and dependent actual calculations."
+                );
+                break;
+        }
+
+        return consequences;
+    }
+
+    public static IReadOnlyList<string> BuildSelectionChangeConsequenceCodes(
+        string role,
+        string action,
+        Guid? currentCalculationId
+    )
+    {
+        var codes = new List<string>
+        {
+            string.Equals(action, "Clear", StringComparison.Ordinal)
+                ? $"SelectionCleared:{role}"
+                : $"SelectionReplaced:{role}",
+            "HistoricalCorrectionsPreserved",
+        };
+
+        if (currentCalculationId.HasValue)
+        {
+            codes.Add("CurrentCalculationInvalidated");
+        }
+
+        switch (role)
+        {
+            case "OG":
+                codes.Add("RoleOgUpdatesDependentFgAndInvalidatesResults");
+                break;
+            case "FG":
+                codes.Add("RoleFgInvalidatesAbvAndResults");
+                break;
+            case "PreBoilVolume":
+            case "PostBoilVolume":
+            case "IntoFermenterVolume":
+            case "PackagedVolume":
+                codes.Add($"RoleVolumeCheckpointInvalidatesCalculations:{role}");
+                break;
+        }
+
+        return codes;
+    }
 }

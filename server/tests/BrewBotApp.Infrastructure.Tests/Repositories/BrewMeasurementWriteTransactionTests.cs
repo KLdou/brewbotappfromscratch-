@@ -33,6 +33,7 @@ public sealed class BrewMeasurementWriteTransactionTests
             uow,
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
+            BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -66,6 +67,7 @@ public sealed class BrewMeasurementWriteTransactionTests
             uow,
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
+            BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -98,6 +100,7 @@ public sealed class BrewMeasurementWriteTransactionTests
             uow,
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
+            BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -129,6 +132,7 @@ public sealed class BrewMeasurementWriteTransactionTests
             raceUow,
             BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(fixedNow),
             new UnavailableBrewMeasurementConfirmationContext(),
+            BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -174,6 +178,7 @@ public sealed class BrewMeasurementWriteTransactionTests
             p2Uow,
             BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(fixedNow),
             new UnavailableBrewMeasurementConfirmationContext(),
+            BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -202,6 +207,7 @@ public sealed class BrewMeasurementWriteTransactionTests
             previewUow,
             BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(fixedNow),
             confirmationContext,
+            BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -362,6 +368,7 @@ public sealed class BrewMeasurementWriteTransactionTests
         public List<BrewMeasurementRow> Measurements { get; } = [];
         public List<MeasurementRevisionRow> Revisions { get; } = [];
         public List<BrewMeasurementSelectionRow> Selections { get; } = [];
+        public List<MeasurementCorrectionRow> Corrections { get; } = [];
         public List<BrewEventRow> Events { get; } = [];
         public List<ConversationMessageRow> Messages { get; } = [];
 
@@ -428,6 +435,12 @@ public sealed class BrewMeasurementWriteTransactionTests
                     new TestAsyncEnumerable<BrewMeasurementSelectionRow>(this.Selections);
             }
 
+            if (typeof(T) == typeof(MeasurementCorrectionRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<MeasurementCorrectionRow>(this.Corrections);
+            }
+
             if (typeof(T) == typeof(BrewEventRow))
             {
                 return (IQueryable<T>)new TestAsyncEnumerable<BrewEventRow>(this.Events);
@@ -460,6 +473,12 @@ public sealed class BrewMeasurementWriteTransactionTests
                 case MeasurementRevisionRow rev:
                     this.Revisions.Add(rev);
                     break;
+                case BrewMeasurementSelectionRow sel:
+                    this.Selections.Add(sel);
+                    break;
+                case MeasurementCorrectionRow corr:
+                    this.Corrections.Add(corr);
+                    break;
                 case BrewEventRow ev:
                     this.Events.Add(ev);
                     break;
@@ -478,7 +497,18 @@ public sealed class BrewMeasurementWriteTransactionTests
         }
 
         public void Remove<T>(T entity)
-            where T : class => throw new NotSupportedException();
+            where T : class
+        {
+            this.HasPendingChanges = true;
+            switch (entity)
+            {
+                case BrewMeasurementSelectionRow sel:
+                    this.Selections.Remove(sel);
+                    break;
+                default:
+                    throw new NotSupportedException($"Unexpected Remove {typeof(T).Name}");
+            }
+        }
 
         public void RemoveRange<T>(IReadOnlyCollection<T> entities)
             where T : class => throw new NotSupportedException();

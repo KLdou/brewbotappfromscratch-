@@ -51,6 +51,7 @@ public sealed class BrewMeasurementWriteLockTests
             uow,
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
+            BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
             new BrewMeasurementWriteRepositoryTests.FixedTimeProvider(fixedNow)
         );
 
@@ -105,6 +106,7 @@ public sealed class BrewMeasurementWriteLockTests
             uow,
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
+            BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
             new BrewMeasurementWriteRepositoryTests.FixedTimeProvider(fixedNow)
         );
 
@@ -197,6 +199,7 @@ public sealed class BrewMeasurementWriteLockTests
             uow,
             db,
             confirmationContext,
+            BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
             new BrewMeasurementWriteRepositoryTests.FixedTimeProvider(fixedNow)
         );
 

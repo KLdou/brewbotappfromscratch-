@@ -99,6 +99,8 @@ public static class DependencyInjection
         services.AddScoped<IBrewSessionPostBrewQueries, BrewSessionPostBrewQueries>();
         services.AddScoped<IBrewMeasurementQueries, BrewMeasurementQueries>();
         services.AddScoped<IBrewMeasurementCommands, BrewMeasurementCommands>();
+        services.AddScoped<IBrewMeasurementSelectionCommands, BrewMeasurementSelectionCommands>();
+        services.AddScoped<IBrewMeasurementCorrectionService, BrewMeasurementCorrectionService>();
         services.TryAddScoped<
             IBrewMeasurementConfirmationContext,
             UnavailableBrewMeasurementConfirmationContext
@@ -137,6 +139,15 @@ public static class DependencyInjection
         services.TryAddSingleton<
             IBrewVolumeAndEquipmentCalculator,
             BrewVolumeAndEquipmentCalculator
+        >();
+        services.TryAddSingleton<
+            IMeasurementCorrectionCalculator,
+            MeasurementCorrectionCalculator
+        >();
+        services.TryAddSingleton<IUnitConversionCalculator, UnitConversionCalculator>();
+        services.TryAddScoped<
+            IBrewMeasurementCorrectionService,
+            BrewMeasurementCorrectionService
         >();
         services.AddDbContext<BrewBotDbContext>(options =>
             options.UseNpgsql(
@@ -196,7 +207,13 @@ public static class DependencyInjection
             IBrewMeasurementConfirmationContext,
             UnavailableBrewMeasurementConfirmationContext
         >();
-        services.AddScoped<IBrewMeasurementWriteRepository, BrewMeasurementWriteRepository>();
+        services.AddScoped<BrewMeasurementWriteRepository>();
+        services.AddScoped<IBrewMeasurementWriteRepository>(sp =>
+            sp.GetRequiredService<BrewMeasurementWriteRepository>()
+        );
+        services.AddScoped<IBrewMeasurementSelectionWriteRepository>(sp =>
+            sp.GetRequiredService<BrewMeasurementWriteRepository>()
+        );
         services.AddScoped<IWaterProfileReadRepository, WaterProfileReadRepository>();
         services.AddScoped<IWaterProfileWriteRepository, WaterProfileWriteRepository>();
         services.AddScoped<IWaterCalculationReadRepository, WaterCalculationReadRepository>();

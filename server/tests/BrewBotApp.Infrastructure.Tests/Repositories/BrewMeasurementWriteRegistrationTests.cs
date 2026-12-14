@@ -24,6 +24,19 @@ public sealed class BrewMeasurementWriteRegistrationTests
         await using var scope = provider.CreateAsyncScope();
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<IBrewMeasurementCommands>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<IBrewMeasurementWriteRepository>());
+        Assert.NotNull(
+            scope.ServiceProvider.GetRequiredService<IBrewMeasurementSelectionCommands>()
+        );
+        Assert.NotNull(
+            scope.ServiceProvider.GetRequiredService<IBrewMeasurementSelectionWriteRepository>()
+        );
+        Assert.NotNull(
+            scope.ServiceProvider.GetRequiredService<IBrewMeasurementCorrectionService>()
+        );
+        Assert.Same(
+            scope.ServiceProvider.GetRequiredService<IBrewMeasurementWriteRepository>(),
+            scope.ServiceProvider.GetRequiredService<IBrewMeasurementSelectionWriteRepository>()
+        );
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<IBrewMeasurementQueries>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<IBrewMeasurementRepository>());
         var confirmationContext =

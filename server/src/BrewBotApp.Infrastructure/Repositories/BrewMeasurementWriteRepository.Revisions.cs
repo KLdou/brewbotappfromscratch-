@@ -403,8 +403,113 @@ public sealed partial class BrewMeasurementWriteRepository
             CreatedAt = now,
         };
 
+        var autoCorrections = new List<MeasurementCorrectionRow>();
         if (selectedRoles.Count > 0)
         {
+            var isOgSelected = selectedRoles.Contains("OG", StringComparer.Ordinal);
+            BrewMeasurementCorrectionInput? selectedOgInput = null;
+            if (
+                !isOgSelected
+                && IsDependentFgRefractometer(
+                    measurement.Kind,
+                    newRevision.Method,
+                    newRevision.FermentationContext
+                )
+            )
+            {
+                var ogSel = await this
+                    .unitOfWork.GetTable<BrewMeasurementSelectionRow>()
+                    .AsNoTracking()
+                    .Where(s =>
+                        s.UserId == ownerId
+                        && s.BrewSessionId == session.Id
+                        && s.Role == "OG"
+                        && s.MeasurementId != measurement.Id
+                    )
+                    .Select(s => new { s.MeasurementId })
+                    .SingleOrDefaultAsync(cancellationToken);
+
+                if (ogSel is not null)
+                {
+                    var (ogMap, ogErr) = await this.LoadValidatedSelectedProjectionsAsync(
+                        ownerId,
+                        session.Id,
+                        [("OG", ogSel.MeasurementId)],
+                        cancellationToken
+                    );
+                    if (ogErr is not null)
+                    {
+                        return await RollbackCleanAndFailAsync(
+                            transaction,
+                            ogErr,
+                            cancellationToken
+                        );
+                    }
+
+                    selectedOgInput = BuildCorrectionInput(ogMap!["OG"]);
+                }
+            }
+
+            var newRevInput = BuildCorrectionInput(measurement.Kind, newRevision);
+            var revOutcome = this.correctionService.ComputeCorrection(newRevInput, selectedOgInput);
+            var (revCorrRow, _) = CreateCorrectionRow(ownerId, session.Id, revOutcome, now);
+            autoCorrections.Add(revCorrRow);
+
+            if (isOgSelected)
+            {
+                var fgSelection = await this
+                    .unitOfWork.GetTable<BrewMeasurementSelectionRow>()
+                    .AsNoTracking()
+                    .Where(s =>
+                        s.UserId == ownerId
+                        && s.BrewSessionId == session.Id
+                        && s.Role == "FG"
+                        && s.MeasurementId != measurement.Id
+                    )
+                    .Select(s => new { s.MeasurementId })
+                    .SingleOrDefaultAsync(cancellationToken);
+
+                if (fgSelection is not null)
+                {
+                    var (fgMap, fgErr) = await this.LoadValidatedSelectedProjectionsAsync(
+                        ownerId,
+                        session.Id,
+                        [("FG", fgSelection.MeasurementId)],
+                        cancellationToken
+                    );
+                    if (fgErr is not null)
+                    {
+                        return await RollbackCleanAndFailAsync(
+                            transaction,
+                            fgErr,
+                            cancellationToken
+                        );
+                    }
+
+                    var fgProj = fgMap!["FG"];
+                    if (
+                        IsDependentFgRefractometer(
+                            fgProj.Kind,
+                            fgProj.Method,
+                            fgProj.FermentationContext
+                        )
+                    )
+                    {
+                        var fgOutcome = this.correctionService.ComputeCorrection(
+                            BuildCorrectionInput(fgProj),
+                            newRevInput
+                        );
+                        var (fgCorrRow, _) = CreateCorrectionRow(
+                            ownerId,
+                            session.Id,
+                            fgOutcome,
+                            now
+                        );
+                        autoCorrections.Add(fgCorrRow);
+                    }
+                }
+            }
+
             session.CurrentCalculationId = null;
         }
 
@@ -413,6 +518,11 @@ public sealed partial class BrewMeasurementWriteRepository
 
         this.unitOfWork.Add(operation);
         this.unitOfWork.Add(newRevision);
+        foreach (var corrRow in autoCorrections)
+        {
+            this.unitOfWork.Add(corrRow);
+        }
+
         this.unitOfWork.Add(brewEvent);
         this.unitOfWork.Add(audit);
 

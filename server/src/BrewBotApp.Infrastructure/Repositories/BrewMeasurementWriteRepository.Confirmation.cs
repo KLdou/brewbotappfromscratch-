@@ -19,7 +19,7 @@ public sealed partial class BrewMeasurementWriteRepository
         byte[]? CallbackDigestCopy
     );
 
-    private async Task<(
+    private Task<(
         VerifiedMeasurementConfirmation? Verified,
         CommandError? Error
     )> ValidateTrustedConfirmationAsync(
@@ -34,6 +34,103 @@ public sealed partial class BrewMeasurementWriteRepository
         Guid? currentCalculationId,
         IReadOnlyList<string> consequenceCodes,
         DateTimeOffset nowUtc,
+        CancellationToken cancellationToken
+    ) =>
+        this.ValidateTrustedConfirmationCoreAsync(
+            ownerId,
+            reviseOperationKind,
+            command.Command.IdempotencyKey,
+            command.Command.BrewSessionId,
+            command.Command.MeasurementId,
+            command.Command.ConfirmedPreviewHash!,
+            nowUtc,
+            (issuedAtUtc, expiresAtUtc) =>
+                BrewMeasurementRequestHash.ComputeRevisePreviewHash(
+                    ownerId,
+                    command.Command,
+                    currentSessionConcurrencyVersion,
+                    currentMeasurementConcurrencyVersion,
+                    currentRevisionId,
+                    currentSnapshot,
+                    proposedSnapshot,
+                    selectedRoles,
+                    currentCalculationId,
+                    consequenceCodes,
+                    issuedAtUtc,
+                    expiresAtUtc
+                ),
+            cancellationToken
+        );
+
+    private Task<(
+        VerifiedMeasurementConfirmation? Verified,
+        CommandError? Error
+    )> ValidateTrustedSelectionConfirmationAsync(
+        Guid ownerId,
+        PreparedChangeBrewMeasurementSelection command,
+        long currentSessionConcurrencyVersion,
+        Guid currentSelectionId,
+        long currentSelectionConcurrencyVersion,
+        long currentMeasurementConcurrencyVersion,
+        BrewMeasurementSelectionSnapshot currentSelection,
+        long? proposedMeasurementConcurrencyVersion,
+        BrewMeasurementSelectionSnapshot? proposedSelection,
+        Guid? dependentSelectionId,
+        long? dependentSelectionConcurrencyVersion,
+        Guid? dependentMeasurementId,
+        long? dependentMeasurementConcurrencyVersion,
+        Guid? dependentRevisionId,
+        int? dependentRevisionNumber,
+        Guid? currentCalculationId,
+        IReadOnlyList<string> consequenceCodes,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken
+    ) =>
+        this.ValidateTrustedConfirmationCoreAsync(
+            ownerId,
+            selectionChangeOperationKind,
+            command.Command.IdempotencyKey,
+            command.Command.BrewSessionId,
+            command.Command.MeasurementId,
+            command.Command.ConfirmedPreviewHash!,
+            nowUtc,
+            (issuedAtUtc, expiresAtUtc) =>
+                BrewMeasurementSelectionHash.ComputeSelectionPreviewHash(
+                    ownerId,
+                    command.Command,
+                    currentSessionConcurrencyVersion,
+                    currentSelectionId,
+                    currentSelectionConcurrencyVersion,
+                    currentMeasurementConcurrencyVersion,
+                    currentSelection,
+                    proposedMeasurementConcurrencyVersion,
+                    proposedSelection,
+                    dependentSelectionId,
+                    dependentSelectionConcurrencyVersion,
+                    dependentMeasurementId,
+                    dependentMeasurementConcurrencyVersion,
+                    dependentRevisionId,
+                    dependentRevisionNumber,
+                    currentCalculationId,
+                    consequenceCodes,
+                    issuedAtUtc,
+                    expiresAtUtc
+                ),
+            cancellationToken
+        );
+
+    private async Task<(
+        VerifiedMeasurementConfirmation? Verified,
+        CommandError? Error
+    )> ValidateTrustedConfirmationCoreAsync(
+        Guid ownerId,
+        string expectedOperationKind,
+        string expectedIdempotencyKey,
+        Guid expectedSessionId,
+        Guid expectedMeasurementId,
+        string clientConfirmedPreviewHash,
+        DateTimeOffset nowUtc,
+        Func<DateTimeOffset, DateTimeOffset, string> computeExpectedPreviewHash,
         CancellationToken cancellationToken
     )
     {
@@ -86,7 +183,7 @@ public sealed partial class BrewMeasurementWriteRepository
                 )
                 && (
                     !message.BrewSessionId.HasValue
-                    || message.BrewSessionId.Value == command.Command.BrewSessionId
+                    || message.BrewSessionId.Value == expectedSessionId
                 );
 
             if (!messageValid)
@@ -116,19 +213,19 @@ public sealed partial class BrewMeasurementWriteRepository
         if (
             !string.Equals(
                 confirmation.OperationKind,
-                reviseOperationKind,
+                expectedOperationKind,
                 StringComparison.Ordinal
             )
             || !string.Equals(
                 confirmation.IdempotencyKey,
-                command.Command.IdempotencyKey,
+                expectedIdempotencyKey,
                 StringComparison.Ordinal
             )
-            || confirmation.BrewSessionId != command.Command.BrewSessionId
-            || confirmation.MeasurementId != command.Command.MeasurementId
+            || confirmation.BrewSessionId != expectedSessionId
+            || confirmation.MeasurementId != expectedMeasurementId
             || !string.Equals(
                 confirmation.PreviewHash,
-                command.Command.ConfirmedPreviewHash,
+                clientConfirmedPreviewHash,
                 StringComparison.Ordinal
             )
         )
@@ -154,24 +251,10 @@ public sealed partial class BrewMeasurementWriteRepository
             return (null, new CommandError(CommandFailureKind.Conflict, "ConfirmedPreviewHash"));
         }
 
-        var expectedPreviewHash = BrewMeasurementRequestHash.ComputeRevisePreviewHash(
-            ownerId,
-            command.Command,
-            currentSessionConcurrencyVersion,
-            currentMeasurementConcurrencyVersion,
-            currentRevisionId,
-            currentSnapshot,
-            proposedSnapshot,
-            selectedRoles,
-            currentCalculationId,
-            consequenceCodes,
-            issuedAtUtc,
-            expiresAtUtc
-        );
-
+        var expectedPreviewHash = computeExpectedPreviewHash(issuedAtUtc, expiresAtUtc);
         if (
             !string.Equals(
-                command.Command.ConfirmedPreviewHash,
+                clientConfirmedPreviewHash,
                 expectedPreviewHash,
                 StringComparison.Ordinal
             )

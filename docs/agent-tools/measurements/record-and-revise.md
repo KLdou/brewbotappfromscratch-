@@ -54,7 +54,7 @@
 
 Для создания новой неизменяемой ревизии (`RevisionNumber + 1`) существующего наблюдения с сохранением `MeasurementId` и полной истории прошлых ревизий и их поправок.
 Если наблюдение назначено на одну или несколько ролей (`OG`, `FG`, `PreBoilVolume`, `PostBoilVolume`, `IntoFermenterVolume`, `PackagedVolume`), команда сначала возвращает предварительный просмотр последствий (`Committed = false`, без изменений в БД) и требует повторного вызова с тем же `idempotencyKey`, теми же данными и выданным `confirmedPreviewHash`.
-Совместимая правка сохраняет назначенную роль за тем же наблюдением и очищает `BrewSession.CurrentCalculationId` (история расчётов сохраняется). Несовместимая с ролью правка отклоняется с `Conflict` (`Selections`).
+Совместимая правка сохраняет назначенную роль за тем же наблюдением, автоматически вычисляет и добавляет приборную поправку для новой ревизии (а при правке выбранной `OG` — также пересчитывает зависимую поправку выбранной `FG` рефрактометра с `AlcoholPresent`, сохраняя прежние поправки в истории) и очищает `BrewSession.CurrentCalculationId` (история расчётов сохраняется). Несовместимая с ролью правка отклоняется с `Conflict` (`Selections`).
 
 ### Аргументы
 
@@ -83,7 +83,7 @@
   - При preview (`Committed = false`): `SessionConcurrencyVersion` не увеличен, `OperationId/RevisionId/RevisionNumber/CommittedAt = null`, `Observation` содержит предлагаемый снимок, `Preview` содержит `CurrentRevisionId`, `CurrentObservation`, отсортированные `AffectedRoles`, `CurrentCalculationId?`, `Consequences`, `IssuedAtUtc`, `ExpiresAtUtc` и `PreviewHash`.
   - При записи (`Committed = true`): `Preview = null`, все идентификаторы и `CommittedAt` заполнены.
 - **Идемпотентность (replay):** повторный вызов с тем же `idempotencyKey` и идентичным нормализованным намерением возвращает исходный сохранённый ответ с `WasReplayed = true` (после проверки доступа actor, но до проверки изменившейся сессии/настроек и свежести подтверждения; сохранённое свидетельство операции не изменяется; целостность сохранённого аудита проверяется по `EntityId`, версии ответа `expected + 1`, номеру ревизии, признаку/хешу подтверждения и полям намерения). Другое намерение под тем же ключом → `Conflict` (`IdempotencyKey`). Повреждённый аудит → `InvalidData` (`IdempotencyKey`).
-- **Ошибки:** `AuthenticationRequired`, `PermissionDenied`, `InvalidRequest` (с конкретным полем), `NotFound` (`BrewSessionId`, `StepId`, `DeviceId`, `MeasurementId`), `Conflict` (`BrewSessionId`, `ExpectedSessionConcurrencyVersion`, `ExpectedCurrentRevisionId`, `DeviceId`, `MeasurementId`, `Kind`, `Observation`, `Selections`, `ConfirmedPreviewHash`, `IdempotencyKey`), `InvalidData` (`CurrentRevisionId`, `IdempotencyKey`).
+- **Ошибки:** `AuthenticationRequired`, `PermissionDenied`, `InvalidRequest` (с конкретным полем), `NotFound` (`BrewSessionId`, `StepId`, `DeviceId`, `MeasurementId`), `Conflict` (`BrewSessionId`, `ExpectedSessionConcurrencyVersion`, `ExpectedCurrentRevisionId`, `DeviceId`, `MeasurementId`, `Kind`, `Observation`, `Selections`, `ConfirmedPreviewHash`, `IdempotencyKey`), `InvalidData` (`CurrentRevisionId`, `Selections`, `IdempotencyKey`).
 
 ### Пример вызова (`brew_measurement_record`)
 

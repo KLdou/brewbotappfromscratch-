@@ -17,13 +17,18 @@ public sealed partial class BrewMeasurementWriteRepository(
     IUnitOfWork unitOfWork,
     BrewBotDbContext dbContext,
     IBrewMeasurementConfirmationContext confirmationContext,
+    IBrewMeasurementCorrectionService correctionService,
     TimeProvider? timeProvider = null
-) : IBrewMeasurementWriteRepository
+) : IBrewMeasurementWriteRepository, IBrewMeasurementSelectionWriteRepository
 {
     private const string recordOperationKind = "BrewMeasurementRecord";
     private const string reviseOperationKind = "BrewMeasurementRevise";
+    private const string selectionChangeOperationKind = "BrewMeasurementSelectionChange";
+    private const string correctOperationKind = "BrewMeasurementCorrect";
     private const string recordedEventKind = "MeasurementRecorded";
     private const string revisedEventKind = "MeasurementRevised";
+    private const string selectionChangedEventKind = "MeasurementSelectionChanged";
+    private const string correctedEventKind = "MeasurementCorrected";
     private const string auditEntityKind = "BrewMeasurement";
     private const string idempotencyUniqueConstraint = "uq_domain_operation_idempotency";
 
@@ -33,6 +38,8 @@ public sealed partial class BrewMeasurementWriteRepository(
         dbContext ?? throw new ArgumentNullException(nameof(dbContext));
     private readonly IBrewMeasurementConfirmationContext confirmationContext =
         confirmationContext ?? throw new ArgumentNullException(nameof(confirmationContext));
+    private readonly IBrewMeasurementCorrectionService correctionService =
+        correctionService ?? throw new ArgumentNullException(nameof(correctionService));
     private readonly TimeProvider timeProvider = timeProvider ?? TimeProvider.System;
 
     public async Task<CommandResult<BrewMeasurementWriteResult>> RecordAsync(

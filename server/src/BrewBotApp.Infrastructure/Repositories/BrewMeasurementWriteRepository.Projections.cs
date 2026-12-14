@@ -131,4 +131,69 @@ public sealed partial class BrewMeasurementWriteRepository
             .AsNoTracking()
             .Where(m => m.UserId == ownerId && m.Id == messageId)
             .Select(m => new OwnedConfirmationMessageProjection(m.Role, m.Kind, m.BrewSessionId));
+
+    internal sealed record OwnedMeasurementCurrentRevisionProjection(
+        Guid MeasurementId,
+        long MeasurementConcurrencyVersion,
+        string Kind,
+        Guid RevisionId,
+        int RevisionNumber,
+        decimal RawValue,
+        string RawUnit,
+        string Stage,
+        Guid? StepId,
+        string Method,
+        DateTimeOffset? ObservedAt,
+        decimal? TemperatureC,
+        decimal? InstrumentOffset,
+        string? InstrumentOffsetUnit,
+        decimal? CalibrationTemperatureC,
+        decimal? WortCorrectionFactor,
+        string FermentationContext,
+        bool IsVoid
+    );
+
+    internal static IQueryable<OwnedMeasurementCurrentRevisionProjection> BuildOwnedMeasurementCurrentRevisionBatchQueryable(
+        IQueryable<BrewMeasurementRow> measurements,
+        IQueryable<MeasurementRevisionRow> revisions,
+        Guid ownerId,
+        Guid sessionId,
+        IReadOnlyCollection<Guid> measurementIds
+    ) =>
+        from m in measurements.AsNoTracking()
+        join r in revisions.AsNoTracking()
+            on new
+            {
+                m.UserId,
+                m.BrewSessionId,
+                MeasurementId = m.Id,
+                RevisionId = m.CurrentRevisionId,
+            } equals new
+            {
+                r.UserId,
+                r.BrewSessionId,
+                r.MeasurementId,
+                RevisionId = (Guid?)r.Id,
+            }
+        where m.UserId == ownerId && m.BrewSessionId == sessionId && measurementIds.Contains(m.Id)
+        select new OwnedMeasurementCurrentRevisionProjection(
+            m.Id,
+            m.ConcurrencyVersion,
+            m.Kind,
+            r.Id,
+            r.RevisionNumber,
+            r.RawValue,
+            r.RawUnit,
+            r.Stage,
+            r.StepId,
+            r.Method,
+            r.ObservedAt,
+            r.TemperatureC,
+            r.InstrumentOffset,
+            r.InstrumentOffsetUnit,
+            r.CalibrationTemperatureC,
+            r.WortCorrectionFactor,
+            r.FermentationContext,
+            r.IsVoid
+        );
 }

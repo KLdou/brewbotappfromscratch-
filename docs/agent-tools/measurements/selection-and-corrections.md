@@ -1,0 +1,130 @@
+# Замеры: выбор ролей и приборные поправки (MES-06 / MES-07)
+
+**Статус:** будущая карточка; runtime-адаптер и схема провайдера не реализованы.
+Контракты Application и Infrastructure реализованы в Slice 8B (MES-06/07).
+Контракты чтения списка ([`brew_measurement_list`](list.md)) и карточки ([`brew_measurement_get`](detail.md)) не изменяются.
+
+---
+
+## brew_measurement_change_selection
+
+**Application:** [`IBrewMeasurementSelectionCommands.ChangeSelectionAsync`](../../../server/src/BrewBotApp.Application/BrewMeasurements/Commands/IBrewMeasurementSelectionCommands.cs)
+принимает [`ChangeBrewMeasurementSelectionCommand`](../../../server/src/BrewBotApp.Application/BrewMeasurements/Models/Commands/ChangeBrewMeasurementSelectionCommand.cs)
+и `CancellationToken`, возвращает `CommandResult<BrewMeasurementSelectionResult>`.
+
+### Когда вызывать
+
+Для явного назначения (`Set`) или снятия (`Clear`) роли наблюдения (`OG`, `FG`, `PreBoilVolume`, `PostBoilVolume`, `IntoFermenterVolume`, `PackagedVolume`) в принадлежащей пользователю варке (`Brewing`, `Fermenting`, `Packaging`, `Completed`).
+- Первичное назначение (`Set`) свободной роли выполняется сразу без предпросмотра.
+- Замена существующего выбора (`Set` на другое наблюдение) и снятие (`Clear`) возвращают предпросмотр последствий (`Committed = false`, без изменений в БД) и требуют повторного вызова с тем же `idempotencyKey`, `confirmedPreviewHash` и доверенным серверным подтверждением владельца в течение **30 минут**.
+- При `Set` автоматически вычисляется и сохраняется поправка для выбранной ревизии. При назначении, замене или снятии `OG` также автоматически пересчитывается поправка выбранной зависимой `FG` (рефрактометр с `AlcoholPresent`), включая переходы в/из `Unavailable`.
+- Изменение выбранных входов очищает `BrewSession.CurrentCalculationId` (история расчётов и прошлых поправок сохраняется).
+
+Для OG подходит Density на PostBoil или IntoFermenter с BeforeAlcohol.
+Для FG подходит Density на Fermentation или Packaging с AlcoholPresent либо явным BeforeAlcohol.
+У объёмных ролей стадия совпадает с названием точки. Для PackagedVolume это Packaging.
+Роль и действие принимаются без учёта регистра с удалением крайних пробелов.
+
+### Аргументы
+
+| Имя | Тип | Обязательность и правила |
+| --- | --- | --- |
+| `idempotencyKey` | `string` | Обязателен. После `Trim()` не пустой, без `\0`, до 256 байт UTF-8. |
+| `brewSessionId` | `string` (UUID) | Обязателен (`Guid.Empty` → `InvalidRequest`, `BrewSessionId`). |
+| `expectedSessionConcurrencyVersion` | `long` | Обязателен, `>= 1`. |
+| `role` | `string` | Обязателен: `OG`, `FG`, `PreBoilVolume`, `PostBoilVolume`, `IntoFermenterVolume`, `PackagedVolume`. Совместимость проверяется через `BrewMeasurementRoleRules.IsCompatible`. |
+| `action` | `string` | Обязателен: `Set` или `Clear`. Для `Clear` `measurementId` должен совпадать с текущим выбранным наблюдением. |
+| `measurementId` | `string` (UUID) | Обязателен (`Guid.Empty` → `InvalidRequest`, `MeasurementId`). |
+| `expectedCurrentRevisionId` | `string` (UUID) | Обязателен (`Guid.Empty` → `InvalidRequest`, `ExpectedCurrentRevisionId`). |
+| `confirmedPreviewHash` | `string?` | `null` при первичном `Set` или на шаге preview; 64 строчных hex (`^[0-9a-f]{64}$`) на шаге подтверждения. |
+
+---
+
+## brew_measurement_correct
+
+**Application:** [`IBrewMeasurementSelectionCommands.CorrectAsync`](../../../server/src/BrewBotApp.Application/BrewMeasurements/Commands/IBrewMeasurementSelectionCommands.cs)
+принимает [`CorrectBrewMeasurementCommand`](../../../server/src/BrewBotApp.Application/BrewMeasurements/Models/Commands/CorrectBrewMeasurementCommand.cs)
+и `CancellationToken`, возвращает `CommandResult<BrewMeasurementCorrectionResult>`.
+
+### Когда вызывать
+
+Для явного вычисления и сохранения приборной поправки (`MeasurementCorrectionRow`) для указанной текущей ревизии наблюдения (включая невыбранное наблюдение) без изменения ролей и без сброса `BrewSession.CurrentCalculationId`.
+
+Обязательные аргументы `idempotencyKey`, `brewSessionId`, `expectedSessionConcurrencyVersion`,
+`measurementId` и `expectedCurrentRevisionId` проверяются по тем же правилам, что и у назначения роли.
+Команда не принимает роль, действие и подтверждение. Для обеих команд владелец определяется
+сервером. Требуется право на запись в свою неархивную варку в одном из указанных выше состояний.
+Отменённые варки доступны только для чтения истории.
+
+### Правила и границы применимости поправок
+
+Расчёт выполняется чистым сервисом [`IBrewMeasurementCorrectionService`](../../../server/src/BrewBotApp.Application/BrewMeasurements/IBrewMeasurementCorrectionService.cs) строго по историческому снимку ревизии (без чтения текущих настроек, прибора или плана):
+- **Ареометр (`Density`, `Hydrometer`):** `hydrometer_temp_lyons` `1.0.0`, результат в `SG` (учитываются температура образца, температура калибровки и смещение в его единице). При отсутствии любой температуры или неподдерживаемой единице смещения → `Unavailable`.
+- **Рефрактометр (`Density`, `Refractometer`, только raw `Brix`):**
+  - `BeforeAlcohol` → `refractometer_wcf` `1.0.0`, результат в `Brix`.
+  - `AlcoholPresent` → `refractometer_terrill_cubic` `1.0.0`, результат в `SG`; начальный экстракт (`OriginalExtractBrix`, `OriginalExtractRevisionId`) берётся строго из текущей выбранной `OG` этой варки (без повторного деления на WCF). При отсутствии/непригодности `OG` → `Unavailable`; прямой перевод raw `Brix` в `FG` запрещён.
+  - `Unknown` контекст → `Unavailable` с ключом политики `measurement_correction_unavailable` `1.0.0`.
+- **Объём (`Volume`):** `unit_conversion_volume` `1.0.0`, результат в `ml` (`L`, `ml`, `US_fl_oz`, `US_qt`, `US_gal`, включая явный `0`).
+- **Прочие виды (`PH`, `Temperature`, неподдерживаемые методы):** `Unavailable` с ключом политики `measurement_correction_unavailable` `1.0.0`.
+
+---
+
+Объём со смещением прибора даёт `Unavailable`. Пересчёт округляет ml до сотых.
+Значение 0.001 ml останется в raw, даже если результат равен нулю.
+
+## Ответы обеих команд
+
+Общие поля — `BrewSessionId`, `SessionConcurrencyVersion`, `MeasurementId`, `RevisionId`,
+`Committed`, `WasReplayed`, `OperationId?`, `CommittedAt?` (UTC) и массив `Corrections`.
+Запись продвигает версию сессии на единицу. Повтор возвращает исходные ID, время и версию.
+
+- Назначение также возвращает `Role`, `Action`, `PreviousSelection?`, `CurrentSelection?` и `Preview?`.
+  У первого назначения нет предыдущего выбора, при снятии текущий выбор становится пустым.
+  Снимок включает ID наблюдения, ID и номер ревизии, вид, значение с единицей, метод, стадию и контекст брожения.
+- При предпросмотре текущий выбор остаётся прежним. В `Preview` есть роль, действие, `CurrentSelection`,
+  `ProposedSelection?` (пусто при снятии), `CurrentCalculationId?`, `Consequences`,
+  `IssuedAtUtc`, `ExpiresAtUtc` и `PreviewHash`. Версия прежняя, операция и время записи отсутствуют,
+  массив поправок пуст. После записи `Preview` отсутствует.
+- Явная поправка возвращает одну запись. При Set добавляется поправка цели, при Clear её нет.
+  При изменении OG возможна дополнительная запись для зависимой FG. Каждая содержит
+  `CorrectionId`, `MeasurementRevisionId`, `FormulaKey`, `FormulaVersion`, `State`, `CreatedAt` (UTC),
+  `OriginalExtractRevisionId?` и `OriginalExtractBrix?`. Для `Calculated` заполнены
+  `CorrectedValue` и `CorrectedUnit`, для `Unavailable` оба пусты и указана `UnavailableReason`.
+  В истории могут быть поправки одной FG для разных OG. Применимость зависит от точных
+  ревизий, использованных входов и версии формулы. Одной даты записи недостаточно.
+
+## Доверие, ошибки и replay
+
+- **Доступ:** `ICommandAccessService.CheckMutationAccess` проверяется до валидации и replay.
+- **Граница доверия (30 минут):** для замены и снятия роли действуют те же правила доверенного подтверждения `IBrewMeasurementConfirmationContext` (fail-closed `UnavailableBrewMeasurementConfirmationContext` по умолчанию, `SourceMessageId` или 32-байтовый `CallbackDigest`, `IssuedAtUtc <= ConfirmedAtUtc <= now < ExpiresAtUtc`, срок ровно 30 минут, дайджест никогда не попадает в tool/логи/JSON-аудит).
+- **Идемпотентность (replay):** порядок блокировок `idempotency → Session` (при replay только `idempotency`). Повтор возвращает исходный ответ (`WasReplayed = true`) после последующих изменений и после истечения 30-минутного окна.
+- **Ошибки:** `AuthenticationRequired`, `PermissionDenied`, `InvalidRequest`, `NotFound` (`BrewSessionId`, `MeasurementId`), `Conflict` (`BrewSessionId`, `ExpectedSessionConcurrencyVersion`, `ExpectedCurrentRevisionId`, `MeasurementId`, `Role`, `ConfirmedPreviewHash`, `IdempotencyKey`), `InvalidData` (`CurrentRevisionId`, `Selections`, `IdempotencyKey`).
+
+### Пример вызова (`brew_measurement_change_selection`)
+
+```json
+{
+  "idempotencyKey": "sel-og-2026-12-14-1",
+  "brewSessionId": "00000013-0000-0000-0000-000000000002",
+  "expectedSessionConcurrencyVersion": 5,
+  "role": "OG",
+  "action": "Set",
+  "measurementId": "00000036-0000-0000-0000-000000000001",
+  "expectedCurrentRevisionId": "00000037-0000-0000-0000-000000000001",
+  "confirmedPreviewHash": null
+}
+```
+
+### Пример вызова (`brew_measurement_correct`)
+
+```json
+{
+  "idempotencyKey": "cor-vol-2026-12-14-1",
+  "brewSessionId": "00000013-0000-0000-0000-000000000002",
+  "expectedSessionConcurrencyVersion": 6,
+  "measurementId": "00000036-0000-0000-0000-000000000002",
+  "expectedCurrentRevisionId": "00000037-0000-0000-0000-000000000002"
+}
+```
+
+Связанные сценарии: [`brew_measurement_record`](record-and-revise.md#brew_measurement_record), [`brew_measurement_revise`](record-and-revise.md#brew_measurement_revise), [`brew_measurement_list`](list.md), [`brew_measurement_get`](detail.md).

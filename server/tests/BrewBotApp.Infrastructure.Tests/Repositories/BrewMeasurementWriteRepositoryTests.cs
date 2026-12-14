@@ -6,6 +6,8 @@ using BrewBotApp.Application.BrewMeasurements.Commands;
 using BrewBotApp.Application.BrewMeasurements.Models.Commands;
 using BrewBotApp.Application.Common.Commands;
 using BrewBotApp.Application.Persistence;
+using BrewBotApp.BrewingCalculations.Measurements;
+using BrewBotApp.BrewingCalculations.Units;
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Communication;
@@ -47,6 +49,7 @@ public sealed class BrewMeasurementWriteRepositoryTests
             uow,
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
+            CreateRealCorrectionService(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -97,6 +100,7 @@ public sealed class BrewMeasurementWriteRepositoryTests
             uow,
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
+            CreateRealCorrectionService(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -151,6 +155,7 @@ public sealed class BrewMeasurementWriteRepositoryTests
             uow,
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
+            CreateRealCorrectionService(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -237,6 +242,7 @@ public sealed class BrewMeasurementWriteRepositoryTests
             uow,
             db,
             confirmationContext,
+            CreateRealCorrectionService(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -371,6 +377,7 @@ public sealed class BrewMeasurementWriteRepositoryTests
             uow,
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
+            CreateRealCorrectionService(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -509,6 +516,7 @@ public sealed class BrewMeasurementWriteRepositoryTests
             uow,
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
+            CreateRealCorrectionService(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -683,6 +691,7 @@ public sealed class BrewMeasurementWriteRepositoryTests
             uow,
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
+            CreateRealCorrectionService(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -866,6 +875,7 @@ public sealed class BrewMeasurementWriteRepositoryTests
             uow,
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
+            CreateRealCorrectionService(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -1126,6 +1136,9 @@ public sealed class BrewMeasurementWriteRepositoryTests
         );
     }
 
+    internal static BrewMeasurementCorrectionService CreateRealCorrectionService() =>
+        new(new MeasurementCorrectionCalculator(), new UnitConversionCalculator());
+
     internal static BrewBotDbContext CreateDummyDbContext(
         DateTimeOffset now,
         List<long>? capturedLocks = null
@@ -1150,6 +1163,7 @@ public sealed class BrewMeasurementWriteRepositoryTests
         public List<BrewMeasurementRow> Measurements { get; } = [];
         public List<MeasurementRevisionRow> Revisions { get; } = [];
         public List<BrewMeasurementSelectionRow> Selections { get; } = [];
+        public List<MeasurementCorrectionRow> Corrections { get; } = [];
         public List<BrewEventRow> Events { get; } = [];
         public List<ConversationMessageRow> Messages { get; } = [];
 
@@ -1220,6 +1234,12 @@ public sealed class BrewMeasurementWriteRepositoryTests
                     new TestAsyncEnumerable<BrewMeasurementSelectionRow>(this.Selections);
             }
 
+            if (typeof(TEntity) == typeof(MeasurementCorrectionRow))
+            {
+                return (IQueryable<TEntity>)
+                    new TestAsyncEnumerable<MeasurementCorrectionRow>(this.Corrections);
+            }
+
             if (typeof(TEntity) == typeof(BrewEventRow))
             {
                 return (IQueryable<TEntity>)new TestAsyncEnumerable<BrewEventRow>(this.Events);
@@ -1251,6 +1271,12 @@ public sealed class BrewMeasurementWriteRepositoryTests
                 case MeasurementRevisionRow rev:
                     this.Revisions.Add(rev);
                     break;
+                case BrewMeasurementSelectionRow sel:
+                    this.Selections.Add(sel);
+                    break;
+                case MeasurementCorrectionRow corr:
+                    this.Corrections.Add(corr);
+                    break;
                 case BrewEventRow ev:
                     this.Events.Add(ev);
                     break;
@@ -1269,7 +1295,17 @@ public sealed class BrewMeasurementWriteRepositoryTests
         }
 
         public void Remove<TEntity>(TEntity entity)
-            where TEntity : class => throw new NotSupportedException();
+            where TEntity : class
+        {
+            switch (entity)
+            {
+                case BrewMeasurementSelectionRow sel:
+                    this.Selections.Remove(sel);
+                    break;
+                default:
+                    throw new NotSupportedException($"Unexpected Remove {typeof(TEntity).Name}");
+            }
+        }
 
         public void RemoveRange<TEntity>(IEnumerable<TEntity> entities)
             where TEntity : class => throw new NotSupportedException();
