@@ -89,6 +89,7 @@ internal static class PostgresCommandTestServiceCollectionExtensions
         >();
         services.AddScoped<IBrewSessionPostBrewReadRepository, BrewSessionPostBrewReadRepository>();
         services.AddScoped<IBrewMeasurementRepository, BrewMeasurementRepository>();
+        services.AddScoped<IBrewMeasurementWriteRepository, BrewMeasurementWriteRepository>();
         services.AddScoped<IWaterProfileReadRepository, WaterProfileReadRepository>();
         services.AddScoped<IWaterProfileWriteRepository, WaterProfileWriteRepository>();
         services.AddScoped<IWaterCalculationReadRepository, WaterCalculationReadRepository>();

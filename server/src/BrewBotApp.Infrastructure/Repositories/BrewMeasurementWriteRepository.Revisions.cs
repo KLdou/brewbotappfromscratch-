@@ -1,0 +1,537 @@
+using BrewBotApp.Application.BrewMeasurements;
+using BrewBotApp.Application.BrewMeasurements.Commands;
+using BrewBotApp.Application.BrewMeasurements.Models.Commands;
+using BrewBotApp.Application.BrewMeasurements.Models.Results;
+using BrewBotApp.Application.Common.Commands;
+using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
+using BrewBotApp.Infrastructure.Persistence.Models.Identity;
+using Microsoft.EntityFrameworkCore;
+
+namespace BrewBotApp.Infrastructure.Repositories;
+
+public sealed partial class BrewMeasurementWriteRepository
+{
+    public async Task<CommandResult<BrewMeasurementWriteResult>> ReviseAsync(
+        Guid ownerId,
+        PreparedReviseBrewMeasurement command,
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ValidateOwner(ownerId);
+        ArgumentNullException.ThrowIfNull(command);
+
+        await using var transaction = await this.unitOfWork.BeginTransactionAsync(
+            cancellationToken
+        );
+
+        var (replayResult, beginError) = await this.TryBeginIdempotentOperationAsync(
+            ownerId,
+            command.Command.IdempotencyKey,
+            reviseOperationKind,
+            command.RequestHash,
+            command.Command.BrewSessionId,
+            command.Command.MeasurementId,
+            command.Command.ExpectedSessionConcurrencyVersion,
+            command.Command.Observation,
+            command.Command.ConfirmedPreviewHash,
+            isRevision: true,
+            transaction,
+            cancellationToken
+        );
+        if (beginError is not null)
+        {
+            return CommandResult<BrewMeasurementWriteResult>.Failure(beginError);
+        }
+
+        if (replayResult is not null)
+        {
+            return replayResult;
+        }
+
+        var (session, sessionError) = await this.LoadOwnedSessionForMeasurementMutationAsync(
+            ownerId,
+            command.Command.BrewSessionId,
+            command.Command.ExpectedSessionConcurrencyVersion,
+            cancellationToken
+        );
+        if (sessionError is not null)
+        {
+            return await RollbackCleanAndFailAsync(transaction, sessionError, cancellationToken);
+        }
+
+        var measurement = await this
+            .unitOfWork.GetTable<BrewMeasurementRow>()
+            .SingleOrDefaultAsync(
+                m =>
+                    m.UserId == ownerId
+                    && m.BrewSessionId == session!.Id
+                    && m.Id == command.Command.MeasurementId,
+                cancellationToken
+            );
+        if (measurement is null)
+        {
+            return await RollbackCleanAndFailAsync(
+                transaction,
+                new CommandError(CommandFailureKind.NotFound, "MeasurementId"),
+                cancellationToken
+            );
+        }
+
+        if (measurement.ConcurrencyVersion == long.MaxValue)
+        {
+            return await RollbackCleanAndFailAsync(
+                transaction,
+                new CommandError(CommandFailureKind.Conflict, "MeasurementId"),
+                cancellationToken
+            );
+        }
+
+        if (measurement.CurrentRevisionId is null)
+        {
+            return await RollbackCleanAndFailAsync(
+                transaction,
+                new CommandError(CommandFailureKind.InvalidData, "CurrentRevisionId"),
+                cancellationToken
+            );
+        }
+
+        var currentRevisionId = measurement.CurrentRevisionId.Value;
+        var currentRevision = await this
+            .unitOfWork.GetTable<MeasurementRevisionRow>()
+            .AsNoTracking()
+            .SingleOrDefaultAsync(
+                r =>
+                    r.UserId == ownerId
+                    && r.BrewSessionId == session!.Id
+                    && r.MeasurementId == measurement.Id
+                    && r.Id == currentRevisionId,
+                cancellationToken
+            );
+        if (currentRevision is null || currentRevision.RevisionNumber < 1)
+        {
+            return await RollbackCleanAndFailAsync(
+                transaction,
+                new CommandError(CommandFailureKind.InvalidData, "CurrentRevisionId"),
+                cancellationToken
+            );
+        }
+
+        if (currentRevision.IsVoid)
+        {
+            return await RollbackCleanAndFailAsync(
+                transaction,
+                new CommandError(CommandFailureKind.Conflict, "MeasurementId"),
+                cancellationToken
+            );
+        }
+
+        if (currentRevisionId != command.Command.ExpectedCurrentRevisionId)
+        {
+            return await RollbackCleanAndFailAsync(
+                transaction,
+                new CommandError(CommandFailureKind.Conflict, "ExpectedCurrentRevisionId"),
+                cancellationToken
+            );
+        }
+
+        if (currentRevision.RevisionNumber == int.MaxValue)
+        {
+            return await RollbackCleanAndFailAsync(
+                transaction,
+                new CommandError(CommandFailureKind.Conflict, "MeasurementId"),
+                cancellationToken
+            );
+        }
+
+        var obs = command.Command.Observation;
+        if (!string.Equals(measurement.Kind, obs.Kind, StringComparison.Ordinal))
+        {
+            return await RollbackCleanAndFailAsync(
+                transaction,
+                new CommandError(CommandFailureKind.Conflict, "Kind"),
+                cancellationToken
+            );
+        }
+
+        var stepError = await this.ValidateOwnedStepAsync(
+            ownerId,
+            session!.Id,
+            obs.StepId,
+            cancellationToken
+        );
+        if (stepError is not null)
+        {
+            return await RollbackCleanAndFailAsync(transaction, stepError, cancellationToken);
+        }
+
+        var (proposedSnapshot, snapshotError) = await this.ResolveReviseObservationSnapshotAsync(
+            ownerId,
+            obs,
+            currentRevision,
+            cancellationToken
+        );
+        if (snapshotError is not null)
+        {
+            return await RollbackCleanAndFailAsync(transaction, snapshotError, cancellationToken);
+        }
+
+        var currentSnapshot = BuildSnapshotFromRevision(measurement.Kind, currentRevision);
+        if (AreSnapshotsEqual(currentSnapshot, proposedSnapshot!))
+        {
+            return await RollbackCleanAndFailAsync(
+                transaction,
+                new CommandError(CommandFailureKind.Conflict, "Observation"),
+                cancellationToken
+            );
+        }
+
+        var selectedRoles = await BuildSelectedRolesQueryable(
+                this.unitOfWork.GetTable<BrewMeasurementSelectionRow>(),
+                ownerId,
+                session.Id,
+                measurement.Id
+            )
+            .ToListAsync(cancellationToken);
+
+        string? confirmedPreviewHash = null;
+        if (selectedRoles.Count > 0)
+        {
+            foreach (var role in selectedRoles)
+            {
+                if (
+                    !BrewMeasurementRoleRules.IsCompatible(
+                        role,
+                        proposedSnapshot!.Kind,
+                        proposedSnapshot.Stage,
+                        proposedSnapshot.FermentationContext
+                    )
+                )
+                {
+                    return await RollbackCleanAndFailAsync(
+                        transaction,
+                        new CommandError(CommandFailureKind.Conflict, "Selections"),
+                        cancellationToken
+                    );
+                }
+            }
+
+            var consequences = BrewMeasurementRoleRules.BuildRevisionConsequences(
+                currentRevisionId,
+                selectedRoles,
+                session.CurrentCalculationId
+            );
+            var expectedPreviewHash = BrewMeasurementRequestHash.ComputeRevisePreviewHash(
+                ownerId,
+                command.Command,
+                session.ConcurrencyVersion,
+                measurement.ConcurrencyVersion,
+                currentRevisionId,
+                currentSnapshot,
+                proposedSnapshot!,
+                selectedRoles,
+                session.CurrentCalculationId,
+                consequences
+            );
+
+            if (command.Command.ConfirmedPreviewHash is null)
+            {
+                await transaction.RollbackCleanAsync(cancellationToken);
+                var preview = new BrewMeasurementChangePreview(
+                    currentRevisionId,
+                    currentSnapshot,
+                    selectedRoles,
+                    session.CurrentCalculationId,
+                    consequences,
+                    expectedPreviewHash
+                );
+                return CommandResult<BrewMeasurementWriteResult>.Success(
+                    new BrewMeasurementWriteResult(
+                        session.Id,
+                        measurement.Id,
+                        session.ConcurrencyVersion,
+                        Committed: false,
+                        WasReplayed: false,
+                        OperationId: null,
+                        RevisionId: null,
+                        RevisionNumber: null,
+                        CommittedAt: null,
+                        Observation: proposedSnapshot!,
+                        Preview: preview
+                    )
+                );
+            }
+
+            if (
+                !string.Equals(
+                    command.Command.ConfirmedPreviewHash,
+                    expectedPreviewHash,
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                return await RollbackCleanAndFailAsync(
+                    transaction,
+                    new CommandError(CommandFailureKind.Conflict, "ConfirmedPreviewHash"),
+                    cancellationToken
+                );
+            }
+
+            confirmedPreviewHash = expectedPreviewHash;
+        }
+        else if (command.Command.ConfirmedPreviewHash is not null)
+        {
+            return await RollbackCleanAndFailAsync(
+                transaction,
+                new CommandError(CommandFailureKind.Conflict, "ConfirmedPreviewHash"),
+                cancellationToken
+            );
+        }
+
+        var now = NormalizeUtcToMicroseconds(this.timeProvider.GetUtcNow());
+        var operationId = Guid.NewGuid();
+        var newRevisionId = Guid.NewGuid();
+        var newRevisionNumber = currentRevision.RevisionNumber + 1;
+        var eventId = Guid.NewGuid();
+        var auditId = Guid.NewGuid();
+        var nextSessionVersion = session.ConcurrencyVersion + 1;
+
+        var operation = InventoryOperationPersistence.CreateOperationRow(
+            operationId,
+            ownerId,
+            reviseOperationKind,
+            command.Command.IdempotencyKey,
+            command.RequestHash,
+            now
+        );
+        operation.TargetSessionId = session.Id;
+
+        var newRevision = CreateRevisionRow(
+            newRevisionId,
+            ownerId,
+            measurement.Id,
+            session.Id,
+            newRevisionNumber,
+            operationId,
+            proposedSnapshot!,
+            now
+        );
+
+        var brewEvent = new BrewEventRow
+        {
+            Id = eventId,
+            UserId = ownerId,
+            BrewSessionId = session.Id,
+            OperationId = operationId,
+            Kind = revisedEventKind,
+            OccurredAt = proposedSnapshot!.ObservedAt,
+            Description = FormatMeasurementEventDescription(
+                "Revised",
+                proposedSnapshot.Kind,
+                proposedSnapshot.RawValue,
+                proposedSnapshot.RawUnit,
+                newRevisionNumber
+            ),
+            StepId = proposedSnapshot.StepId,
+            MeasurementId = measurement.Id,
+            CreatedAt = now,
+        };
+
+        var result = new BrewMeasurementWriteResult(
+            session.Id,
+            measurement.Id,
+            nextSessionVersion,
+            Committed: true,
+            WasReplayed: false,
+            OperationId: operationId,
+            RevisionId: newRevisionId,
+            RevisionNumber: newRevisionNumber,
+            CommittedAt: now,
+            Observation: proposedSnapshot,
+            Preview: null
+        );
+
+        var audit = new DomainAuditRow
+        {
+            Id = auditId,
+            UserId = ownerId,
+            OperationId = operationId,
+            EntityKind = auditEntityKind,
+            EntityId = measurement.Id,
+            Action = reviseOperationKind,
+            Details = BrewMeasurementAuditSnapshots.CreateOperationAudit(
+                result,
+                confirmedPreviewHash
+            ),
+            CreatedAt = now,
+        };
+
+        if (selectedRoles.Count > 0)
+        {
+            session.CurrentCalculationId = null;
+        }
+
+        session.UpdatedAt = now;
+        this.MarkSessionUpdatedAtModifiedIfAttached(session);
+
+        this.unitOfWork.Add(operation);
+        this.unitOfWork.Add(newRevision);
+        this.unitOfWork.Add(brewEvent);
+        this.unitOfWork.Add(audit);
+
+        var commitError = await this.CommitTwoPhaseMeasurementRevisionAsync(
+            transaction,
+            measurement,
+            newRevisionId,
+            now,
+            advanceMeasurementVersion: true,
+            cancellationToken
+        );
+        if (commitError is not null)
+        {
+            return CommandResult<BrewMeasurementWriteResult>.Failure(commitError);
+        }
+
+        return CommandResult<BrewMeasurementWriteResult>.Success(result);
+    }
+
+    private async Task<(
+        BrewObservationSnapshot? Snapshot,
+        CommandError? Error
+    )> ResolveReviseObservationSnapshotAsync(
+        Guid ownerId,
+        BrewObservationInput obs,
+        MeasurementRevisionRow currentRevision,
+        CancellationToken cancellationToken
+    )
+    {
+        string? deviceNameSnapshot;
+        decimal? instrumentOffset;
+        string? instrumentOffsetUnit;
+        decimal? calibrationTemperatureC;
+        decimal? wortCorrectionFactor;
+
+        if (obs.DeviceId == currentRevision.DeviceId)
+        {
+            if (obs.DeviceId.HasValue)
+            {
+                if (!string.Equals(obs.Method, currentRevision.Method, StringComparison.Ordinal))
+                {
+                    return (null, new CommandError(CommandFailureKind.InvalidRequest, "Method"));
+                }
+
+                deviceNameSnapshot = currentRevision.DeviceNameSnapshot;
+                instrumentOffset = currentRevision.InstrumentOffset;
+                instrumentOffsetUnit = currentRevision.InstrumentOffsetUnit;
+                calibrationTemperatureC = currentRevision.CalibrationTemperatureC;
+                wortCorrectionFactor = currentRevision.WortCorrectionFactor;
+            }
+            else
+            {
+                deviceNameSnapshot = null;
+                instrumentOffset = null;
+                instrumentOffsetUnit = null;
+                calibrationTemperatureC = null;
+                wortCorrectionFactor = null;
+            }
+        }
+        else if (obs.DeviceId.HasValue)
+        {
+            var (device, deviceError) = await this.LoadActiveOwnedDeviceAsync(
+                ownerId,
+                obs.DeviceId.Value,
+                obs.Kind,
+                obs.Method,
+                cancellationToken
+            );
+            if (deviceError is not null)
+            {
+                return (null, deviceError);
+            }
+
+            deviceNameSnapshot = device!.EquipmentName;
+            instrumentOffset = device.RawOffset;
+            instrumentOffsetUnit = device.OffsetUnit;
+            calibrationTemperatureC = device.CalibrationTemperatureC;
+            wortCorrectionFactor = device.WortCorrectionFactor;
+        }
+        else
+        {
+            deviceNameSnapshot = null;
+            instrumentOffset = null;
+            instrumentOffsetUnit = null;
+            calibrationTemperatureC = null;
+            wortCorrectionFactor = null;
+        }
+
+        var snapshot = new BrewObservationSnapshot(
+            obs.Kind,
+            obs.RawValue,
+            obs.RawUnit!,
+            obs.Stage,
+            obs.StepId,
+            obs.Method!,
+            obs.DeviceId,
+            deviceNameSnapshot,
+            obs.TemperatureC,
+            obs.ObservedOn,
+            obs.ObservedAt,
+            obs.ObservedTimeZone!,
+            obs.ObservedAt.HasValue ? "Instant" : "Date",
+            obs.FermentationContext,
+            instrumentOffset,
+            instrumentOffsetUnit,
+            calibrationTemperatureC,
+            wortCorrectionFactor,
+            obs.Notes
+        );
+        return (snapshot, null);
+    }
+
+    private static BrewObservationSnapshot BuildSnapshotFromRevision(
+        string kind,
+        MeasurementRevisionRow rev
+    ) =>
+        new(
+            kind,
+            rev.RawValue,
+            rev.RawUnit,
+            rev.Stage,
+            rev.StepId,
+            rev.Method,
+            rev.DeviceId,
+            rev.DeviceNameSnapshot,
+            rev.TemperatureC,
+            rev.ObservedOn,
+            rev.ObservedAt?.ToUniversalTime(),
+            rev.ObservedTimeZone,
+            rev.TimePrecision,
+            rev.FermentationContext,
+            rev.InstrumentOffset,
+            rev.InstrumentOffsetUnit,
+            rev.CalibrationTemperatureC,
+            rev.WortCorrectionFactor,
+            rev.Notes
+        );
+
+    private static bool AreSnapshotsEqual(BrewObservationSnapshot a, BrewObservationSnapshot b) =>
+        string.Equals(a.Kind, b.Kind, StringComparison.Ordinal)
+        && a.RawValue == b.RawValue
+        && string.Equals(a.RawUnit, b.RawUnit, StringComparison.Ordinal)
+        && string.Equals(a.Stage, b.Stage, StringComparison.Ordinal)
+        && a.StepId == b.StepId
+        && string.Equals(a.Method, b.Method, StringComparison.Ordinal)
+        && a.DeviceId == b.DeviceId
+        && string.Equals(a.DeviceNameSnapshot, b.DeviceNameSnapshot, StringComparison.Ordinal)
+        && a.TemperatureC == b.TemperatureC
+        && a.ObservedOn == b.ObservedOn
+        && a.ObservedAt == b.ObservedAt
+        && string.Equals(a.ObservedTimeZone, b.ObservedTimeZone, StringComparison.Ordinal)
+        && string.Equals(a.TimePrecision, b.TimePrecision, StringComparison.Ordinal)
+        && string.Equals(a.FermentationContext, b.FermentationContext, StringComparison.Ordinal)
+        && a.InstrumentOffset == b.InstrumentOffset
+        && string.Equals(a.InstrumentOffsetUnit, b.InstrumentOffsetUnit, StringComparison.Ordinal)
+        && a.CalibrationTemperatureC == b.CalibrationTemperatureC
+        && a.WortCorrectionFactor == b.WortCorrectionFactor
+        && string.Equals(a.Notes, b.Notes, StringComparison.Ordinal);
+}

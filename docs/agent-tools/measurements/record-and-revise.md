@@ -1,0 +1,133 @@
+# Замеры: запись и исправление наблюдений варки
+
+**Статус:** будущая карточка; runtime-адаптер и схема провайдера не реализованы.
+Контракты Application и Infrastructure реализованы в Slice 8A (MES-01…05).
+Контракты чтения списка ([`brew_measurement_list`](list.md)) и карточки ([`brew_measurement_get`](detail.md)) не изменяются.
+
+---
+
+## brew_measurement_record
+
+**Application:** [`IBrewMeasurementCommands.RecordAsync`](../../../server/src/BrewBotApp.Application/BrewMeasurements/Commands/IBrewMeasurementCommands.cs)
+принимает [`RecordBrewMeasurementCommand`](../../../server/src/BrewBotApp.Application/BrewMeasurements/Models/Commands/RecordBrewMeasurementCommand.cs)
+и `CancellationToken`, возвращает `CommandResult<BrewMeasurementWriteResult>`.
+
+### Когда вызывать
+
+Для записи нового фактического наблюдения (`BrewMeasurement` + неизменяемая ревизия 1 `MeasurementRevision` + событие `MeasurementRecorded`)
+в принадлежащей пользователю варке (`BrewSession`) в статусах `Brewing`, `Fermenting`, `Packaging`, а также для позднего ввода в `Completed`.
+Несколько показаний за одну дату допустимы. Запись наблюдения не меняет статус варки, план, рецепт, шаги, склад, роли выбора и напоминания.
+В отменённой (`Cancelled`) или архивированной варке запись запрещена.
+
+### Аргументы
+
+| Имя | Тип | Обязательность и правила |
+| --- | --- | --- |
+| `idempotencyKey` | `string` | Обязателен. После `Trim()` не пустой, без `\0`, до 256 байт UTF-8. Генерируется адаптером/клиентом. |
+| `brewSessionId` | `string` (UUID) | Обязателен (`Guid.Empty` → `InvalidRequest`, поле `BrewSessionId`). |
+| `expectedSessionConcurrencyVersion` | `long` | Обязателен, `>= 1`. Текущая версия берётся из [`brew_session_get_progress`](../sessions/lifecycle-and-steps.md#brew_session_get_progress). |
+| `observation.kind` | `string` | Обязателен. Допустимы (без учёта регистра): `Density`, `PH`, `Temperature`, `Volume`. |
+| `observation.rawValue` | `decimal` | Обязателен. Точная представимость в `numeric(28,12)` без округления (до 12 значащих дробных и до 16 целых разрядов). Диапазоны: `SG > 0`; `Brix` — любое `numeric(28,12)` (включая отрицательное); `pH ∈ [0, 14]`; `C >= -273.15`; `F >= -459.67`; `Volume >= 0`. |
+| `observation.observedOn` | `string` (`DateOnly`) | Обязательная календарная дата наблюдения (не `default`). Достаточна для всех видов без указания времени суток. |
+| `observation.rawUnit` | `string?` | Для `Density` может быть опущен (берётся из `UserSettings.DensityUnit`: `SG` или `Brix`). Для остальных видов обязателен: `PH` → `pH`; `Temperature` → `C`, `F`; `Volume` → `ml`, `L`, `US_fl_oz`, `US_qt`, `US_gal` (неоднозначное `gal` отклоняется). |
+| `observation.method` | `string?` | Явные значения приоритетны. Допустимы: `Density` → `Hydrometer`, `Refractometer`; `PH` → `PhMeter`, `Other`, `Unknown`; `Temperature` → `Thermometer`, `Other`, `Unknown`; `Volume` → `Volumetric`, `Other`, `Unknown`. Если задан `deviceId`, метод должен совпадать с видом прибора (или может быть опущен — берётся вид прибора). Для `Density` при опущенных `method` и `deviceId` допускается согласованный `UserSettings.DefaultDensityDeviceId` либо `UserSettings.DensityMethod`; при отсутствии/противоречии → `InvalidRequest` (`Method`). Для остальных видов при отсутствии метода и прибора подставляется `Unknown`. |
+| `observation.deviceId` | `string?` (UUID) | Необязателен (`Guid.Empty` → `InvalidRequest`, `DeviceId`). Прибор и родительское оборудование должны принадлежать владельцу и быть активными. Снимок имени и калибровки берётся с сервера; клиент калибровку не передаёт. |
+| `observation.observedTimeZone` | `string?` | Необязателен при записи (берётся IANA ID из `UserSettings.TimeZone`; при отсутствии → `InvalidRequest`, `ObservedTimeZone`). Проверенный IANA ID или `UTC` (до 100 символов). |
+| `observation.observedAt` | `string?` (`DateTimeOffset?`) | Необязательный точный момент (`TimePrecision = "Instant"`). Допустимый диапазон UTC по `BrewSessionValidation`: `1970-01-01T00:00:00Z` … `2999-12-31T23:59:59Z`. При `null` сохраняется `TimePrecision = "Date"` и `ObservedAt = null`. При наличии сохраняется в UTC с точностью до микросекунд (доли микросекунды отклоняются → `InvalidRequest`, `ObservedAt`) и проверяется совпадение календарной даты в `observedTimeZone` с `observedOn` (несовпадение → `InvalidRequest`, `ObservedOn`). |
+| `observation.stage` | `string` | По умолчанию `"Unknown"`. Допустимы: `Mash`, `PreBoil`, `Boil`, `PostBoil`, `IntoFermenter`, `Fermentation`, `Packaging`, `Other`, `Unknown`. Для `PH` (MES-02) в 8A допустима **только** стадия `Mash` (любая другая, включая `Unknown`, отклоняется с `InvalidRequest`, поле `Stage`, без молчаливой подстановки). Поздний ввод не выводит стадию из статуса варки. |
+| `observation.stepId` | `string?` (UUID) | Необязателен (`Guid.Empty` → `InvalidRequest`, `StepId`). Должен принадлежать владельцу и этой же сессии. |
+| `observation.fermentationContext` | `string` | По умолчанию `"Unknown"`. Допустимы: `BeforeAlcohol`, `AlcoholPresent`, `Unknown`. |
+| `observation.temperatureC` | `decimal?` | Необязательная температура образца в °C (`>= -273.15`, точная представимость в `numeric(18,6)`). |
+| `observation.notes` | `string?` | Необязательные заметки (до 4000 символов после `Trim()`, пустые/пробельные → `null`, без `\0`). |
+
+Аргументы `userId`, прав, калибровки, рассчитанных значений, номера ревизии и `IsVoid` отсутствуют.
+
+---
+
+## brew_measurement_revise
+
+**Application:** [`IBrewMeasurementCommands.ReviseAsync`](../../../server/src/BrewBotApp.Application/BrewMeasurements/Commands/IBrewMeasurementCommands.cs)
+принимает [`ReviseBrewMeasurementCommand`](../../../server/src/BrewBotApp.Application/BrewMeasurements/Models/Commands/ReviseBrewMeasurementCommand.cs)
+и `CancellationToken`, возвращает `CommandResult<BrewMeasurementWriteResult>`.
+
+### Когда вызывать
+
+Для создания новой неизменяемой ревизии (`RevisionNumber + 1`) существующего наблюдения с сохранением `MeasurementId` и полной истории прошлых ревизий и их поправок.
+Если наблюдение назначено на одну или несколько ролей (`OG`, `FG`, `PreBoilVolume`, `PostBoilVolume`, `IntoFermenterVolume`, `PackagedVolume`), команда сначала возвращает предварительный просмотр последствий (`Committed = false`, без изменений в БД) и требует повторного вызова с тем же `idempotencyKey`, теми же данными и выданным `confirmedPreviewHash`.
+Совместимая правка сохраняет назначенную роль за тем же наблюдением и очищает `BrewSession.CurrentCalculationId` (история расчётов сохраняется). Несовместимая с ролью правка отклоняется с `Conflict` (`Selections`).
+
+### Аргументы
+
+Помимо `idempotencyKey`, `brewSessionId`, `expectedSessionConcurrencyVersion` и полной замены `observation` (где `rawUnit`, `method` и `observedTimeZone` обязательны — скрытой подстановки из текущих настроек нет; для `PH` по-прежнему требуется `stage = "Mash"`):
+
+| Имя | Тип | Обязательность и правила |
+| --- | --- | --- |
+| `measurementId` | `string` (UUID) | Обязателен (`Guid.Empty` → `InvalidRequest`, `MeasurementId`). |
+| `expectedCurrentRevisionId` | `string` (UUID) | Обязателен (`Guid.Empty` → `InvalidRequest`, `ExpectedCurrentRevisionId`). Берётся из [`brew_measurement_get`](detail.md) или [`brew_measurement_list`](list.md). |
+| `confirmedPreviewHash` | `string?` | `null` при обычном исправлении невыбранного замера или на шаге предварительного просмотра выбранного замера; 64 строчных hex-символа (`^[0-9a-f]{64}$`) на шаге подтверждения. |
+
+При неизменном `deviceId` сохраняется прежний снимок имени и калибровки прибора (даже если прибор был архивирован или перенастроен). Смена `deviceId` делает свежий снимок активного прибора владельца; снятие `deviceId` (`null`) обнуляет все поля снимка.
+
+---
+
+## Доверие, ответ, ошибки и replay
+
+- **Доступ:** требуется аутентифицированный actor с правом доменной мутации (`ICommandAccessService.CheckMutationAccess`). Viewer получает `PermissionDenied` до валидации и БД. Отмена выбрасывает `OperationCanceledException`.
+- **Ответ (`BrewMeasurementWriteResult`):** `BrewSessionId`, `MeasurementId`, `SessionConcurrencyVersion`, `Committed`, `WasReplayed`, `OperationId?`, `RevisionId?`, `RevisionNumber?`, `CommittedAt?`, `Observation` ([`BrewObservationSnapshot`](../../../server/src/BrewBotApp.Application/BrewMeasurements/Models/Results/BrewObservationSnapshot.cs)), `Preview?` ([`BrewMeasurementChangePreview`](../../../server/src/BrewBotApp.Application/BrewMeasurements/Models/Results/BrewMeasurementChangePreview.cs)).
+  - При preview (`Committed = false`): `SessionConcurrencyVersion` не увеличен, `OperationId/RevisionId/RevisionNumber/CommittedAt = null`, `Observation` содержит предлагаемый снимок, `Preview` содержит `CurrentRevisionId`, `CurrentObservation`, отсортированные `AffectedRoles`, `CurrentCalculationId?`, `Consequences` и `PreviewHash`.
+  - При записи (`Committed = true`): `Preview = null`, все идентификаторы и `CommittedAt` заполнены.
+- **Идемпотентность (replay):** повторный вызов с тем же `idempotencyKey` и идентичным нормализованным намерением возвращает исходный сохранённый ответ с `WasReplayed = true` (до проверки изменившейся сессии/настроек, с проверкой целостности сохранённого аудита по `EntityId`, версии ответа `expected + 1`, номеру ревизии, признаку/хешу подтверждения и полям намерения). Другое намерение под тем же ключом → `Conflict` (`IdempotencyKey`). Повреждённый аудит → `InvalidData` (`IdempotencyKey`).
+- **Ошибки:** `AuthenticationRequired`, `PermissionDenied`, `InvalidRequest` (с конкретным полем), `NotFound` (`BrewSessionId`, `StepId`, `DeviceId`, `MeasurementId`), `Conflict` (`BrewSessionId`, `ExpectedSessionConcurrencyVersion`, `ExpectedCurrentRevisionId`, `DeviceId`, `MeasurementId`, `Kind`, `Observation`, `Selections`, `ConfirmedPreviewHash`, `IdempotencyKey`), `InvalidData` (`CurrentRevisionId`, `IdempotencyKey`).
+
+### Пример вызова (`brew_measurement_record`)
+
+```json
+{
+  "idempotencyKey": "read-2026-12-13-1",
+  "brewSessionId": "00000013-0000-0000-0000-000000000002",
+  "expectedSessionConcurrencyVersion": 4,
+  "observation": {
+    "kind": "Density",
+    "rawValue": 1.020,
+    "rawUnit": "SG",
+    "method": "Hydrometer",
+    "observedOn": "2026-12-13",
+    "observedTimeZone": "Europe/Minsk",
+    "stage": "Fermentation",
+    "fermentationContext": "AlcoholPresent"
+  }
+}
+```
+
+Возвращает `Committed = true`, `SessionConcurrencyVersion = 5`, `RevisionNumber = 1`, `TimePrecision = "Date"`, `ObservedAt = null`.
+
+### Пример предварительного просмотра и подтверждения (`brew_measurement_revise`)
+
+Шаг 1 — запрос предварительного просмотра для выбранного наблюдения (`OG`), `confirmedPreviewHash` опущен:
+
+```json
+{
+  "idempotencyKey": "rev-og-2026-12-14-1",
+  "brewSessionId": "00000013-0000-0000-0000-000000000002",
+  "expectedSessionConcurrencyVersion": 5,
+  "measurementId": "00000036-0000-0000-0000-000000000001",
+  "expectedCurrentRevisionId": "00000037-0000-0000-0000-000000000001",
+  "observation": {
+    "kind": "Density",
+    "rawValue": 1.050,
+    "rawUnit": "SG",
+    "method": "Hydrometer",
+    "observedOn": "2026-12-13",
+    "observedTimeZone": "Europe/Minsk",
+    "stage": "PostBoil",
+    "fermentationContext": "BeforeAlcohol",
+    "notes": "Corrected post-boil reading"
+  }
+}
+```
+
+Возвращает `Committed = false`, `SessionConcurrencyVersion = 5`, `Preview.AffectedRoles = ["OG"]`, `Preview.Consequences` и `Preview.PreviewHash` (64 строчных hex). В БД ничего не записывается.
+
+Шаг 2 — после подтверждения пользователем клиент повторяет тот же запрос с тем же `idempotencyKey`, теми же полями и добавляет `"confirmedPreviewHash": "<Preview.PreviewHash>"`. Команда фиксирует ревизию 2 (`Committed = true`, `SessionConcurrencyVersion = 6`, роль `OG` остаётся на том же `MeasurementId`, `CurrentCalculationId` очищается). Повтор этого подтверждённого вызова с тем же `idempotencyKey` вернёт сохранённый ответ с `WasReplayed = true`.
+
+Связанные сценарии: [`brew_measurement_list`](list.md), [`brew_measurement_get`](detail.md), [`brew_session_get_progress`](../sessions/lifecycle-and-steps.md#brew_session_get_progress).

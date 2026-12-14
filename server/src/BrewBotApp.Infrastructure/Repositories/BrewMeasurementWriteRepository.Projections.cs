@@ -1,0 +1,117 @@
+using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
+using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
+using BrewBotApp.Infrastructure.Persistence.Models.Identity;
+using Microsoft.EntityFrameworkCore;
+
+namespace BrewBotApp.Infrastructure.Repositories;
+
+public sealed partial class BrewMeasurementWriteRepository
+{
+    internal sealed record ExistingMeasurementOperationProjection(
+        Guid Id,
+        string Kind,
+        string RequestHash,
+        string Status,
+        Guid? TargetSessionId,
+        DateTimeOffset? CommittedAt
+    );
+
+    internal sealed record OwnerMeasurementSettingsProjection(
+        string TimeZone,
+        string DensityUnit,
+        string? DensityMethod,
+        Guid? DefaultDensityDeviceId
+    );
+
+    internal sealed record OwnedDeviceSnapshotProjection(
+        Guid DeviceId,
+        string Kind,
+        string EquipmentName,
+        decimal? RawOffset,
+        string? OffsetUnit,
+        decimal? CalibrationTemperatureC,
+        decimal? WortCorrectionFactor,
+        DateTimeOffset? DeviceArchivedAt,
+        DateTimeOffset? EquipmentArchivedAt
+    );
+
+    internal static IQueryable<ExistingMeasurementOperationProjection> BuildExistingOperationQueryable(
+        IQueryable<DomainOperationRow> operations,
+        Guid ownerId,
+        string idempotencyKey
+    ) =>
+        operations
+            .AsNoTracking()
+            .Where(op => op.UserId == ownerId && op.IdempotencyKey == idempotencyKey)
+            .Select(op => new ExistingMeasurementOperationProjection(
+                op.Id,
+                op.Kind,
+                op.RequestHash,
+                op.Status,
+                op.TargetSessionId,
+                op.CommittedAt
+            ));
+
+    internal static IQueryable<OwnerMeasurementSettingsProjection> BuildOwnerSettingsQueryable(
+        IQueryable<UserSettingsRow> settings,
+        Guid ownerId
+    ) =>
+        settings
+            .AsNoTracking()
+            .Where(s => s.UserId == ownerId)
+            .Select(s => new OwnerMeasurementSettingsProjection(
+                s.TimeZone,
+                s.DensityUnit,
+                s.DensityMethod,
+                s.DefaultDensityDeviceId
+            ));
+
+    internal static IQueryable<OwnedDeviceSnapshotProjection> BuildOwnedDeviceQueryable(
+        IQueryable<MeasurementDeviceRow> devices,
+        IQueryable<EquipmentRow> equipment,
+        Guid ownerId,
+        Guid deviceId
+    ) =>
+        from d in devices.AsNoTracking()
+        join e in equipment.AsNoTracking()
+            on new { d.UserId, Id = d.EquipmentId } equals new { e.UserId, e.Id }
+        where d.UserId == ownerId && d.Id == deviceId
+        select new OwnedDeviceSnapshotProjection(
+            d.Id,
+            d.Kind,
+            e.Name,
+            d.RawOffset,
+            d.OffsetUnit,
+            d.CalibrationTemperatureC,
+            d.WortCorrectionFactor,
+            d.ArchivedAt,
+            e.ArchivedAt
+        );
+
+    internal static IQueryable<string> BuildSelectedRolesQueryable(
+        IQueryable<BrewMeasurementSelectionRow> selections,
+        Guid ownerId,
+        Guid sessionId,
+        Guid measurementId
+    ) =>
+        selections
+            .AsNoTracking()
+            .Where(s =>
+                s.UserId == ownerId
+                && s.BrewSessionId == sessionId
+                && s.MeasurementId == measurementId
+            )
+            .OrderBy(s => s.Role)
+            .Select(s => s.Role);
+
+    internal static IQueryable<Guid> BuildOwnedStepExistsQueryable(
+        IQueryable<BrewSessionStepRow> steps,
+        Guid ownerId,
+        Guid sessionId,
+        Guid stepId
+    ) =>
+        steps
+            .AsNoTracking()
+            .Where(s => s.UserId == ownerId && s.BrewSessionId == sessionId && s.Id == stepId)
+            .Select(s => s.Id);
+}

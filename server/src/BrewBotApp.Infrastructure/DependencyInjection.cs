@@ -2,6 +2,7 @@ using BrewBotApp.Application.Account;
 using BrewBotApp.Application.Account.Commands;
 using BrewBotApp.Application.Account.Queries;
 using BrewBotApp.Application.BrewMeasurements;
+using BrewBotApp.Application.BrewMeasurements.Commands;
 using BrewBotApp.Application.BrewMeasurements.Queries;
 using BrewBotApp.Application.BrewPlans;
 using BrewBotApp.Application.BrewPlans.Commands;
@@ -97,6 +98,7 @@ public static class DependencyInjection
         services.AddScoped<IBrewSessionPostBrewCommands, BrewSessionPostBrewCommands>();
         services.AddScoped<IBrewSessionPostBrewQueries, BrewSessionPostBrewQueries>();
         services.AddScoped<IBrewMeasurementQueries, BrewMeasurementQueries>();
+        services.AddScoped<IBrewMeasurementCommands, BrewMeasurementCommands>();
         services.TryAddSingleton<ICarbonationCalculator, CarbonationCalculator>();
         services.TryAddSingleton<
             IMashAndBoilAdjustmentCalculator,
@@ -186,6 +188,7 @@ public static class DependencyInjection
         >();
         services.AddScoped<IBrewSessionPostBrewReadRepository, BrewSessionPostBrewReadRepository>();
         services.AddScoped<IBrewMeasurementRepository, BrewMeasurementRepository>();
+        services.AddScoped<IBrewMeasurementWriteRepository, BrewMeasurementWriteRepository>();
         services.AddScoped<IWaterProfileReadRepository, WaterProfileReadRepository>();
         services.AddScoped<IWaterProfileWriteRepository, WaterProfileWriteRepository>();
         services.AddScoped<IWaterCalculationReadRepository, WaterCalculationReadRepository>();
