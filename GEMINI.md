@@ -22,6 +22,9 @@ development instructions for this new repository. Old BrewBotApp contracts are r
   Gemini with the matching working-session selection, worktree, task ID and sequence.
 - During RUNNING, Gemini alone writes task files. Complete all verification and reports and stop
   all task commands and writes before publishing RESULT.
+  While you implement or correct the current task, Codex drafts the next plan separately
+  from committed sources. Leave its files alone. Only a new READY after the current handoff
+  authorizes work on a correction or the next task.
 - After publishing RESULT, follow [scripted wait](docs/agent-file-protocol.md#scripted-wait)
   with the shared PowerShell monitor. Repeat after TIMEOUT; on fresh READY independently
   validate and claim the assignment. Do not spawn a model solely for polling.

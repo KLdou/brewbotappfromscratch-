@@ -100,7 +100,7 @@
   from the accepted requirements and their dependencies within that workstream. Start its
   preparation immediately and assign it to the selected executor as soon as it is ready.
   In file mode publish the next `READY` without an intervening `DONE`, then keep monitoring.
-  Preparation may overlap under the test-first pipeline below. Follow the [continuation policy](docs/agent-collaboration.md#автоматический-переход-к-следующей-задаче)
+  Start preparing the next plan during the current assignment as described below. Follow the [continuation policy](docs/agent-collaboration.md#автоматический-переход-к-следующей-задаче)
   for decisions that require user input. Limit each task family to three correction rounds;
   then ask the user. Honor stop requests and `.agent-exchange/STOP`.
 - Keep temporary evidence under ignored `.artifacts/` or `.superpowers/`, never a root `worker/`.
@@ -142,10 +142,14 @@
   prepares and runs RED while owning the source (never writing into a shared solution during
   another executor's build or inspecting partial implementation; explicit parallel work remains
   limited to authorized disjoint files).
-- The user authorizes a test-first pipeline: while the selected executor implements topic 1,
-  Codex may study requirements, clarify scope and prepare tests for the next authorized topic 2,
+- While the selected executor implements or corrects the current task, Codex starts drafting
+  the next authorized task in the same workstream. Identify dependencies, paths, scenarios,
+  exclusions and verification commands. Mark assumptions that depend on pending changes.
+  Keep the file monitor running. Reconcile the draft with the accepted commit and check
+  ExternalReview before handing it off. Corrections to the current task take priority.
+  Codex may also clarify scope and prepare tests for the next authorized task,
   optionally in a separate Codex preparation thread. Record exact nonoverlapping file ownership
-  before parallel work. Use accepted committed contracts, not topic 1's partial implementation.
+  before parallel work. Use accepted committed contracts. Never inspect partial implementation.
   Keep drafts outside shared build inputs (for example under ignored .artifacts/) while the executor
   runs; do not modify its files, shared project configuration, HEAD or live assignment. Wait for
   stopped handoff before integrating tests and running shared builds/RED. Reconcile dependent tests
