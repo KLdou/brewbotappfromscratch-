@@ -42,6 +42,11 @@ public sealed class BrewCalculationRow
     public string[] MissingInputCodes { get; set; } = null!;
     public DateTimeOffset CreatedAt { get; set; }
     public Guid PlanRevisionId { get; set; }
+    public Guid? BoilStepId { get; set; }
+    public long? BoilStepVersion { get; set; }
+    public string? BoilStepStatus { get; set; }
+    public DateTimeOffset? BoilStartedAt { get; set; }
+    public DateTimeOffset? BoilEndedAt { get; set; }
     public ICollection<BrewPlanRow> BrewPlanItems { get; set; } = new List<BrewPlanRow>();
     public ICollection<BrewSessionRow> BrewSessionItems { get; set; } = new List<BrewSessionRow>();
     public AppUserRow AppUser { get; set; } = null!;
@@ -49,6 +54,7 @@ public sealed class BrewCalculationRow
     public CalculationPolicyRow? CalculationPolicy { get; set; }
     public BrewPlanRevisionRow BrewPlanRevision { get; set; } = null!;
     public BrewSessionRow? BrewSession { get; set; }
+    public BrewSessionStepRow? BrewSessionStep { get; set; }
     public ICollection<CalculationUsageInputRow> CalculationUsageInputItems { get; set; } =
         new List<CalculationUsageInputRow>();
     public ICollection<CalculationMeasurementInputRow> CalculationMeasurementInputItems { get; set; } =

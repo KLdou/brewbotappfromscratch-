@@ -113,6 +113,18 @@ public sealed class BrewCalculationRowConfiguration : IEntityTypeConfiguration<B
                     "ck_brew_calculation_effective_efficiency",
                     "(effective_efficiency_percent IS NULL) = (effective_efficiency_basis IS NULL) AND (efficiency_source = 'Unknown') = (effective_efficiency_percent IS NULL)"
                 );
+                table.HasCheckConstraint(
+                    "ck_brew_calculation_value_boil_step_version",
+                    "boil_step_version >= 1"
+                );
+                table.HasCheckConstraint(
+                    "ck_brew_calculation_value_boil_step_status",
+                    "boil_step_status IN ('Pending', 'Active', 'Completed', 'Skipped', 'Cancelled')"
+                );
+                table.HasCheckConstraint(
+                    "ck_brew_calculation_boil_step_snapshot",
+                    "(boil_step_id IS NULL AND boil_step_version IS NULL AND boil_step_status IS NULL AND boil_started_at IS NULL AND boil_ended_at IS NULL) OR (scope = 'ActualResult' AND brew_session_id IS NOT NULL AND boil_step_id IS NOT NULL AND boil_step_version IS NOT NULL AND boil_step_status IS NOT NULL AND (boil_started_at IS NULL OR boil_ended_at IS NULL OR boil_started_at <= boil_ended_at))"
+                );
             }
         );
         builder.HasKey(x => x.Id).HasName("pk_brew_calculation");
@@ -271,6 +283,34 @@ public sealed class BrewCalculationRowConfiguration : IEntityTypeConfiguration<B
             .HasColumnName("plan_revision_id")
             .HasColumnOrder(28)
             .IsRequired();
+        builder
+            .Property(x => x.BoilStepId)
+            .HasColumnName("boil_step_id")
+            .HasColumnOrder(29)
+            .IsRequired(false);
+        builder
+            .Property(x => x.BoilStepVersion)
+            .HasColumnName("boil_step_version")
+            .HasColumnOrder(30)
+            .IsRequired(false);
+        builder
+            .Property(x => x.BoilStepStatus)
+            .HasColumnName("boil_step_status")
+            .HasColumnOrder(31)
+            .HasMaxLength(40)
+            .IsRequired(false);
+        builder
+            .Property(x => x.BoilStartedAt)
+            .HasColumnName("boil_started_at")
+            .HasColumnOrder(32)
+            .HasColumnType("timestamp with time zone")
+            .IsRequired(false);
+        builder
+            .Property(x => x.BoilEndedAt)
+            .HasColumnName("boil_ended_at")
+            .HasColumnOrder(33)
+            .HasColumnType("timestamp with time zone")
+            .IsRequired(false);
         builder.HasAlternateKey(x => new { x.UserId, x.Id }).HasName("uq_brew_calculation_owner");
         builder
             .HasAlternateKey(x => new
@@ -305,6 +345,19 @@ public sealed class BrewCalculationRowConfiguration : IEntityTypeConfiguration<B
                 "ix_brew_calculation_ref_user_id_brew_plan_id_plan__a220783fe2f5"
             )
             .HasDatabaseName("ix_brew_calculation_ref_user_id_brew_plan_id_plan__a220783fe2f5");
+        builder
+            .HasIndex(
+                new[] { "UserId", "BrewSessionId", "Scope", "CreatedAt", "Id" },
+                "ix_brew_calculation_history"
+            )
+            .HasDatabaseName("ix_brew_calculation_history")
+            .IsDescending(false, false, false, true, true);
+        builder
+            .HasIndex(
+                new[] { "UserId", "BrewSessionId", "BoilStepId" },
+                "ix_brew_calculation_ref_user_id_brew_session_id_boil_step_id"
+            )
+            .HasDatabaseName("ix_brew_calculation_ref_user_id_brew_session_id_boil_step_id");
         builder
             .HasOne<AppUserRow>(x => x.AppUser)
             .WithMany(x => x.BrewCalculationItems)
@@ -343,6 +396,14 @@ public sealed class BrewCalculationRowConfiguration : IEntityTypeConfiguration<B
             .HasForeignKey("UserId", "BrewPlanId", "PlanRevisionId", "BrewSessionId")
             .HasPrincipalKey("UserId", "BrewPlanId", "PlanRevisionId", "Id")
             .HasConstraintName("fk_brew_calculation_user_id_brew_plan_id_plan_revi_be37c80eb3b6")
+            .IsRequired(false)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder
+            .HasOne<BrewSessionStepRow>(x => x.BrewSessionStep)
+            .WithMany(x => x.BrewCalculationItems)
+            .HasForeignKey("UserId", "BrewSessionId", "BoilStepId")
+            .HasPrincipalKey("UserId", "BrewSessionId", "Id")
+            .HasConstraintName("fk_brew_calculation_user_id_brew_session_id_boil_step_id")
             .IsRequired(false)
             .OnDelete(DeleteBehavior.Restrict);
     }

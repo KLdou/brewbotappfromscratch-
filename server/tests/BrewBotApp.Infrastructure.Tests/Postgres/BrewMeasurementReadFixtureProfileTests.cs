@@ -19,6 +19,10 @@ public sealed class BrewMeasurementReadFixtureProfileTests
         "5a003ce9022cc28a4b43a62f651898ae613fc1c264eb90e634597fa4c72b0312";
     private const string schemaSha =
         "599756cee09a973ee69905254b5ec6e2b746f87d5814d904e6abc23dd57be78b";
+    private const string v1MigrationSourceSha256 =
+        "b7f28b204ae12a3955d6296b5783777312a6ac81de9f4129f3cefb060aec3892";
+    private const string currentMigrationSourceSha256 =
+        "6ea518a5729433d3ebdbf25e2ffd2fb0b11abad23fe6d4a4af15a97c43ee2919";
     private const string expectedAggregateDataSha =
         "ea1ea896af7f25f9d47515c43242a37ed977830c007d7d662713ed9ab89ee53a";
 
@@ -378,11 +382,18 @@ public sealed class BrewMeasurementReadFixtureProfileTests
         var current = ReadFixtureProfiles.Resolve(oldProfile).LoadExpectedManifest();
         var bytes = File.ReadAllBytes(FixturePath(name));
         Assert.NotEqual(oldSourceHash, current.FixtureSourceSha256);
+        Assert.Equal(currentMigrationSourceSha256, current.MigrationSourceSha256);
+        Assert.NotEqual(v1MigrationSourceSha256, current.MigrationSourceSha256);
 
         var previous = Encoding.UTF8.GetBytes(
             Encoding
                 .UTF8.GetString(bytes)
                 .Replace(current.FixtureSourceSha256, oldSourceHash, StringComparison.Ordinal)
+                .Replace(
+                    current.MigrationSourceSha256,
+                    v1MigrationSourceSha256,
+                    StringComparison.Ordinal
+                )
         );
 
         Assert.Equal(originalFileHash, Hash(previous));

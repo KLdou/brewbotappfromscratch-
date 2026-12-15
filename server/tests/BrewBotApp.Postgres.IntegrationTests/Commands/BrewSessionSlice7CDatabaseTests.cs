@@ -286,25 +286,23 @@ public sealed class BrewSessionSlice7CDatabaseTests(OwnedPersistenceFixture fixt
                 }
             );
         await using var seedTx = await db.Database.BeginTransactionAsync();
-        db.Set<BrewPlanRow>()
-            .Add(
-                new BrewPlanRow
-                {
-                    Id = planId,
-                    UserId = ownerId,
-                    SourceRecipeVersionId = recipeVersionId,
-                    SourceRecipeName = $"Recipe {label}",
-                    Name = $"Plan {label}",
-                    Status = "Started",
-                    SchedulePrecision = "Unscheduled",
-                    CurrentRevisionId = planRevisionId,
-                    FrozenRevisionId = planRevisionId,
-                    FrozenAt = t0,
-                    CreatedAt = t0,
-                    UpdatedAt = t0,
-                    ConcurrencyVersion = 2L,
-                }
-            );
+        var plan = new BrewPlanRow
+        {
+            Id = planId,
+            UserId = ownerId,
+            SourceRecipeVersionId = recipeVersionId,
+            SourceRecipeName = $"Recipe {label}",
+            Name = $"Plan {label}",
+            Status = "Started",
+            SchedulePrecision = "Unscheduled",
+            CurrentRevisionId = planRevisionId,
+            FrozenRevisionId = null,
+            FrozenAt = null,
+            CreatedAt = t0,
+            UpdatedAt = t0,
+            ConcurrencyVersion = 1L,
+        };
+        db.Set<BrewPlanRow>().Add(plan);
         await db.SaveChangesAsync();
         db.Set<BrewPlanRevisionRow>()
             .Add(
@@ -323,6 +321,9 @@ public sealed class BrewSessionSlice7CDatabaseTests(OwnedPersistenceFixture fixt
                 }
             );
         await db.SaveChangesAsync();
+        plan.FrozenRevisionId = planRevisionId;
+        plan.FrozenAt = t0;
+        await db.SaveChangesAsync();
         await seedTx.CommitAsync();
         db.Set<BrewPlanIngredientRow>()
             .Add(
@@ -338,7 +339,7 @@ public sealed class BrewSessionSlice7CDatabaseTests(OwnedPersistenceFixture fixt
                     Amount = 4000m,
                     Unit = "g",
                     IngredientKind = "Malt",
-                    PropertyBasis = "Snapshot",
+                    PropertyBasis = "Explicit",
                     StockMode = "Tracked",
                     Position = 0,
                     Stage = "Mash",
@@ -412,6 +413,25 @@ public sealed class BrewSessionSlice7CDatabaseTests(OwnedPersistenceFixture fixt
             );
 
         await db.SaveChangesAsync();
+
+        await using var verify = this.fixture.CreateRuntimeContext();
+        var seededPlan = await verify
+            .Set<BrewPlanRow>()
+            .AsNoTracking()
+            .SingleAsync(row => row.Id == planId);
+        Assert.Equal(planRevisionId, seededPlan.CurrentRevisionId);
+        Assert.Equal(planRevisionId, seededPlan.FrozenRevisionId);
+        Assert.Equal(t0, seededPlan.FrozenAt);
+        Assert.True(seededPlan.ConcurrencyVersion >= 1L);
+
+        var seededSession = await verify
+            .Set<BrewSessionRow>()
+            .AsNoTracking()
+            .SingleAsync(row => row.Id == sessionId);
+        Assert.Equal("Brewing", seededSession.Status);
+        Assert.Equal(planRevisionId, seededSession.PlanRevisionId);
+        Assert.Equal(1L, seededSession.ConcurrencyVersion);
+
         return new SeededSessionContext(sessionId, ferm1Id, ferm2Id);
     }
 

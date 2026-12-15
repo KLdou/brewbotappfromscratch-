@@ -17,7 +17,17 @@ public sealed class CalculationMeasurementInputRowConfiguration
 {
     public void Configure(EntityTypeBuilder<CalculationMeasurementInputRow> builder)
     {
-        builder.ToTable("calculation_measurement_input", "brew", table => { });
+        builder.ToTable(
+            "calculation_measurement_input",
+            "brew",
+            table =>
+            {
+                table.HasCheckConstraint(
+                    "ck_calculation_measurement_input_value_role",
+                    "role IN ('OG', 'FG', 'PreBoilGravity', 'PreBoilVolume', 'PostBoilVolume', 'IntoFermenterVolume', 'PackagedVolume')"
+                );
+            }
+        );
         builder.HasKey(x => x.Id).HasName("pk_calculation_measurement_input");
         builder.Property(x => x.Id).HasColumnName("id").HasColumnOrder(0).IsRequired();
         builder.Property(x => x.UserId).HasColumnName("user_id").HasColumnOrder(1).IsRequired();
@@ -49,6 +59,12 @@ public sealed class CalculationMeasurementInputRowConfiguration
             .IsRequired()
             .HasDefaultValueSql("CURRENT_TIMESTAMP");
         builder
+            .Property(x => x.Role)
+            .HasColumnName("role")
+            .HasColumnOrder(7)
+            .HasMaxLength(40)
+            .IsRequired(false);
+        builder
             .HasIndex(x => new { x.UserId, x.Id }, "uq_calculation_measurement_input_owner")
             .IsUnique()
             .HasDatabaseName("uq_calculation_measurement_input_owner");
@@ -64,6 +80,18 @@ public sealed class CalculationMeasurementInputRowConfiguration
             )
             .IsUnique()
             .HasDatabaseName("uq_calculation_measurement_input_input");
+        builder
+            .HasIndex(
+                x => new
+                {
+                    x.UserId,
+                    x.CalculationId,
+                    x.Role,
+                },
+                "uq_calculation_measurement_input_role"
+            )
+            .IsUnique()
+            .HasDatabaseName("uq_calculation_measurement_input_role");
         builder
             .HasIndex(
                 new[] { "UserId", "BrewSessionId", "CalculationId" },

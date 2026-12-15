@@ -20,6 +20,7 @@ public sealed class CalculationMeasurementInputRow
     public Guid MeasurementRevisionId { get; set; }
     public Guid? CorrectionId { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+    public string? Role { get; set; }
     public AppUserRow AppUser { get; set; } = null!;
     public BrewCalculationRow BrewCalculation { get; set; } = null!;
     public MeasurementRevisionRow MeasurementRevision { get; set; } = null!;

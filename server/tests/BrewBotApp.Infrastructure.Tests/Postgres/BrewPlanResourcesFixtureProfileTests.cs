@@ -10,6 +10,10 @@ public sealed class BrewPlanResourcesFixtureProfileTests
     private const string profileId = "brew-plan-resources-v1";
     private const string snapshotName = "brew-plan-resources-fixtures.manifest.json";
     private const string predecessorName = "brew-plan-fixtures.pre-resources.manifest.json";
+    private const string v1MigrationSourceSha256 =
+        "b7f28b204ae12a3955d6296b5783777312a6ac81de9f4129f3cefb060aec3892";
+    private const string currentMigrationSourceSha256 =
+        "6ea518a5729433d3ebdbf25e2ffd2fb0b11abad23fe6d4a4af15a97c43ee2919";
     private static readonly string[] sourcePaths =
     [
         "Fixtures/Reads/BrewPlanFixtureIds.cs",
@@ -108,11 +112,17 @@ public sealed class BrewPlanResourcesFixtureProfileTests
         );
         Assert.Equal(18, current.Tables.Count);
         Assert.NotEqual(old.FixtureSourceSha256, current.FixtureSourceSha256);
+        Assert.Equal(v1MigrationSourceSha256, old.MigrationSourceSha256);
+        Assert.Equal(currentMigrationSourceSha256, current.MigrationSourceSha256);
+        Assert.NotEqual(old.MigrationSourceSha256, current.MigrationSourceSha256);
         Assert.True(
-            (old with { FixtureSourceSha256 = current.FixtureSourceSha256 }).Matches(
-                current,
-                out var reason
-            ),
+            (
+                old with
+                {
+                    FixtureSourceSha256 = current.FixtureSourceSha256,
+                    MigrationSourceSha256 = current.MigrationSourceSha256,
+                }
+            ).Matches(current, out var reason),
             reason
         );
     }

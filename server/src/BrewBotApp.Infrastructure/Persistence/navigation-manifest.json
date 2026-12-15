@@ -1,6 +1,6 @@
 {
-  "physicalForeignKeyCount": 234,
-  "runtimeRelationshipCount": 233,
+  "physicalForeignKeyCount": 236,
+  "runtimeRelationshipCount": 235,
   "physicalOnlyIndexes": [
     {
       "table": "canonical_ingredient",
@@ -8596,6 +8596,88 @@
       "inverse_cardinality": "many",
       "alias_of": "",
       "relationship_id": "rel_brew_plan_revision_brew_plan_user_id_brew_plan_id_source_recipe_version_id"
+    },
+    {
+      "physical": {
+        "name": "fk_brew_session_user_id_id_boil_step_id",
+        "columns": [
+          "user_id",
+          "id",
+          "boil_step_id"
+        ],
+        "table": "brew_session_step",
+        "target": [
+          "user_id",
+          "brew_session_id",
+          "id"
+        ],
+        "on_delete": "RESTRICT",
+        "on_update": "NO ACTION",
+        "match": "SIMPLE",
+        "deferrable": false,
+        "cross_owner_exception": false
+      },
+      "dependent": "brew_session",
+      "principal": "brew_session_step",
+      "dependent_type": "BrewSessionRow",
+      "principal_type": "BrewSessionStepRow",
+      "dependent_navigation": "BrewSessionStep",
+      "principal_navigation": "BrewSessionItems",
+      "runtime_fk": [
+        "user_id",
+        "id",
+        "boil_step_id"
+      ],
+      "runtime_pk": [
+        "user_id",
+        "brew_session_id",
+        "id"
+      ],
+      "optional": true,
+      "inverse_cardinality": "many",
+      "alias_of": "",
+      "relationship_id": "rel_brew_session_brew_session_step_user_id_id_boil_step_id"
+    },
+    {
+      "physical": {
+        "name": "fk_brew_calculation_user_id_brew_session_id_boil_step_id",
+        "columns": [
+          "user_id",
+          "brew_session_id",
+          "boil_step_id"
+        ],
+        "table": "brew_session_step",
+        "target": [
+          "user_id",
+          "brew_session_id",
+          "id"
+        ],
+        "on_delete": "RESTRICT",
+        "on_update": "NO ACTION",
+        "match": "SIMPLE",
+        "deferrable": false,
+        "cross_owner_exception": false
+      },
+      "dependent": "brew_calculation",
+      "principal": "brew_session_step",
+      "dependent_type": "BrewCalculationRow",
+      "principal_type": "BrewSessionStepRow",
+      "dependent_navigation": "BrewSessionStep",
+      "principal_navigation": "BrewCalculationItems",
+      "runtime_fk": [
+        "user_id",
+        "brew_session_id",
+        "boil_step_id"
+      ],
+      "runtime_pk": [
+        "user_id",
+        "brew_session_id",
+        "id"
+      ],
+      "optional": true,
+      "inverse_cardinality": "many",
+      "alias_of": "",
+      "relationship_id": "rel_brew_calculation_brew_session_step_user_id_brew_session_id_boil_step_id"
     }
   ]
 }

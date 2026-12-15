@@ -640,6 +640,561 @@ public sealed class ConstraintTests(OwnedPersistenceFixture fixture)
         Assert.Equal(originalVersion + 1, current.ConcurrencyVersion);
     }
 
+    [Fact]
+    public async Task Measurement_selection_and_calculation_inputs_accept_PreBoilGravity_all_first_release_roles_and_multiple_null_role_inputs()
+    {
+        var graph = BrewingGraph.Create();
+        await SeedBrewingGraphAsync(graph);
+        var now = new DateTimeOffset(2026, 12, 15, 11, 0, 0, TimeSpan.Zero);
+        var roles = new[]
+        {
+            "OG",
+            "FG",
+            "PreBoilGravity",
+            "PreBoilVolume",
+            "PostBoilVolume",
+            "IntoFermenterVolume",
+            "PackagedVolume",
+        };
+
+        var extraCalcId = Guid.NewGuid();
+        var nullCalcId = Guid.NewGuid();
+        await using (var context = fixture.CreateRuntimeContext())
+        {
+            await new EfUnitOfWork(context, TimeProvider.System).ExecuteAsync(
+                async (scope, token) =>
+                {
+                    context
+                        .Set<BrewCalculationRow>()
+                        .AddRange(
+                            NewActualResultCalculation(graph, extraCalcId, now),
+                            NewActualResultCalculation(graph, nullCalcId, now.AddSeconds(1))
+                        );
+
+                    var existingSelectionRole = graph.Selection.Role;
+                    for (var i = 0; i < roles.Length; i++)
+                    {
+                        var role = roles[i];
+                        var measurementId = Guid.NewGuid();
+                        var revisionId = Guid.NewGuid();
+                        var isVolume = role.EndsWith("Volume", StringComparison.Ordinal);
+                        context
+                            .Set<BrewMeasurementRow>()
+                            .Add(
+                                new BrewMeasurementRow
+                                {
+                                    Id = measurementId,
+                                    UserId = graph.Session.UserId,
+                                    BrewSessionId = graph.Session.Id,
+                                    Kind = isVolume ? "Volume" : "Density",
+                                    CreatedAt = now,
+                                    UpdatedAt = now,
+                                    ConcurrencyVersion = 1,
+                                }
+                            );
+                        await scope.FlushAsync(token);
+
+                        context
+                            .Set<MeasurementRevisionRow>()
+                            .Add(
+                                new MeasurementRevisionRow
+                                {
+                                    Id = revisionId,
+                                    UserId = graph.Session.UserId,
+                                    MeasurementId = measurementId,
+                                    BrewSessionId = graph.Session.Id,
+                                    RevisionNumber = 1,
+                                    OperationId = graph.InventoryGraph.Operation.Id,
+                                    RawValue = isVolume ? 20m : 1.045m,
+                                    RawUnit = isVolume ? "L" : "SG",
+                                    Stage = "PreBoil",
+                                    Method = isVolume ? "Volumetric" : "Hydrometer",
+                                    ObservedOn = new DateOnly(2026, 12, 15),
+                                    ObservedTimeZone = "UTC",
+                                    TimePrecision = "Date",
+                                    FermentationContext = "BeforeAlcohol",
+                                    IsVoid = false,
+                                    CreatedAt = now,
+                                }
+                            );
+
+                        if (role != existingSelectionRole)
+                        {
+                            context
+                                .Set<BrewMeasurementSelectionRow>()
+                                .Add(
+                                    new BrewMeasurementSelectionRow
+                                    {
+                                        Id = Guid.NewGuid(),
+                                        UserId = graph.Session.UserId,
+                                        BrewSessionId = graph.Session.Id,
+                                        Role = role,
+                                        MeasurementId = measurementId,
+                                        OperationId = graph.InventoryGraph.Operation.Id,
+                                        CreatedAt = now,
+                                        UpdatedAt = now,
+                                        ConcurrencyVersion = 1,
+                                    }
+                                );
+                        }
+
+                        context
+                            .Set<CalculationMeasurementInputRow>()
+                            .Add(
+                                new CalculationMeasurementInputRow
+                                {
+                                    Id = Guid.NewGuid(),
+                                    UserId = graph.Session.UserId,
+                                    CalculationId = extraCalcId,
+                                    BrewSessionId = graph.Session.Id,
+                                    MeasurementRevisionId = revisionId,
+                                    Role = role,
+                                    CreatedAt = now,
+                                }
+                            );
+
+                        if (i < 2)
+                        {
+                            context
+                                .Set<CalculationMeasurementInputRow>()
+                                .Add(
+                                    new CalculationMeasurementInputRow
+                                    {
+                                        Id = Guid.NewGuid(),
+                                        UserId = graph.Session.UserId,
+                                        CalculationId = nullCalcId,
+                                        BrewSessionId = graph.Session.Id,
+                                        MeasurementRevisionId = revisionId,
+                                        Role = null,
+                                        CreatedAt = now,
+                                    }
+                                );
+                        }
+                    }
+
+                    await scope.FlushAsync(token);
+                    return 0;
+                }
+            );
+        }
+
+        await using var verify = fixture.CreateRuntimeContext();
+        var storedSelectionRoles = await verify
+            .Set<BrewMeasurementSelectionRow>()
+            .AsNoTracking()
+            .Where(row => row.BrewSessionId == graph.Session.Id)
+            .Select(row => row.Role)
+            .ToListAsync();
+        Assert.Equal(roles.Order().ToArray(), storedSelectionRoles.Order().ToArray());
+
+        var storedInputRoles = await verify
+            .Set<CalculationMeasurementInputRow>()
+            .AsNoTracking()
+            .Where(row => row.CalculationId == extraCalcId)
+            .Select(row => row.Role)
+            .ToListAsync();
+        Assert.Equal(roles.Order().ToArray(), storedInputRoles.Order().ToArray());
+
+        var storedNullRoles = await verify
+            .Set<CalculationMeasurementInputRow>()
+            .AsNoTracking()
+            .Where(row => row.CalculationId == nullCalcId)
+            .Select(row => row.Role)
+            .ToListAsync();
+        Assert.Equal(2, storedNullRoles.Count);
+        Assert.All(storedNullRoles, role => Assert.Null(role));
+    }
+
+    [Fact]
+    public async Task Invalid_and_duplicate_roles_hit_their_exact_named_constraints()
+    {
+        var graph = BrewingGraph.Create();
+        await SeedBrewingGraphAsync(graph);
+        var now = new DateTimeOffset(2026, 12, 15, 11, 5, 0, TimeSpan.Zero);
+
+        await using (var invalidSelectionContext = fixture.CreateRuntimeContext())
+        {
+            invalidSelectionContext
+                .Set<BrewMeasurementSelectionRow>()
+                .Add(
+                    new BrewMeasurementSelectionRow
+                    {
+                        Id = Guid.NewGuid(),
+                        UserId = graph.Session.UserId,
+                        BrewSessionId = graph.Session.Id,
+                        Role = "MashGravity",
+                        MeasurementId = graph.Measurement.Id,
+                        OperationId = graph.InventoryGraph.Operation.Id,
+                        CreatedAt = now,
+                        UpdatedAt = now,
+                        ConcurrencyVersion = 1,
+                    }
+                );
+            var failure = await CaptureDatabaseFailureAsync(() =>
+                invalidSelectionContext.SaveChangesAsync()
+            );
+            AssertSqlStateAndConstraint(
+                failure,
+                "23514",
+                "ck_brew_measurement_selection_value_role"
+            );
+        }
+
+        var calcId = Guid.NewGuid();
+        await using (var setupContext = fixture.CreateRuntimeContext())
+        {
+            setupContext
+                .Set<BrewCalculationRow>()
+                .Add(NewActualResultCalculation(graph, calcId, now));
+            await setupContext.SaveChangesAsync();
+        }
+
+        await using (var invalidInputRoleContext = fixture.CreateRuntimeContext())
+        {
+            invalidInputRoleContext
+                .Set<CalculationMeasurementInputRow>()
+                .Add(
+                    new CalculationMeasurementInputRow
+                    {
+                        Id = Guid.NewGuid(),
+                        UserId = graph.Session.UserId,
+                        CalculationId = calcId,
+                        BrewSessionId = graph.Session.Id,
+                        MeasurementRevisionId = graph.MeasurementRevision.Id,
+                        Role = "MashGravity",
+                        CreatedAt = now,
+                    }
+                );
+            var failure = await CaptureDatabaseFailureAsync(() =>
+                invalidInputRoleContext.SaveChangesAsync()
+            );
+            AssertSqlStateAndConstraint(
+                failure,
+                "23514",
+                "ck_calculation_measurement_input_value_role"
+            );
+        }
+
+        await using (var duplicateRoleContext = fixture.CreateRuntimeContext())
+        {
+            duplicateRoleContext
+                .Set<CalculationMeasurementInputRow>()
+                .AddRange(
+                    new CalculationMeasurementInputRow
+                    {
+                        Id = Guid.NewGuid(),
+                        UserId = graph.Session.UserId,
+                        CalculationId = calcId,
+                        BrewSessionId = graph.Session.Id,
+                        MeasurementRevisionId = graph.MeasurementRevision.Id,
+                        Role = "PreBoilGravity",
+                        CreatedAt = now,
+                    },
+                    new CalculationMeasurementInputRow
+                    {
+                        Id = Guid.NewGuid(),
+                        UserId = graph.Session.UserId,
+                        CalculationId = calcId,
+                        BrewSessionId = graph.Session.Id,
+                        MeasurementRevisionId = graph.OriginalExtractRevision.Id,
+                        Role = "PreBoilGravity",
+                        CreatedAt = now,
+                    }
+                );
+            var failure = await CaptureDatabaseFailureAsync(() =>
+                duplicateRoleContext.SaveChangesAsync()
+            );
+            AssertSqlStateAndConstraint(failure, "23505", "uq_calculation_measurement_input_role");
+        }
+    }
+
+    [Fact]
+    public async Task Boil_step_snapshot_accepts_valid_bounds_and_rejects_invalid_version_status_bounds_partial_and_non_actual_scopes()
+    {
+        var graph = BrewingGraph.Create();
+        await SeedBrewingGraphAsync(graph);
+        var start = new DateTimeOffset(2026, 12, 15, 10, 0, 0, TimeSpan.Zero);
+        var end = new DateTimeOffset(2026, 12, 15, 11, 30, 0, TimeSpan.Zero);
+
+        var equalBoundsId = Guid.NewGuid();
+        var incompleteBoundsId = Guid.NewGuid();
+        await using (var validContext = fixture.CreateRuntimeContext())
+        {
+            var equalBounds = NewActualResultCalculation(graph, equalBoundsId, end);
+            equalBounds.BoilStepId = graph.SessionStep.Id;
+            equalBounds.BoilStepVersion = 1;
+            equalBounds.BoilStepStatus = "Completed";
+            equalBounds.BoilStartedAt = end;
+            equalBounds.BoilEndedAt = end;
+
+            var incompleteBounds = NewActualResultCalculation(
+                graph,
+                incompleteBoundsId,
+                end.AddSeconds(1)
+            );
+            incompleteBounds.BoilStepId = graph.SessionStep.Id;
+            incompleteBounds.BoilStepVersion = 1;
+            incompleteBounds.BoilStepStatus = "Active";
+            incompleteBounds.BoilStartedAt = start;
+            incompleteBounds.BoilEndedAt = null;
+
+            validContext.Set<BrewCalculationRow>().AddRange(equalBounds, incompleteBounds);
+            await validContext.SaveChangesAsync();
+        }
+
+        async Task AssertRejectedAsync(
+            Action<BrewCalculationRow> mutate,
+            string expectedSqlState,
+            string expectedConstraint
+        )
+        {
+            await using var context = fixture.CreateRuntimeContext();
+            var row = NewActualResultCalculation(graph, Guid.NewGuid(), end);
+            row.BoilStepId = graph.SessionStep.Id;
+            row.BoilStepVersion = 1;
+            row.BoilStepStatus = "Completed";
+            row.BoilStartedAt = start;
+            row.BoilEndedAt = end;
+            mutate(row);
+            context.Set<BrewCalculationRow>().Add(row);
+            var failure = await CaptureDatabaseFailureAsync(() => context.SaveChangesAsync());
+            AssertSqlStateAndConstraint(failure, expectedSqlState, expectedConstraint);
+        }
+
+        await AssertRejectedAsync(
+            row => row.BoilStepVersion = 0,
+            "23514",
+            "ck_brew_calculation_value_boil_step_version"
+        );
+        await AssertRejectedAsync(
+            row => row.BoilStepStatus = "Boiling",
+            "23514",
+            "ck_brew_calculation_value_boil_step_status"
+        );
+        await AssertRejectedAsync(
+            row =>
+            {
+                row.BoilStartedAt = end;
+                row.BoilEndedAt = start;
+            },
+            "23514",
+            "ck_brew_calculation_boil_step_snapshot"
+        );
+        await AssertRejectedAsync(
+            row => row.BoilStepVersion = null,
+            "23514",
+            "ck_brew_calculation_boil_step_snapshot"
+        );
+        await AssertRejectedAsync(
+            row =>
+            {
+                row.BoilStepId = null;
+                row.BoilStepVersion = null;
+                row.BoilStepStatus = null;
+                row.BoilStartedAt = start;
+                row.BoilEndedAt = null;
+            },
+            "23514",
+            "ck_brew_calculation_boil_step_snapshot"
+        );
+        await AssertRejectedAsync(
+            row =>
+            {
+                row.Scope = "Plan";
+                row.BrewSessionId = null;
+                row.SessionVersion = null;
+            },
+            "23514",
+            "ck_brew_calculation_boil_step_snapshot"
+        );
+        await AssertRejectedAsync(
+            row => row.Scope = "ActualForecast",
+            "23514",
+            "ck_brew_calculation_boil_step_snapshot"
+        );
+    }
+
+    [Fact]
+    public async Task Boil_step_foreign_keys_reject_existing_step_from_another_session_of_same_owner_and_from_another_owner()
+    {
+        var primary = BrewingGraph.Create();
+        var otherOwner = BrewingGraph.Create();
+        await SeedBrewingGraphAsync(primary);
+        await SeedBrewingGraphAsync(otherOwner);
+        var siblingStepId = await SeedSiblingSessionStepForSameOwnerAsync(primary);
+
+        await using (var confirm = fixture.CreateRuntimeContext())
+        {
+            Assert.True(
+                await confirm.Set<BrewSessionStepRow>().AnyAsync(row => row.Id == siblingStepId)
+            );
+            Assert.True(
+                await confirm
+                    .Set<BrewSessionStepRow>()
+                    .AnyAsync(row => row.Id == otherOwner.SessionStep.Id)
+            );
+        }
+
+        foreach (var wrongStepId in new[] { siblingStepId, otherOwner.SessionStep.Id })
+        {
+            await using (var sessionContext = fixture.CreateRuntimeContext())
+            {
+                var session = await sessionContext
+                    .Set<BrewSessionRow>()
+                    .SingleAsync(row => row.Id == primary.Session.Id);
+                session.BoilStepId = wrongStepId;
+                var failure = await CaptureDatabaseFailureAsync(() =>
+                    sessionContext.SaveChangesAsync()
+                );
+                AssertSqlStateAndConstraint(
+                    failure,
+                    "23503",
+                    "fk_brew_session_user_id_id_boil_step_id"
+                );
+            }
+
+            await using (var calculationContext = fixture.CreateRuntimeContext())
+            {
+                var calc = NewActualResultCalculation(
+                    primary,
+                    Guid.NewGuid(),
+                    DateTimeOffset.UtcNow
+                );
+                calc.BoilStepId = wrongStepId;
+                calc.BoilStepVersion = 1;
+                calc.BoilStepStatus = "Completed";
+                calculationContext.Set<BrewCalculationRow>().Add(calc);
+                var failure = await CaptureDatabaseFailureAsync(() =>
+                    calculationContext.SaveChangesAsync()
+                );
+                AssertSqlStateAndConstraint(
+                    failure,
+                    "23503",
+                    "fk_brew_calculation_user_id_brew_session_id_boil_step_id"
+                );
+            }
+        }
+    }
+
+    private async Task<Guid> SeedSiblingSessionStepForSameOwnerAsync(BrewingGraph primary)
+    {
+        var now = new DateTimeOffset(2026, 12, 15, 12, 0, 0, TimeSpan.Zero);
+        var userId = primary.Session.UserId;
+        var recipeVersionId = primary.InventoryGraph.PlanGraph.RecipeVersion.Id;
+        var operationId = primary.InventoryGraph.Operation.Id;
+        var planId = Guid.NewGuid();
+        var revisionId = Guid.NewGuid();
+        var sessionId = Guid.NewGuid();
+        var stepId = Guid.NewGuid();
+
+        await using var write = fixture.CreateRuntimeContext();
+        await new EfUnitOfWork(write, TimeProvider.System).ExecuteAsync(
+            async (scope, token) =>
+            {
+                var plan = new BrewPlanRow
+                {
+                    Id = planId,
+                    UserId = userId,
+                    SourceRecipeVersionId = recipeVersionId,
+                    SourceRecipeName = "Sibling plan recipe",
+                    Name = "Sibling owner plan",
+                    Status = "Started",
+                    SchedulePrecision = "Unscheduled",
+                    CurrentRevisionId = revisionId,
+                    CreatedAt = now,
+                    UpdatedAt = now,
+                    ConcurrencyVersion = 1,
+                };
+                write.BrewPlans.Add(plan);
+                await scope.FlushAsync(token);
+
+                write.BrewPlanRevisions.Add(
+                    new BrewPlanRevisionRow
+                    {
+                        Id = revisionId,
+                        UserId = userId,
+                        BrewPlanId = planId,
+                        SourceRecipeVersionId = recipeVersionId,
+                        RevisionNumber = 1,
+                        NameSnapshot = "Sibling plan rev 1",
+                        OperationId = operationId,
+                        CreatedAt = now,
+                    }
+                );
+                plan.FrozenRevisionId = revisionId;
+                plan.FrozenAt = now;
+                await scope.FlushAsync(token);
+
+                write
+                    .Set<BrewSessionRow>()
+                    .Add(
+                        new BrewSessionRow
+                        {
+                            Id = sessionId,
+                            UserId = userId,
+                            BrewPlanId = planId,
+                            PlanRevisionId = revisionId,
+                            Name = "Sibling session",
+                            Status = "Brewing",
+                            StartedAt = now,
+                            RemindersEnabled = false,
+                            CreatedAt = now,
+                            UpdatedAt = now,
+                            ConcurrencyVersion = 1,
+                        }
+                    );
+                await scope.FlushAsync(token);
+
+                write
+                    .Set<BrewSessionStepRow>()
+                    .Add(
+                        new BrewSessionStepRow
+                        {
+                            Id = stepId,
+                            UserId = userId,
+                            BrewSessionId = sessionId,
+                            BrewPlanId = planId,
+                            PlanRevisionId = revisionId,
+                            Kind = "Timed",
+                            NameSnapshot = "Sibling boil step",
+                            Position = 1,
+                            Status = "Completed",
+                            ActualStartAt = now,
+                            ActualEndAt = now.AddMinutes(60),
+                            CreatedAt = now,
+                            UpdatedAt = now,
+                            ConcurrencyVersion = 1,
+                        }
+                    );
+                await scope.FlushAsync(token);
+                return 0;
+            }
+        );
+
+        return stepId;
+    }
+
+    private static BrewCalculationRow NewActualResultCalculation(
+        BrewingGraph graph,
+        Guid id,
+        DateTimeOffset createdAt
+    ) =>
+        new()
+        {
+            Id = id,
+            UserId = graph.Session.UserId,
+            BrewPlanId = graph.Session.BrewPlanId,
+            PlanRevisionId = graph.Session.PlanRevisionId,
+            BrewSessionId = graph.Session.Id,
+            Scope = "ActualResult",
+            PlanVersion = 1,
+            SessionVersion = 1,
+            EngineVersion = "1.0.0",
+            EfficiencySource = "Unknown",
+            MissingInputCodes = [],
+            CreatedAt = createdAt,
+        };
+
     private async Task SeedBrewingGraphAsync(BrewingGraph graph)
     {
         var inventory = graph.InventoryGraph;

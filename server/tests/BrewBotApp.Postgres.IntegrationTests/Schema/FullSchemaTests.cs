@@ -78,7 +78,12 @@ public sealed class FullSchemaTests
             }
         }
 
-        var migrationId = await ReadMigrationIdAsync(lease.MigrationDataSource);
+        var appliedMigrations = await ReadMigrationIdsAsync(lease.MigrationDataSource);
+        Assert.Equal(
+            new[] { "20261007192548_InitialFullSchema", "20261215090725_ActualResultInputs" },
+            appliedMigrations
+        );
+        var migrationId = appliedMigrations[^1];
         await AssertRuntimePrivilegesAsync(lease.RuntimeDataSource, lease.RoleName);
         using var metadataContext = new BrewBotDbContext(options);
         var manifestPath = Path.Combine(
@@ -109,13 +114,13 @@ public sealed class FullSchemaTests
                 System.Globalization.CultureInfo.InvariantCulture
             )
         );
-        Assert.Equal("20261007192548_InitialFullSchema", result.MigrationId);
+        Assert.Equal("20261215090725_ActualResultInputs", result.MigrationId);
         Assert.Equal(74, result.TableCount);
-        Assert.Equal(1096, result.ColumnCount);
-        Assert.Equal(234, result.ForeignKeyCount);
-        Assert.Equal(132, result.UniqueConstraintCount);
-        Assert.Equal(369, result.IndexCount);
-        Assert.Equal(655, result.CheckConstraintCount);
+        Assert.Equal(1103, result.ColumnCount);
+        Assert.Equal(236, result.ForeignKeyCount);
+        Assert.Equal(133, result.UniqueConstraintCount);
+        Assert.Equal(372, result.IndexCount);
+        Assert.Equal(659, result.CheckConstraintCount);
         Assert.Matches("^[0-9a-f]{64}$", result.ReferenceStructuralSha256);
         Assert.Equal(result.ReferenceStructuralSha256, result.LiveStructuralSha256);
         Assert.Matches("^[0-9a-f]{64}$", result.EfExpectedStructuralSha256);
@@ -178,17 +183,26 @@ public sealed class FullSchemaTests
         Assert.True(reader.GetBoolean(7));
     }
 
-    private static async Task<string> ReadMigrationIdAsync(NpgsqlDataSource migrationDataSource)
+    private static async Task<string[]> ReadMigrationIdsAsync(NpgsqlDataSource migrationDataSource)
     {
         await using var connection = await migrationDataSource.OpenConnectionAsync();
         await using var command = new NpgsqlCommand(
-            "SELECT \"MigrationId\" FROM public.\"__EFMigrationsHistory\" ORDER BY \"MigrationId\" DESC LIMIT 1",
+            "SELECT \"MigrationId\" FROM public.\"__EFMigrationsHistory\" ORDER BY \"MigrationId\" ASC",
             connection
         );
-        return (string?)await command.ExecuteScalarAsync()
-            ?? throw new InvalidOperationException(
-                "The owned database has no applied EF migration."
-            );
+        var ids = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            ids.Add(reader.GetString(0));
+        }
+
+        if (ids.Count == 0)
+        {
+            throw new InvalidOperationException("The owned database has no applied EF migration.");
+        }
+
+        return ids.ToArray();
     }
 
     private static string QuoteIdentifier(string value) =>

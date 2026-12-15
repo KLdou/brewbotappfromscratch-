@@ -1,6 +1,6 @@
 # Сверка схемы PostgreSQL
 
-Статус: **схема хранения реализована и сверена**. Миграция `20261007192548_InitialFullSchema` применена реальным Npgsql к PostgreSQL 18.6. Все 74 физические таблицы, 1096 колонок, 234 FK, 132 дополнительных UNIQUE, 163 дополнительных индекса и 655 CHECK совпали с source SQL catalog и EF model без различий. Подробное свидетельство: [verification-full-persistence-2026-10-07.md](verification-full-persistence-2026-10-07.md).
+Статус: **схема хранения реализована и сверена**. Миграции `20261007192548_InitialFullSchema` и `20261215090725_ActualResultInputs` применены реальным Npgsql к PostgreSQL 18.6. Все 74 физические таблицы, 1103 колонки, 236 FK, 133 дополнительных UNIQUE, 165 дополнительных индексов (372 индекса вместе с PK/UQ) и 659 CHECK совпали с source SQL catalog и EF model без различий. Актуальное свидетельство: [verification-actual-result-inputs-2026-12-15.md](verification-actual-result-inputs-2026-12-15.md); базовое свидетельство первого релиза: [verification-full-persistence-2026-10-07.md](verification-full-persistence-2026-10-07.md).
 
 ## Документация схемы
 
@@ -15,14 +15,13 @@ python -B docs/architecture/schema/render.py --check
 
 ## Повтор PostgreSQL acceptance gate
 
-Секрет хранится во внешнем `.env`, не включённом в Git. Из корня репозитория укажите его явно:
+Секрет хранится во внешнем `.env`, не включённом в Git. Из корня репозитория укажите его явно и передайте `-Reason SchemaChanged` (или `-Reason UserRequested` по [политике выборочных интеграционных проверок](../../decisions/2026-10-11-targeted-integration-tests.md)). При диагностированном конфликте очереди `OwnedDatabaseMaintenanceGate` на многоядерном локальном PostgreSQL допустим явный лимит `-PostgresMaxParallelThreads 4` только для проекта `postgres` (по умолчанию `0`, для `unit` и `roundtrip` всегда остаётся `0`):
 
 ```powershell
-./scripts/verify-persistence.ps1 -EnvFile D:/Projects/brewbotappfromscratch/.env
-./scripts/cleanup-owned-test-databases.ps1 -EnvFile D:/Projects/brewbotappfromscratch/.env
+./scripts/verify-persistence.ps1 -EnvFile ./.env -Reason SchemaChanged -PostgresMaxParallelThreads 4
 ```
 
-Runner один раз строит solution в Release с bare `-m`, затем запускает Infrastructure, PostgreSQL integration и round-trip проекты параллельно с `--no-build`, `RunConfiguration.MaxCpuCount=0` и `xUnit.MaxParallelThreads=0`. Он пишет TRX, schema comparison/export, coverage и cleanup report в ignored `.artifacts/persistence-verification/<run-id>/`. Пример принятого запуска и все версии приведены в свидетельстве.
+Runner сам выполняет проверку стиля, один раз строит solution в Release с bare `-m`, затем запускает Infrastructure, PostgreSQL integration и round-trip проекты параллельно с `--no-build --no-restore --framework net10.0`, `RunConfiguration.MaxCpuCount=0`, `xUnit.MaxParallelThreads=0` (для `unit`/`roundtrip`) и `xUnit.MaxParallelThreads=$PostgresMaxParallelThreads` (для `postgres`), а в `finally` автоматически очищает собственные owned-ресурсы и пишет TRX, schema comparison/export, coverage и cleanup report в ignored `.artifacts/persistence-verification/<run-id>/`. Отдельный ручной запуск `cleanup-owned-test-databases.ps1` требуется только для аварийного восстановления после прерывания процесса. Пример принятого запуска и все версии приведены в свидетельстве.
 
 Runner создаёт только точно отмеченные owned database/role, ограничивает измеренную длину имён 63 байтами, требует PostgreSQL configuration и отказывает на missing/malformed/placeholder значениях. Восстановление после kill проверяет durable ownership identity. Cleanup независимо пытается убрать каждый подтверждённый owned ресурс; чужие и неотмеченные ресурсы не удаляются. Глобальная очистка пулов не используется.
 

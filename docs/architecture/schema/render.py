@@ -13,7 +13,7 @@ import time
 from xml.sax.saxutils import escape
 import xml.etree.ElementTree as ET
 
-from catalog import MODULES, TABLES, catalog, name
+from catalog import MIGRATION_ID, MODULES, TABLES, catalog, name
 
 
 ROOT = Path(__file__).resolve().parent
@@ -107,7 +107,7 @@ def fmt(value):
 
 def module_markdown(module):
     tables = [t for t in TABLES.values() if t["module"] == module]
-    lines = [f"# {MODULES[module]}", "", "Статус: **Реализована схема хранения**. Миграция: `20261007192548_InitialFullSchema`. Сверка с PostgreSQL 18.6 пройдена; см. [свидетельство](../verification-full-persistence-2026-10-07.md). Этап бизнес-функций остаётся отдельным.",
+    lines = [f"# {MODULES[module]}", "", f"Статус: **Реализована схема хранения**. Миграция: `{MIGRATION_ID}`. Сверка с PostgreSQL 18.6 пройдена; см. [свидетельство](../verification-actual-result-inputs-2026-12-15.md). Этап бизнес-функций остаётся отдельным.",
              "", "Сгенерировано из [catalog.py](../catalog.py); редактируйте исходное описание, затем запускайте render.py.",
              "", f"[Обзор карты](../../database-map.md) · [SVG для браузера](../svg/{module}.svg) · [Правила схемы](../../2026-10-07-database-design.md)", "",
              "В ER ниже показаны ключевые связи; полный состав колонок, составные FK и их действия перечислены в словаре.", "", "```mermaid", "erDiagram"]
@@ -235,7 +235,7 @@ def overview_svg():
 
 def outputs():
     result = {ROOT / "catalog.json": json.dumps(catalog(), ensure_ascii=False, indent=2) + "\n"}
-    register = ["# Реестр проверенной схемы хранения", "", "Сгенерировано из catalog.py. Все 74 строки отмечены как реализованная схема хранения; migration = `20261007192548_InitialFullSchema`; live catalog verification = true. Статус не означает готовность бизнес-функций.", "",
+    register = ["# Реестр проверенной схемы хранения", "", f"Сгенерировано из catalog.py. Все 74 строки отмечены как реализованная схема хранения; migration = `{MIGRATION_ID}`; live catalog verification = true. Статус не означает готовность бизнес-функций.", "",
                 "| Модуль | Таблицы | Колонки | FK | Индексы сверх PK/UQ | SVG |", "| --- | ---: | ---: | ---: | ---: | --- |"]
     for module, title in MODULES.items():
         tables = [t for t in TABLES.values() if t["module"] == module]

@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using BrewBotApp.Infrastructure.Persistence;
+using BrewBotApp.Infrastructure.Persistence.Migrations;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
 using BrewBotApp.TestSupport.Fixtures.Reads;
@@ -403,17 +404,14 @@ public sealed class BrewPlanFixtureCoreTests
     [MemberData(nameof(RowKinds))]
     public void Encoding_contract_covers_exact_mapped_scalar_columns(string kind)
     {
-        using var context = new BrewBotDbContext(
-            new DbContextOptionsBuilder<BrewBotDbContext>()
-                .UseNpgsql("Host=localhost;Database=unused;Username=unused;Password=synthetic")
-                .Options
-        );
-        var mapped = context
-            .Model.FindEntityType(RowType(kind))!
+        var v1Model = new InitialFullSchema().TargetModel;
+        var mapped = v1Model
+            .FindEntityType(RowType(kind))!
             .GetProperties()
+            .OrderBy(property => property.GetColumnOrder() ?? int.MaxValue)
             .Select(property => property.Name)
-            .Order(StringComparer.Ordinal);
-        Assert.Equal(mapped, columns[kind].Order(StringComparer.Ordinal));
+            .ToArray();
+        Assert.Equal(mapped, columns[kind]);
     }
 
     [Theory]

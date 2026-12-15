@@ -1,7 +1,7 @@
 # Карта базы данных
 
-Обновлено: 2026-10-08. **Схема хранения реализована и проверена для всех 74 таблиц.**
-Миграция `20261007192548_InitialFullSchema` применена к реальному PostgreSQL 18.6; сравнение исходного
+Обновлено: 2026-12-15. **Схема хранения реализована и проверена для всех 74 таблиц.**
+Миграции `20261007192548_InitialFullSchema` и `20261215090725_ActualResultInputs` применены к реальному PostgreSQL 18.6; сравнение исходного
 каталога, EF-модели и live-каталога прошло без различий. Это подтверждает только persistence-слой:
 вход, парсеры, расчёты, бизнес-команды и авторизация остаются отдельным этапом.
 
@@ -93,8 +93,8 @@ packaging_entry остаётся отложенной таблицей.
 | Согласовано | Дизайн принят пользователем, но ещё не реализован | Нет |
 | Реализована схема хранения | Применена миграция, пройдены persistence gates и сравнение PostgreSQL catalogs | Все 74 таблицы |
 
-Migration ID: `20261007192548_InitialFullSchema`; PostgreSQL 18.6; полный протокол и ограничения в
-[финальном свидетельстве](schema/verification-full-persistence-2026-10-07.md). В
+Migration ID: `20261215090725_ActualResultInputs` (поверх базовой `20261007192548_InitialFullSchema`); PostgreSQL 18.6; актуальный протокол и ограничения в
+[свидетельстве 2026-12-15](schema/verification-actual-result-inputs-2026-12-15.md) (исторический базовый прогон: [verification-full-persistence-2026-10-07.md](schema/verification-full-persistence-2026-10-07.md)). В
 [каталоге](schema/catalog.json) для всех строк установлены migration и `catalog_verified = true`.
 SQL-ограничения не доказывают Application-only подтверждение команд, actor authorization,
 суммы ledger/reservations или lifecycle-переходы.

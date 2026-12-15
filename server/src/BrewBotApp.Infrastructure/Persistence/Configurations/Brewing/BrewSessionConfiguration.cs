@@ -45,7 +45,12 @@ public sealed class BrewSessionRowConfiguration : IEntityTypeConfiguration<BrewS
             }
         );
         builder.HasKey(x => x.Id).HasName("pk_brew_session");
-        builder.Property(x => x.Id).HasColumnName("id").HasColumnOrder(0).IsRequired();
+        builder
+            .Property(x => x.Id)
+            .HasColumnName("id")
+            .HasColumnOrder(0)
+            .IsRequired()
+            .ValueGeneratedOnAdd();
         builder.Property(x => x.UserId).HasColumnName("user_id").HasColumnOrder(1).IsRequired();
         builder
             .Property(x => x.BrewPlanId)
@@ -131,6 +136,11 @@ public sealed class BrewSessionRowConfiguration : IEntityTypeConfiguration<BrewS
             .HasColumnName("plan_revision_id")
             .HasColumnOrder(16)
             .IsRequired();
+        builder
+            .Property(x => x.BoilStepId)
+            .HasColumnName("boil_step_id")
+            .HasColumnOrder(17)
+            .IsRequired(false);
         builder.HasAlternateKey(x => new { x.UserId, x.Id }).HasName("uq_brew_session_owner");
         builder
             .HasIndex(x => new { x.UserId, x.BrewPlanId }, "uq_brew_session_one_per_plan")
@@ -180,6 +190,14 @@ public sealed class BrewSessionRowConfiguration : IEntityTypeConfiguration<BrewS
             .HasForeignKey("UserId", "CurrentCalculationId")
             .HasPrincipalKey("UserId", "Id")
             .HasConstraintName("fk_brew_session_user_id_id_current_calculation_id")
+            .IsRequired(false)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder
+            .HasOne<BrewSessionStepRow>(x => x.BrewSessionStep)
+            .WithMany(x => x.BrewSessionItems)
+            .HasForeignKey("UserId", "Id", "BoilStepId")
+            .HasPrincipalKey("UserId", "BrewSessionId", "Id")
+            .HasConstraintName("fk_brew_session_user_id_id_boil_step_id")
             .IsRequired(false)
             .OnDelete(DeleteBehavior.Restrict);
     }

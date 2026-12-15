@@ -7,7 +7,7 @@ import re
 
 
 TABLES: dict[str, dict] = {}
-MIGRATION_ID = "20261007192548_InitialFullSchema"
+MIGRATION_ID = "20261215090725_ActualResultInputs"
 PERSISTENCE_STATUS = "Реализована схема хранения"
 MODULES = {
     "01-identity": "Identity, доступ и операции",
@@ -407,8 +407,8 @@ table(m, "measurement_correction", "Производный результат и
       num("corrected_value", sql_type="numeric(28,12)"), text("corrected_unit", True), num("original_extract_brix", minimum=0, maximum=100),
       enum("state", "Calculated|Unavailable"), text("unavailable_reason", True)], mutable=False)
 check("measurement_correction", "result", "(state = 'Calculated' AND corrected_value IS NOT NULL AND corrected_unit IS NOT NULL AND unavailable_reason IS NULL) OR (state = 'Unavailable' AND corrected_value IS NULL AND corrected_unit IS NULL AND unavailable_reason IS NOT NULL)")
-table(m, "brew_measurement_selection", "Выбор OG/FG и четырёх объёмных контрольных точек без дублирования raw", [uid("brew_session_id"),
-      enum("role", "OG|FG|PreBoilVolume|PostBoilVolume|IntoFermenterVolume|PackagedVolume"), uid("measurement_id"), uid("operation_id")])
+table(m, "brew_measurement_selection", "Выбор OG/FG, плотности до кипячения и четырёх объёмных контрольных точек без дублирования raw", [uid("brew_session_id"),
+      enum("role", "OG|FG|PreBoilGravity|PreBoilVolume|PostBoilVolume|IntoFermenterVolume|PackagedVolume"), uid("measurement_id"), uid("operation_id")])
 unique("brew_measurement_selection", "role", "user_id", "brew_session_id", "role")
 result_fields = [num(k, minimum=0) for k in ["pre_boil_ml", "post_boil_ml", "into_fermenter_ml", "packaged_ml", "predicted_into_fermenter_ml", "ibu", "color_ebc"]]
 result_fields += [num("og_brix", minimum=0, maximum=100), num("fg_brix", maximum=100), num("abv_percent", minimum=0, maximum=100)]
@@ -427,6 +427,11 @@ for key in ["usage", "measurement"]:
     table(m, "calculation_" + key + "_input", "Точная ревизия входа исторического расчёта", [uid("calculation_id"), uid("brew_session_id"),
           uid(key + "_revision_id"), *([uid("correction_id", True)] if key == "measurement" else [])], mutable=False)
     unique("calculation_" + key + "_input", "input", "user_id", "calculation_id", key + "_revision_id")
+measurement_input_role = enum("role", "OG|FG|PreBoilGravity|PreBoilVolume|PostBoilVolume|IntoFermenterVolume|PackagedVolume", True,
+                              note="Явная роль замера именно в этом расчёте; исторические/неразмеченные входы остаются NULL")
+check("calculation_measurement_input", "value_role", measurement_input_role.pop("check"))
+TABLES["calculation_measurement_input"]["columns"].append(measurement_input_role)
+unique("calculation_measurement_input", "role", "user_id", "calculation_id", "role")
 TABLES["calculation_usage_input"]["columns"] += [uid("canonical_at_calculation_id", True), uid("ingredient_reference_id", True)]
 for field, ceiling, sources in [("effective_extract_as_is_percent", 100, "Snapshot|Reference|Unknown"),
                                  ("effective_alpha_acid_percent", 100, "Snapshot|Unknown"),
@@ -589,6 +594,20 @@ for t in ["brew_plan_ingredient", "brew_plan_step", "brew_plan_equipment", "brew
             u["columns"].insert(u["columns"].index("brew_plan_id") + 1, "plan_revision_id")
 for t in ["inventory_reservation", "brew_session", "brew_session_step", "brew_ingredient_usage", "brew_equipment_use", "brew_calculation"]:
     TABLES[t]["columns"] += [uid("plan_revision_id")]
+TABLES["brew_session"]["columns"] += [uid("boil_step_id", True, note="Явно выбранный фактический шаг кипячения этой варки; может отсутствовать")]
+boil_step_version_col = integer("boil_step_version", True, 1, sql_type="bigint", note="Неизменяемый снимок concurrency_version шага кипячения в ActualResult")
+check("brew_calculation", "value_boil_step_version", boil_step_version_col.pop("check"))
+boil_step_status_col = enum("boil_step_status", "Pending|Active|Completed|Skipped|Cancelled", True, note="Неизменяемый снимок статуса шага кипячения в ActualResult")
+check("brew_calculation", "value_boil_step_status", boil_step_status_col.pop("check"))
+TABLES["brew_calculation"]["columns"] += [
+    uid("boil_step_id", True, note="Неизменяемый снимок ID выбранного шага кипячения в ActualResult"),
+    boil_step_version_col,
+    boil_step_status_col,
+    instant("boil_started_at", True, note="UTC; timestamptz; неизменяемый снимок фактического начала кипячения"),
+    instant("boil_ended_at", True, note="UTC; timestamptz; неизменяемый снимок фактического окончания кипячения"),
+]
+check("brew_calculation", "boil_step_snapshot",
+      "(boil_step_id IS NULL AND boil_step_version IS NULL AND boil_step_status IS NULL AND boil_started_at IS NULL AND boil_ended_at IS NULL) OR (scope = 'ActualResult' AND brew_session_id IS NOT NULL AND boil_step_id IS NOT NULL AND boil_step_version IS NOT NULL AND boil_step_status IS NOT NULL AND (boil_started_at IS NULL OR boil_ended_at IS NULL OR boil_started_at <= boil_ended_at))")
 for c in TABLES["canonical_ingredient"]["columns"]:
     c.pop("check", None)
 
@@ -714,6 +733,8 @@ fk("brew_calculation", ["user_id", "brew_plan_id", "plan_revision_id"], "brew_pl
 fk("brew_calculation", ["user_id", "brew_plan_id", "plan_revision_id", "brew_session_id"], "brew_session", ["user_id", "brew_plan_id", "plan_revision_id", "id"])
 fk("brew_plan", ["user_id", "id", "current_revision_id", "current_calculation_id"], "brew_calculation", ["user_id", "brew_plan_id", "plan_revision_id", "id"])
 fk("brew_session", ["user_id", "id", "current_calculation_id"], "brew_calculation", ["user_id", "brew_session_id", "id"])
+fk("brew_session", ["user_id", "id", "boil_step_id"], "brew_session_step", ["user_id", "brew_session_id", "id"])
+fk("brew_calculation", ["user_id", "brew_session_id", "boil_step_id"], "brew_session_step", ["user_id", "brew_session_id", "id"])
 for kind, peer in [("usage", "brew_usage_revision"), ("measurement", "measurement_revision")]:
     t = "calculation_" + kind + "_input"
     fk(t, ["user_id", "brew_session_id", "calculation_id"], "brew_calculation", ["user_id", "brew_session_id", "id"])
@@ -773,6 +794,7 @@ for t in ["recipe", "brew_plan", "brew_session", "equipment"]:
     keys = ["user_id"] + (["status"] if t in ["brew_plan", "brew_session"] else []) + ["updated_at DESC", "id"]
     index(t, "viewer", *keys, where="archived_at IS NULL", purpose="Изолированные списки viewer")
 index("brew_plan", "schedule", "user_id", "scheduled_on DESC", "scheduled_at DESC", "id", where="status IN ('Draft', 'Planned')", purpose="Поздние планы по известной дате; NULL/равные даты уточняет код")
+index("brew_calculation", "history", "user_id", "brew_session_id", "scope", "created_at DESC", "id DESC", purpose="История расчётов сессии с устойчивой пагинацией")
 index("measurement_revision", "density_date", "user_id", "brew_session_id", "observed_on", "created_at", "id", purpose="Серия дат, несколько показаний в день; только current-ревизии выбирает query")
 index("brew_event", "timeline", "user_id", "brew_session_id", "created_at", "id", purpose="Полная история записи событий, без выдуманного occurred_at")
 index("brew_equipment_use", "occupied", "user_id", "equipment_id", "started_at", where="ended_at IS NULL", purpose="Предупреждение о занятости; не запрет пересечения")
@@ -801,6 +823,6 @@ for t in TABLES.values():
 
 
 def catalog():
-    return {"schema": "brew", "status": PERSISTENCE_STATUS, "date": "2026-10-08", "migration": MIGRATION_ID,
-            "database_verified": True, "verification": "verification-full-persistence-2026-10-07.md",
+    return {"schema": "brew", "status": PERSISTENCE_STATUS, "date": "2026-12-15", "migration": MIGRATION_ID,
+            "database_verified": True, "verification": "verification-actual-result-inputs-2026-12-15.md",
             "modules": MODULES, "tables": list(TABLES.values())}

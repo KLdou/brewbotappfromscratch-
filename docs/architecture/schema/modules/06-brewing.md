@@ -1,6 +1,6 @@
 # Фактическая варка, измерения и расчёты
 
-Статус: **Реализована схема хранения**. Миграция: `20261007192548_InitialFullSchema`. Сверка с PostgreSQL 18.6 пройдена; см. [свидетельство](../verification-full-persistence-2026-10-07.md). Этап бизнес-функций остаётся отдельным.
+Статус: **Реализована схема хранения**. Миграция: `20261215090725_ActualResultInputs`. Сверка с PostgreSQL 18.6 пройдена; см. [свидетельство](../verification-actual-result-inputs-2026-12-15.md). Этап бизнес-функций остаётся отдельным.
 
 Сгенерировано из [catalog.py](../catalog.py); редактируйте исходное описание, затем запускайте render.py.
 
@@ -13,6 +13,7 @@ erDiagram
     brew_plan ||--o| brew_session : brew_plan_id
     brew_plan ||--o| brew_session : plan_revision_id
     brew_calculation o|--o| brew_session : current_calculation_id
+    brew_session_step o|--o| brew_session : boil_step_id
     brew_session ||--o{ brew_session_step : brew_session_id
     brew_plan_step o|--o{ brew_session_step : plan_step_id
     brew_session_step o|--o{ brew_session_step : parent_step_id
@@ -43,6 +44,7 @@ erDiagram
     calculation_policy o|--o{ brew_calculation : calculation_policy_id
     brew_plan_revision ||--o{ brew_calculation : plan_revision_id
     brew_session o|--o{ brew_calculation : brew_session_id
+    brew_session_step o|--o{ brew_calculation : boil_step_id
     canonical_ingredient o|--o{ calculation_usage_input : canonical_at_calculation_id
     ingredient_reference o|--o{ calculation_usage_input : ingredient_reference_id
     brew_calculation ||--o{ calculation_usage_input : calculation_id
@@ -67,6 +69,7 @@ erDiagram
         uuid brew_plan_id FK
         uuid current_calculation_id FK
         uuid plan_revision_id FK
+        uuid boil_step_id FK
     }
     brew_session_step {
         uuid id PK
@@ -142,6 +145,7 @@ erDiagram
         uuid brew_session_id FK
         uuid calculation_policy_id FK
         uuid plan_revision_id FK
+        uuid boil_step_id FK
     }
     calculation_usage_input {
         uuid id PK
@@ -212,6 +216,7 @@ erDiagram
 | `concurrency_version` | `bigint` | нет | `1` | — | Версия оптимистической конкуренции; не номер рецепта |
 | `archived_at` | `timestamptz` | да | — | — | UTC; timestamptz |
 | `plan_revision_id` | `uuid` | нет | — | — |  |
+| `boil_step_id` | `uuid` | да | — | — | Явно выбранный фактический шаг кипячения этой варки; может отсутствовать |
 
 PK `pk_brew_session`: `id`.
 
@@ -228,6 +233,7 @@ PK `pk_brew_session`: `id`.
 - `fk_brew_session_user_id_brew_plan_id`: `(user_id, brew_plan_id)` → [brew_plan](04-recipes-plans.md#brew_plan) `(user_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
 - `fk_brew_session_user_id_brew_plan_id_plan_revision_id`: `(user_id, brew_plan_id, plan_revision_id)` → [brew_plan](04-recipes-plans.md#brew_plan) `(user_id, id, frozen_revision_id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
 - `fk_brew_session_user_id_id_current_calculation_id`: `(user_id, id, current_calculation_id)` → [brew_calculation](06-brewing.md#brew_calculation) `(user_id, brew_session_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+- `fk_brew_session_user_id_id_boil_step_id`: `(user_id, id, boil_step_id)` → [brew_session_step](06-brewing.md#brew_session_step) `(user_id, brew_session_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
 
 CHECK (NULL допустим только у nullable-колонок; NOT NULL задан отдельно):
 
@@ -691,7 +697,7 @@ CHECK (NULL допустим только у nullable-колонок; NOT NULL �
 
 ## brew_measurement_selection
 
-Выбор OG/FG и четырёх объёмных контрольных точек без дублирования raw.
+Выбор OG/FG, плотности до кипячения и четырёх объёмных контрольных точек без дублирования raw.
 
 Этап: Первый выпуск. Владелец: user_id.
 
@@ -722,7 +728,7 @@ PK `pk_brew_measurement_selection`: `id`.
 
 CHECK (NULL допустим только у nullable-колонок; NOT NULL задан отдельно):
 
-- `ck_brew_measurement_selection_value_role`: `role IN ('OG', 'FG', 'PreBoilVolume', 'PostBoilVolume', 'IntoFermenterVolume', 'PackagedVolume')`.
+- `ck_brew_measurement_selection_value_role`: `role IN ('OG', 'FG', 'PreBoilGravity', 'PreBoilVolume', 'PostBoilVolume', 'IntoFermenterVolume', 'PackagedVolume')`.
 - `ck_brew_measurement_selection_value_concurrency_version`: `concurrency_version >= 1`.
 
 Индексы сверх автоматически создаваемых PK/UNIQUE:
@@ -767,6 +773,11 @@ CHECK (NULL допустим только у nullable-колонок; NOT NULL �
 | `missing_input_codes` | `text[]` | нет | `'{}'::text[]` | — |  |
 | `created_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | Время записи, не время физического события |
 | `plan_revision_id` | `uuid` | нет | — | — |  |
+| `boil_step_id` | `uuid` | да | — | — | Неизменяемый снимок ID выбранного шага кипячения в ActualResult |
+| `boil_step_version` | `bigint` | да | — | — | Неизменяемый снимок concurrency_version шага кипячения в ActualResult |
+| `boil_step_status` | `varchar(40)` | да | — | — | Неизменяемый снимок статуса шага кипячения в ActualResult |
+| `boil_started_at` | `timestamptz` | да | — | — | UTC; timestamptz; неизменяемый снимок фактического начала кипячения |
+| `boil_ended_at` | `timestamptz` | да | — | — | UTC; timestamptz; неизменяемый снимок фактического окончания кипячения |
 
 PK `pk_brew_calculation`: `id`.
 
@@ -783,6 +794,7 @@ PK `pk_brew_calculation`: `id`.
 - `fk_brew_calculation_calculation_policy_id`: `(calculation_policy_id)` → [calculation_policy](02-dictionary.md#calculation_policy) `(id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
 - `fk_brew_calculation_user_id_brew_plan_id_plan_revision_id`: `(user_id, brew_plan_id, plan_revision_id)` → [brew_plan_revision](04-recipes-plans.md#brew_plan_revision) `(user_id, brew_plan_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
 - `fk_brew_calculation_user_id_brew_plan_id_plan_revi_be37c80eb3b6`: `(user_id, brew_plan_id, plan_revision_id, brew_session_id)` → [brew_session](06-brewing.md#brew_session) `(user_id, brew_plan_id, plan_revision_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+- `fk_brew_calculation_user_id_brew_session_id_boil_step_id`: `(user_id, brew_session_id, boil_step_id)` → [brew_session_step](06-brewing.md#brew_session_step) `(user_id, brew_session_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
 
 CHECK (NULL допустим только у nullable-колонок; NOT NULL задан отдельно):
 
@@ -809,11 +821,16 @@ CHECK (NULL допустим только у nullable-колонок; NOT NULL �
 - `ck_brew_calculation_value_abv_percent`: `abv_percent <> 'NaN'::numeric AND abv_percent >= 0 AND abv_percent <= 100`.
 - `ck_brew_calculation_scope`: `(scope = 'Plan') = (brew_session_id IS NULL) AND (brew_session_id IS NULL) = (session_version IS NULL)`.
 - `ck_brew_calculation_effective_efficiency`: `(effective_efficiency_percent IS NULL) = (effective_efficiency_basis IS NULL) AND (efficiency_source = 'Unknown') = (effective_efficiency_percent IS NULL)`.
+- `ck_brew_calculation_value_boil_step_version`: `boil_step_version >= 1`.
+- `ck_brew_calculation_value_boil_step_status`: `boil_step_status IN ('Pending', 'Active', 'Completed', 'Skipped', 'Cancelled')`.
+- `ck_brew_calculation_boil_step_snapshot`: `(boil_step_id IS NULL AND boil_step_version IS NULL AND boil_step_status IS NULL AND boil_started_at IS NULL AND boil_ended_at IS NULL) OR (scope = 'ActualResult' AND brew_session_id IS NOT NULL AND boil_step_id IS NOT NULL AND boil_step_version IS NOT NULL AND boil_step_status IS NOT NULL AND (boil_started_at IS NULL OR boil_ended_at IS NULL OR boil_started_at <= boil_ended_at))`.
 
 Индексы сверх автоматически создаваемых PK/UNIQUE:
 
+- `ix_brew_calculation_history`: btree `(user_id, brew_session_id, scope, created_at DESC, id DESC)`. История расчётов сессии с устойчивой пагинацией.
 - `ix_brew_calculation_ref_calculation_policy_id`: btree `(calculation_policy_id)`. FK lookup/join: calculation_policy.
 - `ix_brew_calculation_ref_user_id_brew_plan_id_plan__a220783fe2f5`: btree `(user_id, brew_plan_id, plan_revision_id, brew_session_id)`. FK lookup/join: brew_session.
+- `ix_brew_calculation_ref_user_id_brew_session_id_boil_step_id`: btree `(user_id, brew_session_id, boil_step_id)`. FK lookup/join: brew_session_step.
 
 Правила сервиса/истории:
 
@@ -892,6 +909,7 @@ CHECK (NULL допустим только у nullable-колонок; NOT NULL �
 | `measurement_revision_id` | `uuid` | нет | — | — |  |
 | `correction_id` | `uuid` | да | — | — |  |
 | `created_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | Время записи, не время физического события |
+| `role` | `varchar(40)` | да | — | — | Явная роль замера именно в этом расчёте; исторические/неразмеченные входы остаются NULL |
 
 PK `pk_calculation_measurement_input`: `id`.
 
@@ -899,6 +917,7 @@ PK `pk_calculation_measurement_input`: `id`.
 
 - `uq_calculation_measurement_input_owner`: `(user_id, id)`.
 - `uq_calculation_measurement_input_input`: `(user_id, calculation_id, measurement_revision_id)`.
+- `uq_calculation_measurement_input_role`: `(user_id, calculation_id, role)`.
 
 Внешние ключи (все `ON UPDATE NO ACTION`, `MATCH SIMPLE`):
 
@@ -909,7 +928,7 @@ PK `pk_calculation_measurement_input`: `id`.
 
 CHECK (NULL допустим только у nullable-колонок; NOT NULL задан отдельно):
 
-Нет дополнительных CHECK.
+- `ck_calculation_measurement_input_value_role`: `role IN ('OG', 'FG', 'PreBoilGravity', 'PreBoilVolume', 'PostBoilVolume', 'IntoFermenterVolume', 'PackagedVolume')`.
 
 Индексы сверх автоматически создаваемых PK/UNIQUE:
 

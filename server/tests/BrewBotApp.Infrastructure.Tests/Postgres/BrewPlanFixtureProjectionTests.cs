@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using BrewBotApp.Infrastructure.Persistence;
+using BrewBotApp.Infrastructure.Persistence.Migrations;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
 using BrewBotApp.TestSupport.Postgres.Reads;
@@ -32,18 +33,31 @@ public sealed class BrewPlanFixtureProjectionTests
         var from = sql.IndexOf("FROM", StringComparison.Ordinal);
         Assert.True(from > 0);
         var select = sql[..from];
-        var properties = context.Model.FindEntityType(rowType)!.GetProperties().ToArray();
+        var v1Model = new InitialFullSchema().TargetModel;
+        var properties = v1Model
+            .FindEntityType(rowType)!
+            .GetProperties()
+            .OrderBy(property => property.GetColumnOrder() ?? int.MaxValue)
+            .ToArray();
         Assert.Equal(scalarCount, properties.Length);
+        var previousIndex = -1;
         foreach (var property in properties)
         {
             var column = property.GetColumnName()!;
-            Assert.True(
-                Regex.IsMatch(
-                    select,
-                    @"(?<![A-Za-z0-9_])" + Regex.Escape(column) + @"(?![A-Za-z0-9_])"
-                ),
-                $"Missing scalar {column} in {kind} SELECT"
+            var match = Regex.Match(
+                select,
+                @"(?<![A-Za-z0-9_])" + Regex.Escape(column) + @"(?![A-Za-z0-9_])"
             );
+            Assert.True(match.Success, $"Missing scalar {column} in {kind} SELECT");
+            Assert.True(
+                match.Index > previousIndex,
+                $"Column {column} is out of InitialFullSchema order in {kind} SELECT"
+            );
+            previousIndex = match.Index;
+        }
+        if (kind == "sessions")
+        {
+            Assert.DoesNotContain("boil_step_id", select, StringComparison.Ordinal);
         }
         Assert.Contains(table, sql, StringComparison.Ordinal);
         Assert.DoesNotContain("JOIN", sql, StringComparison.OrdinalIgnoreCase);

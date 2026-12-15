@@ -9,6 +9,8 @@ public sealed class ReadFixtureSourceDriftTests
     [InlineData("baseline", "fixture", "brew-plan-v1")]
     [InlineData("candidate", "fixture", "brew-plan-v1")]
     [InlineData("migration", "migration", "brew-plan-v1")]
+    [InlineData("actual-result-migration", "migration", "brew-plan-v1")]
+    [InlineData("model-snapshot", "migration", "brew-plan-v1")]
     [InlineData("resources", "fixture", "brew-plan-resources-v1")]
     [InlineData("resource-query", "fixture", "brew-plan-resources-v1")]
     [InlineData("detail-encoder", "fixture", "brew-session-detail-v1")]
@@ -47,6 +49,14 @@ public sealed class ReadFixtureSourceDriftTests
                 "Postgres/Reads/BrewPlanFixtureQueries.cs"
             ),
             "migration" => System.IO.Directory.GetFiles(mirror.MigrationsRoot, "*.cs")[0],
+            "actual-result-migration" => Path.Combine(
+                mirror.MigrationsRoot,
+                "20261215090725_ActualResultInputs.cs"
+            ),
+            "model-snapshot" => Path.Combine(
+                mirror.MigrationsRoot,
+                "BrewBotDbContextModelSnapshot.cs"
+            ),
             "resources" => Path.Combine(
                 mirror.SupportRoot,
                 "Fixtures/Reads/BrewPlanResourcesFixtureData.cs"

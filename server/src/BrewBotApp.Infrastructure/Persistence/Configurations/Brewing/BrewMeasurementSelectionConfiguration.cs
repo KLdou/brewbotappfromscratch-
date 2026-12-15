@@ -24,7 +24,7 @@ public sealed class BrewMeasurementSelectionRowConfiguration
             {
                 table.HasCheckConstraint(
                     "ck_brew_measurement_selection_value_role",
-                    "role IN ('OG', 'FG', 'PreBoilVolume', 'PostBoilVolume', 'IntoFermenterVolume', 'PackagedVolume')"
+                    "role IN ('OG', 'FG', 'PreBoilGravity', 'PreBoilVolume', 'PostBoilVolume', 'IntoFermenterVolume', 'PackagedVolume')"
                 );
                 table.HasCheckConstraint(
                     "ck_brew_measurement_selection_value_concurrency_version",

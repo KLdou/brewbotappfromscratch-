@@ -2,7 +2,9 @@ param(
     [string]$EnvFile,
     [string]$Configuration = 'Release',
     [ValidateSet('UserRequested', 'SchemaChanged')]
-    [string]$Reason
+    [string]$Reason,
+    [ValidateSet(0, 4)]
+    [int]$PostgresMaxParallelThreads = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -47,24 +49,25 @@ try {
     $buildExit = $LASTEXITCODE
     if ($buildExit -eq 0) {
         $projects = @(
-            @{ Name = 'unit'; Path = 'server/tests/BrewBotApp.Infrastructure.Tests/BrewBotApp.Infrastructure.Tests.csproj' },
-            @{ Name = 'postgres'; Path = 'server/tests/BrewBotApp.Postgres.IntegrationTests/BrewBotApp.Postgres.IntegrationTests.csproj' },
-            @{ Name = 'roundtrip'; Path = 'server/tests/BrewBotApp.RoundTrip.IntegrationTests/BrewBotApp.RoundTrip.IntegrationTests.csproj' }
+            @{ Name = 'unit'; Path = 'server/tests/BrewBotApp.Infrastructure.Tests/BrewBotApp.Infrastructure.Tests.csproj'; MaxParallelThreads = 0 },
+            @{ Name = 'postgres'; Path = 'server/tests/BrewBotApp.Postgres.IntegrationTests/BrewBotApp.Postgres.IntegrationTests.csproj'; MaxParallelThreads = $PostgresMaxParallelThreads },
+            @{ Name = 'roundtrip'; Path = 'server/tests/BrewBotApp.RoundTrip.IntegrationTests/BrewBotApp.RoundTrip.IntegrationTests.csproj'; MaxParallelThreads = 0 }
         )
         $expectedTestProjectCount = $projects.Count
 
         $jobs = foreach ($project in $projects) {
             $projectName = $project.Name
             $projectPath = $project.Path
+            $projectMaxParallelThreads = $project.MaxParallelThreads
             $logPath = Join-Path $artifactDirectory "$projectName.log"
             $resultsPath = Join-Path $artifactDirectory "$projectName-results"
             New-Item -ItemType Directory -Path $resultsPath -Force | Out-Null
-            Start-Job -ArgumentList $repoRoot, $projectName, $projectPath, $logPath, $resultsPath, $Configuration -ScriptBlock {
-                param($Root, $Name, $Path, $Log, $Results, $Config)
+            Start-Job -ArgumentList $repoRoot, $projectName, $projectPath, $logPath, $resultsPath, $Configuration, $projectMaxParallelThreads -ScriptBlock {
+                param($Root, $Name, $Path, $Log, $Results, $Config, $MaxParallelThreads)
                 Set-Location -LiteralPath $Root
                 & dotnet test $Path -c $Config --framework net10.0 --no-build --no-restore `
                     --logger "trx;LogFileName=$Name.trx" --results-directory $Results `
-                    -- 'RunConfiguration.MaxCpuCount=0' 'xUnit.MaxParallelThreads=0' *> $Log
+                    -- 'RunConfiguration.MaxCpuCount=0' "xUnit.MaxParallelThreads=$MaxParallelThreads" *> $Log
                 [pscustomobject]@{ Name = $Name; ExitCode = $LASTEXITCODE; Log = $Log }
             }
         }
@@ -110,7 +113,7 @@ Write-Output "Persistence verification reason: $Reason"
 Write-Output "Build exit: $buildExit"
 Write-Output "Logical processors: $logicalProcessorCount"
 Write-Output "Test worker Environment.ProcessorCount: $workerProcessorCount"
-Write-Output 'Concurrency: bare build -m; independent test projects in parallel; RunConfiguration.MaxCpuCount=0; xUnit.MaxParallelThreads=0'
+Write-Output "Concurrency: bare build -m; independent test projects in parallel; RunConfiguration.MaxCpuCount=0; unit/roundtrip xUnit.MaxParallelThreads=0; postgres xUnit.MaxParallelThreads=$PostgresMaxParallelThreads"
 Write-RedactedLog $buildLog
 foreach ($result in $projectResults) {
     Write-Output "$($result.Name) test exit: $($result.ExitCode)"

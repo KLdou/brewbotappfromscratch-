@@ -49,6 +49,32 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
                         .HasColumnName("abv_percent")
                         .HasColumnOrder(25);
 
+                    b.Property<DateTimeOffset?>("BoilEndedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("boil_ended_at")
+                        .HasColumnOrder(33);
+
+                    b.Property<DateTimeOffset?>("BoilStartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("boil_started_at")
+                        .HasColumnOrder(32);
+
+                    b.Property<Guid?>("BoilStepId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("boil_step_id")
+                        .HasColumnOrder(29);
+
+                    b.Property<string>("BoilStepStatus")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("boil_step_status")
+                        .HasColumnOrder(31);
+
+                    b.Property<long?>("BoilStepVersion")
+                        .HasColumnType("bigint")
+                        .HasColumnName("boil_step_version")
+                        .HasColumnOrder(30);
+
                     b.Property<Guid>("BrewPlanId")
                         .HasColumnType("uuid")
                         .HasColumnName("brew_plan_id")
@@ -204,11 +230,18 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
                     b.HasAlternateKey("UserId", "BrewPlanId", "PlanRevisionId", "Id")
                         .HasName("uq_brew_calculation_anchor_user_id_brew_plan_id_pl_f3f29695167c");
 
+                    b.HasIndex(new[] { "UserId", "BrewSessionId", "Scope", "CreatedAt", "Id" }, "ix_brew_calculation_history")
+                        .IsDescending(false, false, false, true, true)
+                        .HasDatabaseName("ix_brew_calculation_history");
+
                     b.HasIndex(new[] { "CalculationPolicyId" }, "ix_brew_calculation_ref_calculation_policy_id")
                         .HasDatabaseName("ix_brew_calculation_ref_calculation_policy_id");
 
                     b.HasIndex(new[] { "UserId", "BrewPlanId", "PlanRevisionId", "BrewSessionId" }, "ix_brew_calculation_ref_user_id_brew_plan_id_plan__a220783fe2f5")
                         .HasDatabaseName("ix_brew_calculation_ref_user_id_brew_plan_id_plan__a220783fe2f5");
+
+                    b.HasIndex(new[] { "UserId", "BrewSessionId", "BoilStepId" }, "ix_brew_calculation_ref_user_id_brew_session_id_boil_step_id")
+                        .HasDatabaseName("ix_brew_calculation_ref_user_id_brew_session_id_boil_step_id");
 
                     b.HasIndex(new[] { "UserId", "BrewSessionId", "Id" }, "uq_brew_calculation_anchor_user_id_brew_session_id_id")
                         .IsUnique()
@@ -216,6 +249,8 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
 
                     b.ToTable("brew_calculation", "brew", t =>
                         {
+                            t.HasCheckConstraint("ck_brew_calculation_boil_step_snapshot", "(boil_step_id IS NULL AND boil_step_version IS NULL AND boil_step_status IS NULL AND boil_started_at IS NULL AND boil_ended_at IS NULL) OR (scope = 'ActualResult' AND brew_session_id IS NOT NULL AND boil_step_id IS NOT NULL AND boil_step_version IS NOT NULL AND boil_step_status IS NOT NULL AND (boil_started_at IS NULL OR boil_ended_at IS NULL OR boil_started_at <= boil_ended_at))");
+
                             t.HasCheckConstraint("ck_brew_calculation_effective_efficiency", "(effective_efficiency_percent IS NULL) = (effective_efficiency_basis IS NULL) AND (efficiency_source = 'Unknown') = (effective_efficiency_percent IS NULL)");
 
                             t.HasCheckConstraint("ck_brew_calculation_scope", "(scope = 'Plan') = (brew_session_id IS NULL) AND (brew_session_id IS NULL) = (session_version IS NULL)");
@@ -225,6 +260,10 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("ck_brew_calculation_value_abv_method", "btrim(abv_method) <> ''");
 
                             t.HasCheckConstraint("ck_brew_calculation_value_abv_percent", "abv_percent <> 'NaN'::numeric AND abv_percent >= 0 AND abv_percent <= 100");
+
+                            t.HasCheckConstraint("ck_brew_calculation_value_boil_step_status", "boil_step_status IN ('Pending', 'Active', 'Completed', 'Skipped', 'Cancelled')");
+
+                            t.HasCheckConstraint("ck_brew_calculation_value_boil_step_version", "boil_step_version >= 1");
 
                             t.HasCheckConstraint("ck_brew_calculation_value_color_ebc", "color_ebc <> 'NaN'::numeric AND color_ebc >= 0");
 
@@ -756,14 +795,13 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("ck_brew_measurement_selection_value_concurrency_version", "concurrency_version >= 1");
 
-                            t.HasCheckConstraint("ck_brew_measurement_selection_value_role", "role IN ('OG', 'FG', 'PreBoilVolume', 'PostBoilVolume', 'IntoFermenterVolume', 'PackagedVolume')");
+                            t.HasCheckConstraint("ck_brew_measurement_selection_value_role", "role IN ('OG', 'FG', 'PreBoilGravity', 'PreBoilVolume', 'PostBoilVolume', 'IntoFermenterVolume', 'PackagedVolume')");
                         });
                 });
 
             modelBuilder.Entity("BrewBotApp.Infrastructure.Persistence.Models.Brewing.BrewSessionRow", b =>
                 {
                     b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("uuid")
                         .HasColumnName("id")
                         .HasColumnOrder(0);
@@ -772,6 +810,11 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("archived_at")
                         .HasColumnOrder(15);
+
+                    b.Property<Guid?>("BoilStepId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("boil_step_id")
+                        .HasColumnOrder(17);
 
                     b.Property<Guid>("BrewPlanId")
                         .HasColumnType("uuid")
@@ -1329,6 +1372,12 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
                         .HasColumnName("measurement_revision_id")
                         .HasColumnOrder(4);
 
+                    b.Property<string>("Role")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("role")
+                        .HasColumnOrder(7);
+
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid")
                         .HasColumnName("user_id")
@@ -1354,7 +1403,14 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("uq_calculation_measurement_input_owner");
 
-                    b.ToTable("calculation_measurement_input", "brew");
+                    b.HasIndex(new[] { "UserId", "CalculationId", "Role" }, "uq_calculation_measurement_input_role")
+                        .IsUnique()
+                        .HasDatabaseName("uq_calculation_measurement_input_role");
+
+                    b.ToTable("calculation_measurement_input", "brew", t =>
+                        {
+                            t.HasCheckConstraint("ck_calculation_measurement_input_value_role", "role IN ('OG', 'FG', 'PreBoilGravity', 'PreBoilVolume', 'PostBoilVolume', 'IntoFermenterVolume', 'PackagedVolume')");
+                        });
                 });
 
             modelBuilder.Entity("BrewBotApp.Infrastructure.Persistence.Models.Brewing.CalculationUsageInputRow", b =>
@@ -9432,6 +9488,13 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_brew_calculation_user_id_brew_plan_id_plan_revision_id");
 
+                    b.HasOne("BrewBotApp.Infrastructure.Persistence.Models.Brewing.BrewSessionStepRow", "BrewSessionStep")
+                        .WithMany("BrewCalculationItems")
+                        .HasForeignKey("UserId", "BrewSessionId", "BoilStepId")
+                        .HasPrincipalKey("UserId", "BrewSessionId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_brew_calculation_user_id_brew_session_id_boil_step_id");
+
                     b.HasOne("BrewBotApp.Infrastructure.Persistence.Models.Brewing.BrewSessionRow", "BrewSession")
                         .WithMany("BrewCalculationItems")
                         .HasForeignKey("UserId", "BrewPlanId", "PlanRevisionId", "BrewSessionId")
@@ -9446,6 +9509,8 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
                     b.Navigation("BrewPlanRevision");
 
                     b.Navigation("BrewSession");
+
+                    b.Navigation("BrewSessionStep");
 
                     b.Navigation("CalculationPolicy");
                 });
@@ -9703,11 +9768,20 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_brew_session_user_id_id_current_calculation_id");
 
+                    b.HasOne("BrewBotApp.Infrastructure.Persistence.Models.Brewing.BrewSessionStepRow", "BrewSessionStep")
+                        .WithMany("BrewSessionItems")
+                        .HasForeignKey("UserId", "Id", "BoilStepId")
+                        .HasPrincipalKey("UserId", "BrewSessionId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_brew_session_user_id_id_boil_step_id");
+
                     b.Navigation("AppUser");
 
                     b.Navigation("BrewCalculation");
 
                     b.Navigation("BrewPlan");
+
+                    b.Navigation("BrewSessionStep");
                 });
 
             modelBuilder.Entity("BrewBotApp.Infrastructure.Persistence.Models.Brewing.BrewSessionStepRow", b =>
@@ -11826,7 +11900,11 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("BrewBotApp.Infrastructure.Persistence.Models.Brewing.BrewSessionStepRow", b =>
                 {
+                    b.Navigation("BrewCalculationItems");
+
                     b.Navigation("BrewEventItems");
+
+                    b.Navigation("BrewSessionItems");
 
                     b.Navigation("BrewSessionStepItems");
 
