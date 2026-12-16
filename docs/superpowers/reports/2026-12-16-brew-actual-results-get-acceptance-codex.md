@@ -85,6 +85,22 @@ GET выбран для проверки несовместимости проф
 несовместимую конфигурацию. Не запускались мутационные наборы, миграции и provision.
 Существующие настройки, базы и роли сохранены.
 
+## Проверка байтов Git
+
+В коммите `6e68d7e` Git нормализовал 177 окончаний строк нового манифеста.
+Сравнение с подтверждённым результатом генератора выявило 5926 байт вместо 6103.
+В отдельном исправлении применено то же правило `-text whitespace=cr-at-eol`
+в .gitattributes, что и для inventory-history. Проверка объекта индекса через
+`git show :0:server/tests/BrewBotApp.TestSupport/Fixtures/Reads/actual-results-fixtures.manifest.json`
+подтвердила совпадение всех 6103 байт, SHA-256
+`20bdee3ff655d3e117521b25cfcce1f6e0c3fe1d0e66acf42fc2042fa8bd157c`.
+Изменений в исполняемых исходниках и рабочем манифесте не потребовалось.
+Повторный запуск из той же сборки прошёл за 3,41 с, 15 из 15 тестов.
+
+```powershell
+dotnet test server/tests/BrewBotApp.Infrastructure.Tests/BrewBotApp.Infrastructure.Tests.csproj -c Release -f net10.0 --no-build --filter FullyQualifiedName~ActualResultReadFixtureProfileTests -- RunConfiguration.MaxCpuCount=0 xUnit.MaxParallelThreads=0
+```
+
 ## Очистка и передача
 
 После сверки удалены три собственных каталога свидетельств в .artifacts

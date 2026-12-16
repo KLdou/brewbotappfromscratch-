@@ -12,3 +12,4 @@ server/tests/BrewBotApp.TestSupport/Fixtures/Reads/brew-session-detail-fixtures.
 server/tests/BrewBotApp.TestSupport/Fixtures/Reads/brew-measurement-fixtures.manifest.json -text whitespace=cr-at-eol
 server/tests/BrewBotApp.TestSupport/Fixtures/Reads/brew-measurement-fixtures.pre-inventory-history.manifest.json -text whitespace=cr-at-eol
 server/tests/BrewBotApp.TestSupport/Fixtures/Reads/inventory-history-fixtures.manifest.json -text whitespace=cr-at-eol
+server/tests/BrewBotApp.TestSupport/Fixtures/Reads/actual-results-fixtures.manifest.json -text whitespace=cr-at-eol
