@@ -151,6 +151,7 @@ internal static class Program
                     "brew-measurement-fixtures.manifest.json",
                     "brew-measurement-fixtures.pre-inventory-history.manifest.json",
                     "inventory-history-fixtures.manifest.json",
+                    "actual-results-fixtures.manifest.json",
                 ];
                 if (
                     targetProvided

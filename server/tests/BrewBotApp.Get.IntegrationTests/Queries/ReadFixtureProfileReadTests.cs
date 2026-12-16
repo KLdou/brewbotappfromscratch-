@@ -73,6 +73,20 @@ public sealed class ReadFixtureProfileReadTests
         await AssertProfileRefusedAsync(configured, unselectedProfile);
     }
 
+    [Fact]
+    [Trait("GetScenario", "fixture.profile")]
+    public async Task Actual_results_and_inventory_history_profiles_are_not_interchangeable_on_the_active_store()
+    {
+        const string actualResultsProfile = "actual-results-v1";
+        Assert.Null(Record.Exception(() => ReadFixtureProfiles.Resolve(actualResultsProfile)));
+        var configured = ReadTestDatabaseSettings.Load(FindReaderEnv());
+        var unselectedProfile =
+            configured.FixtureProfileId == actualResultsProfile
+                ? ReadFixtureProfiles.InventoryHistoryId
+                : actualResultsProfile;
+        await AssertProfileRefusedAsync(configured, unselectedProfile);
+    }
+
     private static async Task AssertProfileRefusedAsync(
         ReadTestDatabaseSettings configured,
         string unselectedProfile
@@ -95,9 +109,28 @@ public sealed class ReadFixtureProfileReadTests
             error!.Message,
             StringComparison.Ordinal
         );
+        var expectedSchemaSha = ReadFixtureProfiles
+            .Resolve(unselectedProfile)
+            .LoadExpectedManifest()
+            .SchemaSha256;
+        var configuredSchemaSha = ReadFixtureProfiles
+            .Resolve(configured.FixtureProfileId)
+            .LoadExpectedManifest()
+            .SchemaSha256;
+        var isExactSchemaMismatch =
+            !string.Equals(
+                expectedSchemaSha,
+                configuredSchemaSha,
+                StringComparison.OrdinalIgnoreCase
+            )
+            && error.Message.Contains(
+                $"Structural schema hash mismatch: expected '{expectedSchemaSha}', live '{configuredSchemaSha}'.",
+                StringComparison.OrdinalIgnoreCase
+            );
         Assert.True(
             error.Message.Contains("privileges", StringComparison.OrdinalIgnoreCase)
-                || error.Message.Contains("drift", StringComparison.OrdinalIgnoreCase),
+                || error.Message.Contains("drift", StringComparison.OrdinalIgnoreCase)
+                || isExactSchemaMismatch,
             error.Message
         );
     }
