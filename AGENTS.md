@@ -32,6 +32,13 @@
   Review intentionally changed tooling separately. Cover every changed hunk in slices.
 - Run required checks in full. Capture verbose logs under ignored `.artifacts/` and return
   exit codes, counts, elapsed time and relevant errors. Preserve failure evidence per cleanup rules.
+- For tests, capture stdout and stderr before they reach chat. Save each runner's exit code
+  before summarizing. Use current-run TRX or verified counters. Never pipe a live run to
+  `Select-Object -First`. A failed runner, missing results or zero executed tests cannot pass.
+- Return **one line per test batch** with scope, status, passed/failed/skipped counts, elapsed
+  time and exit code. On failure add only the first failing test or setup error and a log path
+  (three lines, 500 characters total). Use `?` for unavailable values. Apply the same limit
+  to test results extracted from reports. Diagnose further failures by name without dumping logs or TRX.
 
 ## External code reviews
 

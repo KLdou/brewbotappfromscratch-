@@ -5,7 +5,7 @@ for file mode, [the file protocol](docs/agent-file-protocol.md). These are the a
 development instructions for this new repository. Old BrewBotApp contracts are references only.
 
 - Follow [Context and shell output](AGENTS.md#context-and-shell-output) during discovery,
-  implementation and verification.
+  implementation and verification. Return one test summary line, up to three on failure.
 - Work only in the primary checkout `D:\Projects\brewbotappfromscratch` on the ordinary feature
   branch named by Codex. Do not create linked worktrees unless the user explicitly requests them.
   Never use the old migration mailbox or modify old application data.
