@@ -4,6 +4,8 @@ Read [AGENTS.md](AGENTS.md), [the collaboration policy](docs/agent-collaboration
 for file mode, [the file protocol](docs/agent-file-protocol.md). These are the authoritative
 development instructions for this new repository. Old BrewBotApp contracts are references only.
 
+- Follow [Context and shell output](AGENTS.md#context-and-shell-output) during discovery,
+  implementation and verification.
 - Work only in the primary checkout `D:\Projects\brewbotappfromscratch` on the ordinary feature
   branch named by Codex. Do not create linked worktrees unless the user explicitly requests them.
   Never use the old migration mailbox or modify old application data.

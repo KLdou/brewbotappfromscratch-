@@ -17,6 +17,22 @@
   behavior. If Context7 is unavailable or lacks relevant coverage, state that limitation and
   use official primary documentation as a fallback; never claim an unperformed lookup.
 
+## Context and shell output
+
+- Reuse instructions and excerpts already in context. Recheck changed or missing sections
+  by path and revision. At startup, query only the needed control files and fields.
+- Locate symbols with `rg -n` or `Select-String` first. For large Markdown files, start with
+  headings (`rg -n '^#' <path>`). Read relevant ranges in UTF-8. Never print whole files with
+  raw `Get-Content`, batch full files, or collapse source into long lines.
+- Aim for 100 lines. Limit **combined shell output per call** to 150 lines or about 6,000
+  characters, whichever comes first. Filter before printing, including long lines and JSON.
+  If output is truncated, narrow the query and resume at the missing range.
+- Start reviews with `git status --short` and `git diff --stat`. Always scope patches to
+  named files. Omit `artifacts/`, `.artifacts/`, `bin/` and `obj/` from routine patch output.
+  Review intentionally changed tooling separately. Cover every changed hunk in slices.
+- Run required checks in full. Capture verbose logs under ignored `.artifacts/` and return
+  exit codes, counts, elapsed time and relevant errors. Preserve failure evidence per cleanup rules.
+
 ## External code reviews
 
 - Codex checks `ExternalReview/` at the start of each working session, after each stopped
