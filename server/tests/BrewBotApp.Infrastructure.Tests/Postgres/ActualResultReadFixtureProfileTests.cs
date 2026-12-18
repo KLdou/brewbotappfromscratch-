@@ -18,9 +18,9 @@ public sealed class ActualResultReadFixtureProfileTests
     private const string currentMigrationSourceSha256 =
         "6ea518a5729433d3ebdbf25e2ffd2fb0b11abad23fe6d4a4af15a97c43ee2919";
     private const string expectedAggregateDataSha =
-        "0a60ea2c7e6c084b62fb017e82ada13e0530d90ee43ef0950a16d1d8214f6434";
+        "7d4e8badfb5d3c5b3c045c8ee4709c8efc5d6660975c9a7d21685da463a2a8f7";
     private const string expectedFixtureSourceSha256 =
-        "cd9c997a3f8056f757a5814b782d92df10ab0f8efb049aed8fedf4bc697b86ad";
+        "48b0aabb18f3d1cdb4dfb5a8667e8509d6714e2ffb8709a40ce3e5ec0e0840be";
 
     private static readonly string[] expectedMigrations =
     [
@@ -67,6 +67,13 @@ public sealed class ActualResultReadFixtureProfileTests
 
     private static readonly ReadTableManifest[] expectedReviewedTables =
     [
+        new("app_user", 3, "55b8f59330338f8e8fed0bad44b9086262abeae50b6eec4185a727c883e6a442"),
+        new("recipe", 10, "d63d2ae35535fce61b680bdb8eb4b6b39e9e1be627d32d720509d376661a11d1"),
+        new(
+            "recipe_version",
+            12,
+            "fa1c54bb3224a4e7e7fff32c77595ffa11ab73be458fdb0220f0c44ae3285a9a"
+        ),
         new("brew_session", 9, "913102fb30a46637e790096493fc88c5912d20d9ee0b6ab31dbf4febaafef0bf"),
         new(
             "brew_calculation",
@@ -76,7 +83,7 @@ public sealed class ActualResultReadFixtureProfileTests
         new(
             "calculation_measurement_input",
             7,
-            "549e9f7b3837cd9edb23c9b075cbd0ea19f73bfa634b6a4791ef551406266962"
+            "bb65b484c98bf6d2f672caf0fa01531d07c10b31cc0be669eb5e71a674d880f2"
         ),
         new(
             "calculation_usage_input",
@@ -267,7 +274,7 @@ public sealed class ActualResultReadFixtureProfileTests
                 File.ReadAllBytes(isolatedOutput)
             );
             Assert.Equal(
-                ReadFixtureProfiles.GenerateExpectedManifest(profileId).ToJson(),
+                ReadFixtureProfiles.GenerateExpectedManifest(profileId).ToCrlfJson(),
                 File.ReadAllText(FixturePath(manifestName))
             );
         }

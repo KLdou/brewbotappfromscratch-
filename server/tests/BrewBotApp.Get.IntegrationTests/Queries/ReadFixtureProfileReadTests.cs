@@ -80,11 +80,54 @@ public sealed class ReadFixtureProfileReadTests
         const string actualResultsProfile = "actual-results-v1";
         Assert.Null(Record.Exception(() => ReadFixtureProfiles.Resolve(actualResultsProfile)));
         var configured = ReadTestDatabaseSettings.Load(FindReaderEnv());
-        var unselectedProfile =
-            configured.FixtureProfileId == actualResultsProfile
-                ? ReadFixtureProfiles.InventoryHistoryId
-                : actualResultsProfile;
-        await AssertProfileRefusedAsync(configured, unselectedProfile);
+        var unselectedProfile = ActualResultFixtureMismatch.ResolveUnselectedProfile(
+            configured.FixtureProfileId
+        );
+
+        var configuredManifest = ReadFixtureProfiles
+            .Resolve(configured.FixtureProfileId)
+            .LoadExpectedManifest();
+        await using (var active = new ReadTestDatabase(configured))
+        {
+            var identity = await active.ValidateAsync();
+            Assert.Equal(configuredManifest.SchemaSha256, identity.SchemaSha256);
+            Assert.Equal(configuredManifest.FixtureSha256, identity.FixtureSha256);
+        }
+
+        var unselectedManifest = ReadFixtureProfiles
+            .Resolve(unselectedProfile)
+            .LoadExpectedManifest();
+
+        var candidateSettings = ReadTestDatabaseSettings.Create(
+            configured.ReadConnectionString,
+            configured.Generation,
+            configured.ExpectedDatabaseOid,
+            configured.ExpectedReaderRoleOid,
+            configured.ExpectedServerIdentity,
+            configured.ExpectedOwnershipNonce,
+            fixtureProfileId: unselectedProfile
+        );
+        await using var candidate = new ReadTestDatabase(candidateSettings);
+        var error = await Record.ExceptionAsync(() => candidate.ValidateAsync());
+        Assert.IsType<InvalidOperationException>(error);
+        var leaksConnectionString = error!.Message.Contains(
+            configured.ReadConnectionString,
+            StringComparison.Ordinal
+        );
+        Assert.False(
+            leaksConnectionString,
+            "Refusal diagnostics must not contain the reader connection string."
+        );
+        Assert.True(
+            ActualResultFixtureMismatch.IsExpectedRefusal(
+                configured.FixtureProfileId,
+                unselectedProfile,
+                configuredManifest,
+                unselectedManifest,
+                error
+            ),
+            $"Unselected profile '{unselectedProfile}' refusal on active profile '{configured.FixtureProfileId}' did not match an expected mismatch reason."
+        );
     }
 
     private static async Task AssertProfileRefusedAsync(

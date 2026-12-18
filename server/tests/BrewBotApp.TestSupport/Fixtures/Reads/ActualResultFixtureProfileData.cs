@@ -7,24 +7,53 @@ using BrewBotApp.TestSupport.Postgres.Reads;
 namespace BrewBotApp.TestSupport.Fixtures.Reads;
 
 /// <summary>
-/// Composes the accepted InventoryHistory manifest with actual-result fixture facts and
-/// 18-column BrewSession hashing for the ActualResultInputs schema.
+/// Composes the accepted InventoryHistory manifest with actual-result fixture facts,
+/// 7-column AppUser hashing, and 18-column BrewSession hashing for the ActualResultInputs schema.
 /// </summary>
 public static class ActualResultFixtureProfileData
 {
     private const int expectedPredecessorTableCount = 30;
+    private const string appUserTableName = "app_user";
     private const string sessionTableName = "brew_session";
 
-    private static readonly string[] candidateTableNames =
-    [
-        "brew_calculation",
-        "calculation_measurement_input",
-        "calculation_usage_input",
-    ];
+    private static readonly HashSet<string> expectedPredecessorTableNames = new(
+        StringComparer.Ordinal
+    )
+    {
+        "app_user",
+        "beer_style",
+        "brew_ingredient_usage",
+        "brew_measurement",
+        "brew_measurement_selection",
+        "brew_plan",
+        "brew_plan_equipment",
+        "brew_plan_ingredient",
+        "brew_plan_revision",
+        "brew_plan_step",
+        "brew_plan_water",
+        "brew_plan_water_addition",
+        "brew_session",
+        "brew_session_step",
+        "brew_usage_revision",
+        "canonical_ingredient",
+        "domain_operation",
+        "equipment",
+        "equipment_power",
+        "inventory_item",
+        "inventory_reservation",
+        "inventory_transaction",
+        "measurement_correction",
+        "measurement_device",
+        "measurement_revision",
+        "recipe",
+        "recipe_ingredient",
+        "recipe_step",
+        "recipe_version",
+        "water_profile",
+    };
 
     private static readonly HashSet<string> updatedOwnerCTableNames = new(StringComparer.Ordinal)
     {
-        "app_user",
         "domain_operation",
         "recipe",
         "recipe_version",
@@ -49,11 +78,6 @@ public static class ActualResultFixtureProfileData
         var ownerCUpdatedTables = new[]
         {
             ComputeManifest(
-                "app_user",
-                [.. ReadFixtureData.CreateUsers(), .. ActualResultFixtureData.CreateUsers()],
-                EncodeAppUser
-            ),
-            ComputeManifest(
                 "domain_operation",
                 [
                     .. ReadFixtureData.CreateOperations(),
@@ -64,12 +88,12 @@ public static class ActualResultFixtureProfileData
                 ],
                 BrewSessionDetailFixtureEncoder.EncodeOperation
             ),
-            ComputeManifest(
+            ComputeOuterEncodedManifest(
                 "recipe",
                 [.. ReadFixtureData.CreateRecipes(), .. ActualResultFixtureData.CreateRecipes()],
                 RecipeReadFixtureData.EncodeRecipe
             ),
-            ComputeManifest(
+            ComputeOuterEncodedManifest(
                 "recipe_version",
                 [
                     .. ReadFixtureData.CreateRecipeVersions(),
@@ -166,6 +190,7 @@ public static class ActualResultFixtureProfileData
 
         return Compose(
             predecessor,
+            [.. ReadFixtureData.CreateUsers(), .. ActualResultFixtureData.CreateUsers()],
             [
                 .. BrewPlanFixtureProfileData.CreateBrewSessions(),
                 .. ActualResultFixtureData.CreateBrewSessions(),
@@ -178,6 +203,7 @@ public static class ActualResultFixtureProfileData
 
     public static IReadOnlyList<ReadTableManifest> Compose(
         IReadOnlyList<ReadTableManifest> predecessor,
+        IEnumerable<AppUserRow> users,
         IEnumerable<BrewSessionRow> sessions,
         IEnumerable<BrewCalculationRow> calculations,
         IEnumerable<CalculationMeasurementInputRow> measurementInputs,
@@ -185,6 +211,7 @@ public static class ActualResultFixtureProfileData
     )
     {
         ArgumentNullException.ThrowIfNull(predecessor);
+        ArgumentNullException.ThrowIfNull(users);
         ArgumentNullException.ThrowIfNull(sessions);
         ArgumentNullException.ThrowIfNull(calculations);
         ArgumentNullException.ThrowIfNull(measurementInputs);
@@ -193,10 +220,12 @@ public static class ActualResultFixtureProfileData
         ValidatePredecessor(predecessor);
 
         var unchangedTables = predecessor.Where(table =>
-            !string.Equals(table.TableName, sessionTableName, StringComparison.Ordinal)
+            !string.Equals(table.TableName, appUserTableName, StringComparison.Ordinal)
+            && !string.Equals(table.TableName, sessionTableName, StringComparison.Ordinal)
         );
         var updatedTables = new[]
         {
+            ComputeManifest(appUserTableName, users, ActualResultFixtureEncoder.EncodeAppUser),
             ComputeManifest(
                 sessionTableName,
                 sessions,
@@ -253,39 +282,26 @@ public static class ActualResultFixtureProfileData
                     nameof(predecessor)
                 );
             }
-        }
 
-        if (!tableNames.Contains(sessionTableName))
-        {
-            throw new ArgumentException(
-                $"Predecessor manifest must contain '{sessionTableName}'.",
-                nameof(predecessor)
-            );
-        }
-
-        foreach (var candidateTable in candidateTableNames)
-        {
-            if (tableNames.Contains(candidateTable))
+            if (!expectedPredecessorTableNames.Contains(table.TableName))
             {
                 throw new ArgumentException(
-                    $"Predecessor manifest must not contain candidate table '{candidateTable}'.",
+                    $"Predecessor manifest contains unexpected table '{table.TableName}'.",
                     nameof(predecessor)
                 );
             }
         }
+
+        if (!tableNames.SetEquals(expectedPredecessorTableNames))
+        {
+            throw new ArgumentException(
+                "Predecessor manifest does not match the exact set of 30 required predecessor tables.",
+                nameof(predecessor)
+            );
+        }
     }
 
-    private static string EncodeAppUser(AppUserRow user) =>
-        DeterministicRowEncoder.EncodeRow(
-            user.Id,
-            user.DisplayName,
-            user.IsAdmin,
-            user.CreatedAt,
-            user.UpdatedAt,
-            user.ConcurrencyVersion
-        );
-
-    private static ReadTableManifest ComputeManifest<T>(
+    internal static ReadTableManifest ComputeManifest<T>(
         string tableName,
         IEnumerable<T> rows,
         Func<T, string> encode
@@ -295,6 +311,21 @@ public static class ActualResultFixtureProfileData
         var content = string.Join('\n', encodedRows);
         var hash = Convert
             .ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content)))
+            .ToLowerInvariant();
+
+        return new ReadTableManifest(tableName, encodedRows.LongLength, hash);
+    }
+
+    internal static ReadTableManifest ComputeOuterEncodedManifest<T>(
+        string tableName,
+        IEnumerable<T> rows,
+        Func<T, string> encode
+    )
+    {
+        var encodedRows = rows.Select(encode).OrderBy(row => row, StringComparer.Ordinal).ToArray();
+        var joined = DeterministicRowEncoder.EncodeRow(encodedRows.Cast<object?>().ToArray());
+        var hash = Convert
+            .ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(joined)))
             .ToLowerInvariant();
 
         return new ReadTableManifest(tableName, encodedRows.LongLength, hash);

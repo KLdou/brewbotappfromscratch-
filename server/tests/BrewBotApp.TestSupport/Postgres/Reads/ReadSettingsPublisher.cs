@@ -166,7 +166,8 @@ public static class ReadSettingsPublisher
         string serverIdentity,
         string ownershipNonce,
         CancellationToken cancellationToken = default,
-        string? fixtureProfileId = null
+        string? fixtureProfileId = null,
+        bool requireAbsent = false
     )
     {
         var selectedProfile = ReadFixtureProfiles.Resolve(fixtureProfileId).Id;
@@ -175,6 +176,13 @@ public static class ReadSettingsPublisher
         if (!string.IsNullOrEmpty(dir))
         {
             Directory.CreateDirectory(dir);
+        }
+
+        if (requireAbsent && File.Exists(settingsFilePath))
+        {
+            throw new InvalidOperationException(
+                "Target settings file already exists; refusing to overwrite."
+            );
         }
 
         var content =
@@ -193,50 +201,198 @@ public static class ReadSettingsPublisher
         var tempFilePath = $"{settingsFilePath}.{Guid.NewGuid():N}.tmp";
         var backupFilePath = $"{settingsFilePath}.{Guid.NewGuid():N}.bak";
 
-        await File.WriteAllTextAsync(tempFilePath, content, Encoding.UTF8, cancellationToken);
-
         try
         {
-            if (File.Exists(settingsFilePath))
+            await File.WriteAllTextAsync(tempFilePath, content, Encoding.UTF8, cancellationToken);
+
+            if (requireAbsent)
+            {
+                File.Move(tempFilePath, settingsFilePath, overwrite: false);
+            }
+            else if (File.Exists(settingsFilePath))
             {
                 File.Replace(tempFilePath, settingsFilePath, backupFilePath);
-                if (File.Exists(backupFilePath))
-                {
-                    File.Delete(backupFilePath);
-                }
             }
             else
             {
-                File.Move(tempFilePath, settingsFilePath);
+                File.Move(tempFilePath, settingsFilePath, overwrite: false);
             }
         }
         catch
         {
-            if (File.Exists(tempFilePath))
-            {
-                try
-                {
-                    File.Delete(tempFilePath);
-                }
-                catch
-                {
-                    // Ignored
-                }
-            }
-
             if (File.Exists(backupFilePath) && !File.Exists(settingsFilePath))
             {
-                try
-                {
-                    File.Move(backupFilePath, settingsFilePath);
-                }
-                catch
-                {
-                    // Ignored
-                }
+                File.Move(backupFilePath, settingsFilePath, overwrite: false);
             }
 
             throw;
+        }
+        finally
+        {
+            CleanupTemporaryFiles(tempFilePath, backupFilePath);
+        }
+    }
+
+    public static async Task PublishExactBytesAsync(
+        string targetFilePath,
+        byte[] exactBytes,
+        string? expectedCurrentSha256,
+        bool requireAbsent,
+        string? repositoryRoot = null,
+        Action<string, string>? validateTargetPath = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetFilePath);
+        ArgumentNullException.ThrowIfNull(exactBytes);
+
+        var fullTargetPath = Path.GetFullPath(targetFilePath);
+        var repoRoot = string.IsNullOrWhiteSpace(repositoryRoot)
+            ? FindRepoRoot()
+            : Path.GetFullPath(repositoryRoot);
+
+        if (validateTargetPath is not null)
+        {
+            validateTargetPath(fullTargetPath, repoRoot);
+        }
+        else
+        {
+            ValidateTargetFilePath(fullTargetPath, repoRoot);
+        }
+
+        var strictUtf8 = new UTF8Encoding(
+            encoderShouldEmitUTF8Identifier: false,
+            throwOnInvalidBytes: true
+        );
+        var decoded = strictUtf8.GetString(exactBytes);
+        if (decoded.Length > 0 && decoded[0] == '\uFEFF')
+        {
+            decoded = decoded[1..];
+        }
+        ValidateReaderSettingsContent(decoded);
+
+        var dir = Path.GetDirectoryName(fullTargetPath);
+        if (!string.IsNullOrEmpty(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        VerifyCurrentTargetVersion(fullTargetPath, expectedCurrentSha256, requireAbsent);
+
+        var tempFilePath = $"{fullTargetPath}.{Guid.NewGuid():N}.tmp";
+        var backupFilePath = $"{fullTargetPath}.{Guid.NewGuid():N}.bak";
+
+        try
+        {
+            await File.WriteAllBytesAsync(tempFilePath, exactBytes, cancellationToken);
+
+            VerifyCurrentTargetVersion(fullTargetPath, expectedCurrentSha256, requireAbsent);
+            if (requireAbsent)
+            {
+                File.Move(tempFilePath, fullTargetPath, overwrite: false);
+            }
+            else if (File.Exists(fullTargetPath))
+            {
+                File.Replace(tempFilePath, fullTargetPath, backupFilePath);
+            }
+            else
+            {
+                File.Move(tempFilePath, fullTargetPath, overwrite: false);
+            }
+        }
+        catch
+        {
+            if (File.Exists(backupFilePath) && !File.Exists(fullTargetPath))
+            {
+                File.Move(backupFilePath, fullTargetPath, overwrite: false);
+            }
+
+            throw;
+        }
+        finally
+        {
+            CleanupTemporaryFiles(tempFilePath, backupFilePath);
+        }
+    }
+
+    private static void CleanupTemporaryFiles(string tempFilePath, string backupFilePath)
+    {
+        if (File.Exists(tempFilePath))
+        {
+            File.Delete(tempFilePath);
+        }
+        if (File.Exists(backupFilePath))
+        {
+            File.Delete(backupFilePath);
+        }
+    }
+
+    private static void VerifyCurrentTargetVersion(
+        string fullTargetPath,
+        string? expectedCurrentSha256,
+        bool requireAbsent
+    )
+    {
+        var exists = File.Exists(fullTargetPath);
+        if (requireAbsent)
+        {
+            if (exists)
+            {
+                throw new InvalidOperationException(
+                    "Target settings file already exists; refusing to overwrite."
+                );
+            }
+            return;
+        }
+
+        if (expectedCurrentSha256 is not null)
+        {
+            if (!exists)
+            {
+                throw new InvalidOperationException(
+                    "Expected target settings file is missing before guarded replacement."
+                );
+            }
+            var currentSha = ActualResultGetGuard.ComputeBytesSha256(
+                File.ReadAllBytes(fullTargetPath)
+            );
+            if (!string.Equals(currentSha, expectedCurrentSha256, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    "Target settings file changed between verification and guarded replacement."
+                );
+            }
+        }
+    }
+
+    private static void ValidateReaderSettingsContent(string content)
+    {
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            throw new InvalidOperationException("Settings content cannot be empty.");
+        }
+
+        var allowed = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "BREWBOT_TEST_READ_CONNECTION",
+            "BREWBOT_TEST_READ_GENERATION",
+            "BREWBOT_TEST_READ_DATABASE_OID",
+            "BREWBOT_TEST_READ_ROLE_OID",
+            "BREWBOT_TEST_READ_SERVER_IDENTITY",
+            "BREWBOT_TEST_READ_NONCE",
+            "BREWBOT_TEST_READ_FIXTURE_PROFILE",
+        };
+        if (
+            content
+                .Split('\n')
+                .Select(line => line.Trim())
+                .Where(line => line.Length > 0 && !line.StartsWith('#'))
+                .Any(line => !allowed.Contains(line.Split('=', 2)[0].Trim()))
+        )
+        {
+            throw new InvalidOperationException(
+                "Target settings content contains administrator or unrecognized keys."
+            );
         }
     }
 

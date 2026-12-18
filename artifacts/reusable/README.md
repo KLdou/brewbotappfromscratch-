@@ -192,3 +192,10 @@ An unresolved recovery marker blocks normal maintenance. Preserve its exact old/
 and use `--recover` only after independently reviewed recovery and target identity/content checks.
 Do not clear or overwrite marker/evidence to bypass a failure. Persistent Ready generations survive
 all test runs and are excluded from disposable-database cleanup. Never print settings/secrets.
+
+## Separate `actual-results-v1` persistent GET generation
+
+For provisioning a separate two-migration `actual-results-v1` persistent GET generation alongside
+`inventory-history-v1` with reversible local reader switching (`prepare-actual-results-get`,
+`select-actual-results-get activate`, `select-actual-results-get rollback`), see
+[ActualResultGetMaintenance.md](../../server/tests/BrewBotApp.TestSupport/Postgres/Reads/ActualResultGetMaintenance.md).

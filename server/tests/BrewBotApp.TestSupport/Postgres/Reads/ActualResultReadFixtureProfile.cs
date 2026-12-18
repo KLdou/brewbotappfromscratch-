@@ -84,6 +84,7 @@ internal sealed class ActualResultReadFixtureProfile : IReadFixtureProfile
             .UseNpgsql(connection, contextOwnsConnection: false)
             .Options;
         using var context = new BrewBotDbContext(options);
+        var users = await ActualResultFixtureQueries.Users(context).ToListAsync(cancellationToken);
         var sessions = await ActualResultSessionFixtureQueries
             .Sessions(context)
             .ToListAsync(cancellationToken);
@@ -99,6 +100,7 @@ internal sealed class ActualResultReadFixtureProfile : IReadFixtureProfile
 
         return ActualResultFixtureProfileData.Compose(
             predecessorTables,
+            users,
             sessions,
             calculations,
             measurementInputs,

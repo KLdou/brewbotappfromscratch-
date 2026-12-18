@@ -24,17 +24,19 @@ public sealed class BrewPlanDetailReadTests(PersistentGetFixture fixture)
     private readonly PersistentGetFixture fixture = fixture;
 
     private bool HasResourcesFixture =>
-        this.fixture.Identity?.FixtureSha256 switch
-        {
-            BrewPlanFixtureUpdateGuard.CandidateHash => false,
-            resourcesFixtureSha
-            or sessionDetailFixtureSha
-            or measurementFixtureSha
-            or inventoryHistoryFixtureSha => true,
-            _ => throw new InvalidOperationException(
-                "A verified BrewPlan fixture profile is required."
-            ),
-        };
+        ActualResultFixtureIdentity.IsVerifiedActualResultsProfile(this.fixture.Identity)
+            ? true
+            : this.fixture.Identity?.FixtureSha256 switch
+            {
+                BrewPlanFixtureUpdateGuard.CandidateHash => false,
+                resourcesFixtureSha
+                or sessionDetailFixtureSha
+                or measurementFixtureSha
+                or inventoryHistoryFixtureSha => true,
+                _ => throw new InvalidOperationException(
+                    "A verified BrewPlan fixture profile is required."
+                ),
+            };
 
     [Fact, Trait("GetScenario", "plans.detail")]
     public async Task Current_and_explicit_old_revision_have_exact_separate_snapshots()

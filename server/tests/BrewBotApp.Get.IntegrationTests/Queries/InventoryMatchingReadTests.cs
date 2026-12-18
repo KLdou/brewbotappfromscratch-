@@ -2,16 +2,12 @@ using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.Application.Inventory.Models.Queries;
 using BrewBotApp.Application.Inventory.Models.Results;
 using BrewBotApp.TestSupport.Fixtures.Reads;
-using BrewBotApp.TestSupport.Postgres.Reads;
 using Xunit;
 
 namespace BrewBotApp.Get.IntegrationTests.Queries;
 
 public sealed class InventoryMatchingReadTests : IClassFixture<PersistentGetFixture>
 {
-    private const string expectedInventoryHistoryFixtureSha256 =
-        "164d7721ea8c6dd623640c89492f5d7eac2ede49a95a8b9121c967f52a7d63df";
-
     private readonly PersistentGetFixture fixture;
     private readonly Xunit.Abstractions.ITestOutputHelper output;
 
@@ -281,15 +277,9 @@ public sealed class InventoryMatchingReadTests : IClassFixture<PersistentGetFixt
 
     private void AssertInventoryHistoryProfileActive()
     {
-        Assert.NotNull(this.fixture.Identity);
-        Assert.Equal(
-            ReadFixtureProfiles
-                .Resolve(ReadFixtureProfiles.InventoryHistoryId)
-                .LoadExpectedManifest()
-                .FixtureSha256,
-            this.fixture.Identity!.FixtureSha256
+        ActualResultFixtureIdentity.AssertInventoryHistoryOrActualResultsProfileActive(
+            this.fixture.Identity
         );
-        Assert.Equal(expectedInventoryHistoryFixtureSha256, this.fixture.Identity.FixtureSha256);
     }
 
     private static void VerifyReadBoundaries(

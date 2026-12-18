@@ -1,10 +1,25 @@
 using System.Text;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
+using BrewBotApp.Infrastructure.Persistence.Models.Identity;
 
 namespace BrewBotApp.TestSupport.Fixtures.Reads;
 
 public static class ActualResultFixtureEncoder
 {
+    public static string EncodeAppUser(AppUserRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return DeterministicRowEncoder.EncodeRow(
+            row.Id,
+            row.DisplayName,
+            row.IsAdmin,
+            row.CreatedAt,
+            row.UpdatedAt,
+            row.ConcurrencyVersion,
+            row.ArchivedAt
+        );
+    }
+
     public static string EncodeCalculation(BrewCalculationRow row)
     {
         ArgumentNullException.ThrowIfNull(row);

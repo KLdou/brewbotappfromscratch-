@@ -20,6 +20,13 @@ public sealed record ReadDatabaseManifest(
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
 
+    private static readonly JsonSerializerOptions crlfJsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        NewLine = "\r\n",
+    };
+
     public static ReadDatabaseManifest Create(
         int manifestVersion,
         string schemaSha256,
@@ -209,6 +216,13 @@ public sealed record ReadDatabaseManifest(
     public string ToJson()
     {
         return JsonSerializer.Serialize(this, jsonOptions);
+    }
+
+    public static string CrlfSerializerNewLine => crlfJsonOptions.NewLine!;
+
+    public string ToCrlfJson()
+    {
+        return JsonSerializer.Serialize(this, crlfJsonOptions);
     }
 
     public static ReadDatabaseManifest FromJson(string json)

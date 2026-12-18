@@ -5,12 +5,12 @@
     "20261007192548_InitialFullSchema",
     "20261215090725_ActualResultInputs"
   ],
-  "fixtureSha256": "0a60ea2c7e6c084b62fb017e82ada13e0530d90ee43ef0950a16d1d8214f6434",
+  "fixtureSha256": "7d4e8badfb5d3c5b3c045c8ee4709c8efc5d6660975c9a7d21685da463a2a8f7",
   "tables": [
     {
       "tableName": "app_user",
       "rowCount": 3,
-      "contentSha256": "a03e3ec695b0c90229a6b821874f18de589ecdce433335bd535c0d7f83b3a844"
+      "contentSha256": "55b8f59330338f8e8fed0bad44b9086262abeae50b6eec4185a727c883e6a442"
     },
     {
       "tableName": "beer_style",
@@ -80,7 +80,7 @@
     {
       "tableName": "brew_session_step",
       "rowCount": 5,
-      "contentSha256": "13c875eef6a6c4e51f14e40c2e99c9b852c20f0076deb7ef9a5c3bd1a6f121cc"
+      "contentSha256": "c438d7a39986477fd28266d1d74cec91f89b45ac877ef8a95c11195e5d045f1b"
     },
     {
       "tableName": "brew_usage_revision",
@@ -90,7 +90,7 @@
     {
       "tableName": "calculation_measurement_input",
       "rowCount": 7,
-      "contentSha256": "549e9f7b3837cd9edb23c9b075cbd0ea19f73bfa634b6a4791ef551406266962"
+      "contentSha256": "bb65b484c98bf6d2f672caf0fa01531d07c10b31cc0be669eb5e71a674d880f2"
     },
     {
       "tableName": "calculation_usage_input",
@@ -135,7 +135,7 @@
     {
       "tableName": "measurement_correction",
       "rowCount": 10,
-      "contentSha256": "5450967a13de42e185b8c2364e2f97f53efb1b596925fd01ab37357d14ff3c60"
+      "contentSha256": "f2403431a0a1bb4a0f173363f3cdafb4e594c5279bc7f2a034c72bdae09296c7"
     },
     {
       "tableName": "measurement_device",
@@ -145,12 +145,12 @@
     {
       "tableName": "measurement_revision",
       "rowCount": 18,
-      "contentSha256": "317b62d26c20dca6478d952c4df5239f5c51beec327f65369078521865872fc6"
+      "contentSha256": "959b7d0139eac142f8222c7342e3da0f6805b00f82798dd176f3fb1c3d9cd741"
     },
     {
       "tableName": "recipe",
       "rowCount": 10,
-      "contentSha256": "57f484451be8573f232978ea8c68c9244e39140ab77aa66d0a4b44bc89dae2b0"
+      "contentSha256": "d63d2ae35535fce61b680bdb8eb4b6b39e9e1be627d32d720509d376661a11d1"
     },
     {
       "tableName": "recipe_ingredient",
@@ -165,7 +165,7 @@
     {
       "tableName": "recipe_version",
       "rowCount": 12,
-      "contentSha256": "33e376b253c4a5b07360e0c76b601322308a603921d9ecae8255bcc6293980c4"
+      "contentSha256": "fa1c54bb3224a4e7e7fff32c77595ffa11ab73be458fdb0220f0c44ae3285a9a"
     },
     {
       "tableName": "water_profile",
@@ -174,5 +174,5 @@
     }
   ],
   "migrationSourceSha256": "6ea518a5729433d3ebdbf25e2ffd2fb0b11abad23fe6d4a4af15a97c43ee2919",
-  "fixtureSourceSha256": "cd9c997a3f8056f757a5814b782d92df10ab0f8efb049aed8fedf4bc697b86ad"
+  "fixtureSourceSha256": "48b0aabb18f3d1cdb4dfb5a8667e8509d6714e2ffb8709a40ce3e5ec0e0840be"
 }

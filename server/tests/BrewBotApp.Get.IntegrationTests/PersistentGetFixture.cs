@@ -147,6 +147,13 @@ public sealed class PersistentGetFixture : IAsyncLifetime
         >();
         services.AddScoped<IBrewSessionPostBrewReadRepository, BrewSessionPostBrewReadRepository>();
         services.AddScoped<IBrewMeasurementRepository, BrewMeasurementRepository>();
+        services.AddScoped<BrewMeasurementWriteRepository>();
+        services.AddScoped<IBrewMeasurementWriteRepository>(sp =>
+            sp.GetRequiredService<BrewMeasurementWriteRepository>()
+        );
+        services.AddScoped<IBrewMeasurementSelectionWriteRepository>(sp =>
+            sp.GetRequiredService<BrewMeasurementWriteRepository>()
+        );
         services.AddScoped<IWaterProfileReadRepository, WaterProfileReadRepository>();
         services.AddScoped<IWaterProfileWriteRepository, WaterProfileWriteRepository>();
         services.AddScoped<IWaterCalculationReadRepository, WaterCalculationReadRepository>();

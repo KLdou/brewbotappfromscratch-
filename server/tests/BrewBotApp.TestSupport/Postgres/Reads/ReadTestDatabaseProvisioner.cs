@@ -21,12 +21,43 @@ public sealed class ReadTestDatabaseProvisioner : IReadTestDatabaseProvisioner
     private readonly ReadDatabaseManifest expectedManifest;
     private readonly string settingsFilePath;
     private readonly string registryDirectory;
+    private readonly string fixtureProfileId;
+    private readonly Func<BrewBotDbContext, NpgsqlConnection, CancellationToken, Task>? seedAction;
+    private readonly string? expectedServerIdentity;
+    private readonly bool skipBroadRecovery;
+    private readonly bool acquireLifecycleLock;
+    private readonly Action<ReadDatabaseRegistryEntry>? onReadyBeforePublish;
 
     public ReadTestDatabaseProvisioner(
         TestDatabaseSettings adminSettings,
         ReadDatabaseManifest expectedManifest,
         string settingsFilePath,
         string? registryDirectory = null
+    )
+        : this(
+            adminSettings,
+            expectedManifest,
+            settingsFilePath,
+            registryDirectory,
+            fixtureProfileId: null,
+            seedAction: null,
+            expectedServerIdentity: null,
+            skipBroadRecovery: false,
+            acquireLifecycleLock: true,
+            onReadyBeforePublish: null
+        ) { }
+
+    internal ReadTestDatabaseProvisioner(
+        TestDatabaseSettings adminSettings,
+        ReadDatabaseManifest expectedManifest,
+        string settingsFilePath,
+        string? registryDirectory,
+        string? fixtureProfileId,
+        Func<BrewBotDbContext, NpgsqlConnection, CancellationToken, Task>? seedAction,
+        string? expectedServerIdentity,
+        bool skipBroadRecovery,
+        bool acquireLifecycleLock,
+        Action<ReadDatabaseRegistryEntry>? onReadyBeforePublish = null
     )
     {
         this.adminSettings =
@@ -42,6 +73,12 @@ public sealed class ReadTestDatabaseProvisioner : IReadTestDatabaseProvisioner
         this.registryDirectory = string.IsNullOrWhiteSpace(registryDirectory)
             ? ReadDatabaseRegistry.DefaultRegistryDirectory
             : Path.GetFullPath(registryDirectory);
+        this.fixtureProfileId = ReadFixtureProfiles.Resolve(fixtureProfileId).Id;
+        this.seedAction = seedAction;
+        this.expectedServerIdentity = expectedServerIdentity;
+        this.skipBroadRecovery = skipBroadRecovery;
+        this.acquireLifecycleLock = acquireLifecycleLock;
+        this.onReadyBeforePublish = onReadyBeforePublish;
     }
 
     public async Task<ReadDatabaseIdentity> PrepareAsync(
@@ -52,14 +89,19 @@ public sealed class ReadTestDatabaseProvisioner : IReadTestDatabaseProvisioner
         // 1. Cross-process lifecycle lock
         ReadSettingsPublisher.ValidateRegistryDirectory(this.registryDirectory, FindRepoRoot());
         ReadSettingsPublisher.ValidateTargetFilePath(this.settingsFilePath, FindRepoRoot());
-        await using var lifecycleLock = await ReadLifecycleLock.AcquireAsync(
-            this.registryDirectory,
-            cancellationToken: cancellationToken
-        );
+        await using var lifecycleLock = this.acquireLifecycleLock
+            ? await ReadLifecycleLock.AcquireAsync(
+                this.registryDirectory,
+                cancellationToken: cancellationToken
+            )
+            : null;
 
         // 2. Pre-validate target settings path within repository root
-        // 3. Recover unfinished (non-Ready) stages
-        await this.RecoverUnfinishedStagesAsync(cancellationToken);
+        // 3. Recover unfinished (non-Ready) stages unless isolated profile mode forbids broad cleanup
+        if (!this.skipBroadRecovery)
+        {
+            await this.RecoverUnfinishedStagesAsync(cancellationToken);
+        }
 
         // 4. If not refreshing, reuse existing valid ready database or fail closed
         if (!refresh)
@@ -145,6 +187,18 @@ public sealed class ReadTestDatabaseProvisioner : IReadTestDatabaseProvisioner
             adminConnection,
             cancellationToken
         );
+
+        if (
+            !string.IsNullOrWhiteSpace(this.expectedServerIdentity)
+            && !string.Equals(serverIdentity, this.expectedServerIdentity, StringComparison.Ordinal)
+        )
+        {
+            throw new ActualResultGetOperationException(
+                ActualResultGetCommands.PrepareCommand,
+                "verify-admin-server",
+                "AdminServerIdentityMismatch"
+            );
+        }
 
         var record = new ReadDatabaseRegistryEntry(
             generation,
@@ -255,7 +309,51 @@ public sealed class ReadTestDatabaseProvisioner : IReadTestDatabaseProvisioner
 
                 await using (var context = new BrewBotDbContext(options))
                 {
+                    var assemblyMigrations = context
+                        .Database.GetMigrations()
+                        .OrderBy(value => value, StringComparer.Ordinal)
+                        .ToArray();
+                    var expectedMigrations = this
+                        .expectedManifest.Migrations.OrderBy(value => value, StringComparer.Ordinal)
+                        .ToArray();
+                    if (
+                        this.seedAction is not null
+                        && !assemblyMigrations.SequenceEqual(
+                            expectedMigrations,
+                            StringComparer.Ordinal
+                        )
+                    )
+                    {
+                        throw new ActualResultGetOperationException(
+                            ActualResultGetCommands.PrepareCommand,
+                            "verify-migrations",
+                            "AssemblyMigrationMismatch"
+                        );
+                    }
+
                     await context.Database.MigrateAsync(cancellationToken);
+
+                    if (this.seedAction is not null)
+                    {
+                        var appliedMigrations = (
+                            await context.Database.GetAppliedMigrationsAsync(cancellationToken)
+                        )
+                            .OrderBy(value => value, StringComparer.Ordinal)
+                            .ToArray();
+                        if (
+                            !appliedMigrations.SequenceEqual(
+                                expectedMigrations,
+                                StringComparer.Ordinal
+                            )
+                        )
+                        {
+                            throw new ActualResultGetOperationException(
+                                ActualResultGetCommands.PrepareCommand,
+                                "verify-migrations",
+                                "AppliedMigrationMismatch"
+                            );
+                        }
+                    }
                 }
                 migSw.Stop();
                 Console.WriteLine(
@@ -269,7 +367,14 @@ public sealed class ReadTestDatabaseProvisioner : IReadTestDatabaseProvisioner
                 var seedSw = Stopwatch.StartNew();
                 await using (var context = new BrewBotDbContext(options))
                 {
-                    await ReadFixtureData.SeedAsync(context, cancellationToken);
+                    if (this.seedAction is not null)
+                    {
+                        await this.seedAction(context, dbAdmin, cancellationToken);
+                    }
+                    else
+                    {
+                        await ReadFixtureData.SeedAsync(context, cancellationToken);
+                    }
                 }
                 seedSw.Stop();
                 Console.WriteLine(
@@ -363,7 +468,8 @@ public sealed class ReadTestDatabaseProvisioner : IReadTestDatabaseProvisioner
                 databaseOid,
                 roleOid,
                 serverIdentity,
-                nonce
+                nonce,
+                this.fixtureProfileId
             );
 
             await using var preflightDb = new ReadTestDatabase(
@@ -377,11 +483,12 @@ public sealed class ReadTestDatabaseProvisioner : IReadTestDatabaseProvisioner
                 $"[provision] Reader preflight completed in {preflightSw.ElapsedMilliseconds}ms"
             );
 
-            // 7. Mark ready state in registry
+            // 7. Record recovery marker BEFORE marking Ready so interruption before publish cannot lose linkage
             record = record with
             {
                 Stage = "Ready",
             };
+            this.onReadyBeforePublish?.Invoke(record);
             ReadDatabaseRegistry.SaveEntry(this.registryDirectory, record);
 
             // 8. Publish settings file atomically via ReadSettingsPublisher
@@ -393,7 +500,9 @@ public sealed class ReadTestDatabaseProvisioner : IReadTestDatabaseProvisioner
                 roleOid,
                 serverIdentity,
                 nonce,
-                cancellationToken
+                cancellationToken,
+                this.fixtureProfileId,
+                requireAbsent: this.skipBroadRecovery
             );
 
             return verifiedIdentity;

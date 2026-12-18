@@ -46,6 +46,15 @@ public static class ActualResultFixtureData
         TimeSpan.Zero
     );
     private static readonly DateTimeOffset tTiedCalc = new(2026, 12, 15, 11, 30, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset tEditedStepUpdatedAt = new(
+        2026,
+        12,
+        15,
+        11,
+        35,
+        0,
+        TimeSpan.Zero
+    );
     private static readonly DateTimeOffset tCurrentCalc = new(
         2026,
         12,
@@ -306,7 +315,7 @@ public static class ActualResultFixtureData
                 ActualStartAt = tBoilStart,
                 ActualEndAt = tEditedStepEnd,
                 CreatedAt = tBoilStart,
-                UpdatedAt = tEditedStepEnd,
+                UpdatedAt = tEditedStepUpdatedAt,
                 ConcurrencyVersion = 2,
             },
             new BrewSessionStepRow
@@ -486,7 +495,7 @@ public static class ActualResultFixtureData
                 ActualResultFixtureIds.RevOg1,
                 1.050m,
                 "SG",
-                "hydrometer_temp_v1",
+                "hydrometer_temp_lyons",
                 "1.0.0",
                 tActualBoilEnd.AddMinutes(6)
             ),
@@ -495,7 +504,7 @@ public static class ActualResultFixtureData
                 ActualResultFixtureIds.RevFg1,
                 1.014m,
                 "SG",
-                "hydrometer_temp_v1",
+                "hydrometer_temp_lyons",
                 "1.0.0",
                 tTiedCalc.AddMinutes(-4)
             ),
@@ -504,7 +513,7 @@ public static class ActualResultFixtureData
                 ActualResultFixtureIds.RevFg2,
                 1.010m,
                 "SG",
-                "hydrometer_temp_v1",
+                "hydrometer_temp_lyons",
                 "1.0.0",
                 tCurrentCalc.AddMinutes(-4)
             ),
@@ -513,7 +522,7 @@ public static class ActualResultFixtureData
                 ActualResultFixtureIds.RevPreBoil1,
                 1.050m,
                 "SG",
-                "hydrometer_temp_v1",
+                "hydrometer_temp_lyons",
                 "1.0.0",
                 tBoilStart.AddMinutes(-4)
             ),
@@ -522,7 +531,7 @@ public static class ActualResultFixtureData
                 ActualResultFixtureIds.RevPostBoilVol1,
                 20000m,
                 "ml",
-                "volume_unit_conversion",
+                "unit_conversion_volume",
                 "1.0.0",
                 tActualBoilEnd.AddMinutes(3)
             ),
@@ -531,7 +540,7 @@ public static class ActualResultFixtureData
                 ActualResultFixtureIds.RevOldPreBoil1,
                 1.044m,
                 "SG",
-                "hydrometer_temp_v1",
+                "hydrometer_temp_lyons",
                 "1.0.0",
                 tBoilStart.AddMinutes(-9)
             ),
@@ -693,7 +702,7 @@ public static class ActualResultFixtureData
             CalcMeasurementInput(
                 ActualResultFixtureIds.CalcInputLegacyNullRole,
                 ActualResultFixtureIds.CalcLegacyUnlabelled,
-                ActualResultFixtureIds.RevLegacy1,
+                ActualResultFixtureIds.RevOg1,
                 null,
                 null,
                 tTiedCalc
@@ -856,11 +865,19 @@ public static class ActualResultFixtureData
             RawUnit = rawUnit,
             Stage = stage,
             Method = method,
+            TemperatureC = string.Equals(method, "Hydrometer", StringComparison.Ordinal)
+                ? 20m
+                : null,
             ObservedOn = brewDate,
             ObservedAt = null,
             ObservedTimeZone = "UTC",
             TimePrecision = "Date",
             FermentationContext = fermentationContext,
+            InstrumentOffset = null,
+            InstrumentOffsetUnit = null,
+            CalibrationTemperatureC = string.Equals(method, "Hydrometer", StringComparison.Ordinal)
+                ? 20m
+                : null,
             IsVoid = false,
             CreatedAt = createdAt,
         };

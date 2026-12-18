@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
+using BrewBotApp.Infrastructure.Persistence.Models.Identity;
 using BrewBotApp.TestSupport.Postgres.Reads;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -11,6 +12,7 @@ namespace BrewBotApp.Infrastructure.Tests.Postgres;
 public sealed class ActualResultFixtureProjectionTests
 {
     [Theory]
+    [InlineData("users", typeof(AppUserRow), "app_user", 7)]
     [InlineData("calculations", typeof(BrewCalculationRow), "brew_calculation", 34)]
     [InlineData(
         "measurement-inputs",
@@ -71,6 +73,7 @@ public sealed class ActualResultFixtureProjectionTests
     }
 
     [Theory]
+    [InlineData("users")]
     [InlineData("calculations")]
     [InlineData("measurement-inputs")]
     [InlineData("usage-inputs")]
@@ -82,6 +85,7 @@ public sealed class ActualResultFixtureProjectionTests
     private static IQueryable Query(string kind, BrewBotDbContext context) =>
         kind switch
         {
+            "users" => ActualResultFixtureQueries.Users(context),
             "calculations" => ActualResultFixtureQueries.Calculations(context),
             "measurement-inputs" => ActualResultFixtureQueries.MeasurementInputs(context),
             "usage-inputs" => ActualResultFixtureQueries.UsageInputs(context),

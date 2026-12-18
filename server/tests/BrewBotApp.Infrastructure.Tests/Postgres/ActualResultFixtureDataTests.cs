@@ -206,18 +206,39 @@ public sealed class ActualResultFixtureDataTests
         Assert.Null(planScope.BoilStepId);
 
         // Legacy result has null boil snapshot, unavailable metric with reason code, and null-role input
+        // pointing to pre-existing RevOg1 whose measurement currently has explicit OG selection
         Assert.Null(legacy.BoilStepId);
         Assert.Null(legacy.Ibu);
         Assert.NotEmpty(legacy.MissingInputCodes);
         var legacyInput = Assert.Single(measurementInputs, i => i.CalculationId == legacy.Id);
         Assert.Null(legacyInput.Role);
+        Assert.Null(legacyInput.CorrectionId);
+        Assert.Equal(ActualResultFixtureIds.RevOg1, legacyInput.MeasurementRevisionId);
+        var legacyRev = revisions.Single(r => r.Id == legacyInput.MeasurementRevisionId);
+        Assert.True(legacyRev.CreatedAt < legacy.CreatedAt);
+        var currentOgSelection = selections.Single(s => s.Role == "OG");
+        Assert.Equal(legacyRev.MeasurementId, currentOgSelection.MeasurementId);
+        Assert.NotEqual(currentOgSelection.Role, legacyInput.Role);
 
         // Historical result differs from current step version/end time and current selection/revision
+        // StepHistoricalBoil v2 edit timestamp is separated from edited ActualEndAt (11:20) and falls in (11:30, 11:45)
         Assert.NotNull(historical.BoilStepId);
         Assert.NotEqual(mainSession.BoilStepId, historical.BoilStepId);
         var historicalStep = sessionSteps.Single(s => s.Id == historical.BoilStepId);
+        Assert.Equal(1L, historical.BoilStepVersion);
+        Assert.Equal(2L, historicalStep.ConcurrencyVersion);
         Assert.NotEqual(historicalStep.ConcurrencyVersion, historical.BoilStepVersion);
-        Assert.NotEqual(historicalStep.ActualEndAt, historical.BoilEndedAt);
+        Assert.Equal(
+            new DateTimeOffset(2026, 12, 15, 11, 0, 0, TimeSpan.Zero),
+            historical.BoilEndedAt
+        );
+        Assert.Equal(
+            new DateTimeOffset(2026, 12, 15, 11, 20, 0, TimeSpan.Zero),
+            historicalStep.ActualEndAt
+        );
+        Assert.NotEqual(historicalStep.ActualEndAt, historicalStep.UpdatedAt);
+        Assert.True(historicalStep.UpdatedAt > historical.CreatedAt);
+        Assert.True(historicalStep.UpdatedAt < current.CreatedAt);
 
         var currentPreBoilSelection = selections.Single(s => s.Role == "PreBoilGravity");
         var historicalPreBoilInput = measurementInputs.Single(i =>

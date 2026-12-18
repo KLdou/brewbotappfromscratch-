@@ -1,5 +1,6 @@
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
+using BrewBotApp.Infrastructure.Persistence.Models.Identity;
 using Microsoft.EntityFrameworkCore;
 
 namespace BrewBotApp.TestSupport.Postgres.Reads;
@@ -7,6 +8,24 @@ namespace BrewBotApp.TestSupport.Postgres.Reads;
 /// <summary>Untracked scalar projections for actual-results-v1 calculation tables.</summary>
 public static class ActualResultFixtureQueries
 {
+    public static IQueryable<AppUserRow> Users(BrewBotDbContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return context
+            .Set<AppUserRow>()
+            .AsNoTracking()
+            .Select(row => new AppUserRow
+            {
+                Id = row.Id,
+                DisplayName = row.DisplayName,
+                IsAdmin = row.IsAdmin,
+                CreatedAt = row.CreatedAt,
+                UpdatedAt = row.UpdatedAt,
+                ConcurrencyVersion = row.ConcurrencyVersion,
+                ArchivedAt = row.ArchivedAt,
+            });
+    }
+
     public static IQueryable<BrewCalculationRow> Calculations(BrewBotDbContext context)
     {
         ArgumentNullException.ThrowIfNull(context);

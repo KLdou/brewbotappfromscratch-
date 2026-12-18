@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text;
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
+using BrewBotApp.Infrastructure.Persistence.Models.Identity;
 using BrewBotApp.TestSupport.Fixtures.Reads;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -14,6 +15,16 @@ public sealed class ActualResultFixtureEncoderTests
 {
     private static readonly Dictionary<string, string[]> columns = new()
     {
+        [nameof(AppUserRow)] =
+        [
+            nameof(AppUserRow.Id),
+            nameof(AppUserRow.DisplayName),
+            nameof(AppUserRow.IsAdmin),
+            nameof(AppUserRow.CreatedAt),
+            nameof(AppUserRow.UpdatedAt),
+            nameof(AppUserRow.ConcurrencyVersion),
+            nameof(AppUserRow.ArchivedAt),
+        ],
         [nameof(BrewCalculationRow)] =
         [
             nameof(BrewCalculationRow.Id),
@@ -202,6 +213,7 @@ public sealed class ActualResultFixtureEncoderTests
     private static Type RowType(string kind) =>
         kind switch
         {
+            nameof(AppUserRow) => typeof(AppUserRow),
             nameof(BrewCalculationRow) => typeof(BrewCalculationRow),
             nameof(CalculationMeasurementInputRow) => typeof(CalculationMeasurementInputRow),
             nameof(CalculationUsageInputRow) => typeof(CalculationUsageInputRow),
@@ -247,6 +259,11 @@ public sealed class ActualResultFixtureEncoderTests
             );
         }
 
+        if (type == typeof(bool))
+        {
+            return changed;
+        }
+
         if (type == typeof(long))
         {
             return changed ? 999L : ordinal + 2L;
@@ -268,6 +285,7 @@ public sealed class ActualResultFixtureEncoderTests
     private static string Encode(object row) =>
         row switch
         {
+            AppUserRow value => ActualResultFixtureEncoder.EncodeAppUser(value),
             BrewCalculationRow value => ActualResultFixtureEncoder.EncodeCalculation(value),
             CalculationMeasurementInputRow value =>
                 ActualResultFixtureEncoder.EncodeMeasurementInput(value),
@@ -278,6 +296,7 @@ public sealed class ActualResultFixtureEncoderTests
     private static string EncodeNull(string kind) =>
         kind switch
         {
+            nameof(AppUserRow) => ActualResultFixtureEncoder.EncodeAppUser(null!),
             nameof(BrewCalculationRow) => ActualResultFixtureEncoder.EncodeCalculation(null!),
             nameof(CalculationMeasurementInputRow) =>
                 ActualResultFixtureEncoder.EncodeMeasurementInput(null!),

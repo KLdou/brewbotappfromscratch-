@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using BrewBotApp.TestSupport.Fixtures.Reads;
 using BrewBotApp.TestSupport.Postgres;
@@ -58,6 +59,14 @@ internal static class Program
             if (args.Length >= 1 && args[0] == "prepare-get-database")
             {
                 return await PrepareGetDatabaseAsync(args);
+            }
+            if (args.Length >= 1 && args[0] == ActualResultGetCommands.PrepareCommand)
+            {
+                return await ActualResultGetCommands.RunPrepareAsync(args);
+            }
+            if (args.Length >= 1 && args[0] == ActualResultGetCommands.SelectCommand)
+            {
+                return await ActualResultGetCommands.RunSelectAsync(args);
             }
             if (args.Length >= 1 && args[0] == "update-equipment-get-fixtures")
             {
@@ -174,12 +183,29 @@ internal static class Program
                     );
                 }
                 var manifest = ReadFixtureProfiles.GenerateExpectedManifest(profile.Id);
-                File.WriteAllText(effectiveTargetPath, manifest.ToJson());
+                if (
+                    string.Equals(
+                        profile.Id,
+                        ReadFixtureProfiles.ActualResultsId,
+                        StringComparison.Ordinal
+                    )
+                )
+                {
+                    File.WriteAllText(
+                        effectiveTargetPath,
+                        manifest.ToCrlfJson(),
+                        new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)
+                    );
+                }
+                else
+                {
+                    File.WriteAllText(effectiveTargetPath, manifest.ToJson());
+                }
                 Console.WriteLine($"Manifest generated: {effectiveTargetPath}");
                 return 0;
             }
             Console.Error.WriteLine(
-                "Usage: BrewBotApp.TestSupport.dll cleanup [--report path]|prepare-get-database --settings-file path [--refresh]|update-equipment-get-fixtures --settings-file path --env-file path --previous-manifest path --evidence-directory path [--registry-dir path] [--recover]|update-brew-plan-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|update-brew-plan-resources-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|update-brew-session-detail-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|update-brew-measurement-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|update-inventory-history-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|hold-maintenance-gate identity|hold-lease|hold-allocation stage"
+                "Usage: BrewBotApp.TestSupport.dll cleanup [--report path]|prepare-get-database --settings-file path [--refresh]|prepare-actual-results-get --env-file ./.env|select-actual-results-get activate|select-actual-results-get rollback|update-equipment-get-fixtures --settings-file path --env-file path --previous-manifest path --evidence-directory path [--registry-dir path] [--recover]|update-brew-plan-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|update-brew-plan-resources-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|update-brew-session-detail-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|update-brew-measurement-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|update-inventory-history-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|hold-maintenance-gate identity|hold-lease|hold-allocation stage"
             );
             return 2;
         }

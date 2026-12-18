@@ -58,9 +58,13 @@ public sealed class ActualResultFixtureProfileDataTests
     }
 
     [Fact]
-    public void Compose_replaces_session_hash_with_18_column_encoding_and_detects_boil_step_drift()
+    public void Compose_replaces_app_user_and_session_hashes_and_detects_archived_at_and_boil_step_drift()
     {
         var predecessor = InventoryHistoryFixtureProfileData.ComputeTableManifests();
+        var users = ReadFixtureData
+            .CreateUsers()
+            .Concat(ActualResultFixtureData.CreateUsers())
+            .ToList();
         var sessions = BrewPlanReadFixtureData
             .CreateBrewSessions()
             .Concat(ActualResultFixtureData.CreateBrewSessions())
@@ -71,12 +75,50 @@ public sealed class ActualResultFixtureProfileDataTests
 
         var composed = ActualResultFixtureProfileData.Compose(
             predecessor,
+            users,
             sessions,
             calculations,
             measInputs,
             usageInputs
         );
         Assert.Equal(33, composed.Count);
+
+        var appUserHashBefore = composed.Single(t => t.TableName == "app_user").ContentSha256;
+        foreach (
+            var ownerId in new[]
+            {
+                ReadFixtureIds.OwnerA,
+                ReadFixtureIds.OwnerB,
+                ActualResultFixtureIds.OwnerC,
+            }
+        )
+        {
+            var mutatedUsers = ReadFixtureData
+                .CreateUsers()
+                .Concat(ActualResultFixtureData.CreateUsers())
+                .ToList();
+            mutatedUsers.Single(u => u.Id == ownerId).ArchivedAt = new DateTimeOffset(
+                2026,
+                12,
+                17,
+                12,
+                0,
+                0,
+                TimeSpan.Zero
+            );
+            var mutatedForUser = ActualResultFixtureProfileData.Compose(
+                predecessor,
+                mutatedUsers,
+                sessions,
+                calculations,
+                measInputs,
+                usageInputs
+            );
+            Assert.NotEqual(
+                appUserHashBefore,
+                mutatedForUser.Single(t => t.TableName == "app_user").ContentSha256
+            );
+        }
 
         var sessionHashBefore = composed.Single(t => t.TableName == "brew_session").ContentSha256;
         var mutatedSessions = BrewPlanReadFixtureData
@@ -87,6 +129,7 @@ public sealed class ActualResultFixtureProfileDataTests
 
         var mutated = ActualResultFixtureProfileData.Compose(
             predecessor,
+            users,
             mutatedSessions,
             calculations,
             measInputs,
@@ -99,20 +142,54 @@ public sealed class ActualResultFixtureProfileDataTests
     }
 
     [Fact]
-    public void Compose_rejects_invalid_predecessor_shapes_and_null_inputs()
+    public void Compose_rejects_invalid_predecessor_shapes_unknown_replacements_and_null_inputs()
     {
         var predecessor = InventoryHistoryFixtureProfileData.ComputeTableManifests();
+        var users = ReadFixtureData
+            .CreateUsers()
+            .Concat(ActualResultFixtureData.CreateUsers())
+            .ToList();
         var sessions = ActualResultFixtureData.CreateBrewSessions();
         var calcs = ActualResultFixtureData.CreateCalculations();
         var measInputs = ActualResultFixtureData.CreateCalculationMeasurementInputs();
         var usageInputs = ActualResultFixtureData.CreateCalculationUsageInputs();
 
         Assert.Throws<ArgumentNullException>(() =>
-            ActualResultFixtureProfileData.Compose(null!, sessions, calcs, measInputs, usageInputs)
+            ActualResultFixtureProfileData.Compose(
+                null!,
+                users,
+                sessions,
+                calcs,
+                measInputs,
+                usageInputs
+            )
+        );
+        Assert.Throws<ArgumentNullException>(() =>
+            ActualResultFixtureProfileData.Compose(
+                predecessor,
+                null!,
+                sessions,
+                calcs,
+                measInputs,
+                usageInputs
+            )
         );
         Assert.Throws<ArgumentException>(() =>
             ActualResultFixtureProfileData.Compose(
                 predecessor.Take(29).ToArray(),
+                users,
+                sessions,
+                calcs,
+                measInputs,
+                usageInputs
+            )
+        );
+        Assert.Throws<ArgumentException>(() =>
+            ActualResultFixtureProfileData.Compose(
+                predecessor
+                    .Append(new ReadTableManifest("extra_table", 0, new string('0', 64)))
+                    .ToArray(),
+                users,
                 sessions,
                 calcs,
                 measInputs,
@@ -123,6 +200,21 @@ public sealed class ActualResultFixtureProfileDataTests
         Assert.Throws<ArgumentException>(() =>
             ActualResultFixtureProfileData.Compose(
                 withDuplicate,
+                users,
+                sessions,
+                calcs,
+                measInputs,
+                usageInputs
+            )
+        );
+        var recipeReplacedWithUnknown = predecessor
+            .Where(t => t.TableName != "recipe")
+            .Append(new ReadTableManifest("unknown_table", 0, new string('0', 64)))
+            .ToArray();
+        Assert.Throws<ArgumentException>(() =>
+            ActualResultFixtureProfileData.Compose(
+                recipeReplacedWithUnknown,
+                users,
                 sessions,
                 calcs,
                 measInputs,
@@ -136,6 +228,7 @@ public sealed class ActualResultFixtureProfileDataTests
         Assert.Throws<ArgumentException>(() =>
             ActualResultFixtureProfileData.Compose(
                 withoutSession,
+                users,
                 sessions,
                 calcs,
                 measInputs,
@@ -149,6 +242,7 @@ public sealed class ActualResultFixtureProfileDataTests
         Assert.Throws<ArgumentException>(() =>
             ActualResultFixtureProfileData.Compose(
                 withCandidateAlreadyPresent,
+                users,
                 sessions,
                 calcs,
                 measInputs,
