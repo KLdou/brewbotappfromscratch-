@@ -1,0 +1,30 @@
+namespace BrewBotApp.Application.BrewMeasurements.Models.Results;
+
+public sealed record BrewActualResultSnapshot(
+    string EngineVersion,
+    decimal? EffectiveEfficiencyPercent,
+    string? EffectiveEfficiencyBasis,
+    string EfficiencySource,
+    decimal? PreBoilMl,
+    decimal? PostBoilMl,
+    decimal? IntoFermenterMl,
+    decimal? PackagedMl,
+    decimal? PredictedIntoFermenterMl,
+    decimal? Ibu,
+    string? IbuMethod,
+    string? IbuFormulaVersion,
+    decimal? ColorEbc,
+    decimal? OgBrix,
+    decimal? FgBrix,
+    decimal? AbvPercent,
+    string? AbvMethod,
+    string? AbvFormulaVersion,
+    Guid? BoilStepId,
+    long? BoilStepVersion,
+    string? BoilStepStatus,
+    DateTimeOffset? BoilStartedAt,
+    DateTimeOffset? BoilEndedAt,
+    IReadOnlyList<string> MissingInputCodes,
+    IReadOnlyList<BrewActualResultMeasurementInput> MeasurementInputs,
+    IReadOnlyList<BrewActualResultUsageInput> UsageInputs
+);

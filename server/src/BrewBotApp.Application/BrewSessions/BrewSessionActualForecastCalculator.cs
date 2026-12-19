@@ -388,14 +388,7 @@ public static class BrewSessionActualForecastCalculator
             _ => null,
         };
 
-    private static HopForm? ParseHopForm(string? form) =>
-        form?.Trim().ToLowerInvariant() switch
-        {
-            "pellet" or "pellets" => HopForm.Pellet,
-            "plug" => HopForm.Plug,
-            "whole" or "wholecone" or "wholeleaf" or "cone" or "leaf" => HopForm.WholeLeaf,
-            _ => null,
-        };
+    private static HopForm? ParseHopForm(string? form) => BrewSessionHopForm.Parse(form);
 
     private static int? ResolveBoilDurationSeconds(BrewSessionForecastUsageInput usage)
     {

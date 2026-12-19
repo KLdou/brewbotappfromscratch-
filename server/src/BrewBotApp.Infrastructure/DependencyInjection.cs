@@ -101,6 +101,7 @@ public static class DependencyInjection
         services.AddScoped<IBrewMeasurementCommands, BrewMeasurementCommands>();
         services.AddScoped<IBrewMeasurementSelectionCommands, BrewMeasurementSelectionCommands>();
         services.AddScoped<IBrewMeasurementCorrectionService, BrewMeasurementCorrectionService>();
+        services.AddScoped<IBrewActualResultCalculator, BrewActualResultCalculator>();
         services.TryAddScoped<
             IBrewMeasurementConfirmationContext,
             UnavailableBrewMeasurementConfirmationContext
