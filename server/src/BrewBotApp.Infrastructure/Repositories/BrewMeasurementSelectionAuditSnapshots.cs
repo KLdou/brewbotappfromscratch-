@@ -1,31 +1,64 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using BrewBotApp.Application.BrewMeasurements.Models.Results;
 
 namespace BrewBotApp.Infrastructure.Repositories;
 
 internal static class BrewMeasurementSelectionAuditSnapshots
 {
-    private const int currentSchemaVersion = 1;
+    private const int legacySchemaVersion = 1;
+    private const int currentSchemaVersion = 2;
+
+    private static readonly Regex strictDecimalRegex = new(
+        @"^-?\d+(?:\.\d+)?$",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled
+    );
+
+    private static readonly Regex strictIsoTimestampRegex = new(
+        @"^(?<main>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(?<frac>\d+))?(?<tz>Z|[+-]\d{2}:\d{2})$",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled
+    );
 
     internal sealed record ParsedSelectionAudit(
         BrewMeasurementSelectionResult Result,
+        int SchemaVersion,
+        int? CreatedCorrectionCount,
         bool WasConfirmed,
         string? ConfirmedPreviewHash
     );
 
+    internal sealed record ParsedCorrectionAudit(
+        BrewMeasurementCorrectionResult Result,
+        int SchemaVersion,
+        int? CreatedCorrectionCount
+    );
+
     public static JsonDocument CreateSelectionAudit(
         BrewMeasurementSelectionResult result,
+        int createdCorrectionCount,
         string? confirmedPreviewHash = null
     )
     {
         ArgumentNullException.ThrowIfNull(result);
+        if (
+            createdCorrectionCount is < 0 or > 2
+            || createdCorrectionCount != result.Corrections.Count
+        )
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(createdCorrectionCount),
+                createdCorrectionCount,
+                "createdCorrectionCount must match the actually inserted correction rows (0..2)."
+            );
+        }
 
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
         {
             writer.WriteStartObject();
             writer.WriteNumber("schemaVersion", currentSchemaVersion);
+            writer.WriteNumber("createdCorrectionCount", createdCorrectionCount);
             writer.WriteString("brewSessionId", result.BrewSessionId.ToString("D"));
             writer.WriteNumber("sessionConcurrencyVersion", result.SessionConcurrencyVersion);
             writer.WriteString("role", result.Role);
@@ -43,15 +76,27 @@ internal static class BrewMeasurementSelectionAuditSnapshots
         return JsonDocument.Parse(stream.ToArray());
     }
 
-    public static JsonDocument CreateCorrectionAudit(BrewMeasurementCorrectionResult result)
+    public static JsonDocument CreateCorrectionAudit(
+        BrewMeasurementCorrectionResult result,
+        int createdCorrectionCount
+    )
     {
         ArgumentNullException.ThrowIfNull(result);
+        if (createdCorrectionCount != 1 || createdCorrectionCount != result.Corrections.Count)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(createdCorrectionCount),
+                createdCorrectionCount,
+                "createdCorrectionCount must equal 1 and match the inserted correction row."
+            );
+        }
 
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
         {
             writer.WriteStartObject();
             writer.WriteNumber("schemaVersion", currentSchemaVersion);
+            writer.WriteNumber("createdCorrectionCount", createdCorrectionCount);
             writer.WriteString("brewSessionId", result.BrewSessionId.ToString("D"));
             writer.WriteNumber("sessionConcurrencyVersion", result.SessionConcurrencyVersion);
             writer.WriteString("measurementId", result.MeasurementId.ToString("D"));
@@ -78,7 +123,7 @@ internal static class BrewMeasurementSelectionAuditSnapshots
 
         var root = document.RootElement;
         if (
-            !InventoryAuditJson.TryReadSchemaVersion(root, currentSchemaVersion)
+            !TryReadVersionAndCorrectionCount(root, out var schemaVersion, out var createdCount)
             || !TryReadRequiredGuid(root, "brewSessionId", out var brewSessionId)
             || !TryReadRequiredLong(root, "sessionConcurrencyVersion", out var sessionVersion)
             || sessionVersion < 1
@@ -93,6 +138,7 @@ internal static class BrewMeasurementSelectionAuditSnapshots
             || !TryReadOptionalSelectionSnapshot(root, "previousSelection", out var previous)
             || !TryReadOptionalSelectionSnapshot(root, "currentSelection", out var current)
             || !TryReadCorrections(root, out var corrections)
+            || (schemaVersion == currentSchemaVersion && createdCount != corrections.Count)
         )
         {
             return false;
@@ -114,7 +160,13 @@ internal static class BrewMeasurementSelectionAuditSnapshots
             Corrections: corrections,
             Preview: null
         );
-        parsed = new ParsedSelectionAudit(result, wasConfirmed, confirmedPreviewHash);
+        parsed = new ParsedSelectionAudit(
+            result,
+            schemaVersion,
+            createdCount,
+            wasConfirmed,
+            confirmedPreviewHash
+        );
         return true;
     }
 
@@ -122,10 +174,10 @@ internal static class BrewMeasurementSelectionAuditSnapshots
         JsonDocument? document,
         Guid operationId,
         DateTimeOffset committedAt,
-        out BrewMeasurementCorrectionResult? result
+        out ParsedCorrectionAudit? parsed
     )
     {
-        result = null;
+        parsed = null;
         if (document is null || document.RootElement.ValueKind != JsonValueKind.Object)
         {
             return false;
@@ -133,19 +185,20 @@ internal static class BrewMeasurementSelectionAuditSnapshots
 
         var root = document.RootElement;
         if (
-            !InventoryAuditJson.TryReadSchemaVersion(root, currentSchemaVersion)
+            !TryReadVersionAndCorrectionCount(root, out var schemaVersion, out var createdCount)
             || !TryReadRequiredGuid(root, "brewSessionId", out var brewSessionId)
             || !TryReadRequiredLong(root, "sessionConcurrencyVersion", out var sessionVersion)
             || sessionVersion < 1
             || !TryReadRequiredGuid(root, "measurementId", out var measurementId)
             || !TryReadRequiredGuid(root, "revisionId", out var revisionId)
             || !TryReadCorrections(root, out var corrections)
+            || (schemaVersion == currentSchemaVersion && createdCount != corrections.Count)
         )
         {
             return false;
         }
 
-        result = new BrewMeasurementCorrectionResult(
+        var result = new BrewMeasurementCorrectionResult(
             brewSessionId,
             sessionVersion,
             measurementId,
@@ -156,7 +209,42 @@ internal static class BrewMeasurementSelectionAuditSnapshots
             CommittedAt: committedAt,
             Corrections: corrections
         );
+        parsed = new ParsedCorrectionAudit(result, schemaVersion, createdCount);
         return true;
+    }
+
+    private static bool TryReadVersionAndCorrectionCount(
+        JsonElement root,
+        out int schemaVersion,
+        out int? createdCorrectionCount
+    )
+    {
+        createdCorrectionCount = null;
+        if (!TryReadRequiredInt(root, "schemaVersion", out schemaVersion))
+        {
+            return false;
+        }
+
+        if (schemaVersion == legacySchemaVersion)
+        {
+            return !root.TryGetProperty("createdCorrectionCount", out _);
+        }
+
+        if (schemaVersion == currentSchemaVersion)
+        {
+            if (
+                !TryReadRequiredInt(root, "createdCorrectionCount", out var count)
+                || count is < 0 or > 2
+            )
+            {
+                return false;
+            }
+
+            createdCorrectionCount = count;
+            return true;
+        }
+
+        return false;
     }
 
     private static void WriteNullableSelectionSnapshot(
@@ -505,12 +593,7 @@ internal static class BrewMeasurementSelectionAuditSnapshots
             return false;
         }
 
-        return decimal.TryParse(
-            prop.GetString(),
-            NumberStyles.Number,
-            CultureInfo.InvariantCulture,
-            out value
-        );
+        return TryParseExactDecimal(prop.GetString(), out value);
     }
 
     private static bool TryReadOptionalDecimal(JsonElement obj, string name, out decimal? value)
@@ -528,12 +611,7 @@ internal static class BrewMeasurementSelectionAuditSnapshots
 
         if (
             prop.ValueKind != JsonValueKind.String
-            || !decimal.TryParse(
-                prop.GetString(),
-                NumberStyles.Number,
-                CultureInfo.InvariantCulture,
-                out var d
-            )
+            || !TryParseExactDecimal(prop.GetString(), out var d)
         )
         {
             return false;
@@ -550,13 +628,113 @@ internal static class BrewMeasurementSelectionAuditSnapshots
     )
     {
         value = default;
+        if (!obj.TryGetProperty(name, out var prop) || prop.ValueKind != JsonValueKind.String)
+        {
+            return false;
+        }
+
+        return TryParseExactUtcDateTimeOffset(prop.GetString(), out value);
+    }
+
+    private static bool TryParseExactDecimal(string? raw, out decimal value)
+    {
+        value = 0m;
+        if (string.IsNullOrEmpty(raw) || !strictDecimalRegex.IsMatch(raw))
+        {
+            return false;
+        }
+
         if (
-            !obj.TryGetProperty(name, out var prop)
-            || prop.ValueKind != JsonValueKind.String
-            || !DateTimeOffset.TryParse(
-                prop.GetString(),
+            !decimal.TryParse(
+                raw,
+                NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
                 CultureInfo.InvariantCulture,
-                DateTimeStyles.RoundtripKind,
+                out value
+            )
+        )
+        {
+            return false;
+        }
+
+        // Lossless round-trip check: rejects silent rounding beyond System.Decimal precision
+        // while allowing equivalent trailing fractional zeros and valid zero/negative values.
+        return string.Equals(
+            CanonicalizeDecimalDigits(raw),
+            CanonicalizeDecimalDigits(value.ToString(CultureInfo.InvariantCulture)),
+            StringComparison.Ordinal
+        );
+    }
+
+    private static string CanonicalizeDecimalDigits(string raw)
+    {
+        var isNegative = raw[0] == '-';
+        var unsigned = isNegative ? raw[1..] : raw;
+        var dotIndex = unsigned.IndexOf('.', StringComparison.Ordinal);
+        var intPart = (dotIndex >= 0 ? unsigned[..dotIndex] : unsigned).TrimStart('0');
+        var fracPart = (dotIndex >= 0 ? unsigned[(dotIndex + 1)..] : string.Empty).TrimEnd('0');
+
+        if (intPart.Length == 0 && fracPart.Length == 0)
+        {
+            return "0";
+        }
+
+        var normalizedInt = intPart.Length == 0 ? "0" : intPart;
+        var sign = isNegative ? "-" : string.Empty;
+        return fracPart.Length == 0 ? sign + normalizedInt : sign + normalizedInt + "." + fracPart;
+    }
+
+    private static bool TryParseExactUtcDateTimeOffset(string? raw, out DateTimeOffset utcValue)
+    {
+        utcValue = default;
+        if (string.IsNullOrEmpty(raw))
+        {
+            return false;
+        }
+
+        var match = strictIsoTimestampRegex.Match(raw);
+        if (!match.Success)
+        {
+            return false;
+        }
+
+        var main = match.Groups["main"].Value;
+        var tz = match.Groups["tz"].Value;
+        var fracGroup = match.Groups["frac"];
+        string normalized;
+        string format;
+
+        if (fracGroup.Success)
+        {
+            var trimmedFrac = fracGroup.Value.TrimEnd('0');
+            if (trimmedFrac.Length > 7)
+            {
+                // Non-zero fractional digits beyond 100 ns tick precision would be silently rounded.
+                return false;
+            }
+
+            if (trimmedFrac.Length > 0)
+            {
+                normalized = main + "." + trimmedFrac.PadRight(7, '0') + tz;
+                format = "yyyy-MM-dd'T'HH:mm:ss.fffffffK";
+            }
+            else
+            {
+                normalized = main + tz;
+                format = "yyyy-MM-dd'T'HH:mm:ssK";
+            }
+        }
+        else
+        {
+            normalized = main + tz;
+            format = "yyyy-MM-dd'T'HH:mm:ssK";
+        }
+
+        if (
+            !DateTimeOffset.TryParseExact(
+                normalized,
+                format,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None,
                 out var dto
             )
         )
@@ -564,7 +742,7 @@ internal static class BrewMeasurementSelectionAuditSnapshots
             return false;
         }
 
-        value = dto.ToUniversalTime();
+        utcValue = dto.ToUniversalTime();
         return true;
     }
 }

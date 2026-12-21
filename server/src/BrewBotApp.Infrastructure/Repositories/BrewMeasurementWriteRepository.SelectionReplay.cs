@@ -172,7 +172,7 @@ public sealed partial class BrewMeasurementWriteRepository
         return (null, null);
     }
 
-    private async Task<(
+    private Task<(
         BrewMeasurementSelectionResult? Payload,
         CommandError? Error
     )> LoadAndParseSelectionAuditAsync(
@@ -181,66 +181,14 @@ public sealed partial class BrewMeasurementWriteRepository
         DateTimeOffset committedAt,
         ChangeBrewMeasurementSelectionCommand command,
         CancellationToken cancellationToken
-    )
-    {
-        var audits = await this
-            .unitOfWork.GetTable<DomainAuditRow>()
-            .AsNoTracking()
-            .Where(a =>
-                a.UserId == ownerId
-                && a.OperationId == operationId
-                && a.EntityKind == auditEntityKind
-                && a.Action == selectionChangeOperationKind
-            )
-            .Select(a => new { a.EntityId, a.Details })
-            .ToListAsync(cancellationToken);
-
-        try
-        {
-            if (audits.Count != 1)
-            {
-                return (null, new CommandError(CommandFailureKind.InvalidData, "IdempotencyKey"));
-            }
-
-            var row = audits[0];
-            if (
-                !BrewMeasurementSelectionAuditSnapshots.TryParseSelectionAudit(
-                    row.Details,
-                    operationId,
-                    committedAt,
-                    out var parsed
-                )
-                || parsed is null
-                || row.EntityId != command.MeasurementId
-                || parsed.Result.BrewSessionId != command.BrewSessionId
-                || parsed.Result.MeasurementId != command.MeasurementId
-                || parsed.Result.RevisionId != command.ExpectedCurrentRevisionId
-                || !string.Equals(parsed.Result.Role, command.Role, StringComparison.Ordinal)
-                || !string.Equals(parsed.Result.Action, command.Action, StringComparison.Ordinal)
-                || parsed.Result.SessionConcurrencyVersion
-                    != command.ExpectedSessionConcurrencyVersion + 1
-                || parsed.WasConfirmed != (command.ConfirmedPreviewHash is not null)
-                || !string.Equals(
-                    parsed.ConfirmedPreviewHash,
-                    command.ConfirmedPreviewHash,
-                    StringComparison.Ordinal
-                )
-                || !DoesSelectionAuditMatchSemantics(parsed.Result, parsed.WasConfirmed, command)
-            )
-            {
-                return (null, new CommandError(CommandFailureKind.InvalidData, "IdempotencyKey"));
-            }
-
-            return (parsed.Result, null);
-        }
-        finally
-        {
-            foreach (var row in audits)
-            {
-                row.Details?.Dispose();
-            }
-        }
-    }
+    ) =>
+        this.LoadAndVerifySelectionReplayAsync(
+            ownerId,
+            operationId,
+            committedAt,
+            command,
+            cancellationToken
+        );
 
     private static bool DoesSelectionAuditMatchSemantics(
         BrewMeasurementSelectionResult result,
@@ -372,7 +320,7 @@ public sealed partial class BrewMeasurementWriteRepository
         return true;
     }
 
-    private async Task<(
+    private Task<(
         BrewMeasurementCorrectionResult? Payload,
         CommandError? Error
     )> LoadAndParseCorrectionAuditAsync(
@@ -381,56 +329,12 @@ public sealed partial class BrewMeasurementWriteRepository
         DateTimeOffset committedAt,
         CorrectBrewMeasurementCommand command,
         CancellationToken cancellationToken
-    )
-    {
-        var audits = await this
-            .unitOfWork.GetTable<DomainAuditRow>()
-            .AsNoTracking()
-            .Where(a =>
-                a.UserId == ownerId
-                && a.OperationId == operationId
-                && a.EntityKind == auditEntityKind
-                && a.Action == correctOperationKind
-            )
-            .Select(a => new { a.EntityId, a.Details })
-            .ToListAsync(cancellationToken);
-
-        try
-        {
-            if (audits.Count != 1)
-            {
-                return (null, new CommandError(CommandFailureKind.InvalidData, "IdempotencyKey"));
-            }
-
-            var row = audits[0];
-            if (
-                !BrewMeasurementSelectionAuditSnapshots.TryParseCorrectionAudit(
-                    row.Details,
-                    operationId,
-                    committedAt,
-                    out var parsed
-                )
-                || parsed is null
-                || row.EntityId != command.MeasurementId
-                || parsed.BrewSessionId != command.BrewSessionId
-                || parsed.MeasurementId != command.MeasurementId
-                || parsed.RevisionId != command.ExpectedCurrentRevisionId
-                || parsed.SessionConcurrencyVersion != command.ExpectedSessionConcurrencyVersion + 1
-                || parsed.Corrections.Count != 1
-                || parsed.Corrections[0].MeasurementRevisionId != command.ExpectedCurrentRevisionId
-            )
-            {
-                return (null, new CommandError(CommandFailureKind.InvalidData, "IdempotencyKey"));
-            }
-
-            return (parsed, null);
-        }
-        finally
-        {
-            foreach (var row in audits)
-            {
-                row.Details?.Dispose();
-            }
-        }
-    }
+    ) =>
+        this.LoadAndVerifyCorrectionReplayAsync(
+            ownerId,
+            operationId,
+            committedAt,
+            command,
+            cancellationToken
+        );
 }

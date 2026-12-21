@@ -73,9 +73,27 @@ public sealed class BrewMeasurementWriteSelectionReplayTests
         Assert.True(cor1.IsSuccess, $"Unexpected error: {cor1.Error}");
 
         // Capture raw audit JSON BEFORE replay (in-memory fake shares JsonDocument reference)
-        var selAudit = uow.Audits.Single(a => a.OperationId == sel1.Value!.OperationId);
+        // Exactly one main BrewMeasurement audit plus exact MeasurementCorrection link audit per operation
+        var selAudit = uow.Audits.Single(a =>
+            a.OperationId == sel1.Value!.OperationId && a.EntityKind == "BrewMeasurement"
+        );
+        var selLink = uow.Audits.Single(a =>
+            a.OperationId == sel1.Value!.OperationId && a.EntityKind == "MeasurementCorrection"
+        );
+        Assert.Equal("Created", selLink.Action);
+        Assert.Equal(sel1.Value!.Corrections[0].CorrectionId, selLink.EntityId);
+        Assert.Null(selLink.Details);
         var validSelJson = selAudit.Details!.RootElement.GetRawText();
-        var corAudit = uow.Audits.Single(a => a.OperationId == cor1.Value!.OperationId);
+
+        var corAudit = uow.Audits.Single(a =>
+            a.OperationId == cor1.Value!.OperationId && a.EntityKind == "BrewMeasurement"
+        );
+        var corLink = uow.Audits.Single(a =>
+            a.OperationId == cor1.Value!.OperationId && a.EntityKind == "MeasurementCorrection"
+        );
+        Assert.Equal("Created", corLink.Action);
+        Assert.Equal(cor1.Value!.Corrections[0].CorrectionId, corLink.EntityId);
+        Assert.Null(corLink.Details);
         var validCorJson = corAudit.Details!.RootElement.GetRawText();
 
         // Cancel session afterwards -> replay of both must still succeed with ONLY idempotency lock

@@ -336,4 +336,146 @@ public sealed partial class BrewMeasurementWriteRepository
                 && r.RevisionNumber > currentRevisionNumber
             )
             .Select(r => r.Id);
+
+    internal sealed record OperationAuditRowProjection(
+        Guid Id,
+        Guid EntityId,
+        string EntityKind,
+        string Action,
+        DateTimeOffset CreatedAt,
+        System.Text.Json.JsonDocument? Details
+    );
+
+    internal sealed record OperationConfirmationEvidenceProjection(
+        string? ConfirmedPreviewHash,
+        DateTimeOffset? ConfirmedAt,
+        bool HasConfirmationSourceMessageId,
+        bool HasEmptyConfirmationSourceMessageId,
+        bool HasConfirmationCallbackDigest,
+        bool HasValidConfirmationCallbackDigestLength
+    );
+
+    internal sealed record HistoricalRevisionSnapshotProjection(
+        Guid RevisionId,
+        Guid BrewSessionId,
+        Guid MeasurementId,
+        int RevisionNumber,
+        string? MeasurementKind,
+        decimal RawValue,
+        string RawUnit,
+        string Stage,
+        string Method,
+        string FermentationContext,
+        bool IsVoid
+    );
+
+    internal sealed record HistoricalCorrectionRowProjection(
+        Guid Id,
+        Guid MeasurementRevisionId,
+        string FormulaKey,
+        string FormulaVersion,
+        string State,
+        decimal? CorrectedValue,
+        string? CorrectedUnit,
+        Guid? OriginalExtractRevisionId,
+        decimal? OriginalExtractBrix,
+        string? UnavailableReason,
+        DateTimeOffset CreatedAt
+    );
+
+    internal static IQueryable<OperationAuditRowProjection> BuildOperationAuditsQueryable(
+        IQueryable<DomainAuditRow> audits,
+        Guid ownerId,
+        Guid operationId
+    ) =>
+        audits
+            .AsNoTracking()
+            .Where(a => a.UserId == ownerId && a.OperationId == operationId)
+            .Select(a => new OperationAuditRowProjection(
+                a.Id,
+                a.EntityId,
+                a.EntityKind,
+                a.Action,
+                a.CreatedAt,
+                a.Details
+            ));
+
+    internal static IQueryable<OperationConfirmationEvidenceProjection> BuildOperationConfirmationEvidenceQueryable(
+        IQueryable<DomainOperationRow> operations,
+        Guid ownerId,
+        Guid operationId
+    ) =>
+        operations
+            .AsNoTracking()
+            .Where(op => op.UserId == ownerId && op.Id == operationId)
+            .Select(op => new OperationConfirmationEvidenceProjection(
+                op.ConfirmedPreviewHash,
+                op.ConfirmedAt,
+                op.ConfirmationSourceMessageId != null,
+                op.ConfirmationSourceMessageId == Guid.Empty,
+                op.ConfirmationCallbackDigest != null,
+                op.ConfirmationCallbackDigest != null && op.ConfirmationCallbackDigest.Length == 32
+            ));
+
+    internal static IQueryable<HistoricalRevisionSnapshotProjection> BuildHistoricalRevisionsBatchQueryable(
+        IQueryable<MeasurementRevisionRow> revisions,
+        IQueryable<BrewMeasurementRow> measurements,
+        Guid ownerId,
+        Guid sessionId,
+        IReadOnlyCollection<Guid> revisionIds
+    ) =>
+        from r in revisions.AsNoTracking()
+        join m in measurements.AsNoTracking()
+            on new
+            {
+                r.UserId,
+                r.BrewSessionId,
+                Id = r.MeasurementId,
+            } equals new
+            {
+                m.UserId,
+                m.BrewSessionId,
+                m.Id,
+            }
+            into mg
+        from m in mg.DefaultIfEmpty()
+        where r.UserId == ownerId && r.BrewSessionId == sessionId && revisionIds.Contains(r.Id)
+        select new HistoricalRevisionSnapshotProjection(
+            r.Id,
+            r.BrewSessionId,
+            r.MeasurementId,
+            r.RevisionNumber,
+            m != null ? m.Kind : null,
+            r.RawValue,
+            r.RawUnit,
+            r.Stage,
+            r.Method,
+            r.FermentationContext,
+            r.IsVoid
+        );
+
+    internal static IQueryable<HistoricalCorrectionRowProjection> BuildHistoricalCorrectionsBatchQueryable(
+        IQueryable<MeasurementCorrectionRow> corrections,
+        Guid ownerId,
+        Guid sessionId,
+        IReadOnlyCollection<Guid> correctionIds
+    ) =>
+        corrections
+            .AsNoTracking()
+            .Where(c =>
+                c.UserId == ownerId && c.BrewSessionId == sessionId && correctionIds.Contains(c.Id)
+            )
+            .Select(c => new HistoricalCorrectionRowProjection(
+                c.Id,
+                c.MeasurementRevisionId,
+                c.FormulaKey,
+                c.FormulaVersion,
+                c.State,
+                c.CorrectedValue,
+                c.CorrectedUnit,
+                c.OriginalExtractRevisionId,
+                c.OriginalExtractBrix,
+                c.UnavailableReason,
+                c.CreatedAt
+            ));
 }

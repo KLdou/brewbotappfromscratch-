@@ -489,10 +489,17 @@ public sealed partial class BrewMeasurementWriteRepository
             Action = selectionChangeOperationKind,
             Details = BrewMeasurementSelectionAuditSnapshots.CreateSelectionAudit(
                 result,
+                correctionRows.Count,
                 verifiedConfirmation?.PreviewHash
             ),
             CreatedAt = now,
         };
+        var correctionAuditLinks = BrewMeasurementCorrectionAuditLinks.CreateLinkRows(
+            ownerId,
+            operationId,
+            now,
+            correctionRows
+        );
 
         session.CurrentCalculationId = null;
         session.UpdatedAt = now;
@@ -506,6 +513,10 @@ public sealed partial class BrewMeasurementWriteRepository
 
         this.unitOfWork.Add(brewEvent);
         this.unitOfWork.Add(audit);
+        foreach (var link in correctionAuditLinks)
+        {
+            this.unitOfWork.Add(link);
+        }
 
         var commitError = await this.CommitSinglePhaseMeasurementMutationAsync(
             transaction,
