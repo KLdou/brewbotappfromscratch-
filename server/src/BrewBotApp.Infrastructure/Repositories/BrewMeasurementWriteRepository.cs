@@ -31,6 +31,7 @@ public sealed partial class BrewMeasurementWriteRepository(
     private const string correctedEventKind = "MeasurementCorrected";
     private const string auditEntityKind = "BrewMeasurement";
     private const string idempotencyUniqueConstraint = "uq_domain_operation_idempotency";
+    private const string revisionNumberUniqueConstraint = "uq_measurement_revision_revision";
 
     private readonly IUnitOfWork unitOfWork =
         unitOfWork ?? throw new ArgumentNullException(nameof(unitOfWork));
@@ -539,6 +540,21 @@ public sealed partial class BrewMeasurementWriteRepository(
                 return (null, new CommandError(CommandFailureKind.InvalidData, "IdempotencyKey"));
             }
 
+            var historyError = await this.ValidateReplayHistoryAndConfirmationAsync(
+                ownerId,
+                operationId,
+                committedAt,
+                expectedSessionId,
+                expectedConfirmedPreviewHash,
+                isRevision,
+                parsed,
+                cancellationToken
+            );
+            if (historyError is not null)
+            {
+                return (null, historyError);
+            }
+
             return (parsed.Result, null);
         }
         finally
@@ -990,6 +1006,17 @@ public sealed partial class BrewMeasurementWriteRepository(
             )
         {
             return new CommandError(CommandFailureKind.Conflict, "IdempotencyKey");
+        }
+        catch (DbUpdateException exception)
+            when (exception.GetBaseException()
+                    is PostgresException
+                    {
+                        SqlState: PostgresErrorCodes.UniqueViolation,
+                        ConstraintName: revisionNumberUniqueConstraint
+                    }
+            )
+        {
+            return new CommandError(CommandFailureKind.InvalidData, "CurrentRevisionId");
         }
     }
 }

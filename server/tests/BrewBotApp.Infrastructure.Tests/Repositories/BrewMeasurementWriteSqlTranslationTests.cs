@@ -124,5 +124,151 @@ public sealed class BrewMeasurementWriteSqlTranslationTests
         Assert.Contains("current_revision_id", batchSql, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("wort_correction_factor", batchSql, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("notes", batchSql, StringComparison.OrdinalIgnoreCase);
+
+        var historySql = BrewMeasurementWriteRepository
+            .BuildCommittedOperationHistoryQueryable(
+                db.Set<MeasurementRevisionRow>(),
+                db.Set<BrewMeasurementRow>(),
+                db.Set<DomainOperationRow>(),
+                ownerId,
+                stepId
+            )
+            .ToQueryString();
+        Assert.Contains("measurement_revision", historySql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("brew_measurement", historySql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("domain_operation", historySql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("LEFT JOIN", historySql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("user_id", historySql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("operation_id", historySql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("brew_session_id", historySql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("measurement_id", historySql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(
+            "confirmation_source_message_id",
+            historySql,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.Contains(
+            "confirmation_callback_digest",
+            historySql,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.Contains("confirmed_preview_hash", historySql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("confirmed_at", historySql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("length(", historySql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("= 32", historySql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(
+            "00000000-0000-0000-0000-000000000000",
+            historySql,
+            StringComparison.OrdinalIgnoreCase
+        );
+        // Verify exact JOIN and WHERE predicates, not just column names in SELECT
+        var fromAndJoins = historySql[
+            historySql.IndexOf("FROM ", StringComparison.OrdinalIgnoreCase)..
+        ];
+        var revAliasMatch = System.Text.RegularExpressions.Regex.Match(
+            fromAndJoins,
+            @"FROM\s+""?brew""?\.""?measurement_revision""?\s+AS\s+""?(?<rev>\w+)""?",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase
+        );
+        Assert.True(
+            revAliasMatch.Success,
+            $"Missing FROM brew.measurement_revision in:\n{historySql}"
+        );
+        var revAlias = revAliasMatch.Groups["rev"].Value;
+
+        Assert.True(
+            System.Text.RegularExpressions.Regex.IsMatch(
+                fromAndJoins,
+                $@"INNER\s+JOIN\s+""?brew""?\.""?domain_operation""?\s+AS\s+""?(?<op>\w+)""?\s+ON\s+""?{revAlias}""?\.""?user_id""?\s*=\s*""?\k<op>""?\.""?user_id""?\s+AND\s+""?{revAlias}""?\.""?operation_id""?\s*=\s*""?\k<op>""?\.""?id""?",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase
+            ),
+            $"Missing exact INNER JOIN brew.domain_operation predicate in:\n{historySql}"
+        );
+        Assert.True(
+            System.Text.RegularExpressions.Regex.IsMatch(
+                fromAndJoins,
+                $@"LEFT\s+JOIN\s+""?brew""?\.""?brew_measurement""?\s+AS\s+""?(?<meas>\w+)""?\s+ON\s+""?{revAlias}""?\.""?user_id""?\s*=\s*""?\k<meas>""?\.""?user_id""?\s+AND\s+""?{revAlias}""?\.""?brew_session_id""?\s*=\s*""?\k<meas>""?\.""?brew_session_id""?\s+AND\s+""?{revAlias}""?\.""?measurement_id""?\s*=\s*""?\k<meas>""?\.""?id""?",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase
+            ),
+            $"Missing exact LEFT JOIN brew.brew_measurement predicate in:\n{historySql}"
+        );
+        Assert.True(
+            System.Text.RegularExpressions.Regex.IsMatch(
+                fromAndJoins,
+                $@"WHERE\s+""?{revAlias}""?\.""?user_id""?\s*=\s*@ownerId\s+AND\s+""?{revAlias}""?\.""?operation_id""?\s*=\s*@operationId",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase
+            ),
+            $"Missing exact WHERE predicate in:\n{historySql}"
+        );
+        // Ensure raw confirmation evidence bytes / message GUID are never directly projected in SELECT
+        var selectEnd = historySql.IndexOf("FROM ", StringComparison.OrdinalIgnoreCase);
+        Assert.True(selectEnd > 0);
+        var selectList = historySql[..selectEnd];
+        Assert.DoesNotMatch(
+            new System.Text.RegularExpressions.Regex(
+                @"""?confirmation_callback_digest""?\s*(?:,|AS\b)",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase
+            ),
+            selectList
+        );
+        Assert.DoesNotMatch(
+            new System.Text.RegularExpressions.Regex(
+                @"""?confirmation_source_message_id""?\s*(?:,|AS\b)",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase
+            ),
+            selectList
+        );
+        Assert.DoesNotContain(
+            "current_revision_id",
+            historySql,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.DoesNotMatch(
+            new System.Text.RegularExpressions.Regex(
+                "(?<!confirmation_)source_message_id",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase
+            ),
+            historySql
+        );
+        Assert.DoesNotContain(
+            "brew_measurement_selection",
+            historySql,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.DoesNotContain("user_settings", historySql, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("measurement_device", historySql, StringComparison.OrdinalIgnoreCase);
+
+        var laterRevSql = BrewMeasurementWriteRepository
+            .BuildHasLaterMeasurementRevisionQueryable(
+                db.Set<MeasurementRevisionRow>(),
+                ownerId,
+                sessionId,
+                measurementId,
+                1
+            )
+            .ToQueryString();
+        Assert.Contains("measurement_revision", laterRevSql, StringComparison.OrdinalIgnoreCase);
+        var laterFromAndWhere = laterRevSql[
+            laterRevSql.IndexOf("FROM ", StringComparison.OrdinalIgnoreCase)..
+        ];
+        var laterAliasMatch = System.Text.RegularExpressions.Regex.Match(
+            laterFromAndWhere,
+            @"FROM\s+""?brew""?\.""?measurement_revision""?\s+AS\s+""?(?<rev>\w+)""?",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase
+        );
+        Assert.True(
+            laterAliasMatch.Success,
+            $"Missing FROM brew.measurement_revision in:\n{laterRevSql}"
+        );
+        var laterAlias = laterAliasMatch.Groups["rev"].Value;
+        Assert.True(
+            System.Text.RegularExpressions.Regex.IsMatch(
+                laterFromAndWhere,
+                $@"WHERE\s+""?{laterAlias}""?\.""?user_id""?\s*=\s*@ownerId\s+AND\s+""?{laterAlias}""?\.""?brew_session_id""?\s*=\s*@sessionId\s+AND\s+""?{laterAlias}""?\.""?measurement_id""?\s*=\s*@measurementId\s+AND\s+""?{laterAlias}""?\.""?revision_number""?\s*>\s*@currentRevisionNumber",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase
+            ),
+            $"Missing exact WHERE predicate in:\n{laterRevSql}"
+        );
+        Assert.DoesNotContain("is_void", laterRevSql, StringComparison.OrdinalIgnoreCase);
     }
 }

@@ -224,4 +224,116 @@ public sealed partial class BrewMeasurementWriteRepository
             r.FermentationContext,
             r.IsVoid
         );
+
+    internal sealed record CommittedOperationHistoryProjection(
+        Guid RevisionId,
+        Guid BrewSessionId,
+        Guid MeasurementId,
+        int RevisionNumber,
+        Guid OperationId,
+        DateTimeOffset CreatedAt,
+        bool IsVoid,
+        string? MeasurementKind,
+        decimal RawValue,
+        string RawUnit,
+        string Stage,
+        Guid? StepId,
+        string Method,
+        Guid? DeviceId,
+        string? DeviceNameSnapshot,
+        decimal? TemperatureC,
+        DateOnly ObservedOn,
+        DateTimeOffset? ObservedAt,
+        string ObservedTimeZone,
+        string TimePrecision,
+        string FermentationContext,
+        decimal? InstrumentOffset,
+        string? InstrumentOffsetUnit,
+        decimal? CalibrationTemperatureC,
+        decimal? WortCorrectionFactor,
+        string? Notes,
+        string? ConfirmedPreviewHash,
+        DateTimeOffset? ConfirmedAt,
+        bool HasConfirmationSourceMessageId,
+        bool HasEmptyConfirmationSourceMessageId,
+        bool HasConfirmationCallbackDigest,
+        bool HasValidConfirmationCallbackDigestLength
+    );
+
+    internal static IQueryable<CommittedOperationHistoryProjection> BuildCommittedOperationHistoryQueryable(
+        IQueryable<MeasurementRevisionRow> revisions,
+        IQueryable<BrewMeasurementRow> measurements,
+        IQueryable<DomainOperationRow> operations,
+        Guid ownerId,
+        Guid operationId
+    ) =>
+        from r in revisions.AsNoTracking()
+        join op in operations.AsNoTracking()
+            on new { r.UserId, Id = r.OperationId } equals new { op.UserId, op.Id }
+        join m in measurements.AsNoTracking()
+            on new
+            {
+                r.UserId,
+                r.BrewSessionId,
+                Id = r.MeasurementId,
+            } equals new
+            {
+                m.UserId,
+                m.BrewSessionId,
+                m.Id,
+            }
+            into mg
+        from m in mg.DefaultIfEmpty()
+        where r.UserId == ownerId && r.OperationId == operationId
+        select new CommittedOperationHistoryProjection(
+            r.Id,
+            r.BrewSessionId,
+            r.MeasurementId,
+            r.RevisionNumber,
+            r.OperationId,
+            r.CreatedAt,
+            r.IsVoid,
+            m != null ? m.Kind : null,
+            r.RawValue,
+            r.RawUnit,
+            r.Stage,
+            r.StepId,
+            r.Method,
+            r.DeviceId,
+            r.DeviceNameSnapshot,
+            r.TemperatureC,
+            r.ObservedOn,
+            r.ObservedAt,
+            r.ObservedTimeZone,
+            r.TimePrecision,
+            r.FermentationContext,
+            r.InstrumentOffset,
+            r.InstrumentOffsetUnit,
+            r.CalibrationTemperatureC,
+            r.WortCorrectionFactor,
+            r.Notes,
+            op.ConfirmedPreviewHash,
+            op.ConfirmedAt,
+            op.ConfirmationSourceMessageId != null,
+            op.ConfirmationSourceMessageId == Guid.Empty,
+            op.ConfirmationCallbackDigest != null,
+            op.ConfirmationCallbackDigest != null && op.ConfirmationCallbackDigest.Length == 32
+        );
+
+    internal static IQueryable<Guid> BuildHasLaterMeasurementRevisionQueryable(
+        IQueryable<MeasurementRevisionRow> revisions,
+        Guid ownerId,
+        Guid sessionId,
+        Guid measurementId,
+        int currentRevisionNumber
+    ) =>
+        revisions
+            .AsNoTracking()
+            .Where(r =>
+                r.UserId == ownerId
+                && r.BrewSessionId == sessionId
+                && r.MeasurementId == measurementId
+                && r.RevisionNumber > currentRevisionNumber
+            )
+            .Select(r => r.Id);
 }

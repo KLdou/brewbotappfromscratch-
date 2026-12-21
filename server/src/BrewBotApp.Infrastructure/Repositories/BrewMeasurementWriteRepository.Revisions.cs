@@ -147,6 +147,23 @@ public sealed partial class BrewMeasurementWriteRepository
             );
         }
 
+        var hasLaterRevision = await BuildHasLaterMeasurementRevisionQueryable(
+                this.unitOfWork.GetTable<MeasurementRevisionRow>(),
+                ownerId,
+                session.Id,
+                measurement.Id,
+                currentRevision.RevisionNumber
+            )
+            .AnyAsync(cancellationToken);
+        if (hasLaterRevision)
+        {
+            return await RollbackCleanAndFailAsync(
+                transaction,
+                new CommandError(CommandFailureKind.InvalidData, "CurrentRevisionId"),
+                cancellationToken
+            );
+        }
+
         var obs = command.Command.Observation;
         if (!string.Equals(measurement.Kind, obs.Kind, StringComparison.Ordinal))
         {
