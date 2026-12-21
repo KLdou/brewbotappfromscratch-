@@ -73,12 +73,9 @@ public sealed class BrewMeasurementCorrectionService(
         }
 
         GravityUnit? offsetUnit = null;
-        if (target.InstrumentOffset.HasValue)
+        if (target.InstrumentOffsetUnit is not null)
         {
-            if (
-                target.InstrumentOffsetUnit is null
-                || !TryMapGravityUnit(target.InstrumentOffsetUnit, out var mappedOffsetUnit)
-            )
+            if (!TryMapGravityUnit(target.InstrumentOffsetUnit, out var mappedOffsetUnit))
             {
                 return Unavailable(
                     target.RevisionId,
@@ -89,6 +86,16 @@ public sealed class BrewMeasurementCorrectionService(
             }
 
             offsetUnit = mappedOffsetUnit;
+        }
+
+        if (target.InstrumentOffset.HasValue && !offsetUnit.HasValue)
+        {
+            return Unavailable(
+                target.RevisionId,
+                hydrometerFormulaKey,
+                defaultFormulaVersion,
+                "UnsupportedInstrumentOffsetUnit"
+            );
         }
 
         CalculationResult<HydrometerCorrectionData> result;
@@ -217,7 +224,7 @@ public sealed class BrewMeasurementCorrectionService(
         }
 
         GravityUnit? offsetUnit = null;
-        if (target.InstrumentOffset.HasValue)
+        if (target.InstrumentOffsetUnit is not null)
         {
             if (!string.Equals(target.InstrumentOffsetUnit, "Brix", StringComparison.Ordinal))
             {
@@ -230,6 +237,16 @@ public sealed class BrewMeasurementCorrectionService(
             }
 
             offsetUnit = GravityUnit.Brix;
+        }
+
+        if (target.InstrumentOffset.HasValue && !offsetUnit.HasValue)
+        {
+            return Unavailable(
+                target.RevisionId,
+                applicableFormulaKey,
+                defaultFormulaVersion,
+                "UnsupportedInstrumentOffsetUnit"
+            );
         }
 
         Guid? ogRevisionId = null;

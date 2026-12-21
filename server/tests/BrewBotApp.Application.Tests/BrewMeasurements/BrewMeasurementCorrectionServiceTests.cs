@@ -285,10 +285,294 @@ public sealed class BrewMeasurementCorrectionServiceTests
         Assert.False(string.IsNullOrWhiteSpace(outcome.UnavailableReason));
     }
 
+    [Fact]
+    public void Refractometer_before_alcohol_with_null_offset_and_sg_unit_returns_Unavailable_UnsupportedInstrumentOffsetUnit()
+    {
+        var sut = CreateRealService();
+        var input = new BrewMeasurementCorrectionInput(
+            revId,
+            "Density",
+            13.0m,
+            "Brix",
+            "Refractometer",
+            "PostBoil",
+            "BeforeAlcohol",
+            TemperatureC: null,
+            InstrumentOffset: null,
+            InstrumentOffsetUnit: "SG",
+            CalibrationTemperatureC: null,
+            WortCorrectionFactor: 1.04m
+        );
+
+        var outcome = sut.ComputeCorrection(input);
+
+        Assert.Equal("Unavailable", outcome.State);
+        Assert.Equal("refractometer_wcf", outcome.FormulaKey);
+        Assert.Equal("1.0.0", outcome.FormulaVersion);
+        Assert.Equal("UnsupportedInstrumentOffsetUnit", outcome.UnavailableReason);
+        Assert.Null(outcome.CorrectedValue);
+        Assert.Null(outcome.CorrectedUnit);
+        Assert.Null(outcome.DerivedExtractBrix);
+    }
+
+    [Fact]
+    public void Hydrometer_with_null_offset_and_unknown_unit_returns_Unavailable_UnsupportedInstrumentOffsetUnit()
+    {
+        var sut = CreateRealService();
+        var input = new BrewMeasurementCorrectionInput(
+            revId,
+            "Density",
+            1.050m,
+            "SG",
+            "Hydrometer",
+            "PostBoil",
+            "BeforeAlcohol",
+            TemperatureC: 20m,
+            InstrumentOffset: null,
+            InstrumentOffsetUnit: "ml",
+            CalibrationTemperatureC: 20m,
+            WortCorrectionFactor: null
+        );
+
+        var outcome = sut.ComputeCorrection(input);
+
+        Assert.Equal("Unavailable", outcome.State);
+        Assert.Equal("hydrometer_temp_lyons", outcome.FormulaKey);
+        Assert.Equal("1.0.0", outcome.FormulaVersion);
+        Assert.Equal("UnsupportedInstrumentOffsetUnit", outcome.UnavailableReason);
+        Assert.Null(outcome.CorrectedValue);
+        Assert.Null(outcome.CorrectedUnit);
+        Assert.Null(outcome.DerivedExtractBrix);
+    }
+
+    [Fact]
+    public void Refractometer_alcohol_present_with_valid_og_and_incompatible_fg_offset_unit_returns_Unavailable()
+    {
+        var sut = CreateRealService();
+        var ogInput = new BrewMeasurementCorrectionInput(
+            ogRevId,
+            "Density",
+            13.0m,
+            "Brix",
+            "Refractometer",
+            "PostBoil",
+            "BeforeAlcohol",
+            TemperatureC: null,
+            InstrumentOffset: null,
+            InstrumentOffsetUnit: null,
+            CalibrationTemperatureC: null,
+            WortCorrectionFactor: 1.04m
+        );
+        var fgInput = new BrewMeasurementCorrectionInput(
+            revId,
+            "Density",
+            6.24m,
+            "Brix",
+            "Refractometer",
+            "Fermentation",
+            "AlcoholPresent",
+            TemperatureC: null,
+            InstrumentOffset: null,
+            InstrumentOffsetUnit: "SG",
+            CalibrationTemperatureC: null,
+            WortCorrectionFactor: 1.04m
+        );
+
+        var outcome = sut.ComputeCorrection(fgInput, selectedOg: ogInput);
+
+        Assert.Equal("Unavailable", outcome.State);
+        Assert.Equal("refractometer_terrill_cubic", outcome.FormulaKey);
+        Assert.Equal("1.0.0", outcome.FormulaVersion);
+        Assert.Equal("UnsupportedInstrumentOffsetUnit", outcome.UnavailableReason);
+        Assert.Null(outcome.CorrectedValue);
+        Assert.Null(outcome.CorrectedUnit);
+        Assert.Null(outcome.DerivedExtractBrix);
+        Assert.Null(outcome.OriginalExtractRevisionId);
+        Assert.Null(outcome.OriginalExtractBrix);
+    }
+
+    [Fact]
+    public void Offset_unit_rules_reject_value_without_unit_including_zero_and_allow_supported_unit_with_null_without_substituting_zero()
+    {
+        var capturingCalc = new CapturingMeasurementCalculator();
+        var sut = new BrewMeasurementCorrectionService(
+            capturingCalc,
+            new UnitConversionCalculator()
+        );
+
+        var baseRefractometer = new BrewMeasurementCorrectionInput(
+            revId,
+            "Density",
+            13.0m,
+            "Brix",
+            "Refractometer",
+            "PostBoil",
+            "BeforeAlcohol",
+            TemperatureC: null,
+            InstrumentOffset: null,
+            InstrumentOffsetUnit: null,
+            CalibrationTemperatureC: null,
+            WortCorrectionFactor: 1.04m
+        );
+
+        // Refractometer: explicit 0 or non-zero without unit -> Unavailable
+        foreach (var badOffset in new[] { 0m, 0.2m })
+        {
+            var res = sut.ComputeCorrection(
+                baseRefractometer with
+                {
+                    InstrumentOffset = badOffset,
+                    InstrumentOffsetUnit = null,
+                }
+            );
+            Assert.Equal("Unavailable", res.State);
+            Assert.Equal("refractometer_wcf", res.FormulaKey);
+            Assert.Equal("1.0.0", res.FormulaVersion);
+            Assert.Equal("UnsupportedInstrumentOffsetUnit", res.UnavailableReason);
+            Assert.Null(res.CorrectedValue);
+            Assert.Null(res.CorrectedUnit);
+            Assert.Null(res.DerivedExtractBrix);
+        }
+
+        // Refractometer: invalid units with null offset -> Unavailable
+        foreach (var badUnit in new[] { "SG", "Plato", "ml", "brix", "" })
+        {
+            var res = sut.ComputeCorrection(
+                baseRefractometer with
+                {
+                    InstrumentOffset = null,
+                    InstrumentOffsetUnit = badUnit,
+                }
+            );
+            Assert.Equal("Unavailable", res.State);
+            Assert.Equal("refractometer_wcf", res.FormulaKey);
+            Assert.Equal("UnsupportedInstrumentOffsetUnit", res.UnavailableReason);
+        }
+
+        // Refractometer: null/null and null/"Brix" -> Calculated 12.500 Brix, CalibrationOffset stays null
+        var refNullNull = sut.ComputeCorrection(baseRefractometer);
+        Assert.Equal("Calculated", refNullNull.State);
+        Assert.Equal(12.500m, refNullNull.CorrectedValue);
+        Assert.Equal("Brix", refNullNull.CorrectedUnit);
+        Assert.Equal(12.500m, refNullNull.DerivedExtractBrix);
+        Assert.Null(capturingCalc.LastRefractometerRequest!.CalibrationOffset);
+        Assert.Null(capturingCalc.LastRefractometerRequest.CalibrationOffsetUnit);
+
+        var refNullBrix = sut.ComputeCorrection(
+            baseRefractometer with
+            {
+                InstrumentOffset = null,
+                InstrumentOffsetUnit = "Brix",
+            }
+        );
+        Assert.Equal("Calculated", refNullBrix.State);
+        Assert.Equal(12.500m, refNullBrix.CorrectedValue);
+        Assert.Equal("Brix", refNullBrix.CorrectedUnit);
+        Assert.Equal(12.500m, refNullBrix.DerivedExtractBrix);
+        Assert.Null(capturingCalc.LastRefractometerRequest!.CalibrationOffset);
+        Assert.Equal(
+            GravityUnit.Brix,
+            capturingCalc.LastRefractometerRequest.CalibrationOffsetUnit
+        );
+
+        var baseHydrometer = new BrewMeasurementCorrectionInput(
+            revId,
+            "Density",
+            1.050m,
+            "SG",
+            "Hydrometer",
+            "PostBoil",
+            "BeforeAlcohol",
+            TemperatureC: 20m,
+            InstrumentOffset: null,
+            InstrumentOffsetUnit: null,
+            CalibrationTemperatureC: 20m,
+            WortCorrectionFactor: null
+        );
+
+        // Hydrometer: explicit 0 or non-zero without unit -> Unavailable
+        foreach (var badOffset in new[] { 0m, -0.002m })
+        {
+            var res = sut.ComputeCorrection(
+                baseHydrometer with
+                {
+                    InstrumentOffset = badOffset,
+                    InstrumentOffsetUnit = null,
+                }
+            );
+            Assert.Equal("Unavailable", res.State);
+            Assert.Equal("hydrometer_temp_lyons", res.FormulaKey);
+            Assert.Equal("1.0.0", res.FormulaVersion);
+            Assert.Equal("UnsupportedInstrumentOffsetUnit", res.UnavailableReason);
+            Assert.Null(res.CorrectedValue);
+            Assert.Null(res.CorrectedUnit);
+            Assert.Null(res.DerivedExtractBrix);
+        }
+
+        // Hydrometer: invalid units with null offset -> Unavailable
+        foreach (var badUnit in new[] { "ml", "sg", "brix", "plato", "" })
+        {
+            var res = sut.ComputeCorrection(
+                baseHydrometer with
+                {
+                    InstrumentOffset = null,
+                    InstrumentOffsetUnit = badUnit,
+                }
+            );
+            Assert.Equal("Unavailable", res.State);
+            Assert.Equal("hydrometer_temp_lyons", res.FormulaKey);
+            Assert.Equal("UnsupportedInstrumentOffsetUnit", res.UnavailableReason);
+        }
+
+        // Hydrometer: null/null and null with SG/Brix/Plato -> 1.050 SG, CalibrationOffset stays null
+        var hydroNullNull = sut.ComputeCorrection(baseHydrometer);
+        Assert.Equal("Calculated", hydroNullNull.State);
+        Assert.Equal(1.05000m, hydroNullNull.CorrectedValue);
+        Assert.Equal("SG", hydroNullNull.CorrectedUnit);
+        Assert.Null(capturingCalc.LastHydrometerRequest!.CalibrationOffset);
+        Assert.Null(capturingCalc.LastHydrometerRequest.CalibrationOffsetUnit);
+
+        foreach (
+            var (unitCode, expectedEnum) in new[]
+            {
+                ("SG", GravityUnit.Sg),
+                ("Brix", GravityUnit.Brix),
+                ("Plato", GravityUnit.Plato),
+            }
+        )
+        {
+            var res = sut.ComputeCorrection(
+                baseHydrometer with
+                {
+                    InstrumentOffset = null,
+                    InstrumentOffsetUnit = unitCode,
+                }
+            );
+            Assert.Equal("Calculated", res.State);
+            Assert.Equal(1.05000m, res.CorrectedValue);
+            Assert.Equal("SG", res.CorrectedUnit);
+            Assert.Null(capturingCalc.LastHydrometerRequest!.CalibrationOffset);
+            Assert.Equal(expectedEnum, capturingCalc.LastHydrometerRequest.CalibrationOffsetUnit);
+        }
+
+        // Hydrometer with -0.002 SG offset -> 1.048 SG
+        var hydroOffset = sut.ComputeCorrection(
+            baseHydrometer with
+            {
+                InstrumentOffset = -0.002m,
+                InstrumentOffsetUnit = "SG",
+            }
+        );
+        Assert.Equal("Calculated", hydroOffset.State);
+        Assert.Equal(1.04800m, hydroOffset.CorrectedValue);
+        Assert.Equal("SG", hydroOffset.CorrectedUnit);
+    }
+
     private sealed class CapturingMeasurementCalculator : IMeasurementCorrectionCalculator
     {
         private readonly MeasurementCorrectionCalculator inner = new();
 
+        public HydrometerCorrectionRequest? LastHydrometerRequest { get; private set; }
         public RefractometerCorrectionRequest? LastRefractometerRequest { get; private set; }
 
         public CalculationResult<GravityConversionData> ConvertGravity(
@@ -297,7 +581,11 @@ public sealed class BrewMeasurementCorrectionServiceTests
 
         public CalculationResult<HydrometerCorrectionData> CorrectHydrometerReading(
             HydrometerCorrectionRequest request
-        ) => this.inner.CorrectHydrometerReading(request);
+        )
+        {
+            this.LastHydrometerRequest = request;
+            return this.inner.CorrectHydrometerReading(request);
+        }
 
         public CalculationResult<RefractometerCorrectionData> CorrectRefractometerReading(
             RefractometerCorrectionRequest request

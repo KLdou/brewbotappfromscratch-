@@ -58,11 +58,22 @@
 
 ### Правила и границы применимости поправок
 
-Расчёт выполняется чистым сервисом [`IBrewMeasurementCorrectionService`](../../../server/src/BrewBotApp.Application/BrewMeasurements/IBrewMeasurementCorrectionService.cs) строго по историческому снимку ревизии (без чтения текущих настроек, прибора или плана):
-- **Ареометр (`Density`, `Hydrometer`):** `hydrometer_temp_lyons` `1.0.0`, результат в `SG` (учитываются температура образца, температура калибровки и смещение в его единице). При отсутствии любой температуры или неподдерживаемой единице смещения → `Unavailable`.
-- **Рефрактометр (`Density`, `Refractometer`, только raw `Brix`):**
+Сервис [IBrewMeasurementCorrectionService](../../../server/src/BrewBotApp.Application/BrewMeasurements/IBrewMeasurementCorrectionService.cs)
+использует только исторический снимок ревизии, а не текущие настройки, прибор или план.
+Правила одинаковы для `Set`, `Correct` и пересчёта после [Revise](record-and-revise.md#brew_measurement_revise).
+
+Для ареометра и рефрактометра единицу `InstrumentOffsetUnit` проверяют даже без числа
+`InstrumentOffset`. Несовместимая единица или число (включая `0`) без единицы дают
+`Unavailable` (`UnsupportedInstrumentOffsetUnit`). Единицу не подставляют из `RawUnit`.
+Допустимы `null`/`null` и поддерживаемая единица без числа. Отсутствие числа не означает ноль.
+
+- **Ареометр (`Density`, `Hydrometer`):** `hydrometer_temp_lyons` `1.0.0`, результат в `SG`.
+  Для смещения допустимы точные коды `SG`, `Brix`, `Plato`. Обязательны температуры
+  образца и калибровки. Без любой из них поправка недоступна.
+- **Рефрактометр (`Density`, `Refractometer`):** и исходное показание, и единица
+  смещения допускают только `Brix`.
   - `BeforeAlcohol` → `refractometer_wcf` `1.0.0`, результат в `Brix`.
-  - `AlcoholPresent` → `refractometer_terrill_cubic` `1.0.0`, результат в `SG`; начальный экстракт (`OriginalExtractBrix`, `OriginalExtractRevisionId`) берётся строго из текущей выбранной `OG` этой варки (без повторного деления на WCF). При отсутствии/непригодности `OG` → `Unavailable`; прямой перевод raw `Brix` в `FG` запрещён.
+  - `AlcoholPresent` → `refractometer_terrill_cubic` `1.0.0`, результат в `SG`; начальный экстракт (`OriginalExtractBrix`, `OriginalExtractRevisionId`) берётся строго из текущей выбранной `OG` этой варки (без повторного деления на WCF). При отсутствии/непригодности `OG` (в том числе из-за несовместимой единицы смещения `OG`) → `Unavailable` (`MissingSelectedOriginalGravity` / `UnavailableOriginalGravity`); прямой перевод raw `Brix` в `FG` запрещён.
   - `Unknown` контекст → `Unavailable` с ключом политики `measurement_correction_unavailable` `1.0.0`.
 - **Объём (`Volume`):** `unit_conversion_volume` `1.0.0`, результат в `ml` (`L`, `ml`, `US_fl_oz`, `US_qt`, `US_gal`, включая явный `0`).
 - **Прочие виды (`PH`, `Temperature`, неподдерживаемые методы):** `Unavailable` с ключом политики `measurement_correction_unavailable` `1.0.0`.
