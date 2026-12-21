@@ -89,7 +89,14 @@ public sealed partial class BrewMeasurementWriteRepository
             e.ArchivedAt
         );
 
-    internal static IQueryable<string> BuildSelectedRolesQueryable(
+    internal sealed record OwnedSelectionStateProjection(
+        Guid SelectionId,
+        string Role,
+        Guid MeasurementId,
+        long ConcurrencyVersion
+    );
+
+    internal static IQueryable<OwnedSelectionStateProjection> BuildTargetSelectionStatesQueryable(
         IQueryable<BrewMeasurementSelectionRow> selections,
         Guid ownerId,
         Guid sessionId,
@@ -103,7 +110,28 @@ public sealed partial class BrewMeasurementWriteRepository
                 && s.MeasurementId == measurementId
             )
             .OrderBy(s => s.Role)
-            .Select(s => s.Role);
+            .Select(s => new OwnedSelectionStateProjection(
+                s.Id,
+                s.Role,
+                s.MeasurementId,
+                s.ConcurrencyVersion
+            ));
+
+    internal static IQueryable<OwnedSelectionStateProjection> BuildRoleSelectionStateQueryable(
+        IQueryable<BrewMeasurementSelectionRow> selections,
+        Guid ownerId,
+        Guid sessionId,
+        string role
+    ) =>
+        selections
+            .AsNoTracking()
+            .Where(s => s.UserId == ownerId && s.BrewSessionId == sessionId && s.Role == role)
+            .Select(s => new OwnedSelectionStateProjection(
+                s.Id,
+                s.Role,
+                s.MeasurementId,
+                s.ConcurrencyVersion
+            ));
 
     internal static IQueryable<Guid> BuildOwnedStepExistsQueryable(
         IQueryable<BrewSessionStepRow> steps,

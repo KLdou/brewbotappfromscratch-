@@ -49,18 +49,47 @@ public sealed class BrewMeasurementWriteSqlTranslationTests
         Assert.Contains("equipment", deviceSql, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("user_id", deviceSql, StringComparison.OrdinalIgnoreCase);
 
-        var rolesSql = BrewMeasurementWriteRepository
-            .BuildSelectedRolesQueryable(
+        var targetSelStatesSql = BrewMeasurementWriteRepository
+            .BuildTargetSelectionStatesQueryable(
                 db.Set<BrewMeasurementSelectionRow>(),
                 ownerId,
                 sessionId,
                 measurementId
             )
             .ToQueryString();
-        Assert.Contains("brew_measurement_selection", rolesSql, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("user_id", rolesSql, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("brew_session_id", rolesSql, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("measurement_id", rolesSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(
+            "brew_measurement_selection",
+            targetSelStatesSql,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.Contains(
+            "concurrency_version",
+            targetSelStatesSql,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.Contains("user_id", targetSelStatesSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("brew_session_id", targetSelStatesSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("measurement_id", targetSelStatesSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("role", targetSelStatesSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("ORDER BY", targetSelStatesSql, StringComparison.OrdinalIgnoreCase);
+
+        var roleSelStateSql = BrewMeasurementWriteRepository
+            .BuildRoleSelectionStateQueryable(
+                db.Set<BrewMeasurementSelectionRow>(),
+                ownerId,
+                sessionId,
+                "FG"
+            )
+            .ToQueryString();
+        Assert.Contains(
+            "brew_measurement_selection",
+            roleSelStateSql,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.Contains("concurrency_version", roleSelStateSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("user_id", roleSelStateSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("brew_session_id", roleSelStateSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("role", roleSelStateSql, StringComparison.OrdinalIgnoreCase);
 
         var stepSql = BrewMeasurementWriteRepository
             .BuildOwnedStepExistsQueryable(db.Set<BrewSessionStepRow>(), ownerId, sessionId, stepId)

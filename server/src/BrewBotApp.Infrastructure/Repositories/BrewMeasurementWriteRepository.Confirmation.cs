@@ -15,6 +15,7 @@ public sealed partial class BrewMeasurementWriteRepository
     private sealed record VerifiedMeasurementConfirmation(
         string PreviewHash,
         DateTimeOffset ConfirmedAtUtc,
+        DateTimeOffset VerifiedAtUtc,
         Guid? SourceMessageId,
         byte[]? CallbackDigestCopy
     );
@@ -28,12 +29,13 @@ public sealed partial class BrewMeasurementWriteRepository
         long currentSessionConcurrencyVersion,
         long currentMeasurementConcurrencyVersion,
         Guid currentRevisionId,
+        int currentRevisionNumber,
         BrewObservationSnapshot currentSnapshot,
         BrewObservationSnapshot proposedSnapshot,
-        IReadOnlyList<string> selectedRoles,
+        IReadOnlyList<BrewMeasurementSelectedRoleState> selectedRoleStates,
+        BrewMeasurementDependencyBinding dependency,
         Guid? currentCalculationId,
         IReadOnlyList<string> consequenceCodes,
-        DateTimeOffset nowUtc,
         CancellationToken cancellationToken
     ) =>
         this.ValidateTrustedConfirmationCoreAsync(
@@ -43,7 +45,6 @@ public sealed partial class BrewMeasurementWriteRepository
             command.Command.BrewSessionId,
             command.Command.MeasurementId,
             command.Command.ConfirmedPreviewHash!,
-            nowUtc,
             (issuedAtUtc, expiresAtUtc) =>
                 BrewMeasurementRequestHash.ComputeRevisePreviewHash(
                     ownerId,
@@ -51,9 +52,11 @@ public sealed partial class BrewMeasurementWriteRepository
                     currentSessionConcurrencyVersion,
                     currentMeasurementConcurrencyVersion,
                     currentRevisionId,
+                    currentRevisionNumber,
                     currentSnapshot,
                     proposedSnapshot,
-                    selectedRoles,
+                    selectedRoleStates,
+                    dependency,
                     currentCalculationId,
                     consequenceCodes,
                     issuedAtUtc,
@@ -83,7 +86,6 @@ public sealed partial class BrewMeasurementWriteRepository
         int? dependentRevisionNumber,
         Guid? currentCalculationId,
         IReadOnlyList<string> consequenceCodes,
-        DateTimeOffset nowUtc,
         CancellationToken cancellationToken
     ) =>
         this.ValidateTrustedConfirmationCoreAsync(
@@ -93,7 +95,6 @@ public sealed partial class BrewMeasurementWriteRepository
             command.Command.BrewSessionId,
             command.Command.MeasurementId,
             command.Command.ConfirmedPreviewHash!,
-            nowUtc,
             (issuedAtUtc, expiresAtUtc) =>
                 BrewMeasurementSelectionHash.ComputeSelectionPreviewHash(
                     ownerId,
@@ -129,7 +130,6 @@ public sealed partial class BrewMeasurementWriteRepository
         Guid expectedSessionId,
         Guid expectedMeasurementId,
         string clientConfirmedPreviewHash,
-        DateTimeOffset nowUtc,
         Func<DateTimeOffset, DateTimeOffset, string> computeExpectedPreviewHash,
         CancellationToken cancellationToken
     )
@@ -233,6 +233,7 @@ public sealed partial class BrewMeasurementWriteRepository
             return (null, new CommandError(CommandFailureKind.Conflict, "ConfirmedPreviewHash"));
         }
 
+        var nowUtc = NormalizeUtcToMicroseconds(this.timeProvider.GetUtcNow());
         var issuedAtUtc = confirmation.IssuedAtUtc.ToUniversalTime();
         var expiresAtUtc = confirmation.ExpiresAtUtc.ToUniversalTime();
         var confirmedAtUtc = confirmation.ConfirmedAtUtc.ToUniversalTime();
@@ -267,6 +268,7 @@ public sealed partial class BrewMeasurementWriteRepository
             new VerifiedMeasurementConfirmation(
                 expectedPreviewHash,
                 confirmedAtUtc,
+                nowUtc,
                 verifiedSourceMessageId,
                 verifiedCallbackDigestCopy
             ),

@@ -185,4 +185,211 @@ public sealed class BrewMeasurementRequestHashTests
             )
         );
     }
+
+    [Fact]
+    public void Role_rules_consequences_for_OG_never_claim_IBU_or_efficiency()
+    {
+        var revConsequences =
+            BrewBotApp.Application.BrewMeasurements.BrewMeasurementRoleRules.BuildRevisionConsequences(
+                revisionId,
+                ["OG"],
+                currentCalculationId: null
+            );
+        Assert.DoesNotContain(
+            revConsequences,
+            c =>
+                c.Contains("IBU", StringComparison.OrdinalIgnoreCase)
+                || c.Contains("efficiency", StringComparison.OrdinalIgnoreCase)
+        );
+
+        var selConsequences =
+            BrewBotApp.Application.BrewMeasurements.BrewMeasurementRoleRules.BuildSelectionChangeConsequences(
+                "OG",
+                "Clear",
+                currentCalculationId: null
+            );
+        Assert.DoesNotContain(
+            selConsequences,
+            c =>
+                c.Contains("IBU", StringComparison.OrdinalIgnoreCase)
+                || c.Contains("efficiency", StringComparison.OrdinalIgnoreCase)
+        );
+    }
+
+    [Fact]
+    public void ComputeRevisePreviewHash_v3_distinguishes_role_state_and_dependency_fields()
+    {
+        var ownerId = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        var selId = Guid.Parse("77777777-7777-7777-7777-777777777701");
+        var depSelId = Guid.Parse("77777777-7777-7777-7777-777777777702");
+        var depMeasId = Guid.Parse("77777777-7777-7777-7777-777777777703");
+        var depRevId = Guid.Parse("77777777-7777-7777-7777-777777777704");
+        var now = new DateTimeOffset(2026, 12, 21, 12, 0, 0, TimeSpan.Zero);
+        var exp = now.AddMinutes(30);
+
+        var obs = new BrewObservationReplacement(
+            "Density",
+            13.2m,
+            new DateOnly(2026, 12, 20),
+            "Brix",
+            "Refractometer",
+            null,
+            "UTC",
+            null,
+            "PostBoil",
+            null,
+            "BeforeAlcohol",
+            null,
+            null
+        );
+        var cmd = new ReviseBrewMeasurementCommand(
+            "k-v3",
+            sessionId,
+            5,
+            measurementId,
+            revisionId,
+            obs
+        );
+        var snap =
+            new BrewBotApp.Application.BrewMeasurements.Models.Results.BrewObservationSnapshot(
+                "Density",
+                13.0m,
+                "Brix",
+                "PostBoil",
+                null,
+                "Refractometer",
+                null,
+                null,
+                null,
+                new DateOnly(2026, 12, 20),
+                null,
+                "UTC",
+                "Date",
+                "BeforeAlcohol",
+                null,
+                null,
+                null,
+                1.04m,
+                null
+            );
+        var roleStates = new[] { new BrewMeasurementSelectedRoleState("OG", selId, 1L) };
+        var depSelected = BrewMeasurementDependencyBinding.Selected(
+            "FG",
+            depSelId,
+            1L,
+            depMeasId,
+            1L,
+            depRevId,
+            1,
+            "Refractometer",
+            "AlcoholPresent"
+        );
+        var codes = new[] { "RoleOgAffectsAbv" };
+
+        var hSelected = BrewMeasurementRequestHash.ComputeRevisePreviewHash(
+            ownerId,
+            cmd,
+            5,
+            1,
+            revisionId,
+            1,
+            snap,
+            snap,
+            roleStates,
+            depSelected,
+            null,
+            codes,
+            now,
+            exp
+        );
+        var hTargetRevNum = BrewMeasurementRequestHash.ComputeRevisePreviewHash(
+            ownerId,
+            cmd,
+            5,
+            1,
+            revisionId,
+            2,
+            snap,
+            snap,
+            roleStates,
+            depSelected,
+            null,
+            codes,
+            now,
+            exp
+        );
+        var hMissing = BrewMeasurementRequestHash.ComputeRevisePreviewHash(
+            ownerId,
+            cmd,
+            5,
+            1,
+            revisionId,
+            1,
+            snap,
+            snap,
+            roleStates,
+            BrewMeasurementDependencyBinding.Missing("FG"),
+            null,
+            codes,
+            now,
+            exp
+        );
+        var hNone = BrewMeasurementRequestHash.ComputeRevisePreviewHash(
+            ownerId,
+            cmd,
+            5,
+            1,
+            revisionId,
+            1,
+            snap,
+            snap,
+            roleStates,
+            BrewMeasurementDependencyBinding.None(),
+            null,
+            codes,
+            now,
+            exp
+        );
+        var hRoleVer = BrewMeasurementRequestHash.ComputeRevisePreviewHash(
+            ownerId,
+            cmd,
+            5,
+            1,
+            revisionId,
+            1,
+            snap,
+            snap,
+            [new BrewMeasurementSelectedRoleState("OG", selId, 2L)],
+            depSelected,
+            null,
+            codes,
+            now,
+            exp
+        );
+        var hDepMethod = BrewMeasurementRequestHash.ComputeRevisePreviewHash(
+            ownerId,
+            cmd,
+            5,
+            1,
+            revisionId,
+            1,
+            snap,
+            snap,
+            roleStates,
+            depSelected with
+            {
+                Method = "Hydrometer",
+            },
+            null,
+            codes,
+            now,
+            exp
+        );
+
+        Assert.NotEqual(hSelected, hTargetRevNum);
+        Assert.NotEqual(hSelected, hMissing);
+        Assert.NotEqual(hMissing, hNone);
+        Assert.NotEqual(hSelected, hRoleVer);
+        Assert.NotEqual(hSelected, hDepMethod);
+    }
 }

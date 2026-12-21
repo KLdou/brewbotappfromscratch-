@@ -302,9 +302,16 @@ public sealed class BrewMeasurementWriteRepositoryTests
         Assert.Equal(calcId, previewRes.Value.Preview.CurrentCalculationId);
         Assert.Equal(fixedNow, previewRes.Value.Preview.IssuedAtUtc);
         Assert.Equal(fixedNow.AddMinutes(30), previewRes.Value.Preview.ExpiresAtUtc);
+        Assert.DoesNotContain(
+            previewRes.Value.Preview.Consequences,
+            c =>
+                c.Contains("refractometer", StringComparison.OrdinalIgnoreCase)
+                || c.Contains("IBU", StringComparison.OrdinalIgnoreCase)
+                || c.Contains("efficiency", StringComparison.OrdinalIgnoreCase)
+        );
         Assert.Contains(
             previewRes.Value.Preview.Consequences,
-            c => c.Contains("refractometer", StringComparison.OrdinalIgnoreCase)
+            c => c.Contains("ABV", StringComparison.OrdinalIgnoreCase)
         );
         Assert.Equal("Glass Hydrometer", previewRes.Value.Observation.DeviceNameSnapshot);
         Assert.Equal(-0.002m, previewRes.Value.Observation.InstrumentOffset);

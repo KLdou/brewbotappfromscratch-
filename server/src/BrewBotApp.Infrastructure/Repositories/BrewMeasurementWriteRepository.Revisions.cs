@@ -189,7 +189,7 @@ public sealed partial class BrewMeasurementWriteRepository
             );
         }
 
-        var selectedRoles = await BuildSelectedRolesQueryable(
+        var targetSelections = await BuildTargetSelectionStatesQueryable(
                 this.unitOfWork.GetTable<BrewMeasurementSelectionRow>(),
                 ownerId,
                 session.Id,
@@ -197,8 +197,33 @@ public sealed partial class BrewMeasurementWriteRepository
             )
             .ToListAsync(cancellationToken);
 
-        var now = NormalizeUtcToMicroseconds(this.timeProvider.GetUtcNow());
+        var selectedRoles = targetSelections.Select(s => s.Role).ToList();
+        var selectedRoleStates = targetSelections
+            .Select(s => new BrewMeasurementSelectedRoleState(
+                s.Role,
+                s.SelectionId,
+                s.ConcurrencyVersion
+            ))
+            .ToList();
+
+        var isOgSelected = selectedRoles.Contains("OG", StringComparer.Ordinal);
+        var isFgSelected = selectedRoles.Contains("FG", StringComparer.Ordinal);
+        var isCurrentDependentFg = IsDependentFgRefractometer(
+            measurement.Kind,
+            currentSnapshot.Method,
+            currentSnapshot.FermentationContext
+        );
+        var isProposedDependentFg = IsDependentFgRefractometer(
+            measurement.Kind,
+            proposedSnapshot!.Method,
+            proposedSnapshot.FermentationContext
+        );
+
+        OwnedMeasurementCurrentRevisionProjection? relatedProjection = null;
+        var dependencyBinding = BrewMeasurementDependencyBinding.None();
         VerifiedMeasurementConfirmation? verifiedConfirmation = null;
+        DateTimeOffset now;
+
         if (selectedRoles.Count > 0)
         {
             foreach (var role in selectedRoles)
@@ -206,7 +231,23 @@ public sealed partial class BrewMeasurementWriteRepository
                 if (
                     !BrewMeasurementRoleRules.IsCompatible(
                         role,
-                        proposedSnapshot!.Kind,
+                        currentSnapshot.Kind,
+                        currentSnapshot.Stage,
+                        currentSnapshot.FermentationContext
+                    )
+                )
+                {
+                    return await RollbackCleanAndFailAsync(
+                        transaction,
+                        new CommandError(CommandFailureKind.InvalidData, "Selections"),
+                        cancellationToken
+                    );
+                }
+
+                if (
+                    !BrewMeasurementRoleRules.IsCompatible(
+                        role,
+                        proposedSnapshot.Kind,
                         proposedSnapshot.Stage,
                         proposedSnapshot.FermentationContext
                     )
@@ -220,18 +261,49 @@ public sealed partial class BrewMeasurementWriteRepository
                 }
             }
 
+            string? relatedRole =
+                isOgSelected ? "FG"
+                : isFgSelected && (isCurrentDependentFg || isProposedDependentFg) ? "OG"
+                : null;
+
+            if (relatedRole is not null)
+            {
+                var (loadedProjection, loadedBinding, depErr) =
+                    await this.LoadDependencyBindingAsync(
+                        ownerId,
+                        session.Id,
+                        measurement.Id,
+                        relatedRole,
+                        cancellationToken
+                    );
+                if (depErr is not null)
+                {
+                    return await RollbackCleanAndFailAsync(transaction, depErr, cancellationToken);
+                }
+
+                relatedProjection = loadedProjection;
+                dependencyBinding = loadedBinding!;
+            }
+
             var consequences = BrewMeasurementRoleRules.BuildRevisionConsequences(
                 currentRevisionId,
                 selectedRoles,
-                session.CurrentCalculationId
+                session.CurrentCalculationId,
+                isCurrentDependentFg,
+                isProposedDependentFg,
+                dependencyBinding
             );
             var consequenceCodes = BrewMeasurementRoleRules.BuildRevisionConsequenceCodes(
                 session.CurrentCalculationId,
-                selectedRoles
+                selectedRoles,
+                isCurrentDependentFg,
+                isProposedDependentFg,
+                dependencyBinding
             );
 
             if (command.Command.ConfirmedPreviewHash is null)
             {
+                now = NormalizeUtcToMicroseconds(this.timeProvider.GetUtcNow());
                 if (now > DateTimeOffset.MaxValue - confirmationLifetime)
                 {
                     return await RollbackCleanAndFailAsync(
@@ -249,9 +321,11 @@ public sealed partial class BrewMeasurementWriteRepository
                     session.ConcurrencyVersion,
                     measurement.ConcurrencyVersion,
                     currentRevisionId,
+                    currentRevision.RevisionNumber,
                     currentSnapshot,
-                    proposedSnapshot!,
-                    selectedRoles,
+                    proposedSnapshot,
+                    selectedRoleStates,
+                    dependencyBinding,
                     session.CurrentCalculationId,
                     consequenceCodes,
                     issuedAtUtc,
@@ -280,7 +354,7 @@ public sealed partial class BrewMeasurementWriteRepository
                         RevisionId: null,
                         RevisionNumber: null,
                         CommittedAt: null,
-                        Observation: proposedSnapshot!,
+                        Observation: proposedSnapshot,
                         Preview: preview
                     )
                 );
@@ -292,12 +366,13 @@ public sealed partial class BrewMeasurementWriteRepository
                 session.ConcurrencyVersion,
                 measurement.ConcurrencyVersion,
                 currentRevisionId,
+                currentRevision.RevisionNumber,
                 currentSnapshot,
-                proposedSnapshot!,
-                selectedRoles,
+                proposedSnapshot,
+                selectedRoleStates,
+                dependencyBinding,
                 session.CurrentCalculationId,
                 consequenceCodes,
-                now,
                 cancellationToken
             );
             if (confirmationError is not null)
@@ -309,7 +384,8 @@ public sealed partial class BrewMeasurementWriteRepository
                 );
             }
 
-            verifiedConfirmation = verified;
+            verifiedConfirmation = verified!;
+            now = verifiedConfirmation.VerifiedAtUtc;
         }
         else if (command.Command.ConfirmedPreviewHash is not null)
         {
@@ -318,6 +394,10 @@ public sealed partial class BrewMeasurementWriteRepository
                 new CommandError(CommandFailureKind.Conflict, "ConfirmedPreviewHash"),
                 cancellationToken
             );
+        }
+        else
+        {
+            now = NormalizeUtcToMicroseconds(this.timeProvider.GetUtcNow());
         }
 
         var operationId = Guid.NewGuid();
@@ -407,108 +487,32 @@ public sealed partial class BrewMeasurementWriteRepository
         var autoCorrections = new List<MeasurementCorrectionRow>();
         if (selectedRoles.Count > 0)
         {
-            var isOgSelected = selectedRoles.Contains("OG", StringComparer.Ordinal);
-            BrewMeasurementCorrectionInput? selectedOgInput = null;
-            if (
-                !isOgSelected
-                && IsDependentFgRefractometer(
-                    measurement.Kind,
-                    newRevision.Method,
-                    newRevision.FermentationContext
-                )
-            )
-            {
-                var ogSel = await this
-                    .unitOfWork.GetTable<BrewMeasurementSelectionRow>()
-                    .AsNoTracking()
-                    .Where(s =>
-                        s.UserId == ownerId
-                        && s.BrewSessionId == session.Id
-                        && s.Role == "OG"
-                        && s.MeasurementId != measurement.Id
-                    )
-                    .Select(s => new { s.MeasurementId })
-                    .SingleOrDefaultAsync(cancellationToken);
-
-                if (ogSel is not null)
-                {
-                    var (ogMap, ogErr) = await this.LoadValidatedSelectedProjectionsAsync(
-                        ownerId,
-                        session.Id,
-                        [("OG", ogSel.MeasurementId)],
-                        cancellationToken
-                    );
-                    if (ogErr is not null)
-                    {
-                        return await RollbackCleanAndFailAsync(
-                            transaction,
-                            ogErr,
-                            cancellationToken
-                        );
-                    }
-
-                    selectedOgInput = BuildCorrectionInput(ogMap!["OG"]);
-                }
-            }
+            BrewMeasurementCorrectionInput? selectedOgInput =
+                !isOgSelected && isProposedDependentFg && relatedProjection is not null
+                    ? BuildCorrectionInput(relatedProjection)
+                    : null;
 
             var newRevInput = BuildCorrectionInput(measurement.Kind, newRevision);
             var revOutcome = this.correctionService.ComputeCorrection(newRevInput, selectedOgInput);
             var (revCorrRow, _) = CreateCorrectionRow(ownerId, session.Id, revOutcome, now);
             autoCorrections.Add(revCorrRow);
 
-            if (isOgSelected)
+            if (
+                isOgSelected
+                && relatedProjection is not null
+                && IsDependentFgRefractometer(
+                    relatedProjection.Kind,
+                    relatedProjection.Method,
+                    relatedProjection.FermentationContext
+                )
+            )
             {
-                var fgSelection = await this
-                    .unitOfWork.GetTable<BrewMeasurementSelectionRow>()
-                    .AsNoTracking()
-                    .Where(s =>
-                        s.UserId == ownerId
-                        && s.BrewSessionId == session.Id
-                        && s.Role == "FG"
-                        && s.MeasurementId != measurement.Id
-                    )
-                    .Select(s => new { s.MeasurementId })
-                    .SingleOrDefaultAsync(cancellationToken);
-
-                if (fgSelection is not null)
-                {
-                    var (fgMap, fgErr) = await this.LoadValidatedSelectedProjectionsAsync(
-                        ownerId,
-                        session.Id,
-                        [("FG", fgSelection.MeasurementId)],
-                        cancellationToken
-                    );
-                    if (fgErr is not null)
-                    {
-                        return await RollbackCleanAndFailAsync(
-                            transaction,
-                            fgErr,
-                            cancellationToken
-                        );
-                    }
-
-                    var fgProj = fgMap!["FG"];
-                    if (
-                        IsDependentFgRefractometer(
-                            fgProj.Kind,
-                            fgProj.Method,
-                            fgProj.FermentationContext
-                        )
-                    )
-                    {
-                        var fgOutcome = this.correctionService.ComputeCorrection(
-                            BuildCorrectionInput(fgProj),
-                            newRevInput
-                        );
-                        var (fgCorrRow, _) = CreateCorrectionRow(
-                            ownerId,
-                            session.Id,
-                            fgOutcome,
-                            now
-                        );
-                        autoCorrections.Add(fgCorrRow);
-                    }
-                }
+                var fgOutcome = this.correctionService.ComputeCorrection(
+                    BuildCorrectionInput(relatedProjection),
+                    newRevInput
+                );
+                var (fgCorrRow, _) = CreateCorrectionRow(ownerId, session.Id, fgOutcome, now);
+                autoCorrections.Add(fgCorrRow);
             }
 
             session.CurrentCalculationId = null;
@@ -541,6 +545,57 @@ public sealed partial class BrewMeasurementWriteRepository
         }
 
         return CommandResult<BrewMeasurementWriteResult>.Success(result);
+    }
+
+    private async Task<(
+        OwnedMeasurementCurrentRevisionProjection? Projection,
+        BrewMeasurementDependencyBinding? Binding,
+        CommandError? Error
+    )> LoadDependencyBindingAsync(
+        Guid ownerId,
+        Guid sessionId,
+        Guid targetMeasurementId,
+        string relatedRole,
+        CancellationToken cancellationToken
+    )
+    {
+        var relatedSelection = await BuildRoleSelectionStateQueryable(
+                this.unitOfWork.GetTable<BrewMeasurementSelectionRow>(),
+                ownerId,
+                sessionId,
+                relatedRole
+            )
+            .SingleOrDefaultAsync(cancellationToken);
+
+        if (relatedSelection is null || relatedSelection.MeasurementId == targetMeasurementId)
+        {
+            return (null, BrewMeasurementDependencyBinding.Missing(relatedRole), null);
+        }
+
+        var (map, err) = await this.LoadValidatedSelectedProjectionsAsync(
+            ownerId,
+            sessionId,
+            [(relatedRole, relatedSelection.MeasurementId)],
+            cancellationToken
+        );
+        if (err is not null)
+        {
+            return (null, null, err);
+        }
+
+        var projection = map![relatedRole];
+        var binding = BrewMeasurementDependencyBinding.Selected(
+            relatedRole,
+            relatedSelection.SelectionId,
+            relatedSelection.ConcurrencyVersion,
+            projection.MeasurementId,
+            projection.MeasurementConcurrencyVersion,
+            projection.RevisionId,
+            projection.RevisionNumber,
+            projection.Method,
+            projection.FermentationContext
+        );
+        return (projection, binding, null);
     }
 
     private async Task<(

@@ -42,9 +42,11 @@ public static class BrewMeasurementRequestHash
         long currentSessionConcurrencyVersion,
         long currentMeasurementConcurrencyVersion,
         Guid currentRevisionId,
+        int currentRevisionNumber,
         BrewObservationSnapshot currentSnapshot,
         BrewObservationSnapshot proposedSnapshot,
-        IReadOnlyList<string> sortedRoles,
+        IReadOnlyList<BrewMeasurementSelectedRoleState> sortedRoleStates,
+        BrewMeasurementDependencyBinding dependency,
         Guid? currentCalculationId,
         IReadOnlyList<string> consequenceCodes,
         DateTimeOffset issuedAtUtc,
@@ -54,11 +56,12 @@ public static class BrewMeasurementRequestHash
         ArgumentNullException.ThrowIfNull(normalizedCommand);
         ArgumentNullException.ThrowIfNull(currentSnapshot);
         ArgumentNullException.ThrowIfNull(proposedSnapshot);
-        ArgumentNullException.ThrowIfNull(sortedRoles);
+        ArgumentNullException.ThrowIfNull(sortedRoleStates);
+        ArgumentNullException.ThrowIfNull(dependency);
         ArgumentNullException.ThrowIfNull(consequenceCodes);
 
         var writer = new HashWriter();
-        writer.WriteString("BrewMeasurementRevisePreview:v2");
+        writer.WriteString("BrewMeasurementRevisePreview:v3");
         writer.WriteGuid(ownerId);
         writer.WriteString(normalizedCommand.IdempotencyKey);
         writer.WriteGuid(normalizedCommand.BrewSessionId);
@@ -69,13 +72,27 @@ public static class BrewMeasurementRequestHash
         writer.WriteInt64(currentSessionConcurrencyVersion);
         writer.WriteInt64(currentMeasurementConcurrencyVersion);
         writer.WriteGuid(currentRevisionId);
+        writer.WriteInt32(currentRevisionNumber);
         WriteSnapshot(writer, currentSnapshot);
         WriteSnapshot(writer, proposedSnapshot);
-        writer.WriteInt32(sortedRoles.Count);
-        foreach (var role in sortedRoles)
+        writer.WriteInt32(sortedRoleStates.Count);
+        foreach (var roleState in sortedRoleStates)
         {
-            writer.WriteString(role);
+            writer.WriteString(roleState.Role);
+            writer.WriteGuid(roleState.SelectionId);
+            writer.WriteInt64(roleState.SelectionConcurrencyVersion);
         }
+
+        writer.WriteString(dependency.DependencyKind);
+        writer.WriteNullableString(dependency.Role);
+        writer.WriteNullableGuid(dependency.SelectionId);
+        writer.WriteNullableInt64(dependency.SelectionConcurrencyVersion);
+        writer.WriteNullableGuid(dependency.MeasurementId);
+        writer.WriteNullableInt64(dependency.MeasurementConcurrencyVersion);
+        writer.WriteNullableGuid(dependency.RevisionId);
+        writer.WriteNullableInt32(dependency.RevisionNumber);
+        writer.WriteNullableString(dependency.Method);
+        writer.WriteNullableString(dependency.FermentationContext);
 
         writer.WriteNullableGuid(currentCalculationId);
         writer.WriteInt32(consequenceCodes.Count);
@@ -177,11 +194,35 @@ public static class BrewMeasurementRequestHash
             this.buffer.Write(scratch);
         }
 
+        public void WriteNullableInt32(int? value)
+        {
+            if (!value.HasValue)
+            {
+                this.buffer.WriteByte(0);
+                return;
+            }
+
+            this.buffer.WriteByte(1);
+            this.WriteInt32(value.Value);
+        }
+
         public void WriteInt64(long value)
         {
             Span<byte> scratch = stackalloc byte[sizeof(long)];
             BinaryPrimitives.WriteInt64BigEndian(scratch, value);
             this.buffer.Write(scratch);
+        }
+
+        public void WriteNullableInt64(long? value)
+        {
+            if (!value.HasValue)
+            {
+                this.buffer.WriteByte(0);
+                return;
+            }
+
+            this.buffer.WriteByte(1);
+            this.WriteInt64(value.Value);
         }
 
         public void WriteGuid(Guid value) => this.WriteString(value.ToString("D"));

@@ -1,3 +1,5 @@
+using BrewBotApp.Application.BrewMeasurements.Models.Commands;
+
 namespace BrewBotApp.Application.BrewMeasurements;
 
 public static class BrewMeasurementRoleRules
@@ -57,11 +59,15 @@ public static class BrewMeasurementRoleRules
     public static IReadOnlyList<string> BuildRevisionConsequences(
         Guid currentRevisionId,
         IReadOnlyList<string> sortedRoles,
-        Guid? currentCalculationId
+        Guid? currentCalculationId,
+        bool isCurrentDependentFg = false,
+        bool isProposedDependentFg = false,
+        BrewMeasurementDependencyBinding? dependency = null
     )
     {
         ArgumentNullException.ThrowIfNull(sortedRoles);
 
+        var dep = dependency ?? BrewMeasurementDependencyBinding.None();
         var consequences = new List<string>
         {
             $"Previous instrument corrections remain attached to revision {currentRevisionId:D} and are not copied to the new revision.",
@@ -71,7 +77,7 @@ public static class BrewMeasurementRoleRules
         if (currentCalculationId.HasValue)
         {
             consequences.Add(
-                $"Current session calculation {currentCalculationId.Value:D} will be marked stale while keeping historical calculations."
+                $"Current session calculation {currentCalculationId.Value:D} will be cleared while preserving historical calculations."
             );
         }
 
@@ -80,21 +86,73 @@ public static class BrewMeasurementRoleRules
             switch (role)
             {
                 case "OG":
-                    consequences.Add(
-                        "Revising OG invalidates dependent refractometer FG correction input (original extract) and dependent actual results (ABV, efficiency, IBU)."
-                    );
+                    consequences.Add("Revising OG affects ABV calculations.");
+                    if (
+                        string.Equals(
+                            dep.DependencyKind,
+                            BrewMeasurementDependencyBinding.KindSelected,
+                            StringComparison.Ordinal
+                        ) && string.Equals(dep.Role, "FG", StringComparison.Ordinal)
+                    )
+                    {
+                        if (IsDependentFgBinding(dep))
+                        {
+                            consequences.Add(
+                                "Selected dependent refractometer FG correction will be recalculated using the revised OG (or marked Unavailable if the revised OG correction is unavailable)."
+                            );
+                        }
+                        else
+                        {
+                            consequences.Add(
+                                "Selected FG uses an independent method and will not be recalculated."
+                            );
+                        }
+                    }
+
                     break;
                 case "FG":
-                    consequences.Add(
-                        "Revising FG invalidates dependent ABV and actual fermentation results."
-                    );
+                    consequences.Add("Revising FG affects ABV and actual fermentation results.");
+                    if (isProposedDependentFg)
+                    {
+                        if (
+                            string.Equals(
+                                dep.DependencyKind,
+                                BrewMeasurementDependencyBinding.KindSelected,
+                                StringComparison.Ordinal
+                            ) && string.Equals(dep.Role, "OG", StringComparison.Ordinal)
+                        )
+                        {
+                            consequences.Add(
+                                "Revised refractometer FG correction will be recalculated using the selected OG (or marked Unavailable if the OG correction is unavailable)."
+                            );
+                        }
+                        else
+                        {
+                            consequences.Add(
+                                "No OG is currently selected; revised refractometer FG correction will be recorded as Unavailable until OG is selected."
+                            );
+                        }
+                    }
+                    else if (isCurrentDependentFg)
+                    {
+                        consequences.Add(
+                            "Revised FG no longer depends on selected OG and will be corrected independently."
+                        );
+                    }
+                    else
+                    {
+                        consequences.Add(
+                            "Revised FG correction will be calculated independently without OG."
+                        );
+                    }
+
                     break;
                 case "PreBoilVolume":
                 case "PostBoilVolume":
                 case "IntoFermenterVolume":
                 case "PackagedVolume":
                     consequences.Add(
-                        $"Revising {role} invalidates the {role} checkpoint and dependent actual calculations."
+                        $"Revising {role} affects the {role} checkpoint and dependent actual calculations."
                     );
                     break;
             }
@@ -105,11 +163,15 @@ public static class BrewMeasurementRoleRules
 
     public static IReadOnlyList<string> BuildRevisionConsequenceCodes(
         Guid? currentCalculationId,
-        IReadOnlyList<string> sortedRoles
+        IReadOnlyList<string> sortedRoles,
+        bool isCurrentDependentFg = false,
+        bool isProposedDependentFg = false,
+        BrewMeasurementDependencyBinding? dependency = null
     )
     {
         ArgumentNullException.ThrowIfNull(sortedRoles);
 
+        var dep = dependency ?? BrewMeasurementDependencyBinding.None();
         var codes = new List<string>
         {
             "PreviousCorrectionsStayOnPreviousRevision",
@@ -118,7 +180,7 @@ public static class BrewMeasurementRoleRules
 
         if (currentCalculationId.HasValue)
         {
-            codes.Add("CurrentCalculationInvalidated");
+            codes.Add("CurrentCalculationCleared");
         }
 
         foreach (var role in sortedRoles)
@@ -126,16 +188,52 @@ public static class BrewMeasurementRoleRules
             switch (role)
             {
                 case "OG":
-                    codes.Add("RoleOgInvalidatesFgRefractometerAndResults");
+                    codes.Add("RoleOgAffectsAbv");
+                    if (
+                        string.Equals(
+                            dep.DependencyKind,
+                            BrewMeasurementDependencyBinding.KindSelected,
+                            StringComparison.Ordinal
+                        ) && string.Equals(dep.Role, "FG", StringComparison.Ordinal)
+                    )
+                    {
+                        codes.Add(
+                            IsDependentFgBinding(dep)
+                                ? "DependentFgCorrectionRecalculated"
+                                : "SelectedFgIndependentNotRecalculated"
+                        );
+                    }
+
                     break;
                 case "FG":
-                    codes.Add("RoleFgInvalidatesAbvAndResults");
+                    codes.Add("RoleFgAffectsAbv");
+                    if (isProposedDependentFg)
+                    {
+                        codes.Add(
+                            string.Equals(
+                                dep.DependencyKind,
+                                BrewMeasurementDependencyBinding.KindSelected,
+                                StringComparison.Ordinal
+                            ) && string.Equals(dep.Role, "OG", StringComparison.Ordinal)
+                                ? "FgCorrectionUsesSelectedOg"
+                                : "FgCorrectionUnavailableWithoutOg"
+                        );
+                    }
+                    else if (isCurrentDependentFg)
+                    {
+                        codes.Add("FgLeavesOgDependency");
+                    }
+                    else
+                    {
+                        codes.Add("FgIndependentCorrection");
+                    }
+
                     break;
                 case "PreBoilVolume":
                 case "PostBoilVolume":
                 case "IntoFermenterVolume":
                 case "PackagedVolume":
-                    codes.Add($"RoleVolumeCheckpointInvalidatesCalculations:{role}");
+                    codes.Add($"RoleVolumeCheckpointAffected:{role}");
                     break;
             }
         }
@@ -146,11 +244,16 @@ public static class BrewMeasurementRoleRules
     public static IReadOnlyList<string> BuildSelectionChangeConsequences(
         string role,
         string action,
-        Guid? currentCalculationId
+        Guid? currentCalculationId,
+        bool isTargetDependentFg = false,
+        bool hasSelectedDependentFg = false,
+        bool hasSelectedIndependentFg = false,
+        bool hasSelectedOg = false
     )
     {
+        var isClear = string.Equals(action, "Clear", StringComparison.Ordinal);
         var consequences = new List<string>();
-        if (string.Equals(action, "Clear", StringComparison.Ordinal))
+        if (isClear)
         {
             consequences.Add(
                 $"Role {role} will be cleared from the current measurement while preserving all historical revisions and corrections."
@@ -166,28 +269,57 @@ public static class BrewMeasurementRoleRules
         if (currentCalculationId.HasValue)
         {
             consequences.Add(
-                $"Current session calculation {currentCalculationId.Value:D} will be marked stale while keeping historical calculations."
+                $"Current session calculation {currentCalculationId.Value:D} will be cleared while preserving historical calculations."
             );
         }
 
         switch (role)
         {
             case "OG":
-                consequences.Add(
-                    "Changing OG updates dependent refractometer FG correction (if selected) and invalidates dependent actual results (ABV, efficiency, IBU)."
-                );
+                consequences.Add("Changing OG affects ABV calculations.");
+                if (hasSelectedDependentFg)
+                {
+                    consequences.Add(
+                        isClear
+                            ? "Selected dependent refractometer FG correction will be recalculated as Unavailable because OG is being cleared."
+                            : "Selected dependent refractometer FG correction will be recalculated using the newly selected OG (or marked Unavailable if the OG correction is unavailable)."
+                    );
+                }
+                else if (hasSelectedIndependentFg)
+                {
+                    consequences.Add(
+                        "Selected FG uses an independent method and will not be recalculated."
+                    );
+                }
+
                 break;
             case "FG":
-                consequences.Add(
-                    "Changing FG invalidates dependent ABV and actual fermentation results."
-                );
+                consequences.Add("Changing FG affects ABV and actual fermentation results.");
+                if (!isClear)
+                {
+                    if (isTargetDependentFg)
+                    {
+                        consequences.Add(
+                            hasSelectedOg
+                                ? "Newly selected refractometer FG correction will be calculated using the selected OG (or marked Unavailable if the OG correction is unavailable)."
+                                : "No OG is currently selected; newly selected refractometer FG correction will be recorded as Unavailable until OG is selected."
+                        );
+                    }
+                    else
+                    {
+                        consequences.Add(
+                            "Newly selected FG correction will be calculated independently without OG."
+                        );
+                    }
+                }
+
                 break;
             case "PreBoilVolume":
             case "PostBoilVolume":
             case "IntoFermenterVolume":
             case "PackagedVolume":
                 consequences.Add(
-                    $"Changing {role} invalidates the {role} checkpoint and dependent actual calculations."
+                    $"Changing {role} affects the {role} checkpoint and dependent actual calculations."
                 );
                 break;
         }
@@ -198,38 +330,74 @@ public static class BrewMeasurementRoleRules
     public static IReadOnlyList<string> BuildSelectionChangeConsequenceCodes(
         string role,
         string action,
-        Guid? currentCalculationId
+        Guid? currentCalculationId,
+        bool isTargetDependentFg = false,
+        bool hasSelectedDependentFg = false,
+        bool hasSelectedIndependentFg = false,
+        bool hasSelectedOg = false
     )
     {
+        var isClear = string.Equals(action, "Clear", StringComparison.Ordinal);
         var codes = new List<string>
         {
-            string.Equals(action, "Clear", StringComparison.Ordinal)
-                ? $"SelectionCleared:{role}"
-                : $"SelectionReplaced:{role}",
+            isClear ? $"SelectionCleared:{role}" : $"SelectionReplaced:{role}",
             "HistoricalCorrectionsPreserved",
         };
 
         if (currentCalculationId.HasValue)
         {
-            codes.Add("CurrentCalculationInvalidated");
+            codes.Add("CurrentCalculationCleared");
         }
 
         switch (role)
         {
             case "OG":
-                codes.Add("RoleOgUpdatesDependentFgAndInvalidatesResults");
+                codes.Add("RoleOgAffectsAbv");
+                if (hasSelectedDependentFg)
+                {
+                    codes.Add(
+                        isClear
+                            ? "DependentFgBecomesUnavailableOnOgClear"
+                            : "DependentFgCorrectionRecalculated"
+                    );
+                }
+                else if (hasSelectedIndependentFg)
+                {
+                    codes.Add("SelectedFgIndependentNotRecalculated");
+                }
+
                 break;
             case "FG":
-                codes.Add("RoleFgInvalidatesAbvAndResults");
+                codes.Add("RoleFgAffectsAbv");
+                if (!isClear)
+                {
+                    if (isTargetDependentFg)
+                    {
+                        codes.Add(
+                            hasSelectedOg
+                                ? "FgCorrectionUsesSelectedOg"
+                                : "FgCorrectionUnavailableWithoutOg"
+                        );
+                    }
+                    else
+                    {
+                        codes.Add("FgIndependentCorrection");
+                    }
+                }
+
                 break;
             case "PreBoilVolume":
             case "PostBoilVolume":
             case "IntoFermenterVolume":
             case "PackagedVolume":
-                codes.Add($"RoleVolumeCheckpointInvalidatesCalculations:{role}");
+                codes.Add($"RoleVolumeCheckpointAffected:{role}");
                 break;
         }
 
         return codes;
     }
+
+    private static bool IsDependentFgBinding(BrewMeasurementDependencyBinding dep) =>
+        string.Equals(dep.Method, "Refractometer", StringComparison.Ordinal)
+        && string.Equals(dep.FermentationContext, "AlcoholPresent", StringComparison.Ordinal);
 }

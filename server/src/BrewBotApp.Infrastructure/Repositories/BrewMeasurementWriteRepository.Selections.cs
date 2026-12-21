@@ -195,7 +195,20 @@ public sealed partial class BrewMeasurementWriteRepository
         OwnedMeasurementCurrentRevisionProjection? dependentFgProjection =
             isOgRole && relatedByRole!.TryGetValue("FG", out var fgProj) ? fgProj : null;
 
-        var now = NormalizeUtcToMicroseconds(this.timeProvider.GetUtcNow());
+        var isTargetDependentFg =
+            isSet
+            && IsDependentFgRefractometer(target!.Kind, target.Method, target.FermentationContext);
+        var hasSelectedDependentFg =
+            dependentFgProjection is not null
+            && IsDependentFgRefractometer(
+                dependentFgProjection.Kind,
+                dependentFgProjection.Method,
+                dependentFgProjection.FermentationContext
+            );
+        var hasSelectedIndependentFg = dependentFgProjection is not null && !hasSelectedDependentFg;
+        var hasSelectedOg = !isOgRole && relatedByRole!.ContainsKey("OG");
+
+        DateTimeOffset now;
         VerifiedMeasurementConfirmation? verifiedConfirmation = null;
         var requiresConfirmation = existingForRole is not null;
 
@@ -204,12 +217,20 @@ public sealed partial class BrewMeasurementWriteRepository
             var consequences = BrewMeasurementRoleRules.BuildSelectionChangeConsequences(
                 command.Command.Role,
                 command.Command.Action,
-                session.CurrentCalculationId
+                session.CurrentCalculationId,
+                isTargetDependentFg,
+                hasSelectedDependentFg,
+                hasSelectedIndependentFg,
+                hasSelectedOg
             );
             var consequenceCodes = BrewMeasurementRoleRules.BuildSelectionChangeConsequenceCodes(
                 command.Command.Role,
                 command.Command.Action,
-                session.CurrentCalculationId
+                session.CurrentCalculationId,
+                isTargetDependentFg,
+                hasSelectedDependentFg,
+                hasSelectedIndependentFg,
+                hasSelectedOg
             );
 
             long? proposedMeasVersion = isSet ? target!.MeasurementConcurrencyVersion : null;
@@ -223,6 +244,7 @@ public sealed partial class BrewMeasurementWriteRepository
 
             if (command.Command.ConfirmedPreviewHash is null)
             {
+                now = NormalizeUtcToMicroseconds(this.timeProvider.GetUtcNow());
                 if (now > DateTimeOffset.MaxValue - confirmationLifetime)
                 {
                     await transaction.RollbackCleanAsync(cancellationToken);
@@ -306,7 +328,6 @@ public sealed partial class BrewMeasurementWriteRepository
                     depRevNum,
                     session.CurrentCalculationId,
                     consequenceCodes,
-                    now,
                     cancellationToken
                 );
             if (confirmationError is not null)
@@ -315,7 +336,12 @@ public sealed partial class BrewMeasurementWriteRepository
                 return CommandResult<BrewMeasurementSelectionResult>.Failure(confirmationError);
             }
 
-            verifiedConfirmation = verified;
+            verifiedConfirmation = verified!;
+            now = verifiedConfirmation.VerifiedAtUtc;
+        }
+        else
+        {
+            now = NormalizeUtcToMicroseconds(this.timeProvider.GetUtcNow());
         }
 
         // Compute automatic corrections using the post-change selection state (before commit)
