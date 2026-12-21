@@ -93,6 +93,11 @@ public static class DependencyInjection
         services.AddScoped<IBrewSessionProgressQueries, BrewSessionProgressQueries>();
         services.AddScoped<IBrewSessionLifecycleCommands, BrewSessionLifecycleCommands>();
         services.AddScoped<IBrewSessionStepCommands, BrewSessionStepCommands>();
+        services.AddScoped<IBrewSessionBoilStepCommands, BrewSessionBoilStepCommands>();
+        services.TryAddScoped<
+            IBrewSessionBoilStepConfirmationContext,
+            UnavailableBrewSessionBoilStepConfirmationContext
+        >();
         services.AddScoped<IBrewSessionUsageCommands, BrewSessionUsageCommands>();
         services.AddScoped<IBrewSessionAnalysisQueries, BrewSessionAnalysisQueries>();
         services.AddScoped<IBrewSessionPostBrewCommands, BrewSessionPostBrewCommands>();
@@ -198,6 +203,14 @@ public static class DependencyInjection
         services.AddScoped<IBrewSessionRepository, BrewSessionRepository>();
         services.AddScoped<IBrewSessionProgressReadRepository, BrewSessionProgressReadRepository>();
         services.AddScoped<IBrewSessionWriteRepository, BrewSessionWriteRepository>();
+        services.TryAddScoped<
+            IBrewSessionBoilStepConfirmationContext,
+            UnavailableBrewSessionBoilStepConfirmationContext
+        >();
+        services.AddScoped<
+            IBrewSessionBoilStepWriteRepository,
+            BrewSessionBoilStepWriteRepository
+        >();
         services.AddScoped<IBrewSessionUsageWriteRepository, BrewSessionUsageWriteRepository>();
         services.AddScoped<IBrewSessionAnalysisReadRepository, BrewSessionAnalysisReadRepository>();
         services.AddScoped<
