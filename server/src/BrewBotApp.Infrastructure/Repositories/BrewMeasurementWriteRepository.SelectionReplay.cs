@@ -81,7 +81,7 @@ public sealed partial class BrewMeasurementWriteRepository
                 return (null, auditError);
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return (CommandResult<BrewMeasurementSelectionResult>.Success(payload!), null);
         }
 
@@ -160,7 +160,7 @@ public sealed partial class BrewMeasurementWriteRepository
                 return (null, auditError);
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return (CommandResult<BrewMeasurementCorrectionResult>.Success(payload!), null);
         }
 

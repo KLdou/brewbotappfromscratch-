@@ -52,7 +52,7 @@ public sealed partial class BrewMeasurementWriteRepository(
         ValidateOwner(ownerId);
         ArgumentNullException.ThrowIfNull(command);
 
-        await using var transaction = await this.unitOfWork.BeginTransactionAsync(
+        await using var transaction = await this.BeginCleanMeasurementTransactionAsync(
             cancellationToken
         );
 
@@ -438,7 +438,7 @@ public sealed partial class BrewMeasurementWriteRepository(
                 return (null, auditError);
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return (CommandResult<BrewMeasurementWriteResult>.Success(payload!), null);
         }
 
@@ -628,6 +628,7 @@ public sealed partial class BrewMeasurementWriteRepository(
         CancellationToken cancellationToken
     )
     {
+        this.DetachUnchangedSession(ownerId, brewSessionId);
         var session = await this
             .unitOfWork.GetTable<BrewSessionRow>()
             .SingleOrDefaultAsync(

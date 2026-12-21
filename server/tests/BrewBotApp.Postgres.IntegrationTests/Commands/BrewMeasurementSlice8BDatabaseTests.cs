@@ -604,6 +604,225 @@ public sealed class BrewMeasurementSlice8BDatabaseTests(OwnedPersistenceFixture 
         return new Seeded8BContext(sessionId, deviceId);
     }
 
+    [Fact]
+    public async Task Two_scopes_sharing_session_refresh_stale_identity_map_without_clearing_scope_A_tracker()
+    {
+        var ownerId = Guid.NewGuid();
+        var t0 = new DateTimeOffset(2026, 12, 21, 10, 0, 0, TimeSpan.Zero);
+        var clock = new FixedTimeProvider(t0);
+        var seeded = await this.SeedSessionWithRefractometerAsync(ownerId, t0);
+        var confirmA = new TestPostgresConfirmationContext();
+        var confirmB = new TestPostgresConfirmationContext();
+
+        await using var scopeA = this.fixture.CreateCommandTestSession(
+            ownerId,
+            clock,
+            canMutateDomain: true,
+            confirmA
+        );
+        await using var scopeB = this.fixture.CreateCommandTestSession(
+            ownerId,
+            clock,
+            canMutateDomain: true,
+            confirmB
+        );
+
+        var measA = scopeA.ServiceProvider.GetRequiredService<IBrewMeasurementCommands>();
+        var selA = scopeA.ServiceProvider.GetRequiredService<IBrewMeasurementSelectionCommands>();
+        var selB = scopeB.ServiceProvider.GetRequiredService<IBrewMeasurementSelectionCommands>();
+
+        var rec1 = await measA.RecordAsync(
+            new RecordBrewMeasurementCommand(
+                "pg-2scope-m1",
+                seeded.SessionId,
+                1L,
+                new BrewObservationInput(
+                    "Density",
+                    13.0m,
+                    new DateOnly(2026, 12, 20),
+                    "Brix",
+                    "Refractometer",
+                    DeviceId: seeded.RefractometerDeviceId,
+                    ObservedTimeZone: "UTC",
+                    Stage: "PostBoil",
+                    FermentationContext: "BeforeAlcohol"
+                )
+            )
+        );
+        Assert.True(rec1.IsSuccess, $"rec1 failed: {rec1.Error}");
+
+        var rec2 = await measA.RecordAsync(
+            new RecordBrewMeasurementCommand(
+                "pg-2scope-m2",
+                seeded.SessionId,
+                2L,
+                new BrewObservationInput(
+                    "Density",
+                    13.2m,
+                    new DateOnly(2026, 12, 20),
+                    "Brix",
+                    "Refractometer",
+                    DeviceId: seeded.RefractometerDeviceId,
+                    ObservedTimeZone: "UTC",
+                    Stage: "PostBoil",
+                    FermentationContext: "BeforeAlcohol"
+                )
+            )
+        );
+        Assert.True(rec2.IsSuccess, $"rec2 failed: {rec2.Error}");
+
+        var rec3 = await measA.RecordAsync(
+            new RecordBrewMeasurementCommand(
+                "pg-2scope-m3",
+                seeded.SessionId,
+                3L,
+                new BrewObservationInput(
+                    "Density",
+                    13.4m,
+                    new DateOnly(2026, 12, 20),
+                    "Brix",
+                    "Refractometer",
+                    DeviceId: seeded.RefractometerDeviceId,
+                    ObservedTimeZone: "UTC",
+                    Stage: "PostBoil",
+                    FermentationContext: "BeforeAlcohol"
+                )
+            )
+        );
+        Assert.True(rec3.IsSuccess, $"rec3 failed: {rec3.Error}");
+
+        // Initial OG = m1 (v4 -> v5)
+        var initOg = await selA.ChangeSelectionAsync(
+            new ChangeBrewMeasurementSelectionCommand(
+                "pg-2scope-og1",
+                seeded.SessionId,
+                4L,
+                "OG",
+                "Set",
+                rec1.Value!.MeasurementId,
+                rec1.Value.RevisionId!.Value
+            )
+        );
+        Assert.True(initOg.IsSuccess, $"initOg failed: {initOg.Error}");
+
+        // Scope A previews replacing OG with m3 (tracks session v5 & selection OG=m1 in scope A)
+        var previewA1 = await selA.ChangeSelectionAsync(
+            new ChangeBrewMeasurementSelectionCommand(
+                "pg-2scope-a-prev1",
+                seeded.SessionId,
+                5L,
+                "OG",
+                "Set",
+                rec3.Value!.MeasurementId,
+                rec3.Value.RevisionId!.Value
+            )
+        );
+        Assert.True(previewA1.IsSuccess, $"previewA1 failed: {previewA1.Error}");
+        Assert.False(previewA1.Value!.Committed);
+        Assert.Equal(rec1.Value.MeasurementId, previewA1.Value.PreviousSelection!.MeasurementId);
+
+        // Scope B replaces OG with m2 (v5 -> v6)
+        var previewB = await selB.ChangeSelectionAsync(
+            new ChangeBrewMeasurementSelectionCommand(
+                "pg-2scope-b-og2",
+                seeded.SessionId,
+                5L,
+                "OG",
+                "Set",
+                rec2.Value!.MeasurementId,
+                rec2.Value.RevisionId!.Value
+            )
+        );
+        Assert.True(previewB.IsSuccess, $"previewB failed: {previewB.Error}");
+        confirmB.Current = new BrewMeasurementConfirmation(
+            ownerId,
+            "BrewMeasurementSelectionChange",
+            "pg-2scope-b-og2",
+            seeded.SessionId,
+            rec2.Value.MeasurementId,
+            previewB.Value!.Preview!.PreviewHash,
+            previewB.Value.Preview.IssuedAtUtc,
+            previewB.Value.Preview.ExpiresAtUtc,
+            t0,
+            SourceMessageId: null,
+            CallbackDigest: Enumerable.Repeat((byte)0xB2, 32).ToArray()
+        );
+        var commitB = await selB.ChangeSelectionAsync(
+            new ChangeBrewMeasurementSelectionCommand(
+                "pg-2scope-b-og2",
+                seeded.SessionId,
+                5L,
+                "OG",
+                "Set",
+                rec2.Value.MeasurementId,
+                rec2.Value.RevisionId.Value,
+                previewB.Value.Preview.PreviewHash
+            )
+        );
+        Assert.True(commitB.IsSuccess, $"commitB failed: {commitB.Error}");
+        Assert.Equal(6L, commitB.Value!.SessionConcurrencyVersion);
+
+        // Without clearing scope A's ChangeTracker: stale version 5 -> Conflict
+        var staleA = await selA.ChangeSelectionAsync(
+            new ChangeBrewMeasurementSelectionCommand(
+                "pg-2scope-a-stale",
+                seeded.SessionId,
+                5L,
+                "OG",
+                "Set",
+                rec3.Value.MeasurementId,
+                rec3.Value.RevisionId.Value
+            )
+        );
+        Assert.False(staleA.IsSuccess);
+        Assert.Equal(CommandFailureKind.Conflict, staleA.Error!.Kind);
+        Assert.Equal("ExpectedSessionConcurrencyVersion", staleA.Error.Field);
+
+        // Without clearing scope A's ChangeTracker: fresh version 6 -> sees Scope B's m2 and commits 6 -> 7
+        var previewA2 = await selA.ChangeSelectionAsync(
+            new ChangeBrewMeasurementSelectionCommand(
+                "pg-2scope-a-og3",
+                seeded.SessionId,
+                6L,
+                "OG",
+                "Set",
+                rec3.Value.MeasurementId,
+                rec3.Value.RevisionId.Value
+            )
+        );
+        Assert.True(previewA2.IsSuccess, $"previewA2 failed: {previewA2.Error}");
+        Assert.Equal(rec2.Value.MeasurementId, previewA2.Value!.PreviousSelection!.MeasurementId);
+
+        confirmA.Current = new BrewMeasurementConfirmation(
+            ownerId,
+            "BrewMeasurementSelectionChange",
+            "pg-2scope-a-og3",
+            seeded.SessionId,
+            rec3.Value.MeasurementId,
+            previewA2.Value.Preview!.PreviewHash,
+            previewA2.Value.Preview.IssuedAtUtc,
+            previewA2.Value.Preview.ExpiresAtUtc,
+            t0,
+            SourceMessageId: null,
+            CallbackDigest: Enumerable.Repeat((byte)0xA3, 32).ToArray()
+        );
+        var commitA = await selA.ChangeSelectionAsync(
+            new ChangeBrewMeasurementSelectionCommand(
+                "pg-2scope-a-og3",
+                seeded.SessionId,
+                6L,
+                "OG",
+                "Set",
+                rec3.Value.MeasurementId,
+                rec3.Value.RevisionId.Value,
+                previewA2.Value.Preview.PreviewHash
+            )
+        );
+        Assert.True(commitA.IsSuccess, $"commitA failed: {commitA.Error}");
+        Assert.True(commitA.Value!.Committed);
+        Assert.Equal(7L, commitA.Value.SessionConcurrencyVersion);
+    }
+
     private sealed class FailOnSaveInterceptor
         : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
     {

@@ -23,7 +23,7 @@ public sealed partial class BrewMeasurementWriteRepository
         ValidateOwner(ownerId);
         ArgumentNullException.ThrowIfNull(command);
 
-        await using var transaction = await this.unitOfWork.BeginTransactionAsync(
+        await using var transaction = await this.BeginCleanMeasurementTransactionAsync(
             cancellationToken
         );
 

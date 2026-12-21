@@ -22,7 +22,7 @@ public sealed partial class BrewMeasurementWriteRepository
         ValidateOwner(ownerId);
         ArgumentNullException.ThrowIfNull(command);
 
-        await using var transaction = await this.unitOfWork.BeginTransactionAsync(
+        await using var transaction = await this.BeginCleanMeasurementTransactionAsync(
             cancellationToken
         );
 
@@ -75,6 +75,7 @@ public sealed partial class BrewMeasurementWriteRepository
             && IsDependentFgRefractometer(target!.Kind, target.Method, target.FermentationContext)
                 ? "OG"
             : null;
+        this.DetachUnchangedSelections(ownerId, session.Id, command.Command.Role, relatedRole);
         var sessionSelections = await this
             .unitOfWork.GetTable<BrewMeasurementSelectionRow>()
             .Where(s =>
