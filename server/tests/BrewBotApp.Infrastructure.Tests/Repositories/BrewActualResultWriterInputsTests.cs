@@ -1,3 +1,4 @@
+using BrewBotApp.Application.Common.Commands;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Repositories;
 using static BrewBotApp.Infrastructure.Tests.Repositories.BrewActualResultWriterTestData;
@@ -233,6 +234,85 @@ public sealed class BrewActualResultWriterInputsTests
         Assert.Null(calcRow.Ibu);
         Assert.Contains($"USAGE_OCCURRED_AT_MISSING:{hop2.Usage.Id:D}", calcRow.MissingInputCodes);
         Assert.Equal(2, uow.AddedEntities.OfType<CalculationUsageInputRow>().Count());
+    }
+
+    [Fact]
+    public async Task Event_matching_ignores_historical_cross_pair_events_even_with_empty_ids_and_computes_cleanly()
+    {
+        var uow = CreateBaseUnitOfWork(session: MakeSession(boilStepId: BoilStepId));
+        RegisterStandardGravityAndVolume(uow);
+
+        var opA = DeterministicGuid("cross-pair-op-a");
+        var opB = DeterministicGuid("cross-pair-op-b");
+
+        var hop1 = MakeUsage(
+            "Magnum",
+            30m,
+            "g",
+            "WholeLeaf",
+            12m,
+            BoilStartUtc.AddMinutes(30),
+            usageId: DeterministicGuid("cross-u1"),
+            revisionId: DeterministicGuid("cross-u1-rev"),
+            operationId: opA
+        );
+        var hop2 = MakeUsage(
+            "DryHop",
+            30m,
+            "g",
+            "WholeLeaf",
+            12m,
+            BoilEndUtc.AddTicks(10),
+            usageId: DeterministicGuid("cross-u2"),
+            revisionId: DeterministicGuid("cross-u2-rev"),
+            operationId: opB
+        );
+
+        uow.RegisterTable([hop1.Usage, hop2.Usage]);
+        uow.RegisterTable([hop1.Revision, hop2.Revision]);
+        uow.RegisterTable([
+            MakeUsageEvent(
+                hop1.Usage.Id,
+                opA,
+                BoilStepId,
+                eventId: DeterministicGuid("cross-evt-u1-opa")
+            ),
+            MakeUsageEvent(
+                hop2.Usage.Id,
+                opB,
+                OtherStepId,
+                eventId: DeterministicGuid("cross-evt-u2-opb")
+            ),
+            // Corrupted historical cross-pair events: (U1, opB) and (U2, opA) with empty Id and StepId
+            MakeUsageEvent(hop1.Usage.Id, opB, Guid.Empty, eventId: Guid.Empty),
+            MakeUsageEvent(hop2.Usage.Id, opA, Guid.Empty, eventId: Guid.Empty),
+        ]);
+
+        var res = await new BrewActualResultWriter(uow, CreateRealCalculator()).StageAsync(
+            DefaultContext()
+        );
+
+        Assert.True(res.IsSuccess);
+        var calcRow = Assert.Single(uow.AddedEntities.OfType<BrewCalculationRow>());
+        Assert.Equal(41.52m, calcRow.Ibu);
+        var onlyUsage = Assert.Single(uow.AddedEntities.OfType<CalculationUsageInputRow>());
+        Assert.Equal(hop1.Revision.Id, onlyUsage.UsageRevisionId);
+
+        // Active pair with corrupted empty Id or StepId must still fail with InvalidData
+        var uowBadActiveId = CreateBaseUnitOfWork(session: MakeSession(boilStepId: BoilStepId));
+        RegisterStandardGravityAndVolume(uowBadActiveId);
+        uowBadActiveId.RegisterTable([hop1.Usage]);
+        uowBadActiveId.RegisterTable([hop1.Revision]);
+        uowBadActiveId.RegisterTable([
+            MakeUsageEvent(hop1.Usage.Id, opA, BoilStepId, eventId: Guid.Empty),
+        ]);
+        var badIdRes = await new BrewActualResultWriter(
+            uowBadActiveId,
+            CreateRealCalculator()
+        ).StageAsync(DefaultContext());
+        Assert.False(badIdRes.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, badIdRes.Error!.Kind);
+        Assert.Empty(uowBadActiveId.AddedEntities);
     }
 
     private static void RegisterStandardGravityAndVolume(RepositoryTestUnitOfWork uow)

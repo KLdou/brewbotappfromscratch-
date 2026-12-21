@@ -9,7 +9,10 @@ public sealed partial class BrewActualResultWriter
 {
     private sealed record LoadedMeasurementsResult(
         IReadOnlyList<BrewActualResultSelection> Selections,
-        IReadOnlyDictionary<Guid, HashSet<Guid>> CorrectionIdsByRevisionId
+        IReadOnlyDictionary<
+            (Guid MeasurementRevisionId, Guid CorrectionId),
+            BrewMeasurementCorrection
+        > CorrectionsByKey
     );
 
     private async Task<CommandResult<LoadedMeasurementsResult>> LoadSelectionFactsAsync(
@@ -28,7 +31,13 @@ public sealed partial class BrewActualResultWriter
         if (selectionRows.Count == 0)
         {
             return CommandResult<LoadedMeasurementsResult>.Success(
-                new LoadedMeasurementsResult([], new Dictionary<Guid, HashSet<Guid>>())
+                new LoadedMeasurementsResult(
+                    [],
+                    new Dictionary<
+                        (Guid MeasurementRevisionId, Guid CorrectionId),
+                        BrewMeasurementCorrection
+                    >()
+                )
             );
         }
 
@@ -128,7 +137,11 @@ public sealed partial class BrewActualResultWriter
             .ToListAsync(cancellationToken);
 
         var correctionsByRevId = new Dictionary<Guid, List<BrewMeasurementCorrection>>();
-        var correctionIdsByRevId = new Dictionary<Guid, HashSet<Guid>>();
+        var correctionsByKey =
+            new Dictionary<
+                (Guid MeasurementRevisionId, Guid CorrectionId),
+                BrewMeasurementCorrection
+            >();
         var seenCorrectionIds = new HashSet<Guid>();
 
         foreach (var c in correctionRows)
@@ -148,25 +161,23 @@ public sealed partial class BrewActualResultWriter
             {
                 list = [];
                 correctionsByRevId[c.MeasurementRevisionId] = list;
-                correctionIdsByRevId[c.MeasurementRevisionId] = [];
             }
 
-            list.Add(
-                new BrewMeasurementCorrection(
-                    c.Id,
-                    c.MeasurementRevisionId,
-                    c.FormulaKey,
-                    c.FormulaVersion,
-                    c.State,
-                    c.CorrectedValue,
-                    c.CorrectedUnit,
-                    c.OriginalExtractRevisionId,
-                    c.OriginalExtractBrix,
-                    c.UnavailableReason,
-                    c.CreatedAt
-                )
+            var correction = new BrewMeasurementCorrection(
+                c.Id,
+                c.MeasurementRevisionId,
+                c.FormulaKey,
+                c.FormulaVersion,
+                c.State,
+                c.CorrectedValue,
+                c.CorrectedUnit,
+                c.OriginalExtractRevisionId,
+                c.OriginalExtractBrix,
+                c.UnavailableReason,
+                c.CreatedAt
             );
-            correctionIdsByRevId[c.MeasurementRevisionId].Add(c.Id);
+            list.Add(correction);
+            correctionsByKey[(c.MeasurementRevisionId, c.Id)] = correction;
         }
 
         var selections = new List<BrewActualResultSelection>(selectionRows.Count);
@@ -186,13 +197,10 @@ public sealed partial class BrewActualResultWriter
                 return InvalidData<LoadedMeasurementsResult>("MeasurementRevisions");
             }
 
-            correctionIdsByRevId.TryGetValue(currentRevId, out var validCorrectionIds);
-            validCorrectionIds ??= [];
-
             Guid? prevCorrId = null;
             if (previousCorrectionPrefs.TryGetValue((sel.Role, currentRevId), out var prefId))
             {
-                if (!validCorrectionIds.Contains(prefId))
+                if (!correctionsByKey.ContainsKey((currentRevId, prefId)))
                 {
                     return InvalidData<LoadedMeasurementsResult>("CurrentCalculationId");
                 }
@@ -209,7 +217,7 @@ public sealed partial class BrewActualResultWriter
                 )
             )
             {
-                if (!validCorrectionIds.Contains(hintedId))
+                if (!correctionsByKey.ContainsKey((currentRevId, hintedId)))
                 {
                     return InvalidData<LoadedMeasurementsResult>("OperationCreatedCorrectionIds");
                 }
@@ -249,7 +257,7 @@ public sealed partial class BrewActualResultWriter
         }
 
         return CommandResult<LoadedMeasurementsResult>.Success(
-            new LoadedMeasurementsResult(selections, correctionIdsByRevId)
+            new LoadedMeasurementsResult(selections, correctionsByKey)
         );
     }
 }

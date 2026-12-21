@@ -86,8 +86,8 @@ public sealed partial class BrewActualResultWriter
             return InvalidData<LoadedUsagesResult>("UsageRevisions");
         }
 
-        var activeUsageIds = new HashSet<Guid>();
-        var activeOperationIds = new HashSet<Guid>();
+        var activeRevisionIds = new HashSet<Guid>();
+        var activePairs = new HashSet<(Guid UsageId, Guid OperationId)>();
         var activeRevisionInfoByUsageId = new Dictionary<Guid, ActiveUsageRevisionInfo>();
         var orderedPairs = new List<(UsageProjection Usage, UsageRevisionProjection Revision)>(
             usageRows.Count
@@ -104,8 +104,8 @@ public sealed partial class BrewActualResultWriter
             orderedPairs.Add((u, rev));
             if (!rev.IsVoid)
             {
-                activeUsageIds.Add(u.Id);
-                activeOperationIds.Add(rev.OperationId);
+                activeRevisionIds.Add(rev.Id);
+                activePairs.Add((u.Id, rev.OperationId));
                 activeRevisionInfoByUsageId[u.Id] = new ActiveUsageRevisionInfo(
                     rev.Id,
                     rev.CanonicalAtUseId
@@ -114,14 +114,14 @@ public sealed partial class BrewActualResultWriter
         }
 
         var eventStepByUsageOp = new Dictionary<(Guid UsageId, Guid OperationId), Guid?>();
-        if (activeUsageIds.Count > 0)
+        if (activeRevisionIds.Count > 0)
         {
             var eventRows = await BuildUsageEventsBatchQueryable(
                     this.unitOfWork.GetTable<BrewEventRow>(),
+                    this.unitOfWork.GetTable<BrewUsageRevisionRow>(),
                     context.OwnerId,
                     context.BrewSessionId,
-                    activeUsageIds,
-                    activeOperationIds
+                    activeRevisionIds
                 )
                 .ToListAsync(cancellationToken);
 
@@ -131,10 +131,17 @@ public sealed partial class BrewActualResultWriter
             foreach (var ev in eventRows)
             {
                 if (
+                    !ev.UsageId.HasValue
+                    || !activePairs.Contains((ev.UsageId.Value, ev.OperationId))
+                )
+                {
+                    continue;
+                }
+
+                if (
                     ev.Id == Guid.Empty
                     || ev.UserId != context.OwnerId
                     || ev.BrewSessionId != context.BrewSessionId
-                    || !ev.UsageId.HasValue
                     || ev.UsageId.Value == Guid.Empty
                     || ev.OperationId == Guid.Empty
                 )

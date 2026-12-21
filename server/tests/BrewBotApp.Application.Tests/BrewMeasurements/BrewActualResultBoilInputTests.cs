@@ -418,6 +418,247 @@ public sealed class BrewActualResultBoilInputTests
         Assert.Equal(41.52m, snap.Ibu);
     }
 
+    [Fact]
+    public void Active_boil_step_preserves_explicitly_bound_hops_and_flags_missing_occurred_at_without_ibu()
+    {
+        var (calc, recorder) = CreateRecordingCalculator();
+        var canon1 = DeterministicGuid("active-boil-canon-1");
+        var canon2 = DeterministicGuid("active-boil-canon-2");
+
+        var boundWithTime = HopUsage(
+            "BoundWithTime",
+            30m,
+            "g",
+            "WholeLeaf",
+            12m,
+            BoilStartUtc.AddMinutes(30),
+            usageId: DeterministicGuid("active-bound-time"),
+            revisionId: DeterministicGuid("active-bound-time-rev"),
+            canonicalAtUseId: canon1,
+            eventStepId: BoilStepId
+        );
+        var boundMissingTime = HopUsage(
+            "BoundMissingTime",
+            20m,
+            "g",
+            "Pellet",
+            8.5m,
+            occurredAt: null,
+            usageId: DeterministicGuid("active-bound-notime"),
+            revisionId: DeterministicGuid("active-bound-notime-rev"),
+            canonicalAtUseId: canon2,
+            eventStepId: BoilStepId
+        );
+        var unboundMissingTime = HopUsage(
+            "UnboundMissingTime",
+            15m,
+            "g",
+            "WholeLeaf",
+            10m,
+            occurredAt: null,
+            usageId: DeterministicGuid("active-unbound-notime"),
+            revisionId: DeterministicGuid("active-unbound-notime-rev"),
+            eventStepId: null
+        );
+        var otherStepHop = HopUsage(
+            "OtherStepHop",
+            15m,
+            "g",
+            "WholeLeaf",
+            10m,
+            BoilStartUtc.AddMinutes(30),
+            usageId: DeterministicGuid("active-other-step"),
+            revisionId: DeterministicGuid("active-other-step-rev"),
+            eventStepId: OtherStepId
+        );
+        var voidBoundHop = HopUsage(
+            "VoidBoundHop",
+            10m,
+            "g",
+            "WholeLeaf",
+            10m,
+            occurredAt: null,
+            usageId: DeterministicGuid("active-void-bound"),
+            revisionId: DeterministicGuid("active-void-bound-rev"),
+            eventStepId: BoilStepId,
+            isVoid: true
+        );
+
+        var activeStep = new BrewActualResultBoilStep(
+            UserId,
+            SessionId,
+            BoilStepId,
+            ConcurrencyVersion: 4,
+            Kind: "Timed",
+            Status: "Active",
+            ActualStartAt: BoilStartUtc,
+            ActualEndAt: null
+        );
+
+        var res = calc.Calculate(
+            BaseFactsWithUsages(
+                boundWithTime,
+                boundMissingTime,
+                unboundMissingTime,
+                otherStepHop,
+                voidBoundHop
+            ) with
+            {
+                BoilStep = activeStep,
+            }
+        );
+
+        Assert.True(res.IsSuccess);
+        var snap = res.Value!;
+        Assert.Equal(5.32m, snap.AbvPercent);
+        Assert.Null(snap.Ibu);
+        Assert.Null(snap.IbuMethod);
+        Assert.Null(snap.IbuFormulaVersion);
+        Assert.Equal("Active", snap.BoilStepStatus);
+        Assert.Equal(BoilStartUtc, snap.BoilStartedAt);
+        Assert.Null(snap.BoilEndedAt);
+        Assert.Empty(recorder.BitternessRequests);
+
+        Assert.Contains("BOIL_STEP_NOT_COMPLETED", snap.MissingInputCodes);
+        Assert.Contains("BOIL_STEP_BOUNDS_MISSING", snap.MissingInputCodes);
+        Assert.Contains(
+            $"USAGE_OCCURRED_AT_MISSING:{boundMissingTime.UsageId:D}",
+            snap.MissingInputCodes
+        );
+        Assert.DoesNotContain(
+            $"USAGE_OCCURRED_AT_MISSING:{boundWithTime.UsageId:D}",
+            snap.MissingInputCodes
+        );
+        Assert.DoesNotContain(
+            $"USAGE_OCCURRED_AT_MISSING:{unboundMissingTime.UsageId:D}",
+            snap.MissingInputCodes
+        );
+        Assert.DoesNotContain(
+            $"USAGE_OCCURRED_AT_MISSING:{voidBoundHop.UsageId:D}",
+            snap.MissingInputCodes
+        );
+        Assert.DoesNotContain("BOIL_HOPS_MISSING", snap.MissingInputCodes);
+
+        Assert.Equal(2, snap.UsageInputs.Count);
+        Assert.Contains(
+            snap.UsageInputs,
+            u =>
+                u.UsageId == boundWithTime.UsageId
+                && u.UsageRevisionId == boundWithTime.RevisionId
+                && u.CanonicalAtCalculationId == canon1
+                && u.EffectiveAlphaAcidPercent == 12m
+                && u.EffectiveAlphaAcidPercentSource == "Snapshot"
+        );
+        Assert.Contains(
+            snap.UsageInputs,
+            u =>
+                u.UsageId == boundMissingTime.UsageId
+                && u.UsageRevisionId == boundMissingTime.RevisionId
+                && u.CanonicalAtCalculationId == canon2
+                && u.EffectiveAlphaAcidPercent == 8.5m
+                && u.EffectiveAlphaAcidPercentSource == "Snapshot"
+        );
+    }
+
+    [Fact]
+    public void Pending_and_equal_bounds_boil_steps_preserve_bound_hops_while_null_step_excludes_hops_and_keeps_unknown_kind()
+    {
+        var calc = CreateRealCalculator();
+
+        // Pending step + bound hop with known OccurredAt and null AA
+        var pendingBoundHop = HopUsage(
+            "PendingBound",
+            30m,
+            "g",
+            "WholeLeaf",
+            alphaAcidPercent: null,
+            occurredAt: BoilStartUtc.AddMinutes(10),
+            usageId: DeterministicGuid("pending-bound"),
+            revisionId: DeterministicGuid("pending-bound-rev"),
+            eventStepId: BoilStepId
+        );
+        var pendingStep = new BrewActualResultBoilStep(
+            UserId,
+            SessionId,
+            BoilStepId,
+            ConcurrencyVersion: 2,
+            Kind: "Timed",
+            Status: "Pending",
+            ActualStartAt: null,
+            ActualEndAt: null
+        );
+        var pendingRes = calc.Calculate(
+            BaseFactsWithUsages(pendingBoundHop) with
+            {
+                BoilStep = pendingStep,
+            }
+        );
+        Assert.True(pendingRes.IsSuccess);
+        Assert.Null(pendingRes.Value!.Ibu);
+        var pendingInput = Assert.Single(pendingRes.Value.UsageInputs);
+        Assert.Equal(pendingBoundHop.UsageId, pendingInput.UsageId);
+        Assert.Equal(pendingBoundHop.RevisionId, pendingInput.UsageRevisionId);
+        Assert.Null(pendingInput.EffectiveAlphaAcidPercent);
+        Assert.Equal("Unknown", pendingInput.EffectiveAlphaAcidPercentSource);
+
+        // Completed with equal bounds + bound hop with missing OccurredAt
+        var equalBoundsBoundHop = HopUsage(
+            "EqualBoundsBound",
+            30m,
+            "g",
+            "WholeLeaf",
+            alphaAcidPercent: 11m,
+            occurredAt: null,
+            usageId: DeterministicGuid("equal-bounds-bound"),
+            revisionId: DeterministicGuid("equal-bounds-bound-rev"),
+            eventStepId: BoilStepId
+        );
+        var equalRes = calc.Calculate(
+            BaseFactsWithUsages(equalBoundsBoundHop) with
+            {
+                BoilStep = CompletedBoilStep(BoilEndUtc, BoilEndUtc),
+            }
+        );
+        Assert.True(equalRes.IsSuccess);
+        Assert.Null(equalRes.Value!.Ibu);
+        Assert.Contains("BOIL_STEP_DURATION_NOT_POSITIVE", equalRes.Value.MissingInputCodes);
+        Assert.Contains(
+            $"USAGE_OCCURRED_AT_MISSING:{equalBoundsBoundHop.UsageId:D}",
+            equalRes.Value.MissingInputCodes
+        );
+        var equalInput = Assert.Single(equalRes.Value.UsageInputs);
+        Assert.Equal(equalBoundsBoundHop.UsageId, equalInput.UsageId);
+        Assert.Equal(11m, equalInput.EffectiveAlphaAcidPercent);
+
+        // Null boil step excludes hops even if EventStepId is set, while preserving unknown IngredientKind
+        var unknownKind = HopUsage(
+            "MysteryKind",
+            10m,
+            "g",
+            null,
+            alphaAcidPercent: 5m,
+            occurredAt: BoilStartUtc,
+            usageId: DeterministicGuid("null-step-unknown-kind"),
+            revisionId: DeterministicGuid("null-step-unknown-kind-rev"),
+            ingredientKind: null
+        );
+        var nullStepRes = calc.Calculate(
+            BaseFactsWithUsages(pendingBoundHop, unknownKind) with
+            {
+                BoilStep = null,
+            }
+        );
+        Assert.True(nullStepRes.IsSuccess);
+        Assert.Null(nullStepRes.Value!.Ibu);
+        Assert.Contains("BOIL_STEP_MISSING", nullStepRes.Value.MissingInputCodes);
+        Assert.Contains(
+            $"USAGE_INGREDIENT_KIND_UNKNOWN:{unknownKind.UsageId:D}",
+            nullStepRes.Value.MissingInputCodes
+        );
+        var onlyUnknownInput = Assert.Single(nullStepRes.Value.UsageInputs);
+        Assert.Equal(unknownKind.UsageId, onlyUnknownInput.UsageId);
+    }
+
     private static (
         BrewActualResultCalculator Calc,
         RecordingRecipeCalculator Recorder

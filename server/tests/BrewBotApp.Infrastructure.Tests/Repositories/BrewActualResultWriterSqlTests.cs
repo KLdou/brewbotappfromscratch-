@@ -158,22 +158,25 @@ public sealed class BrewActualResultWriterSqlTests
         AssertProjects(usageRevSql, "alpha_acid_percent", "occurred_at");
         Assert.DoesNotContain("notes", usageRevSql, StringComparison.OrdinalIgnoreCase);
 
-        var usageIds = new HashSet<Guid> { DeterministicGuid("sql-u") };
-        var opIds = new HashSet<Guid> { DeterministicGuid("sql-op") };
+        var activeUsageRevIds = new HashSet<Guid> { DeterministicGuid("sql-ur") };
         var evtSql = BrewActualResultWriter
             .BuildUsageEventsBatchQueryable(
                 db.Set<BrewEventRow>(),
+                db.Set<BrewUsageRevisionRow>(),
                 OwnerId,
                 SessionId,
-                usageIds,
-                opIds
+                activeUsageRevIds
             )
             .ToQueryString();
+        Assert.Contains("INNER JOIN", evtSql, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("brew_event", evtSql, StringComparison.OrdinalIgnoreCase);
-        AssertWhereContains(evtSql, "user_id", "brew_session_id", "usage_id", "operation_id");
+        Assert.Contains("brew_usage_revision", evtSql, StringComparison.OrdinalIgnoreCase);
+        AssertJoinContains(evtSql, "user_id", "brew_session_id", "usage_id", "operation_id");
+        AssertWhereContains(evtSql, "user_id", "brew_session_id", "id");
         AssertProjects(evtSql, "step_id");
         Assert.DoesNotContain("metadata", evtSql, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("description", evtSql, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("notes", evtSql, StringComparison.OrdinalIgnoreCase);
 
         var stepIds = new HashSet<Guid> { OtherStepId };
         var ownedStepsSql = BrewActualResultWriter

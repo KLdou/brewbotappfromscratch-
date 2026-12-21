@@ -19,7 +19,14 @@ public sealed partial class BrewActualResultWriter
     {
         if (
             string.IsNullOrWhiteSpace(snapshot.EngineVersion)
-            || string.IsNullOrWhiteSpace(snapshot.EfficiencySource)
+            || !string.Equals(snapshot.EfficiencySource, "Unknown", StringComparison.Ordinal)
+            || snapshot.EffectiveEfficiencyPercent.HasValue
+            || snapshot.EffectiveEfficiencyBasis is not null
+            || snapshot.PredictedIntoFermenterMl.HasValue
+            || snapshot.ColorEbc.HasValue
+            || snapshot.MeasurementInputs is null
+            || snapshot.UsageInputs is null
+            || snapshot.MissingInputCodes is null
             || snapshot.MeasurementInputs.Count != loadedMeasurements.Selections.Count
         )
         {
@@ -79,11 +86,11 @@ public sealed partial class BrewActualResultWriter
             {
                 if (
                     mi.CorrectionId.Value == Guid.Empty
-                    || !loadedMeasurements.CorrectionIdsByRevisionId.TryGetValue(
-                        mi.MeasurementRevisionId,
-                        out var revCorrIds
+                    || !loadedMeasurements.CorrectionsByKey.TryGetValue(
+                        (mi.MeasurementRevisionId, mi.CorrectionId.Value),
+                        out var existingCorrection
                     )
-                    || !revCorrIds.Contains(mi.CorrectionId.Value)
+                    || !MatchesCorrectionOutcome(existingCorrection, mi.CorrectionOutcome)
                 )
                 {
                     return InvalidData<BrewActualResultWriteReceipt>("MeasurementInputs");
@@ -338,4 +345,22 @@ public sealed partial class BrewActualResultWriter
             && selectedOgSelection is not null
             && outcome.OriginalExtractRevisionId.Value == selectedOgSelection.CurrentRevisionId;
     }
+
+    private static bool MatchesCorrectionOutcome(
+        BrewMeasurementCorrection candidate,
+        BrewMeasurementCorrectionOutcome outcome
+    ) =>
+        candidate.MeasurementRevisionId == outcome.MeasurementRevisionId
+        && string.Equals(candidate.FormulaKey, outcome.FormulaKey, StringComparison.Ordinal)
+        && string.Equals(candidate.FormulaVersion, outcome.FormulaVersion, StringComparison.Ordinal)
+        && string.Equals(candidate.State, outcome.State, StringComparison.Ordinal)
+        && candidate.CorrectedValue == outcome.CorrectedValue
+        && string.Equals(candidate.CorrectedUnit, outcome.CorrectedUnit, StringComparison.Ordinal)
+        && candidate.OriginalExtractRevisionId == outcome.OriginalExtractRevisionId
+        && candidate.OriginalExtractBrix == outcome.OriginalExtractBrix
+        && string.Equals(
+            candidate.UnavailableReason,
+            outcome.UnavailableReason,
+            StringComparison.Ordinal
+        );
 }

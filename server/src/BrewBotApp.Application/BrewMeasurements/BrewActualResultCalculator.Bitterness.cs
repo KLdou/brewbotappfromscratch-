@@ -77,8 +77,24 @@ public sealed partial class BrewActualResultCalculator
                 continue;
             }
 
-            if (!boilStepEligible || boilStep is null)
+            if (boilStep is null)
             {
+                continue;
+            }
+
+            if (!boilStepEligible)
+            {
+                if (usage.EventStepId == boilStep.StepId)
+                {
+                    usageInputs.Add(CreateUsageInput(usage));
+                    if (!usage.OccurredAt.HasValue)
+                    {
+                        missingCodes.Add($"USAGE_OCCURRED_AT_MISSING:{usage.UsageId:D}");
+                    }
+
+                    hasClarificationOrIncompleteUsage = true;
+                }
+
                 continue;
             }
 

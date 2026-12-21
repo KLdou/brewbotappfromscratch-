@@ -645,4 +645,208 @@ public sealed class BrewActualResultWriterTests
             Assert.Empty(uow.AddedEntities);
         }
     }
+
+    [Fact]
+    public async Task StageAsync_rejects_calculator_reusing_existing_correction_id_of_same_revision_when_outcome_differs_with_zero_staged_rows()
+    {
+        var realCalc = CreateRealCalculator();
+        var ogRev1 = DeterministicGuid("corr-bound-og-r1");
+        var ogRev2 = DeterministicGuid("corr-bound-og-r2");
+        var fgRev = DeterministicGuid("corr-bound-fg-r");
+
+        var og = MakeRefractometerMeasurement(
+            "OG",
+            13.00m,
+            "PostBoil",
+            "BeforeAlcohol",
+            wcf: 1.04m,
+            revisionId: ogRev2
+        );
+        var fg = MakeRefractometerMeasurement(
+            "FG",
+            6.24m,
+            "Fermentation",
+            "AlcoholPresent",
+            wcf: 1.04m,
+            revisionId: fgRev
+        );
+
+        var mismatchedOgUnavailableId = DeterministicGuid("corr-og-unavail");
+        var mismatchedOgValueId = DeterministicGuid("corr-og-val");
+        var mismatchedOgFormulaVersionId = DeterministicGuid("corr-og-fver");
+        var mismatchedOgUnitId = DeterministicGuid("corr-og-unit");
+        var mismatchedFgOldOgRevId = DeterministicGuid("corr-fg-old-ogrev");
+        var mismatchedFgOldOgBrixId = DeterministicGuid("corr-fg-old-ogbrix");
+
+        var candidateRows = new[]
+        {
+            new MeasurementCorrectionRow
+            {
+                Id = mismatchedOgUnavailableId,
+                UserId = OwnerId,
+                BrewSessionId = SessionId,
+                MeasurementRevisionId = ogRev2,
+                FormulaKey = "refractometer_wcf",
+                FormulaVersion = "1.0.0",
+                State = "Unavailable",
+                CorrectedValue = null,
+                CorrectedUnit = null,
+                UnavailableReason = "MissingWortCorrectionFactor",
+                CreatedAt = BoilStartUtc,
+            },
+            new MeasurementCorrectionRow
+            {
+                Id = mismatchedOgValueId,
+                UserId = OwnerId,
+                BrewSessionId = SessionId,
+                MeasurementRevisionId = ogRev2,
+                FormulaKey = "refractometer_wcf",
+                FormulaVersion = "1.0.0",
+                State = "Calculated",
+                CorrectedValue = 13.000m,
+                CorrectedUnit = "Brix",
+                CreatedAt = BoilStartUtc,
+            },
+            new MeasurementCorrectionRow
+            {
+                Id = mismatchedOgFormulaVersionId,
+                UserId = OwnerId,
+                BrewSessionId = SessionId,
+                MeasurementRevisionId = ogRev2,
+                FormulaKey = "refractometer_wcf",
+                FormulaVersion = "0.9.0",
+                State = "Calculated",
+                CorrectedValue = 12.500m,
+                CorrectedUnit = "Brix",
+                CreatedAt = BoilStartUtc,
+            },
+            new MeasurementCorrectionRow
+            {
+                Id = mismatchedOgUnitId,
+                UserId = OwnerId,
+                BrewSessionId = SessionId,
+                MeasurementRevisionId = ogRev2,
+                FormulaKey = "refractometer_wcf",
+                FormulaVersion = "1.0.0",
+                State = "Calculated",
+                CorrectedValue = 12.500m,
+                CorrectedUnit = "SG",
+                CreatedAt = BoilStartUtc,
+            },
+            new MeasurementCorrectionRow
+            {
+                Id = mismatchedFgOldOgRevId,
+                UserId = OwnerId,
+                BrewSessionId = SessionId,
+                MeasurementRevisionId = fgRev,
+                FormulaKey = "refractometer_terrill_cubic",
+                FormulaVersion = "1.0.0",
+                State = "Calculated",
+                CorrectedValue = 1.01117m,
+                CorrectedUnit = "SG",
+                OriginalExtractRevisionId = ogRev1,
+                OriginalExtractBrix = 12.500m,
+                CreatedAt = BoilStartUtc,
+            },
+            new MeasurementCorrectionRow
+            {
+                Id = mismatchedFgOldOgBrixId,
+                UserId = OwnerId,
+                BrewSessionId = SessionId,
+                MeasurementRevisionId = fgRev,
+                FormulaKey = "refractometer_terrill_cubic",
+                FormulaVersion = "1.0.0",
+                State = "Calculated",
+                CorrectedValue = 1.01117m,
+                CorrectedUnit = "SG",
+                OriginalExtractRevisionId = ogRev2,
+                OriginalExtractBrix = 12.400m,
+                CreatedAt = BoilStartUtc,
+            },
+        };
+
+        var cases = new (string Name, string Role, Guid MismatchedCorrectionId)[]
+        {
+            ("UnavailableStateMismatch", "OG", mismatchedOgUnavailableId),
+            ("CorrectedValueMismatch", "OG", mismatchedOgValueId),
+            ("FormulaVersionMismatch", "OG", mismatchedOgFormulaVersionId),
+            ("CorrectedUnitMismatch", "OG", mismatchedOgUnitId),
+            ("FgOldOgRevisionWithSameBrix", "FG", mismatchedFgOldOgRevId),
+            ("FgDifferentOriginalExtractBrix", "FG", mismatchedFgOldOgBrixId),
+        };
+
+        foreach (var (name, role, mismatchedId) in cases)
+        {
+            var uow = CreateBaseUnitOfWork(session: MakeSession(boilStepId: null));
+            uow.RegisterTable([og.Selection, fg.Selection]);
+            uow.RegisterTable([og.Measurement, fg.Measurement]);
+            uow.RegisterTable([og.Revision, fg.Revision]);
+            uow.RegisterTable(candidateRows);
+
+            var recorder = new RecordingActualResultCalculator(realCalc)
+            {
+                Override = f =>
+                {
+                    var baseRes = realCalc.Calculate(f);
+                    Assert.True(baseRes.IsSuccess, name);
+                    var mutated = baseRes.Value! with
+                    {
+                        MeasurementInputs = baseRes
+                            .Value.MeasurementInputs.Select(m =>
+                                m.Role == role ? m with { CorrectionId = mismatchedId } : m
+                            )
+                            .ToArray(),
+                    };
+                    return CommandResult<BrewActualResultSnapshot>.Success(mutated);
+                },
+            };
+
+            var res = await new BrewActualResultWriter(uow, recorder).StageAsync(DefaultContext());
+            Assert.False(res.IsSuccess, $"Expected InvalidData for '{name}'");
+            Assert.Equal(CommandFailureKind.InvalidData, res.Error!.Kind);
+            Assert.Equal("MeasurementInputs", res.Error.Field);
+            Assert.Empty(uow.AddedEntities);
+        }
+    }
+
+    [Fact]
+    public async Task StageAsync_rejects_calculator_returning_forbidden_actual_result_snapshot_fields_with_zero_staged_rows()
+    {
+        var realCalc = CreateRealCalculator();
+        var mutations = new (
+            string Name,
+            Func<BrewActualResultSnapshot, BrewActualResultSnapshot> Mutate
+        )[]
+        {
+            ("PredictedIntoFermenterMl", s => s with { PredictedIntoFermenterMl = 21000m }),
+            ("ColorEbc", s => s with { ColorEbc = 16m }),
+            ("EfficiencySourcePolicy", s => s with { EfficiencySource = "Policy" }),
+            ("EfficiencySourceLowercase", s => s with { EfficiencySource = "unknown" }),
+            ("EffectiveEfficiencyPercent", s => s with { EffectiveEfficiencyPercent = 75m }),
+            (
+                "EffectiveEfficiencyBasis",
+                s => s with { EffectiveEfficiencyBasis = "IntoFermenter" }
+            ),
+        };
+
+        foreach (var (name, mutate) in mutations)
+        {
+            var uow = CreateBaseUnitOfWork(session: MakeSession(boilStepId: null));
+            var recorder = new RecordingActualResultCalculator(realCalc)
+            {
+                Override = f =>
+                {
+                    var baseRes = realCalc.Calculate(f);
+                    Assert.True(baseRes.IsSuccess, name);
+                    return CommandResult<BrewActualResultSnapshot>.Success(mutate(baseRes.Value!));
+                },
+            };
+
+            var res = await new BrewActualResultWriter(uow, recorder).StageAsync(DefaultContext());
+            Assert.False(res.IsSuccess, $"Expected InvalidData for '{name}'");
+            Assert.Equal(CommandFailureKind.InvalidData, res.Error!.Kind);
+            Assert.Equal("CalculationSnapshot", res.Error.Field);
+            Assert.Empty(uow.AddedEntities);
+        }
+    }
 }

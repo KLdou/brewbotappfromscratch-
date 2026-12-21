@@ -440,28 +440,41 @@ public sealed partial class BrewActualResultWriter
 
     internal static IQueryable<UsageEventProjection> BuildUsageEventsBatchQueryable(
         IQueryable<BrewEventRow> events,
+        IQueryable<BrewUsageRevisionRow> revisions,
         Guid ownerId,
         Guid sessionId,
-        IReadOnlyCollection<Guid> usageIds,
-        IReadOnlyCollection<Guid> operationIds
+        IReadOnlyCollection<Guid> activeRevisionIds
     ) =>
-        events
-            .AsNoTracking()
-            .Where(e =>
-                e.UserId == ownerId
-                && e.BrewSessionId == sessionId
-                && e.UsageId.HasValue
-                && usageIds.Contains(e.UsageId.Value)
-                && operationIds.Contains(e.OperationId)
-            )
-            .Select(e => new UsageEventProjection(
-                e.Id,
+        from e in events.AsNoTracking()
+        join r in revisions.AsNoTracking()
+            on new
+            {
                 e.UserId,
                 e.BrewSessionId,
                 e.UsageId,
                 e.OperationId,
-                e.StepId
-            ));
+            } equals new
+            {
+                r.UserId,
+                r.BrewSessionId,
+                UsageId = (Guid?)r.UsageId,
+                r.OperationId,
+            }
+        where
+            e.UserId == ownerId
+            && e.BrewSessionId == sessionId
+            && e.UsageId.HasValue
+            && r.UserId == ownerId
+            && r.BrewSessionId == sessionId
+            && activeRevisionIds.Contains(r.Id)
+        select new UsageEventProjection(
+            e.Id,
+            e.UserId,
+            e.BrewSessionId,
+            e.UsageId,
+            e.OperationId,
+            e.StepId
+        );
 
     internal static IQueryable<OwnedStepKeyProjection> BuildOwnedStepsBatchQueryable(
         IQueryable<BrewSessionStepRow> steps,
