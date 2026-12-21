@@ -347,26 +347,8 @@ public sealed partial class BrewActualResultCalculator(
         return true;
     }
 
-    private static bool IsCompatibleRole(string role, BrewMeasurementCorrectionInput rev)
-    {
-        if (string.Equals(role, "PreBoilGravity", StringComparison.Ordinal))
-        {
-            return string.Equals(rev.Kind, "Density", StringComparison.Ordinal)
-                && string.Equals(rev.Stage, "PreBoil", StringComparison.Ordinal)
-                && string.Equals(
-                    rev.FermentationContext,
-                    "BeforeAlcohol",
-                    StringComparison.Ordinal
-                );
-        }
-
-        return BrewMeasurementRoleRules.IsCompatible(
-            role,
-            rev.Kind,
-            rev.Stage,
-            rev.FermentationContext
-        );
-    }
+    private static bool IsCompatibleRole(string role, BrewMeasurementCorrectionInput rev) =>
+        BrewMeasurementRoleRules.IsCompatible(role, rev.Kind, rev.Stage, rev.FermentationContext);
 
     private static bool HasSubMicrosecondPrecision(DateTimeOffset? value) =>
         value.HasValue && value.Value.UtcTicks % 10L != 0L;

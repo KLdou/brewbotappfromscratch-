@@ -68,7 +68,8 @@
   `WortCorrectionFactor`, `DeviceId`, `DeviceNameSnapshot`), а также точное `RawValue = 0` и
   `ObservedOn`/`ObservedAt`/`ObservedTimeZone`/`TimePrecision`.
 - `Selections` (`IReadOnlyList<`[`BrewMeasurementSelection`](../../../server/src/BrewBotApp.Application/BrewMeasurements/Models/Results/BrewMeasurementSelection.cs)`>`)
-  — явные записи выбора (`SelectionId`, `Role`, `CreatedAt`, `UpdatedAt`) в порядковой
+  — явные записи выбора (`SelectionId`, `Role`: `OG`, `FG`, `PreBoilGravity`, `PreBoilVolume`,
+  `PostBoilVolume`, `IntoFermenterVolume` или `PackagedVolume`, `CreatedAt`, `UpdatedAt`) в порядковой
   сортировке `Role ASC, SelectionId ASC`; пустой массив `[]`, если замер не выбран ни на одну роль.
 
 Ревизии используют те же поля и единицы, что и [текущая ревизия в списке](list.md#ответ-и-ошибки).

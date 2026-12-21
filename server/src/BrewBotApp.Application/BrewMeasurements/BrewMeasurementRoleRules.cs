@@ -40,6 +40,10 @@ public static class BrewMeasurementRoleRules
                     || string.Equals(fermentationContext, "BeforeAlcohol", StringComparison.Ordinal)
                 ),
 
+            "PreBoilGravity" => string.Equals(kind, "Density", StringComparison.Ordinal)
+                && string.Equals(stage, "PreBoil", StringComparison.Ordinal)
+                && string.Equals(fermentationContext, "BeforeAlcohol", StringComparison.Ordinal),
+
             "PreBoilVolume" => string.Equals(kind, "Volume", StringComparison.Ordinal)
                 && string.Equals(stage, "PreBoil", StringComparison.Ordinal),
 
@@ -147,8 +151,16 @@ public static class BrewMeasurementRoleRules
                     }
 
                     break;
-                case "PreBoilVolume":
+                case "PreBoilGravity":
+                    consequences.Add("Revising PreBoilGravity affects Tinseth IBU calculations.");
+                    break;
                 case "PostBoilVolume":
+                    consequences.Add(
+                        "Revising PostBoilVolume affects the PostBoilVolume checkpoint and dependent actual calculations."
+                    );
+                    consequences.Add("Revising PostBoilVolume affects Tinseth IBU calculations.");
+                    break;
+                case "PreBoilVolume":
                 case "IntoFermenterVolume":
                 case "PackagedVolume":
                     consequences.Add(
@@ -229,8 +241,14 @@ public static class BrewMeasurementRoleRules
                     }
 
                     break;
-                case "PreBoilVolume":
+                case "PreBoilGravity":
+                    codes.Add("RolePreBoilGravityAffectsIbu");
+                    break;
                 case "PostBoilVolume":
+                    codes.Add("RoleVolumeCheckpointAffected:PostBoilVolume");
+                    codes.Add("RolePostBoilVolumeAffectsIbu");
+                    break;
+                case "PreBoilVolume":
                 case "IntoFermenterVolume":
                 case "PackagedVolume":
                     codes.Add($"RoleVolumeCheckpointAffected:{role}");
@@ -314,8 +332,30 @@ public static class BrewMeasurementRoleRules
                 }
 
                 break;
-            case "PreBoilVolume":
+            case "PreBoilGravity":
+                consequences.Add("Changing PreBoilGravity affects Tinseth IBU calculations.");
+                if (isClear)
+                {
+                    consequences.Add(
+                        "Tinseth IBU becomes unavailable without a selected PreBoilGravity."
+                    );
+                }
+
+                break;
             case "PostBoilVolume":
+                consequences.Add(
+                    "Changing PostBoilVolume affects the PostBoilVolume checkpoint and dependent actual calculations."
+                );
+                consequences.Add("Changing PostBoilVolume affects Tinseth IBU calculations.");
+                if (isClear)
+                {
+                    consequences.Add(
+                        "Tinseth IBU becomes unavailable without a positive PostBoilVolume."
+                    );
+                }
+
+                break;
+            case "PreBoilVolume":
             case "IntoFermenterVolume":
             case "PackagedVolume":
                 consequences.Add(
@@ -386,8 +426,24 @@ public static class BrewMeasurementRoleRules
                 }
 
                 break;
-            case "PreBoilVolume":
+            case "PreBoilGravity":
+                codes.Add("RolePreBoilGravityAffectsIbu");
+                if (isClear)
+                {
+                    codes.Add("IbuUnavailableWithoutPreBoilGravity");
+                }
+
+                break;
             case "PostBoilVolume":
+                codes.Add("RoleVolumeCheckpointAffected:PostBoilVolume");
+                codes.Add("RolePostBoilVolumeAffectsIbu");
+                if (isClear)
+                {
+                    codes.Add("IbuUnavailableWithoutPostBoilVolume");
+                }
+
+                break;
+            case "PreBoilVolume":
             case "IntoFermenterVolume":
             case "PackagedVolume":
                 codes.Add($"RoleVolumeCheckpointAffected:{role}");

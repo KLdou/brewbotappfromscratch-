@@ -12,6 +12,7 @@ public static class BrewMeasurementSelectionValidation
     {
         ["OG"] = "OG",
         ["FG"] = "FG",
+        ["PreBoilGravity"] = "PreBoilGravity",
         ["PreBoilVolume"] = "PreBoilVolume",
         ["PostBoilVolume"] = "PostBoilVolume",
         ["IntoFermenterVolume"] = "IntoFermenterVolume",

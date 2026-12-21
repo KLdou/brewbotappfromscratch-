@@ -9,7 +9,7 @@
 
 Для просмотра списка действующих фактических замеров (`BrewMeasurement`) конкретной варки
 (`BrewSession`) текущего пользователя с текущей ревизией каждого замера, её сохранёнными
-поправками и явными ролями выбора (`OG`, `FG`, объёмы). Не возвращает аннулированные (`IsVoid`)
+поправками и явными ролями выбора (`OG`, `FG`, `PreBoilGravity`, объёмы). Не возвращает аннулированные (`IsVoid`)
 или незаданные (`CurrentRevisionId == null`) замеры, а также историю прошлых ревизий (для
 истории используйте [`brew_measurement_get`](detail.md)). Не делает выводов по умолчанию:
 например, более новый замер плотности не считается `FG`, если для него нет явного выбора.
@@ -72,8 +72,8 @@
   (`IReadOnlyList<`[`BrewMeasurementCorrection`](../../../server/src/BrewBotApp.Application/BrewMeasurements/Models/Results/BrewMeasurementCorrection.cs)`>`,
   отсортированный по `CreatedAt ASC, FormulaKey ASC, FormulaVersion ASC, CorrectionId ASC` в
   порядковом сравнении строк; пустой массив `[]` при отсутствии поправок).
-- `SelectedRoles` (`IReadOnlyList<string>`) — явные роли выбора (`OG`, `FG`, `PreBoilVolume`,
-  `PostBoilVolume`, `IntoFermenterVolume`, `PackagedVolume`) в порядковой сортировке; `[]`, если ролей нет.
+- `SelectedRoles` (`IReadOnlyList<string>`) — явные роли выбора (`OG`, `FG`, `PreBoilGravity`,
+  `PreBoilVolume`, `PostBoilVolume`, `IntoFermenterVolume`, `PackagedVolume`) в порядковой сортировке; `[]`, если ролей нет.
 
 Порядок строк списка: `CurrentRevision.ObservedOn DESC`, затем `CurrentRevision.ObservedAt DESC`
 (известные UTC-моменты первыми, `null` в конце), затем `MeasurementId ASC`.

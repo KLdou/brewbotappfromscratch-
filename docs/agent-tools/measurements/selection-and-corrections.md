@@ -1,7 +1,7 @@
 # Замеры: выбор ролей и приборные поправки (MES-06 / MES-07)
 
 **Статус:** будущая карточка; runtime-адаптер и схема провайдера не реализованы.
-Контракты Application и Infrastructure реализованы в Slice 8B (MES-06/07).
+Контракты Application и Infrastructure реализованы в Slice 8B (MES-06/07); явная роль `PreBoilGravity` поддержана существующими командами 8B/8A (без автоматического выбора роли, сохранения 8C-результата или будущих API).
 Контракты чтения списка ([`brew_measurement_list`](list.md)) и карточки ([`brew_measurement_get`](detail.md)) не изменяются.
 
 ---
@@ -14,7 +14,7 @@
 
 ### Когда вызывать
 
-Для явного назначения (`Set`) или снятия (`Clear`) роли наблюдения (`OG`, `FG`, `PreBoilVolume`, `PostBoilVolume`, `IntoFermenterVolume`, `PackagedVolume`) в принадлежащей пользователю варке (`Brewing`, `Fermenting`, `Packaging`, `Completed`).
+Для явного назначения (`Set`) или снятия (`Clear`) роли наблюдения (`OG`, `FG`, `PreBoilGravity`, `PreBoilVolume`, `PostBoilVolume`, `IntoFermenterVolume`, `PackagedVolume`) в принадлежащей пользователю варке (`Brewing`, `Fermenting`, `Packaging`, `Completed`).
 - Первичное назначение (`Set`) свободной роли выполняется сразу без предпросмотра.
 - Замена существующего выбора (`Set` на другое наблюдение) и снятие (`Clear`) возвращают предпросмотр последствий (`Committed = false`, без изменений в БД) и требуют повторного вызова с тем же `idempotencyKey`, `confirmedPreviewHash` и доверенным серверным подтверждением владельца в течение **30 минут**.
 - При `Set` автоматически вычисляется и сохраняется поправка для выбранной ревизии. При назначении, замене или снятии `OG` также автоматически пересчитывается поправка выбранной зависимой `FG` (рефрактометр с `AlcoholPresent`), включая переходы в/из `Unavailable`.
@@ -22,6 +22,7 @@
 
 Для OG подходит Density на PostBoil или IntoFermenter с BeforeAlcohol.
 Для FG подходит Density на Fermentation или Packaging с AlcoholPresent либо явным BeforeAlcohol.
+Для PreBoilGravity подходит только Density на PreBoil с BeforeAlcohol; совместимость не зависит от возможности вычислить поправку. Эта роль не является OG, источником поправки FG, объёмом или показателем эффективности и никогда не выбирается автоматически.
 У объёмных ролей стадия совпадает с названием точки. Для PackagedVolume это Packaging.
 Роль и действие принимаются без учёта регистра с удалением крайних пробелов.
 
@@ -32,7 +33,7 @@
 | `idempotencyKey` | `string` | Обязателен. После `Trim()` не пустой, без `\0`, до 256 байт UTF-8. |
 | `brewSessionId` | `string` (UUID) | Обязателен (`Guid.Empty` → `InvalidRequest`, `BrewSessionId`). |
 | `expectedSessionConcurrencyVersion` | `long` | Обязателен, `>= 1`. |
-| `role` | `string` | Обязателен: `OG`, `FG`, `PreBoilVolume`, `PostBoilVolume`, `IntoFermenterVolume`, `PackagedVolume`. Совместимость проверяется через `BrewMeasurementRoleRules.IsCompatible`. |
+| `role` | `string` | Обязателен: `OG`, `FG`, `PreBoilGravity`, `PreBoilVolume`, `PostBoilVolume`, `IntoFermenterVolume`, `PackagedVolume`. Совместимость проверяется через `BrewMeasurementRoleRules.IsCompatible` (единая матрица для команд, проверки данных и `BrewActualResultCalculator`). |
 | `action` | `string` | Обязателен: `Set` или `Clear`. Для `Clear` `measurementId` должен совпадать с текущим выбранным наблюдением. |
 | `measurementId` | `string` (UUID) | Обязателен (`Guid.Empty` → `InvalidRequest`, `MeasurementId`). |
 | `expectedCurrentRevisionId` | `string` (UUID) | Обязателен (`Guid.Empty` → `InvalidRequest`, `ExpectedCurrentRevisionId`). |
@@ -72,7 +73,7 @@
   образца и калибровки. Без любой из них поправка недоступна.
 - **Рефрактометр (`Density`, `Refractometer`):** и исходное показание, и единица
   смещения допускают только `Brix`.
-  - `BeforeAlcohol` → `refractometer_wcf` `1.0.0`, результат в `Brix`.
+  - `BeforeAlcohol` → `refractometer_wcf` `1.0.0`, результат в `Brix` (для `PreBoilGravity` поправка независима от `OG` и не превращается в `OG`).
   - `AlcoholPresent` → `refractometer_terrill_cubic` `1.0.0`, результат в `SG`; начальный экстракт (`OriginalExtractBrix`, `OriginalExtractRevisionId`) берётся строго из текущей выбранной `OG` этой варки (без повторного деления на WCF). При отсутствии/непригодности `OG` (в том числе из-за несовместимой единицы смещения `OG`) → `Unavailable` (`MissingSelectedOriginalGravity` / `UnavailableOriginalGravity`); прямой перевод raw `Brix` в `FG` запрещён.
   - `Unknown` контекст → `Unavailable` с ключом политики `measurement_correction_unavailable` `1.0.0`.
 - **Объём (`Volume`):** `unit_conversion_volume` `1.0.0`, результат в `ml` (`L`, `ml`, `US_fl_oz`, `US_qt`, `US_gal`, включая явный `0`).
@@ -107,7 +108,7 @@
 ## Доверие, ошибки и replay
 
 - **Доступ:** `ICommandAccessService.CheckMutationAccess` проверяется до валидации и replay.
-- **Граница доверия (30 минут):** для замены и снятия роли действуют те же правила доверенного подтверждения `IBrewMeasurementConfirmationContext` (fail-closed `UnavailableBrewMeasurementConfirmationContext` по умолчанию, `SourceMessageId` или 32-байтовый `CallbackDigest`, дайджест никогда не попадает в tool/логи/JSON-аудит). Предпросмотр `BrewMeasurementSelectionPreview:v2` отражает фактические последствия по `OG`/`FG` и методу замера (`OG` влияет на `ABV`, зависимая `FG` рефрактометра с `AlcoholPresent` пересчитывается либо переходит в `Unavailable` при снятии `OG`, независимая `FG` не пересчитывается). Поставщик свидетельства обязан передавать `IssuedAtUtc`, `ExpiresAtUtc` и `ConfirmedAtUtc` в UTC с точностью **1 мкс** (кратно `10` тикам, отбросив остаток `100 нс` до передачи); субмикросекундное подтверждение не округляется и отклоняется (`Conflict`, `ConfirmedPreviewHash`). Проверка `IssuedAtUtc <= ConfirmedAtUtc <= now < ExpiresAtUtc` выполняется по серверному `TimeProvider` UTC (усечённому до 1 мкс) **после** чтения зависимостей и доверенного сообщения; этим же моментом `now` датируется запись (без замены `ConfirmedAtUtc`).
+- **Граница доверия (30 минут):** для замены и снятия роли действуют те же правила доверенного подтверждения `IBrewMeasurementConfirmationContext` (fail-closed `UnavailableBrewMeasurementConfirmationContext` по умолчанию, `SourceMessageId` или 32-байтовый `CallbackDigest`, дайджест никогда не попадает в tool/логи/JSON-аудит). Предпросмотр `BrewMeasurementSelectionPreview:v2` отражает фактические последствия по `OG`/`FG` и методу замера (`OG` влияет на `ABV`, зависимая `FG` рефрактометра с `AlcoholPresent` пересчитывается либо переходит в `Unavailable` при снятии `OG`, независимая `FG` не пересчитывается), а также по входам Tinseth IBU: для `PreBoilGravity` добавляется код `RolePreBoilGravityAffectsIbu` (при `Clear` также `IbuUnavailableWithoutPreBoilGravity` с явным текстом о недоступности Tinseth IBU без выбранной `PreBoilGravity`, без влияния на ABV/эффективность и без обещания готового пересчёта); для `PostBoilVolume` сохраняется `RoleVolumeCheckpointAffected:PostBoilVolume` и добавляется `RolePostBoilVolumeAffectsIbu` (при `Clear` также `IbuUnavailableWithoutPostBoilVolume` с явным текстом о недоступности Tinseth IBU без положительного `PostBoilVolume`). Изменившийся набор последствий инвалидирует только незавершённые preview, не уже записанные операции. Поставщик свидетельства обязан передавать `IssuedAtUtc`, `ExpiresAtUtc` и `ConfirmedAtUtc` в UTC с точностью **1 мкс** (кратно `10` тикам, отбросив остаток `100 нс` до передачи); субмикросекундное подтверждение не округляется и отклоняется (`Conflict`, `ConfirmedPreviewHash`). Проверка `IssuedAtUtc <= ConfirmedAtUtc <= now < ExpiresAtUtc` выполняется по серверному `TimeProvider` UTC (усечённому до 1 мкс) **после** чтения зависимостей и доверенного сообщения; этим же моментом `now` датируется запись (без замены `ConfirmedAtUtc`).
 - **Идемпотентность (replay) и неизменяемые связи аудита:** порядок блокировок `idempotency → Session` (при replay только `idempotency`, без чтения текущего `CurrentRevisionId`, роли, настроек, прибора, сессии и провайдера подтверждения). Повтор возвращает исходный ответ (`WasReplayed = true`) после последующих изменений и после истечения 30-минутного окна.
   - Новые `ChangeSelection` и `Correct` записывают основной аудит `BrewMeasurement` со `schemaVersion = 2` и обязательным целым `createdCorrectionCount` (`0..2`, по фактически вставленным строкам), а также в той же транзакции отдельную связь `DomainAudit` на каждую созданную поправку (`EntityKind = "MeasurementCorrection"`, `EntityId = CorrectionId`, `Action = "Created"`, `Details = null`, тот же `UserId`/`OperationId`/`CreatedAt`). При нуле поправок пустая связь не создаётся.
   - Replay проверяет точное множество записей аудита операции (один главный аудит + точная биекция связей без пропусков, дублей, лишних записей, неверных `Action`/`CreatedAt` и непустого `Details`), исторические ревизии (включая `OriginalExtractRevisionId`, владельца/сессию/замер, номер `> 0`, не `void`, точное совпадение `PreviousSelection`/`CurrentSelection`), строки `MeasurementCorrection` (все поля без пропусков nullable, точные десятичные значения, UTC `CreatedAt == CommittedAt`) и семантические инварианты даже при одинаковом искажении JSON и строки (`Volume → ml`, `Hydrometer → SG`, `Refractometer BeforeAlcohol → Brix`, `AlcoholPresent → SG` с обязательными OG ID/Brix, зависимая поправка после `Clear OG` строго `Unavailable` без OG ID/Brix).
