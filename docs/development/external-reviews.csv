@@ -26,7 +26,7 @@ brewbot-review-5e3dd14c6e36.md,dbe479f73ad64e6ca8b46c1adbf6b63e298da911fedd420e4
 brewbot-review-5f38bb559f7e.md,1243c2613724a7fae99ab05d3727f90bf3afb53b471e81bd2b63bfce6685af79,NEW,2026-12-19,Inventory only. Assessment pending.
 brewbot-review-b85a102111bf.md,0319e6d4f8323e04dd29e1275e27b9fec076612844745f782b7f10f265aa191b,NEW,2026-12-19,Inventory only. Assessment pending.
 brewbot-review-d81809263bba.md,e0b092935ab233b2821d3a880846ef23e0f509dcc0e4dd2fbe821471850c1a71,NEW,2026-12-19,Inventory only. Assessment pending.
-brewbot-review-2d4a1095feff.md,7be0ee8df23e1d746d17c86c98e4dbbb70b747c2efd6c0d755f7fe318fd43ce7,PARTIAL,2026-12-21,Items 1-2 addressed in 89258e4 BrewActualResultCalculator.Bitterness.cs and BrewActualResultBoilInputTests. Parent and selection integrity require WRITE checks. Display Brix and decimal reuse review open.
+brewbot-review-2d4a1095feff.md,7be0ee8df23e1d746d17c86c98e4dbbb70b747c2efd6c0d755f7fe318fd43ce7,PARTIAL,2026-12-21,Items 1-2 addressed in 89258e4 BrewActualResultCalculator.Bitterness.cs and BrewActualResultBoilInputTests. Item 3 verified at the loading boundary in BrewActualResultWriter and BrewActualResultWriterOwnershipTests per 2026-12-21-brew-actual-results-write-acceptance-codex.md. Display Brix and decimal reuse review open.
 brewbot-review-347f6dbd0bd5.md,cba23d86826f53c6648ccd115d9629190ef87cb4eb84b82f579246c9d5b1a6ce,NEW,2026-12-21,Inventory only. Findings pending assessment.
 brewbot-review-6dc9e7b5c2e5.md,ce962de1c089d6ae45e61b68274330c1cd362cf5efce40524b1e46acdd306531,NEW,2026-12-21,Inventory only. Findings pending assessment.
 brewbot-review-722b93c25f43.md,8d8251d9e671c0117046333139a718008b716eb1fa8b21f2220001dd03923671,NEW,2026-12-21,Inventory only. Findings pending assessment.

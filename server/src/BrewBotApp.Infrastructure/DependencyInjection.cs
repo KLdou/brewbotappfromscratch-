@@ -101,7 +101,7 @@ public static class DependencyInjection
         services.AddScoped<IBrewMeasurementCommands, BrewMeasurementCommands>();
         services.AddScoped<IBrewMeasurementSelectionCommands, BrewMeasurementSelectionCommands>();
         services.AddScoped<IBrewMeasurementCorrectionService, BrewMeasurementCorrectionService>();
-        services.AddScoped<IBrewActualResultCalculator, BrewActualResultCalculator>();
+        services.TryAddScoped<IBrewActualResultCalculator, BrewActualResultCalculator>();
         services.TryAddScoped<
             IBrewMeasurementConfirmationContext,
             UnavailableBrewMeasurementConfirmationContext
@@ -146,10 +146,12 @@ public static class DependencyInjection
             MeasurementCorrectionCalculator
         >();
         services.TryAddSingleton<IUnitConversionCalculator, UnitConversionCalculator>();
+        services.TryAddSingleton<IBrewRecipeAndBatchCalculator, BrewRecipeAndBatchCalculator>();
         services.TryAddScoped<
             IBrewMeasurementCorrectionService,
             BrewMeasurementCorrectionService
         >();
+        services.TryAddScoped<IBrewActualResultCalculator, BrewActualResultCalculator>();
         services.AddDbContext<BrewBotDbContext>(options =>
             options.UseNpgsql(
                 connectionString,
@@ -215,6 +217,7 @@ public static class DependencyInjection
         services.AddScoped<IBrewMeasurementSelectionWriteRepository>(sp =>
             sp.GetRequiredService<BrewMeasurementWriteRepository>()
         );
+        services.AddScoped<IBrewActualResultWriter, BrewActualResultWriter>();
         services.AddScoped<IWaterProfileReadRepository, WaterProfileReadRepository>();
         services.AddScoped<IWaterProfileWriteRepository, WaterProfileWriteRepository>();
         services.AddScoped<IWaterCalculationReadRepository, WaterCalculationReadRepository>();
