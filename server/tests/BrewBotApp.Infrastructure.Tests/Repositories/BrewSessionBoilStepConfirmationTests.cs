@@ -23,7 +23,13 @@ public sealed class BrewSessionBoilStepConfirmationTests
         var db = BrewSessionBoilStepTestData.CreateDummyDbContext(
             BrewSessionBoilStepTestData.BaseNow
         );
-        var repo = new BrewSessionBoilStepWriteRepository(uow, db, context, clock);
+        var repo = new BrewSessionBoilStepWriteRepository(
+            uow,
+            db,
+            context,
+            BrewSessionBoilStepTestData.CreateRealAutoRecalculator(uow, db),
+            clock
+        );
 
         session.Sessions.Add(
             BrewSessionBoilStepTestData.CreateSession(

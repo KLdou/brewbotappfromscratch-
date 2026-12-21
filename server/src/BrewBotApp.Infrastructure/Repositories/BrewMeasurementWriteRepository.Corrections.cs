@@ -99,6 +99,28 @@ public sealed partial class BrewMeasurementWriteRepository
         var now = NormalizeUtcToMicroseconds(this.timeProvider.GetUtcNow());
         var targetInput = BuildCorrectionInput(target);
         var outcome = this.correctionService.ComputeCorrection(targetInput, selectedOgInput);
+
+        var selectedRoles = await BuildSelectedRolesForMeasurementQueryable(
+                this.unitOfWork.GetTable<BrewMeasurementSelectionRow>(),
+                ownerId,
+                session.Id,
+                target.MeasurementId
+            )
+            .ToListAsync(cancellationToken);
+
+        var shouldRecalculate = false;
+        if (selectedRoles.Count > 0)
+        {
+            shouldRecalculate = await this.ShouldRecalculateAfterCorrectionAsync(
+                ownerId,
+                session,
+                target.RevisionId,
+                selectedRoles,
+                outcome,
+                cancellationToken
+            );
+        }
+
         var (correctionRow, correctionDto) = CreateCorrectionRow(ownerId, session.Id, outcome, now);
 
         var operationId = Guid.NewGuid();
@@ -164,7 +186,7 @@ public sealed partial class BrewMeasurementWriteRepository
         );
 
         session.UpdatedAt = now;
-        this.MarkSessionUpdatedAtModifiedIfAttached(session);
+        this.AdvanceSessionVersionOnce(session, nextSessionVersion);
 
         this.unitOfWork.Add(operation);
         this.unitOfWork.Add(correctionRow);
@@ -175,8 +197,19 @@ public sealed partial class BrewMeasurementWriteRepository
             this.unitOfWork.Add(link);
         }
 
-        var commitError = await this.CommitSinglePhaseMeasurementMutationAsync(
+        IReadOnlyDictionary<Guid, Guid>? createdByRevId = shouldRecalculate
+            ? new Dictionary<Guid, Guid> { [target.RevisionId] = correctionRow.Id }
+            : null;
+
+        var commitError = await this.CommitMeasurementMutationAsync(
             transaction,
+            session,
+            ownerId,
+            nextSessionVersion,
+            now,
+            shouldRecalculate,
+            createdByRevId,
+            audit,
             cancellationToken
         );
         if (commitError is not null)
@@ -185,6 +218,101 @@ public sealed partial class BrewMeasurementWriteRepository
         }
 
         return CommandResult<BrewMeasurementCorrectionResult>.Success(result);
+    }
+
+    private async Task<bool> ShouldRecalculateAfterCorrectionAsync(
+        Guid ownerId,
+        BrewSessionRow session,
+        Guid targetRevisionId,
+        IReadOnlyCollection<string> selectedRoles,
+        BrewMeasurementCorrectionOutcome outcome,
+        CancellationToken cancellationToken
+    )
+    {
+        if (!session.CurrentCalculationId.HasValue)
+        {
+            return true;
+        }
+
+        var currentScope = await BuildCalculationScopeQueryable(
+                this.unitOfWork.GetTable<BrewCalculationRow>(),
+                ownerId,
+                session.Id,
+                session.CurrentCalculationId.Value
+            )
+            .SingleOrDefaultAsync(cancellationToken);
+
+        if (!string.Equals(currentScope, "ActualResult", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var linkedInputs = await BuildCalculationInputCorrectionsQueryable(
+                this.unitOfWork.GetTable<CalculationMeasurementInputRow>(),
+                this.unitOfWork.GetTable<MeasurementCorrectionRow>(),
+                ownerId,
+                session.Id,
+                session.CurrentCalculationId.Value,
+                targetRevisionId,
+                selectedRoles
+            )
+            .ToListAsync(cancellationToken);
+
+        return !HasExactMatchingCorrectionForAllRoles(selectedRoles, linkedInputs, outcome);
+    }
+
+    private static bool HasExactMatchingCorrectionForAllRoles(
+        IReadOnlyCollection<string> selectedRoles,
+        IReadOnlyCollection<CalculationInputCorrectionContentProjection> linkedInputs,
+        BrewMeasurementCorrectionOutcome outcome
+    )
+    {
+        var byRole = new Dictionary<string, CalculationInputCorrectionContentProjection>(
+            StringComparer.Ordinal
+        );
+        foreach (var input in linkedInputs)
+        {
+            if (
+                input.Role is null
+                || !input.MatchedCorrectionId.HasValue
+                || !byRole.TryAdd(input.Role, input)
+            )
+            {
+                return false;
+            }
+        }
+
+        foreach (var role in selectedRoles)
+        {
+            if (
+                !byRole.TryGetValue(role, out var row)
+                || !string.Equals(row.FormulaKey, outcome.FormulaKey, StringComparison.Ordinal)
+                || !string.Equals(
+                    row.FormulaVersion,
+                    outcome.FormulaVersion,
+                    StringComparison.Ordinal
+                )
+                || !string.Equals(row.State, outcome.State, StringComparison.Ordinal)
+                || row.CorrectedValue != outcome.CorrectedValue
+                || !string.Equals(
+                    row.CorrectedUnit,
+                    outcome.CorrectedUnit,
+                    StringComparison.Ordinal
+                )
+                || row.OriginalExtractRevisionId != outcome.OriginalExtractRevisionId
+                || row.OriginalExtractBrix != outcome.OriginalExtractBrix
+                || !string.Equals(
+                    row.UnavailableReason,
+                    outcome.UnavailableReason,
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static BrewMeasurementCorrectionInput BuildCorrectionInput(
@@ -387,19 +515,50 @@ public sealed partial class BrewMeasurementWriteRepository
         return (result, null);
     }
 
-    private async Task<CommandError?> CommitSinglePhaseMeasurementMutationAsync(
+    private async Task<CommandError?> CommitMeasurementMutationAsync(
         IUnitOfWorkTransaction transaction,
+        BrewSessionRow session,
+        Guid ownerId,
+        long nextSessionVersion,
+        DateTimeOffset now,
+        bool shouldRecalculate,
+        IReadOnlyDictionary<Guid, Guid>? operationCreatedCorrectionIdsByRevisionId,
+        DomainAuditRow audit,
         CancellationToken cancellationToken
     )
     {
         try
         {
             await this.unitOfWork.SaveChangesAsync(cancellationToken);
+            if (shouldRecalculate)
+            {
+                var recalcResult =
+                    await this.actualResultAutoRecalculator.ApplyAfterDomainFlushAsync(
+                        session,
+                        new BrewActualResultWriteContext(
+                            ownerId,
+                            session.Id,
+                            nextSessionVersion,
+                            now,
+                            operationCreatedCorrectionIdsByRevisionId
+                        ),
+                        cancellationToken
+                    );
+                if (!recalcResult.IsSuccess)
+                {
+                    audit.Details?.Dispose();
+                    await transaction.DisposeAsync();
+                    return recalcResult.Error
+                        ?? new CommandError(CommandFailureKind.InvalidData, "Calculation");
+                }
+            }
+
             await transaction.CommitAsync(cancellationToken);
             return null;
         }
         catch (DbUpdateConcurrencyException)
         {
+            audit.Details?.Dispose();
             return new CommandError(
                 CommandFailureKind.Conflict,
                 "ExpectedSessionConcurrencyVersion"
@@ -414,7 +573,13 @@ public sealed partial class BrewMeasurementWriteRepository
                     }
             )
         {
+            audit.Details?.Dispose();
             return new CommandError(CommandFailureKind.Conflict, "IdempotencyKey");
+        }
+        catch
+        {
+            audit.Details?.Dispose();
+            throw;
         }
     }
 

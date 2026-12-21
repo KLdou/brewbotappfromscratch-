@@ -64,7 +64,13 @@ public sealed class BrewMeasurementWritePreBoilGravityTests
         Assert.Equal(12.5m, setRef.Value.Corrections[0].CorrectedValue);
         Assert.Equal("Brix", setRef.Value.Corrections[0].CorrectedUnit);
         Assert.Null(setRef.Value.Corrections[0].OriginalExtractRevisionId);
-        Assert.Null(uow.Sessions[0].CurrentCalculationId);
+        Assert.NotNull(uow.Sessions[0].CurrentCalculationId);
+        Assert.Contains(
+            uow.Calculations,
+            c =>
+                c.Id == uow.Sessions[0].CurrentCalculationId
+                && string.Equals(c.Scope, "ActualResult", StringComparison.Ordinal)
+        );
         Assert.Equal(6L, uow.Sessions[0].ConcurrencyVersion);
         var selected = Assert.Single(uow.Selections);
         Assert.Equal(refM.Id, selected.MeasurementId);
@@ -367,6 +373,23 @@ public sealed class BrewMeasurementWritePreBoilGravityTests
             )
         );
         Assert.True(s1.IsSuccess);
+        uow.Calculations.Add(
+            new BrewCalculationRow
+            {
+                Id = calcId,
+                UserId = ownerId,
+                BrewPlanId = uow.Sessions[0].BrewPlanId,
+                PlanRevisionId = uow.Sessions[0].PlanRevisionId,
+                BrewSessionId = sessionId,
+                Scope = "ActualForecast",
+                PlanVersion = 1L,
+                SessionVersion = uow.Sessions[0].ConcurrencyVersion,
+                EngineVersion = "1.0.0",
+                EfficiencySource = "Unknown",
+                MissingInputCodes = [],
+                CreatedAt = baseNow,
+            }
+        );
         uow.Sessions[0].CurrentCalculationId = calcId;
 
         var savesBeforeReplacePreview = uow.SaveChangesCallCount;
@@ -465,7 +488,13 @@ public sealed class BrewMeasurementWritePreBoilGravityTests
         );
         var repOk = await repo.ChangeSelectionAsync(ownerId, repCmd);
         Assert.True(repOk.IsSuccess && repOk.Value!.Committed);
-        Assert.Null(uow.Sessions[0].CurrentCalculationId);
+        Assert.NotNull(uow.Sessions[0].CurrentCalculationId);
+        Assert.Contains(
+            uow.Calculations,
+            c =>
+                c.Id == uow.Sessions[0].CurrentCalculationId
+                && string.Equals(c.Scope, "ActualResult", StringComparison.Ordinal)
+        );
         Assert.Single(
             uow.Audits,
             a => a.OperationId == repOk.Value.OperationId && a.EntityKind == "MeasurementCorrection"
@@ -534,7 +563,13 @@ public sealed class BrewMeasurementWritePreBoilGravityTests
         Assert.True(revOk.IsSuccess && revOk.Value!.Committed);
         Assert.Equal(2, revOk.Value.RevisionNumber);
         Assert.Equal(8L, uow.Sessions[0].ConcurrencyVersion);
-        Assert.Null(uow.Sessions[0].CurrentCalculationId);
+        Assert.NotNull(uow.Sessions[0].CurrentCalculationId);
+        Assert.Contains(
+            uow.Calculations,
+            c =>
+                c.Id == uow.Sessions[0].CurrentCalculationId
+                && string.Equals(c.Scope, "ActualResult", StringComparison.Ordinal)
+        );
         Assert.Equal(pbg2M.Id, uow.Selections.Single().MeasurementId);
         Assert.Single(uow.Corrections, c => c.MeasurementRevisionId == pbg2R1.Id);
         Assert.Single(uow.Corrections, c => c.MeasurementRevisionId == revOk.Value.RevisionId);
@@ -822,37 +857,30 @@ public sealed class BrewMeasurementWritePreBoilGravityTests
         BrewMeasurementWriteRepositoryTests.MeasurementCapturingUnitOfWork uow,
         IBrewMeasurementConfirmationContext conf,
         DateTimeOffset now
-    ) =>
-        new(
+    )
+    {
+        var db = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(now);
+        return new(
             uow,
-            BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(now),
+            db,
             conf,
             BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
             new BrewMeasurementWriteRepositoryTests.FixedTimeProvider(now)
         );
+    }
 
     private static void SeedSession(
         BrewMeasurementWriteRepositoryTests.MeasurementCapturingUnitOfWork uow,
         long version,
         Guid? calcId
-    )
-    {
-        uow.Sessions.Add(
-            new BrewSessionRow
-            {
-                Id = sessionId,
-                UserId = ownerId,
-                BrewPlanId = Guid.NewGuid(),
-                PlanRevisionId = Guid.NewGuid(),
-                Status = "Brewing",
-                CurrentCalculationId = calcId,
-                StartedAt = baseNow.AddHours(-2),
-                CreatedAt = baseNow.AddHours(-2),
-                UpdatedAt = baseNow.AddHours(-1),
-                ConcurrencyVersion = version,
-            }
+    ) =>
+        BrewMeasurementWriteRepositoryTests.SeedSession(
+            uow,
+            "Brewing",
+            version: version,
+            currentCalculationId: calcId
         );
-    }
 
     private static (BrewMeasurementRow M, MeasurementRevisionRow R) SeedRefractometer(
         BrewMeasurementWriteRepositoryTests.MeasurementCapturingUnitOfWork uow,

@@ -501,9 +501,8 @@ public sealed partial class BrewMeasurementWriteRepository
             correctionRows
         );
 
-        session.CurrentCalculationId = null;
         session.UpdatedAt = now;
-        this.MarkSessionUpdatedAtModifiedIfAttached(session);
+        this.AdvanceSessionVersionOnce(session, nextSessionVersion);
 
         this.unitOfWork.Add(operation);
         foreach (var row in correctionRows)
@@ -518,8 +517,20 @@ public sealed partial class BrewMeasurementWriteRepository
             this.unitOfWork.Add(link);
         }
 
-        var commitError = await this.CommitSinglePhaseMeasurementMutationAsync(
+        IReadOnlyDictionary<Guid, Guid>? createdByRevId =
+            correctionRows.Count == 0
+                ? null
+                : correctionRows.ToDictionary(r => r.MeasurementRevisionId, r => r.Id);
+
+        var commitError = await this.CommitMeasurementMutationAsync(
             transaction,
+            session,
+            ownerId,
+            nextSessionVersion,
+            now,
+            shouldRecalculate: true,
+            createdByRevId,
+            audit,
             cancellationToken
         );
         if (commitError is not null)

@@ -7,6 +7,7 @@ using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Communication;
 using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
 using BrewBotApp.Infrastructure.Persistence.Models.Identity;
+using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
 using BrewBotApp.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
 
@@ -45,6 +46,7 @@ public sealed class BrewMeasurementWriteScopeTests
             db,
             confirmation,
             BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -235,6 +237,7 @@ public sealed class BrewMeasurementWriteScopeTests
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
             BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -371,6 +374,7 @@ public sealed class BrewMeasurementWriteScopeTests
             db,
             confirmation,
             BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -465,8 +469,14 @@ public sealed class BrewMeasurementWriteScopeTests
         Assert.Equal(0, session.AddCount);
         Assert.Equal(3, session.RollbackCount);
         Assert.False(db.ChangeTracker.HasChanges());
+        Assert.Equal(
+            5L,
+            db.ChangeTracker.Entries<BrewSessionRow>()
+                .Single(e => e.Entity.Id == sessionId)
+                .OriginalValues.GetValue<long>(nameof(BrewSessionRow.ConcurrencyVersion))
+        );
 
-        // 5. Scope A confirms previewA2 -> commits cleanly with single version advance (5 -> 6) and fresh original token (5)
+        // 5. Scope A confirms previewA2 -> commits cleanly with single version advance (5 -> 6) and accepted token (6)
         confirmation.Current = new BrewMeasurementConfirmation(
             ownerId,
             "BrewMeasurementSelectionChange",
@@ -508,7 +518,7 @@ public sealed class BrewMeasurementWriteScopeTests
             .ChangeTracker.Entries<BrewSessionRow>()
             .Single(e => e.Entity.Id == sessionId);
         Assert.Equal(
-            5L,
+            6L,
             trackedSessionEntry.OriginalValues.GetValue<long>(
                 nameof(BrewSessionRow.ConcurrencyVersion)
             )
@@ -531,6 +541,7 @@ public sealed class BrewMeasurementWriteScopeTests
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
             BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -632,13 +643,66 @@ public sealed class BrewMeasurementWriteScopeTests
     {
         var s = new IdentityMapUnitOfWorkSession(db);
         var opId = Guid.NewGuid();
+        var planId = Guid.NewGuid();
+        var planRevisionId = Guid.NewGuid();
+        s.Plans.Add(
+            new BrewPlanRow
+            {
+                Id = planId,
+                UserId = ownerId,
+                SourceRecipeVersionId = Guid.NewGuid(),
+                SourceRecipeName = "Scope Test Recipe",
+                SchedulePrecision = "Date",
+                CurrentRevisionId = planRevisionId,
+                FrozenRevisionId = planRevisionId,
+                Name = "Scope Test Plan",
+                Status = "Confirmed",
+                CreatedAt = fixedNow.AddDays(-2),
+                UpdatedAt = fixedNow.AddDays(-2),
+                ConcurrencyVersion = 1L,
+            }
+        );
+        s.PlanRevisions.Add(
+            new BrewPlanRevisionRow
+            {
+                Id = planRevisionId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                SourceRecipeVersionId = Guid.NewGuid(),
+                RevisionNumber = 1,
+                NameSnapshot = "Scope Test Plan",
+                TargetVolumeMl = 20_000m,
+                CreatedAt = fixedNow.AddDays(-2),
+            }
+        );
+        foreach (var cId in new[] { calc1Id, calc2Id })
+        {
+            s.Calculations.Add(
+                new BrewCalculationRow
+                {
+                    Id = cId,
+                    UserId = ownerId,
+                    BrewPlanId = planId,
+                    PlanRevisionId = planRevisionId,
+                    BrewSessionId = sessionId,
+                    Scope = "ActualForecast",
+                    PlanVersion = 1L,
+                    SessionVersion = 4L,
+                    EngineVersion = "1.0.0",
+                    EfficiencySource = "Unknown",
+                    MissingInputCodes = [],
+                    CreatedAt = fixedNow.AddDays(-1),
+                }
+            );
+        }
+
         s.Sessions.Add(
             new BrewSessionRow
             {
                 Id = sessionId,
                 UserId = ownerId,
-                BrewPlanId = Guid.NewGuid(),
-                PlanRevisionId = Guid.NewGuid(),
+                BrewPlanId = planId,
+                PlanRevisionId = planRevisionId,
                 Status = "Fermenting",
                 StartedAt = fixedNow.AddDays(-2),
                 CurrentCalculationId = currentCalcId,
@@ -736,7 +800,14 @@ public sealed class BrewMeasurementWriteScopeTests
         public List<DomainOperationRow> Operations { get; } = [];
         public List<DomainAuditRow> Audits { get; } = [];
         public List<BrewSessionRow> Sessions { get; } = [];
+        public List<BrewPlanRow> Plans { get; } = [];
+        public List<BrewPlanRevisionRow> PlanRevisions { get; } = [];
         public List<BrewSessionStepRow> Steps { get; } = [];
+        public List<BrewIngredientUsageRow> Usages { get; } = [];
+        public List<BrewUsageRevisionRow> UsageRevisions { get; } = [];
+        public List<BrewCalculationRow> Calculations { get; } = [];
+        public List<CalculationMeasurementInputRow> CalculationMeasurementInputs { get; } = [];
+        public List<CalculationUsageInputRow> CalculationUsageInputs { get; } = [];
         public List<UserSettingsRow> Settings { get; } = [];
         public List<MeasurementDeviceRow> Devices { get; } = [];
         public List<EquipmentRow> Equipment { get; } = [];
@@ -803,6 +874,48 @@ public sealed class BrewMeasurementWriteScopeTests
             if (typeof(T) == typeof(BrewSessionStepRow))
             {
                 return (IQueryable<T>)new TestAsyncEnumerable<BrewSessionStepRow>(this.Steps);
+            }
+
+            if (typeof(T) == typeof(BrewPlanRow))
+            {
+                return (IQueryable<T>)new TestAsyncEnumerable<BrewPlanRow>(this.Plans);
+            }
+
+            if (typeof(T) == typeof(BrewPlanRevisionRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<BrewPlanRevisionRow>(this.PlanRevisions);
+            }
+
+            if (typeof(T) == typeof(BrewIngredientUsageRow))
+            {
+                return (IQueryable<T>)new TestAsyncEnumerable<BrewIngredientUsageRow>(this.Usages);
+            }
+
+            if (typeof(T) == typeof(BrewUsageRevisionRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<BrewUsageRevisionRow>(this.UsageRevisions);
+            }
+
+            if (typeof(T) == typeof(BrewCalculationRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<BrewCalculationRow>(this.Calculations);
+            }
+
+            if (typeof(T) == typeof(CalculationMeasurementInputRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<CalculationMeasurementInputRow>(
+                        this.CalculationMeasurementInputs
+                    );
+            }
+
+            if (typeof(T) == typeof(CalculationUsageInputRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<CalculationUsageInputRow>(this.CalculationUsageInputs);
             }
 
             if (typeof(T) == typeof(UserSettingsRow))
@@ -1005,6 +1118,15 @@ public sealed class BrewMeasurementWriteScopeTests
                 case BrewEventRow ev:
                     this.Events.Add(ev);
                     break;
+                case BrewCalculationRow calc:
+                    this.Calculations.Add(calc);
+                    break;
+                case CalculationMeasurementInputRow mi:
+                    this.CalculationMeasurementInputs.Add(mi);
+                    break;
+                case CalculationUsageInputRow ui:
+                    this.CalculationUsageInputs.Add(ui);
+                    break;
                 default:
                     throw new NotSupportedException($"Unexpected Add {typeof(T).Name}");
             }
@@ -1050,15 +1172,22 @@ public sealed class BrewMeasurementWriteScopeTests
             db.ChangeTracker.DetectChanges();
             foreach (var entry in db.ChangeTracker.Entries().ToList())
             {
-                if (entry.State is EntityState.Added or EntityState.Modified)
+                if (
+                    entry.Entity is BrewSessionRow trackedSession
+                    && entry.State == EntityState.Modified
+                    && entry.Property(nameof(BrewSessionRow.UpdatedAt)).IsModified
+                )
                 {
-                    entry.State = EntityState.Unchanged;
-                }
-                else if (entry.State == EntityState.Deleted)
-                {
-                    entry.State = EntityState.Detached;
+                    trackedSession.ConcurrencyVersion++;
+                    var backing = this.Sessions.FirstOrDefault(s => s.Id == trackedSession.Id);
+                    if (backing is not null)
+                    {
+                        backing.ConcurrencyVersion = trackedSession.ConcurrencyVersion;
+                    }
                 }
             }
+
+            db.ChangeTracker.AcceptAllChanges();
 
             return Task.CompletedTask;
         }

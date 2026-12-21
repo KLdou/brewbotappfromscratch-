@@ -399,5 +399,76 @@ public sealed class BrewMeasurementWriteSqlTranslationTests
         );
         Assert.Contains("original_extract_brix", histCorrsSql, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("ORDER BY", histCorrsSql, StringComparison.OrdinalIgnoreCase);
+
+        var selectedRolesSql = BrewMeasurementWriteRepository
+            .BuildSelectedRolesForMeasurementQueryable(
+                db.Set<BrewMeasurementSelectionRow>(),
+                ownerId,
+                sessionId,
+                measurementId
+            )
+            .ToQueryString();
+        Assert.Contains(
+            "brew_measurement_selection",
+            selectedRolesSql,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.Contains("user_id", selectedRolesSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("brew_session_id", selectedRolesSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("measurement_id", selectedRolesSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("role", selectedRolesSql, StringComparison.OrdinalIgnoreCase);
+
+        var calcScopeSql = BrewMeasurementWriteRepository
+            .BuildCalculationScopeQueryable(
+                db.Set<BrewCalculationRow>(),
+                ownerId,
+                sessionId,
+                stepId
+            )
+            .ToQueryString();
+        Assert.Contains("brew_calculation", calcScopeSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("user_id", calcScopeSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("brew_session_id", calcScopeSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("scope", calcScopeSql, StringComparison.OrdinalIgnoreCase);
+
+        var calcInputCorrsSql = BrewMeasurementWriteRepository
+            .BuildCalculationInputCorrectionsQueryable(
+                db.Set<CalculationMeasurementInputRow>(),
+                db.Set<MeasurementCorrectionRow>(),
+                ownerId,
+                sessionId,
+                stepId,
+                deviceId,
+                ["OG", "FG"]
+            )
+            .ToQueryString();
+        Assert.Contains(
+            "calculation_measurement_input",
+            calcInputCorrsSql,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.Contains(
+            "measurement_correction",
+            calcInputCorrsSql,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.Contains("LEFT JOIN", calcInputCorrsSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("formula_key", calcInputCorrsSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("formula_version", calcInputCorrsSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(
+            "original_extract_revision_id",
+            calcInputCorrsSql,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.Contains(
+            "original_extract_brix",
+            calcInputCorrsSql,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.Contains(
+            "unavailable_reason",
+            calcInputCorrsSql,
+            StringComparison.OrdinalIgnoreCase
+        );
     }
 }

@@ -531,12 +531,10 @@ public sealed partial class BrewMeasurementWriteRepository
                 var (fgCorrRow, _) = CreateCorrectionRow(ownerId, session.Id, fgOutcome, now);
                 autoCorrections.Add(fgCorrRow);
             }
-
-            session.CurrentCalculationId = null;
         }
 
         session.UpdatedAt = now;
-        this.MarkSessionUpdatedAtModifiedIfAttached(session);
+        this.AdvanceSessionVersionOnce(session, nextSessionVersion);
 
         this.unitOfWork.Add(operation);
         this.unitOfWork.Add(newRevision);
@@ -548,12 +546,23 @@ public sealed partial class BrewMeasurementWriteRepository
         this.unitOfWork.Add(brewEvent);
         this.unitOfWork.Add(audit);
 
+        IReadOnlyDictionary<Guid, Guid>? createdByRevId =
+            autoCorrections.Count == 0
+                ? null
+                : autoCorrections.ToDictionary(r => r.MeasurementRevisionId, r => r.Id);
+
         var commitError = await this.CommitTwoPhaseMeasurementRevisionAsync(
             transaction,
+            session,
+            ownerId,
+            nextSessionVersion,
             measurement,
             newRevisionId,
             now,
             advanceMeasurementVersion: true,
+            shouldRecalculate: selectedRoles.Count > 0,
+            createdByRevId,
+            audit,
             cancellationToken
         );
         if (commitError is not null)

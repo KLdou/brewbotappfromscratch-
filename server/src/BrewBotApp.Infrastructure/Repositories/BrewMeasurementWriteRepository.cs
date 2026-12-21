@@ -18,6 +18,7 @@ public sealed partial class BrewMeasurementWriteRepository(
     BrewBotDbContext dbContext,
     IBrewMeasurementConfirmationContext confirmationContext,
     IBrewMeasurementCorrectionService correctionService,
+    IBrewActualResultAutoRecalculator actualResultAutoRecalculator,
     TimeProvider? timeProvider = null
 ) : IBrewMeasurementWriteRepository, IBrewMeasurementSelectionWriteRepository
 {
@@ -41,6 +42,9 @@ public sealed partial class BrewMeasurementWriteRepository(
         confirmationContext ?? throw new ArgumentNullException(nameof(confirmationContext));
     private readonly IBrewMeasurementCorrectionService correctionService =
         correctionService ?? throw new ArgumentNullException(nameof(correctionService));
+    private readonly IBrewActualResultAutoRecalculator actualResultAutoRecalculator =
+        actualResultAutoRecalculator
+        ?? throw new ArgumentNullException(nameof(actualResultAutoRecalculator));
     private readonly TimeProvider timeProvider = timeProvider ?? TimeProvider.System;
 
     public async Task<CommandResult<BrewMeasurementWriteResult>> RecordAsync(
@@ -207,7 +211,7 @@ public sealed partial class BrewMeasurementWriteRepository(
         };
 
         session.UpdatedAt = now;
-        this.MarkSessionUpdatedAtModifiedIfAttached(session);
+        this.AdvanceSessionVersionOnce(session, nextSessionVersion);
 
         this.unitOfWork.Add(operation);
         this.unitOfWork.Add(measurement);
@@ -217,10 +221,16 @@ public sealed partial class BrewMeasurementWriteRepository(
 
         var commitError = await this.CommitTwoPhaseMeasurementRevisionAsync(
             transaction,
+            session,
+            ownerId,
+            nextSessionVersion,
             measurement,
             revisionId,
             now,
             advanceMeasurementVersion: false,
+            shouldRecalculate: false,
+            operationCreatedCorrectionIdsByRevisionId: null,
+            audit,
             cancellationToken
         );
         if (commitError is not null)
@@ -952,21 +962,31 @@ public sealed partial class BrewMeasurementWriteRepository(
         return (device, null);
     }
 
-    private void MarkSessionUpdatedAtModifiedIfAttached(BrewSessionRow session)
+    private void AdvanceSessionVersionOnce(BrewSessionRow session, long nextVersion)
     {
         var entry = this.dbContext.Entry(session);
         if (entry.State != EntityState.Detached)
         {
             entry.Property(x => x.UpdatedAt).IsModified = true;
         }
+        else
+        {
+            session.ConcurrencyVersion = nextVersion;
+        }
     }
 
     private async Task<CommandError?> CommitTwoPhaseMeasurementRevisionAsync(
         IUnitOfWorkTransaction transaction,
+        BrewSessionRow session,
+        Guid ownerId,
+        long nextSessionVersion,
         BrewMeasurementRow measurement,
         Guid newRevisionId,
         DateTimeOffset now,
         bool advanceMeasurementVersion,
+        bool shouldRecalculate,
+        IReadOnlyDictionary<Guid, Guid>? operationCreatedCorrectionIdsByRevisionId,
+        DomainAuditRow audit,
         CancellationToken cancellationToken
     )
     {
@@ -986,11 +1006,35 @@ public sealed partial class BrewMeasurementWriteRepository(
                 await this.unitOfWork.SaveChangesAsync(cancellationToken);
             }
 
+            if (shouldRecalculate)
+            {
+                var recalcResult =
+                    await this.actualResultAutoRecalculator.ApplyAfterDomainFlushAsync(
+                        session,
+                        new BrewActualResultWriteContext(
+                            ownerId,
+                            session.Id,
+                            nextSessionVersion,
+                            now,
+                            operationCreatedCorrectionIdsByRevisionId
+                        ),
+                        cancellationToken
+                    );
+                if (!recalcResult.IsSuccess)
+                {
+                    audit.Details?.Dispose();
+                    await transaction.DisposeAsync();
+                    return recalcResult.Error
+                        ?? new CommandError(CommandFailureKind.InvalidData, "Calculation");
+                }
+            }
+
             await transaction.CommitAsync(cancellationToken);
             return null;
         }
         catch (DbUpdateConcurrencyException)
         {
+            audit.Details?.Dispose();
             return new CommandError(
                 CommandFailureKind.Conflict,
                 "ExpectedSessionConcurrencyVersion"
@@ -1005,6 +1049,7 @@ public sealed partial class BrewMeasurementWriteRepository(
                     }
             )
         {
+            audit.Details?.Dispose();
             return new CommandError(CommandFailureKind.Conflict, "IdempotencyKey");
         }
         catch (DbUpdateException exception)
@@ -1016,7 +1061,13 @@ public sealed partial class BrewMeasurementWriteRepository(
                     }
             )
         {
+            audit.Details?.Dispose();
             return new CommandError(CommandFailureKind.InvalidData, "CurrentRevisionId");
+        }
+        catch
+        {
+            audit.Details?.Dispose();
+            throw;
         }
     }
 }

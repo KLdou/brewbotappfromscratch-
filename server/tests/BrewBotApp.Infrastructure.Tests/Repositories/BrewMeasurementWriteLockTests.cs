@@ -52,6 +52,7 @@ public sealed class BrewMeasurementWriteLockTests
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
             BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
             new BrewMeasurementWriteRepositoryTests.FixedTimeProvider(fixedNow)
         );
 
@@ -107,6 +108,7 @@ public sealed class BrewMeasurementWriteLockTests
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
             BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
             new BrewMeasurementWriteRepositoryTests.FixedTimeProvider(fixedNow)
         );
 
@@ -200,6 +202,7 @@ public sealed class BrewMeasurementWriteLockTests
             db,
             confirmationContext,
             BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
             new BrewMeasurementWriteRepositoryTests.FixedTimeProvider(fixedNow)
         );
 

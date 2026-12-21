@@ -7,12 +7,14 @@ using BrewBotApp.Application.BrewMeasurements.Models.Commands;
 using BrewBotApp.Application.Common.Commands;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.BrewingCalculations.Measurements;
+using BrewBotApp.BrewingCalculations.Recipes;
 using BrewBotApp.BrewingCalculations.Units;
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Communication;
 using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
 using BrewBotApp.Infrastructure.Persistence.Models.Identity;
+using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
 using BrewBotApp.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -50,6 +52,7 @@ public sealed class BrewMeasurementWriteRepositoryTests
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
             CreateRealCorrectionService(),
+            CreateRealAutoRecalculator(uow, db),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -101,6 +104,7 @@ public sealed class BrewMeasurementWriteRepositoryTests
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
             CreateRealCorrectionService(),
+            CreateRealAutoRecalculator(uow, db),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -156,6 +160,7 @@ public sealed class BrewMeasurementWriteRepositoryTests
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
             CreateRealCorrectionService(),
+            CreateRealAutoRecalculator(uow, db),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -243,6 +248,7 @@ public sealed class BrewMeasurementWriteRepositoryTests
             db,
             confirmationContext,
             CreateRealCorrectionService(),
+            CreateRealAutoRecalculator(uow, db),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -343,7 +349,7 @@ public sealed class BrewMeasurementWriteRepositoryTests
         Assert.Equal("ConfirmedPreviewHash", wrongHash.Error?.Field);
         Assert.True(uow.LastTransaction!.RolledBackCleanly);
 
-        // 4. Confirm with exact PreviewHash + trusted confirmation -> commits R2, session v6, role retained, CurrentCalculationId cleared
+        // 4. Confirm with exact PreviewHash + trusted confirmation -> commits R2, session v6, role retained, CurrentCalculationId updated
         var confirmed = await repo.ReviseAsync(
             ownerId,
             PrepareRevise(
@@ -365,7 +371,14 @@ public sealed class BrewMeasurementWriteRepositoryTests
         Assert.Equal(confirmed.Value.RevisionId, uow.Measurements[0].CurrentRevisionId);
         Assert.Single(uow.Selections);
         Assert.Equal("OG", uow.Selections[0].Role);
-        Assert.Null(uow.Sessions[0].CurrentCalculationId);
+        Assert.NotNull(uow.Sessions[0].CurrentCalculationId);
+        Assert.NotEqual(calcId, uow.Sessions[0].CurrentCalculationId);
+        Assert.Contains(
+            uow.Calculations,
+            c =>
+                c.Id == uow.Sessions[0].CurrentCalculationId
+                && string.Equals(c.Scope, "ActualResult", StringComparison.Ordinal)
+        );
         Assert.Equal("MeasurementRevised", uow.Events[^1].Kind);
         Assert.Equal(previewRes.Value.Preview.PreviewHash, uow.Operations[^1].ConfirmedPreviewHash);
         Assert.Equal(fixedNow, uow.Operations[^1].ConfirmedAt);
@@ -385,6 +398,7 @@ public sealed class BrewMeasurementWriteRepositoryTests
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
             CreateRealCorrectionService(),
+            CreateRealAutoRecalculator(uow, db),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -524,6 +538,7 @@ public sealed class BrewMeasurementWriteRepositoryTests
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
             CreateRealCorrectionService(),
+            CreateRealAutoRecalculator(uow, db),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -699,6 +714,7 @@ public sealed class BrewMeasurementWriteRepositoryTests
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
             CreateRealCorrectionService(),
+            CreateRealAutoRecalculator(uow, db),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -883,6 +899,7 @@ public sealed class BrewMeasurementWriteRepositoryTests
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
             CreateRealCorrectionService(),
+            CreateRealAutoRecalculator(uow, db),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -1056,13 +1073,45 @@ public sealed class BrewMeasurementWriteRepositoryTests
         DateTimeOffset? updatedAt = null
     )
     {
+        var planId = Guid.NewGuid();
+        var planRevisionId = Guid.NewGuid();
+        uow.Plans.Add(
+            new BrewPlanRow
+            {
+                Id = planId,
+                UserId = ownerId,
+                SourceRecipeVersionId = Guid.NewGuid(),
+                SourceRecipeName = "Test Recipe",
+                SchedulePrecision = "Date",
+                CurrentRevisionId = planRevisionId,
+                FrozenRevisionId = planRevisionId,
+                Name = "Test Plan",
+                Status = "Confirmed",
+                CreatedAt = fixedNow.AddDays(-2),
+                UpdatedAt = fixedNow.AddDays(-2),
+                ConcurrencyVersion = 1L,
+            }
+        );
+        uow.PlanRevisions.Add(
+            new BrewPlanRevisionRow
+            {
+                Id = planRevisionId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                SourceRecipeVersionId = Guid.NewGuid(),
+                RevisionNumber = 1,
+                NameSnapshot = "Test Plan",
+                TargetVolumeMl = 20_000m,
+                CreatedAt = fixedNow.AddDays(-2),
+            }
+        );
         uow.Sessions.Add(
             new BrewSessionRow
             {
                 Id = sessionId,
                 UserId = ownerId,
-                BrewPlanId = Guid.NewGuid(),
-                PlanRevisionId = Guid.NewGuid(),
+                BrewPlanId = planId,
+                PlanRevisionId = planRevisionId,
                 Status = status,
                 StartedAt = fixedNow.AddDays(-2),
                 CurrentCalculationId = currentCalculationId,
@@ -1071,6 +1120,26 @@ public sealed class BrewMeasurementWriteRepositoryTests
                 ConcurrencyVersion = version,
             }
         );
+        if (currentCalculationId.HasValue)
+        {
+            uow.Calculations.Add(
+                new BrewCalculationRow
+                {
+                    Id = currentCalculationId.Value,
+                    UserId = ownerId,
+                    BrewPlanId = planId,
+                    PlanRevisionId = planRevisionId,
+                    BrewSessionId = sessionId,
+                    Scope = "ActualForecast",
+                    PlanVersion = 1L,
+                    SessionVersion = version,
+                    EngineVersion = "1.0.0",
+                    EfficiencySource = "Unknown",
+                    MissingInputCodes = [],
+                    CreatedAt = fixedNow.AddDays(-1),
+                }
+            );
+        }
     }
 
     internal static void SeedSettings(
@@ -1146,6 +1215,23 @@ public sealed class BrewMeasurementWriteRepositoryTests
     internal static BrewMeasurementCorrectionService CreateRealCorrectionService() =>
         new(new MeasurementCorrectionCalculator(), new UnitConversionCalculator());
 
+    internal static IBrewActualResultAutoRecalculator CreateRealAutoRecalculator(
+        IUnitOfWork uow,
+        BrewBotDbContext db
+    ) =>
+        new BrewActualResultAutoRecalculator(
+            uow,
+            db,
+            new BrewActualResultWriter(
+                uow,
+                new BrewActualResultCalculator(
+                    CreateRealCorrectionService(),
+                    new MeasurementCorrectionCalculator(),
+                    new BrewRecipeAndBatchCalculator()
+                )
+            )
+        );
+
     internal static BrewBotDbContext CreateDummyDbContext(
         DateTimeOffset now,
         List<long>? capturedLocks = null
@@ -1164,6 +1250,13 @@ public sealed class BrewMeasurementWriteRepositoryTests
         public List<DomainAuditRow> Audits { get; } = [];
         public List<BrewSessionRow> Sessions { get; } = [];
         public List<BrewSessionStepRow> Steps { get; } = [];
+        public List<BrewPlanRow> Plans { get; } = [];
+        public List<BrewPlanRevisionRow> PlanRevisions { get; } = [];
+        public List<BrewIngredientUsageRow> Usages { get; } = [];
+        public List<BrewUsageRevisionRow> UsageRevisions { get; } = [];
+        public List<BrewCalculationRow> Calculations { get; } = [];
+        public List<CalculationMeasurementInputRow> CalculationMeasurementInputs { get; } = [];
+        public List<CalculationUsageInputRow> CalculationUsageInputs { get; } = [];
         public List<UserSettingsRow> Settings { get; } = [];
         public List<MeasurementDeviceRow> Devices { get; } = [];
         public List<EquipmentRow> Equipment { get; } = [];
@@ -1205,6 +1298,49 @@ public sealed class BrewMeasurementWriteRepositoryTests
             if (typeof(TEntity) == typeof(BrewSessionStepRow))
             {
                 return (IQueryable<TEntity>)new TestAsyncEnumerable<BrewSessionStepRow>(this.Steps);
+            }
+
+            if (typeof(TEntity) == typeof(BrewPlanRow))
+            {
+                return (IQueryable<TEntity>)new TestAsyncEnumerable<BrewPlanRow>(this.Plans);
+            }
+
+            if (typeof(TEntity) == typeof(BrewPlanRevisionRow))
+            {
+                return (IQueryable<TEntity>)
+                    new TestAsyncEnumerable<BrewPlanRevisionRow>(this.PlanRevisions);
+            }
+
+            if (typeof(TEntity) == typeof(BrewIngredientUsageRow))
+            {
+                return (IQueryable<TEntity>)
+                    new TestAsyncEnumerable<BrewIngredientUsageRow>(this.Usages);
+            }
+
+            if (typeof(TEntity) == typeof(BrewUsageRevisionRow))
+            {
+                return (IQueryable<TEntity>)
+                    new TestAsyncEnumerable<BrewUsageRevisionRow>(this.UsageRevisions);
+            }
+
+            if (typeof(TEntity) == typeof(BrewCalculationRow))
+            {
+                return (IQueryable<TEntity>)
+                    new TestAsyncEnumerable<BrewCalculationRow>(this.Calculations);
+            }
+
+            if (typeof(TEntity) == typeof(CalculationMeasurementInputRow))
+            {
+                return (IQueryable<TEntity>)
+                    new TestAsyncEnumerable<CalculationMeasurementInputRow>(
+                        this.CalculationMeasurementInputs
+                    );
+            }
+
+            if (typeof(TEntity) == typeof(CalculationUsageInputRow))
+            {
+                return (IQueryable<TEntity>)
+                    new TestAsyncEnumerable<CalculationUsageInputRow>(this.CalculationUsageInputs);
             }
 
             if (typeof(TEntity) == typeof(UserSettingsRow))
@@ -1287,6 +1423,15 @@ public sealed class BrewMeasurementWriteRepositoryTests
                 case BrewEventRow ev:
                     this.Events.Add(ev);
                     break;
+                case BrewCalculationRow calc:
+                    this.Calculations.Add(calc);
+                    break;
+                case CalculationMeasurementInputRow mi:
+                    this.CalculationMeasurementInputs.Add(mi);
+                    break;
+                case CalculationUsageInputRow ui:
+                    this.CalculationUsageInputs.Add(ui);
+                    break;
                 default:
                     throw new NotSupportedException($"Unexpected Add {typeof(TEntity).Name}");
             }
@@ -1329,14 +1474,6 @@ public sealed class BrewMeasurementWriteRepositoryTests
             }
 
             this.OnSaveChanges?.Invoke(this.SaveChangesCallCount);
-
-            // Simulate DbContext ConcurrencyVersion bump on Phase 1 for modified session
-            if (this.LastTransaction is { SessionVersionBumped: false } && this.Sessions.Count > 0)
-            {
-                this.Sessions[0].ConcurrencyVersion++;
-                this.LastTransaction.SessionVersionBumped = true;
-            }
-
             return Task.CompletedTask;
         }
 

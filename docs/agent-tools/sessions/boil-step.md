@@ -1,9 +1,9 @@
 # Варки: выбор фактического шага кипячения
 
-**Статус на 2026-12-21:** будущая карточка; runtime AI-адаптер, HTTP API, выдача текущего `BoilStepId` в GET и автоматический пересчёт фактических итогов не реализованы (не объявлять их готовыми).
-Контракты Application и Infrastructure реализованы в задаче `APP-MES-08C-BOIL` и покрыты модульными, SQL-трансляционными и replay-тестами без сервера БД; мутирующая проверка PostgreSQL отложена.
+**Статус на 2026-12-21:** будущая карточка; runtime AI-адаптер, HTTP API, выдача текущего `BoilStepId` в GET, MES-09 GET и авто-триггеры пересчёта для Steps/PostBrew/Usage не реализованы (не объявлять их готовыми).
+Контракты Application и Infrastructure реализованы в задаче `APP-MES-08C-BOIL`, а атомарный автопересчёт `ActualResult` в той же транзакции подключён в `APP-MES-08C-TRIGGERS-A`; всё покрыто модульными, SQL-трансляционными и replay-тестами без сервера БД; мутирующая проверка PostgreSQL отложена.
 
-Основание: [спецификация 8A–8C](../../superpowers/specs/2026-12-14-brew-measurements-and-actual-results-design.md), [план 8C](../../superpowers/plans/2026-12-15-brew-actual-results.md), [план этапа](../../superpowers/plans/2026-12-21-brew-actual-results-boil.md).
+Основание: [спецификация 8A–8C](../../superpowers/specs/2026-12-14-brew-measurements-and-actual-results-design.md), [план 8C](../../superpowers/plans/2026-12-15-brew-actual-results.md), [план этапа выбора шага](../../superpowers/plans/2026-12-21-brew-actual-results-boil.md), [план этапа авто-триггеров A](../../superpowers/plans/2026-12-21-brew-actual-results-triggers-a.md).
 
 ---
 
@@ -22,7 +22,7 @@
 - Новый выбор (`Set`) допускает только шаг вида `Timed` в статусе `Pending`, `Active` или `Completed`. Ранее выбранный `Timed`-шаг, перешедший в `Skipped` или `Cancelled`, можно снять или заменить с подтверждением (без автоматического «исправления» его статуса). Неполные или равные фактические границы (`ActualStartAt == ActualEndAt`) не запрещают выбор, но не дадут IBU до завершения с положительным интервалом.
 - Первое назначение (`Set`, когда `BoilStepId == null`) выполняется сразу (передача `confirmedPreviewHash` на этом шаге даёт `Conflict`).
 - Замена существующего выбора (`Set` на другой шаг) и снятие (`Clear`) сначала возвращают предпросмотр последствий (`Committed = false`, без записи в БД) и требуют повторного вызова с тем же `idempotencyKey`, `confirmedPreviewHash` и доверенным серверным подтверждением владельца в течение **30 минут**.
-- При успешной записи обновляется только `BrewSession.BoilStepId`, очищается `BrewSession.CurrentCalculationId` (история прежних расчётов и их ссылки сохраняются) и продвигается `SessionConcurrencyVersion + 1`. Шаг, его версия, статус варки, план, график, замеры, расходы и склад не изменяются; новый расчёт IBU не запускается.
+- При успешной записи обновляется `BrewSession.BoilStepId`, продвигается `SessionConcurrencyVersion + 1`, и в той же транзакции атомарно пересчитывается `ActualResult` (`BrewCalculation` + входы + обновление `BrewSession.CurrentCalculationId` без второго сдвига версии сессии; история прежних расчётов и их ссылки сохраняются). Шаг, его версия, статус варки, план, график, замеры, расходы и склад не изменяются; коды последствий preview, хеш `brew-session-boil-step-preview:v1` и replay `v1` не меняются; при сбое пересчёта вся транзакция откатывается.
 
 ### Аргументы
 
@@ -49,7 +49,7 @@
 [`BrewSessionBoilStepResult`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Results/BrewSessionBoilStepResult.cs):
 - `BrewSessionId`, `SessionConcurrencyVersion` (прежняя на preview; `+1` после commit), `Action`, `StepId`, `Committed`, `WasReplayed`, `OperationId?`, `CommittedAt?` (UTC, время записи, не `ConfirmedAtUtc` и не время кипячения).
 - `PreviousSelection` и `CurrentSelection` — [`BrewSessionBoilStepSnapshot?`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Results/BrewSessionBoilStepSnapshot.cs): `StepId`, `ConcurrencyVersion`, `Kind`, `NameSnapshot`, `Status`, `ActualStartAt?`, `ActualEndAt?` (nullable UTC). На шаге preview `CurrentSelection` остаётся прежним выбранным шагом (предложенный шаг находится в `Preview.ProposedSelection`), `Committed = false`, `WasReplayed = false`, `OperationId = null`, `CommittedAt = null`.
-- `Preview` — [`BrewSessionBoilStepPreview?`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Results/BrewSessionBoilStepPreview.cs) (`null` после commit): `CurrentSelection`, `ProposedSelection?` (`null` при `Clear`), `CurrentCalculationId?`, `Consequences` (предупреждения о смене фактического интервала, влиянии на порции хмеля и Tinseth IBU, отсутствии IBU при снятии либо без завершённого положительного интервала, очистке текущей ссылки расчёта при сохранении истории, без обещания автопересчёта), `IssuedAtUtc`, `ExpiresAtUtc`, `PreviewHash`.
+- `Preview` — [`BrewSessionBoilStepPreview?`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Results/BrewSessionBoilStepPreview.cs) (`null` после commit): `CurrentSelection`, `ProposedSelection?` (`null` при `Clear`), `CurrentCalculationId?`, `Consequences` (предупреждения о смене фактического интервала, влиянии на порции хмеля и Tinseth IBU, отсутствии IBU при снятии либо без завершённого положительного интервала, обновлении расчёта с сохранением истории без изменения кодов preview), `IssuedAtUtc`, `ExpiresAtUtc`, `PreviewHash`.
 
 ### Ошибки
 
@@ -59,8 +59,8 @@
 | `PermissionDenied` | `Field = null` при запрете мутации (viewer); `Field = "ConfirmedPreviewHash"` при отсутствии/нарушении доверенного подтверждения (чужой владелец, неверный источник сообщения или длина digest). |
 | `InvalidRequest` | `command`, `IdempotencyKey`, `BrewSessionId`, `ExpectedSessionConcurrencyVersion`, `Action`, `StepId`, `ExpectedStepConcurrencyVersion`, `ConfirmedPreviewHash`. |
 | `NotFound` | `BrewSessionId` (отсутствует или чужая сессия) или `StepId` (шаг отсутствует или вне своей сессии) без раскрытия. |
-| `Conflict` | `BrewSessionId` (`Cancelled` или архивная сессия), `ExpectedSessionConcurrencyVersion` (несовпадение или `long.MaxValue`), `ExpectedStepConcurrencyVersion` (несовпадение), `StepId` (не-`Timed`, статус `Skipped`/`Cancelled` при `Set`, повторный `Set` того же шага, `Clear` без выбора или другого ID), `ConfirmedPreviewHash` (передан при первом `Set`, несовпадение намерения/снимков/версий, просроченное или субмикросекундное окно), `IdempotencyKey` (иное намерение или незавершённая операция). |
-| `InvalidData` | `PlanRevisionId` (пустые ID плана/ревизии на сессии), `BoilStepId` (висячая/чужая текущая ссылка, не-`Timed` в текущей ссылке, несовпадение `BrewPlanId`/`PlanRevisionId` с замороженной ревизией варки, некорректные версия/имя/статус/даты), `IdempotencyKey` (повреждение аудита/свидетельства при replay). |
+| `Conflict` | `BrewSessionId` (`Cancelled` или архивная сессия), `ExpectedSessionConcurrencyVersion` (несовпадение или `long.MaxValue`), `ExpectedStepConcurrencyVersion` (несовпадение), `StepId` (не-`Timed`, статус `Skipped`/`Cancelled` при `Set`, повторный `Set` того же шага, `Clear` без выбора или другого ID), `ConfirmedPreviewHash` (передан при первом `Set`, несовпадение намерения/снимков/версий, просроченное или субмикросекундное окно), `IdempotencyKey` (иное намерение или незавершённая операция), `SessionConcurrencyVersion` (при сбое автопересчёта `ActualResult` с полным откатом транзакции). |
+| `InvalidData` | `PlanRevisionId` (пустые ID плана/ревизии на сессии), `BoilStepId` (висячая/чужая текущая ссылка, не-`Timed` в текущей ссылке, несовпадение `BrewPlanId`/`PlanRevisionId` с замороженной ревизией варки, некорректные версия/имя/статус/даты), `IdempotencyKey` (повреждение аудита/свидетельства при replay), а также поля стадии автопересчёта `ActualResult` (`BrewPlanId`, `Measurements`, `Usages` и др.) с полным откатом транзакции. |
 
 ### Примеры вызова
 

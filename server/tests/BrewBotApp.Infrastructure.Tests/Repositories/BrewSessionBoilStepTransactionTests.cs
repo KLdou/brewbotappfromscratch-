@@ -22,15 +22,17 @@ public sealed class BrewSessionBoilStepTransactionTests
                 BrewSessionBoilStepTestData.BaseNow
             );
             db.Attach(BrewSessionBoilStepTestData.CreateSession()).State = EntityState.Modified;
+            var txUow = new EfUnitOfWork(
+                session,
+                new BrewSessionBoilStepTestData.FixedTimeProvider(
+                    BrewSessionBoilStepTestData.BaseNow
+                )
+            );
             var repo = new BrewSessionBoilStepWriteRepository(
-                new EfUnitOfWork(
-                    session,
-                    new BrewSessionBoilStepTestData.FixedTimeProvider(
-                        BrewSessionBoilStepTestData.BaseNow
-                    )
-                ),
+                txUow,
                 db,
                 new UnavailableBrewSessionBoilStepConfirmationContext(),
+                BrewSessionBoilStepTestData.CreateRealAutoRecalculator(txUow, db),
                 new BrewSessionBoilStepTestData.FixedTimeProvider(
                     BrewSessionBoilStepTestData.BaseNow
                 )
@@ -64,17 +66,20 @@ public sealed class BrewSessionBoilStepTransactionTests
                     concurrencyVersion: 2L
                 )
             );
-            var repo = new BrewSessionBoilStepWriteRepository(
-                new EfUnitOfWork(
-                    session,
-                    new BrewSessionBoilStepTestData.FixedTimeProvider(
-                        BrewSessionBoilStepTestData.BaseNow
-                    )
-                ),
-                BrewSessionBoilStepTestData.CreateDummyDbContext(
+            var txUow = new EfUnitOfWork(
+                session,
+                new BrewSessionBoilStepTestData.FixedTimeProvider(
                     BrewSessionBoilStepTestData.BaseNow
-                ),
+                )
+            );
+            var txDb = BrewSessionBoilStepTestData.CreateDummyDbContext(
+                BrewSessionBoilStepTestData.BaseNow
+            );
+            var repo = new BrewSessionBoilStepWriteRepository(
+                txUow,
+                txDb,
                 new UnavailableBrewSessionBoilStepConfirmationContext(),
+                BrewSessionBoilStepTestData.CreateRealAutoRecalculator(txUow, txDb),
                 new BrewSessionBoilStepTestData.FixedTimeProvider(
                     BrewSessionBoilStepTestData.BaseNow
                 )
@@ -113,17 +118,20 @@ public sealed class BrewSessionBoilStepTransactionTests
                     concurrencyVersion: 2L
                 )
             );
-            var repo = new BrewSessionBoilStepWriteRepository(
-                new EfUnitOfWork(
-                    session,
-                    new BrewSessionBoilStepTestData.FixedTimeProvider(
-                        BrewSessionBoilStepTestData.BaseNow
-                    )
-                ),
-                BrewSessionBoilStepTestData.CreateDummyDbContext(
+            var txUow = new EfUnitOfWork(
+                session,
+                new BrewSessionBoilStepTestData.FixedTimeProvider(
                     BrewSessionBoilStepTestData.BaseNow
-                ),
+                )
+            );
+            var txDb = BrewSessionBoilStepTestData.CreateDummyDbContext(
+                BrewSessionBoilStepTestData.BaseNow
+            );
+            var repo = new BrewSessionBoilStepWriteRepository(
+                txUow,
+                txDb,
                 new UnavailableBrewSessionBoilStepConfirmationContext(),
+                BrewSessionBoilStepTestData.CreateRealAutoRecalculator(txUow, txDb),
                 new BrewSessionBoilStepTestData.FixedTimeProvider(
                     BrewSessionBoilStepTestData.BaseNow
                 )
@@ -160,17 +168,20 @@ public sealed class BrewSessionBoilStepTransactionTests
                     concurrencyVersion: 2L
                 )
             );
-            var unrelatedRepo = new BrewSessionBoilStepWriteRepository(
-                new EfUnitOfWork(
-                    unrelatedSession,
-                    new BrewSessionBoilStepTestData.FixedTimeProvider(
-                        BrewSessionBoilStepTestData.BaseNow
-                    )
-                ),
-                BrewSessionBoilStepTestData.CreateDummyDbContext(
+            var unrelatedUow = new EfUnitOfWork(
+                unrelatedSession,
+                new BrewSessionBoilStepTestData.FixedTimeProvider(
                     BrewSessionBoilStepTestData.BaseNow
-                ),
+                )
+            );
+            var unrelatedDb = BrewSessionBoilStepTestData.CreateDummyDbContext(
+                BrewSessionBoilStepTestData.BaseNow
+            );
+            var unrelatedRepo = new BrewSessionBoilStepWriteRepository(
+                unrelatedUow,
+                unrelatedDb,
                 new UnavailableBrewSessionBoilStepConfirmationContext(),
+                BrewSessionBoilStepTestData.CreateRealAutoRecalculator(unrelatedUow, unrelatedDb),
                 new BrewSessionBoilStepTestData.FixedTimeProvider(
                     BrewSessionBoilStepTestData.BaseNow
                 )
@@ -239,6 +250,7 @@ public sealed class BrewSessionBoilStepTransactionTests
                 uow,
                 db,
                 confirmation,
+                BrewSessionBoilStepTestData.CreateRealAutoRecalculator(uow, db),
                 new BrewSessionBoilStepTestData.FixedTimeProvider(
                     BrewSessionBoilStepTestData.BaseNow
                 )
@@ -329,15 +341,18 @@ public sealed class BrewSessionBoilStepTransactionTests
             )
         );
         var cts = new CancellationTokenSource();
+        var cancelUow = new EfUnitOfWork(
+            cancelSession,
+            new BrewSessionBoilStepTestData.FixedTimeProvider(BrewSessionBoilStepTestData.BaseNow)
+        );
+        var cancelDb = BrewSessionBoilStepTestData.CreateDummyDbContext(
+            BrewSessionBoilStepTestData.BaseNow
+        );
         var cancelRepo = new BrewSessionBoilStepWriteRepository(
-            new EfUnitOfWork(
-                cancelSession,
-                new BrewSessionBoilStepTestData.FixedTimeProvider(
-                    BrewSessionBoilStepTestData.BaseNow
-                )
-            ),
-            BrewSessionBoilStepTestData.CreateDummyDbContext(BrewSessionBoilStepTestData.BaseNow),
+            cancelUow,
+            cancelDb,
             new UnavailableBrewSessionBoilStepConfirmationContext(),
+            BrewSessionBoilStepTestData.CreateRealAutoRecalculator(cancelUow, cancelDb),
             new BrewSessionBoilStepTestData.FixedTimeProvider(BrewSessionBoilStepTestData.BaseNow)
         );
         cts.Cancel();

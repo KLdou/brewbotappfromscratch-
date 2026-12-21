@@ -478,4 +478,91 @@ public sealed partial class BrewMeasurementWriteRepository
                 c.UnavailableReason,
                 c.CreatedAt
             ));
+
+    internal sealed record CalculationInputCorrectionContentProjection(
+        string? Role,
+        Guid? MatchedCorrectionId,
+        string? FormulaKey,
+        string? FormulaVersion,
+        string? State,
+        decimal? CorrectedValue,
+        string? CorrectedUnit,
+        Guid? OriginalExtractRevisionId,
+        decimal? OriginalExtractBrix,
+        string? UnavailableReason
+    );
+
+    internal static IQueryable<string> BuildSelectedRolesForMeasurementQueryable(
+        IQueryable<BrewMeasurementSelectionRow> selections,
+        Guid ownerId,
+        Guid sessionId,
+        Guid measurementId
+    ) =>
+        selections
+            .AsNoTracking()
+            .Where(s =>
+                s.UserId == ownerId
+                && s.BrewSessionId == sessionId
+                && s.MeasurementId == measurementId
+            )
+            .Select(s => s.Role);
+
+    internal static IQueryable<string> BuildCalculationScopeQueryable(
+        IQueryable<BrewCalculationRow> calculations,
+        Guid ownerId,
+        Guid sessionId,
+        Guid calculationId
+    ) =>
+        calculations
+            .AsNoTracking()
+            .Where(c =>
+                c.UserId == ownerId && c.BrewSessionId == sessionId && c.Id == calculationId
+            )
+            .Select(c => c.Scope);
+
+    internal static IQueryable<CalculationInputCorrectionContentProjection> BuildCalculationInputCorrectionsQueryable(
+        IQueryable<CalculationMeasurementInputRow> inputs,
+        IQueryable<MeasurementCorrectionRow> corrections,
+        Guid ownerId,
+        Guid sessionId,
+        Guid calculationId,
+        Guid revisionId,
+        IReadOnlyCollection<string> roles
+    ) =>
+        from mi in inputs.AsNoTracking()
+        join c in corrections.AsNoTracking()
+            on new
+            {
+                mi.UserId,
+                mi.BrewSessionId,
+                mi.MeasurementRevisionId,
+                Id = mi.CorrectionId,
+            } equals new
+            {
+                c.UserId,
+                c.BrewSessionId,
+                c.MeasurementRevisionId,
+                Id = (Guid?)c.Id,
+            }
+            into corrJoin
+        from c in corrJoin.DefaultIfEmpty()
+        where
+            mi.UserId == ownerId
+            && mi.BrewSessionId == sessionId
+            && mi.CalculationId == calculationId
+            && mi.MeasurementRevisionId == revisionId
+            && mi.Role != null
+            && roles.Contains(mi.Role)
+        select new CalculationInputCorrectionContentProjection(
+            mi.Role,
+            c != null ? c.Id : null,
+            c != null ? c.FormulaKey : null,
+            c != null ? c.FormulaVersion : null,
+            c != null ? c.State : null,
+            c != null ? c.CorrectedValue : null,
+            c != null ? c.CorrectedUnit : null,
+            c != null ? c.OriginalExtractRevisionId : null,
+            c != null ? c.OriginalExtractBrix : null,
+            c != null ? c.UnavailableReason : null
+        );
 }

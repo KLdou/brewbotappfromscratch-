@@ -516,6 +516,7 @@ public sealed class BrewMeasurementWriteConfirmationTests
             db,
             confirmationContext ?? new UnavailableBrewMeasurementConfirmationContext(),
             BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
             clock
         );
 

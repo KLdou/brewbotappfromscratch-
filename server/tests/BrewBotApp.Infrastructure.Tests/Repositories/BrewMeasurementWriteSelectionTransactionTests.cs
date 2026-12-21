@@ -5,6 +5,7 @@ using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Communication;
 using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
 using BrewBotApp.Infrastructure.Persistence.Models.Identity;
+using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
 using BrewBotApp.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
 
@@ -27,11 +28,13 @@ public sealed class BrewMeasurementWriteSelectionTransactionTests
         raceSession.FlushFailureAt = 1;
         raceSession.FlushFailure = new DbUpdateConcurrencyException("selection race");
         var raceUow = new EfUnitOfWork(raceSession, new FixedTimeProvider(fixedNow));
+        var raceDb = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(fixedNow);
         var raceRepo = new BrewMeasurementWriteRepository(
             raceUow,
-            BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(fixedNow),
+            raceDb,
             new UnavailableBrewMeasurementConfirmationContext(),
             BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(raceUow, raceDb),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -56,12 +59,14 @@ public sealed class BrewMeasurementWriteSelectionTransactionTests
         // 2. Preview clean rollback leaves the SAME EfUnitOfWork scope usable for confirmation
         var previewSession = CreateSeededSession(selectedAsOg: true);
         var previewUow = new EfUnitOfWork(previewSession, new FixedTimeProvider(fixedNow));
+        var previewDb = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(fixedNow);
         var confirmationContext = new TestBrewMeasurementConfirmationContext();
         var previewRepo = new BrewMeasurementWriteRepository(
             previewUow,
-            BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(fixedNow),
+            previewDb,
             confirmationContext,
             BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(previewUow, previewDb),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -118,13 +123,45 @@ public sealed class BrewMeasurementWriteSelectionTransactionTests
     {
         var s = new InMemorySelectionSession();
         var opId = Guid.NewGuid();
+        var planId = Guid.NewGuid();
+        var planRevisionId = Guid.NewGuid();
+        s.Plans.Add(
+            new BrewPlanRow
+            {
+                Id = planId,
+                UserId = ownerId,
+                SourceRecipeVersionId = Guid.NewGuid(),
+                SourceRecipeName = "Test Recipe",
+                SchedulePrecision = "Date",
+                CurrentRevisionId = planRevisionId,
+                FrozenRevisionId = planRevisionId,
+                Name = "Test Plan",
+                Status = "Confirmed",
+                CreatedAt = fixedNow.AddDays(-2),
+                UpdatedAt = fixedNow.AddDays(-2),
+                ConcurrencyVersion = 1L,
+            }
+        );
+        s.PlanRevisions.Add(
+            new BrewPlanRevisionRow
+            {
+                Id = planRevisionId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                SourceRecipeVersionId = Guid.NewGuid(),
+                RevisionNumber = 1,
+                NameSnapshot = "Test Plan",
+                TargetVolumeMl = 20_000m,
+                CreatedAt = fixedNow.AddDays(-2),
+            }
+        );
         s.Sessions.Add(
             new BrewSessionRow
             {
                 Id = sessionId,
                 UserId = ownerId,
-                BrewPlanId = Guid.NewGuid(),
-                PlanRevisionId = Guid.NewGuid(),
+                BrewPlanId = planId,
+                PlanRevisionId = planRevisionId,
                 Status = "Fermenting",
                 StartedAt = fixedNow.AddDays(-2),
                 CreatedAt = fixedNow.AddDays(-2),
@@ -196,10 +233,18 @@ public sealed class BrewMeasurementWriteSelectionTransactionTests
         public List<DomainOperationRow> Operations { get; } = [];
         public List<DomainAuditRow> Audits { get; } = [];
         public List<BrewSessionRow> Sessions { get; } = [];
+        public List<BrewPlanRow> Plans { get; } = [];
+        public List<BrewPlanRevisionRow> PlanRevisions { get; } = [];
+        public List<BrewSessionStepRow> Steps { get; } = [];
         public List<BrewMeasurementRow> Measurements { get; } = [];
         public List<MeasurementRevisionRow> Revisions { get; } = [];
         public List<BrewMeasurementSelectionRow> Selections { get; } = [];
         public List<MeasurementCorrectionRow> Corrections { get; } = [];
+        public List<BrewIngredientUsageRow> Usages { get; } = [];
+        public List<BrewUsageRevisionRow> UsageRevisions { get; } = [];
+        public List<BrewCalculationRow> Calculations { get; } = [];
+        public List<CalculationMeasurementInputRow> CalculationMeasurementInputs { get; } = [];
+        public List<CalculationUsageInputRow> CalculationUsageInputs { get; } = [];
         public List<BrewEventRow> Events { get; } = [];
         public List<ConversationMessageRow> Messages { get; } = [];
 
@@ -226,6 +271,53 @@ public sealed class BrewMeasurementWriteSelectionTransactionTests
             if (typeof(T) == typeof(BrewSessionRow))
             {
                 return (IQueryable<T>)new TestAsyncEnumerable<BrewSessionRow>(this.Sessions);
+            }
+
+            if (typeof(T) == typeof(BrewPlanRow))
+            {
+                return (IQueryable<T>)new TestAsyncEnumerable<BrewPlanRow>(this.Plans);
+            }
+
+            if (typeof(T) == typeof(BrewPlanRevisionRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<BrewPlanRevisionRow>(this.PlanRevisions);
+            }
+
+            if (typeof(T) == typeof(BrewSessionStepRow))
+            {
+                return (IQueryable<T>)new TestAsyncEnumerable<BrewSessionStepRow>(this.Steps);
+            }
+
+            if (typeof(T) == typeof(BrewIngredientUsageRow))
+            {
+                return (IQueryable<T>)new TestAsyncEnumerable<BrewIngredientUsageRow>(this.Usages);
+            }
+
+            if (typeof(T) == typeof(BrewUsageRevisionRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<BrewUsageRevisionRow>(this.UsageRevisions);
+            }
+
+            if (typeof(T) == typeof(BrewCalculationRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<BrewCalculationRow>(this.Calculations);
+            }
+
+            if (typeof(T) == typeof(CalculationMeasurementInputRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<CalculationMeasurementInputRow>(
+                        this.CalculationMeasurementInputs
+                    );
+            }
+
+            if (typeof(T) == typeof(CalculationUsageInputRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<CalculationUsageInputRow>(this.CalculationUsageInputs);
             }
 
             if (typeof(T) == typeof(BrewMeasurementRow))
@@ -286,6 +378,15 @@ public sealed class BrewMeasurementWriteSelectionTransactionTests
                     break;
                 case BrewEventRow ev:
                     this.Events.Add(ev);
+                    break;
+                case BrewCalculationRow calc:
+                    this.Calculations.Add(calc);
+                    break;
+                case CalculationMeasurementInputRow mi:
+                    this.CalculationMeasurementInputs.Add(mi);
+                    break;
+                case CalculationUsageInputRow ui:
+                    this.CalculationUsageInputs.Add(ui);
                     break;
                 default:
                     throw new NotSupportedException($"Unexpected Add {typeof(T).Name}");

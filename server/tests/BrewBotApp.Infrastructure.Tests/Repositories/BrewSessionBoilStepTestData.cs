@@ -1,11 +1,17 @@
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
+using BrewBotApp.Application.BrewMeasurements;
 using BrewBotApp.Application.BrewSessions;
 using BrewBotApp.Application.BrewSessions.Commands;
 using BrewBotApp.Application.BrewSessions.Models.Commands;
+using BrewBotApp.Application.Persistence;
+using BrewBotApp.BrewingCalculations.Measurements;
+using BrewBotApp.BrewingCalculations.Recipes;
+using BrewBotApp.BrewingCalculations.Units;
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Communication;
+using BrewBotApp.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
@@ -181,6 +187,26 @@ internal static class BrewSessionBoilStepTestData
 
         return new BrewBotDbContext(builder.Options, new FixedTimeProvider(utcNow));
     }
+
+    public static IBrewActualResultAutoRecalculator CreateRealAutoRecalculator(
+        IUnitOfWork uow,
+        BrewBotDbContext db
+    ) =>
+        new BrewActualResultAutoRecalculator(
+            uow,
+            db,
+            new BrewActualResultWriter(
+                uow,
+                new BrewActualResultCalculator(
+                    new BrewMeasurementCorrectionService(
+                        new MeasurementCorrectionCalculator(),
+                        new UnitConversionCalculator()
+                    ),
+                    new MeasurementCorrectionCalculator(),
+                    new BrewRecipeAndBatchCalculator()
+                )
+            )
+        );
 
     internal sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
     {

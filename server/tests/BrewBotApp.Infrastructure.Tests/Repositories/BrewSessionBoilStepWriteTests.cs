@@ -28,6 +28,7 @@ public sealed class BrewSessionBoilStepWriteTests
             uow,
             db,
             confirmation ?? new UnavailableBrewSessionBoilStepConfirmationContext(),
+            BrewSessionBoilStepTestData.CreateRealAutoRecalculator(uow, db),
             tp
         );
     }
@@ -104,7 +105,17 @@ public sealed class BrewSessionBoilStepWriteTests
         Assert.Equal(sEndA, setA.Value.CurrentSelection.ActualEndAt);
         Assert.Null(setA.Value.Preview);
         Assert.Equal(BrewSessionBoilStepTestData.StepAId, session.Sessions[0].BoilStepId);
-        Assert.Null(session.Sessions[0].CurrentCalculationId);
+        Assert.NotNull(session.Sessions[0].CurrentCalculationId);
+        Assert.NotEqual(
+            BrewSessionBoilStepTestData.CalcId,
+            session.Sessions[0].CurrentCalculationId
+        );
+        Assert.Contains(
+            session.Calculations,
+            c =>
+                c.Id == session.Sessions[0].CurrentCalculationId
+                && string.Equals(c.Scope, "ActualResult", StringComparison.Ordinal)
+        );
         Assert.Equal(5L, session.Sessions[0].ConcurrencyVersion);
         // Step is NOT modified and its version does NOT advance
         Assert.Equal(2L, stepA.ConcurrencyVersion);
@@ -207,7 +218,11 @@ public sealed class BrewSessionBoilStepWriteTests
         Assert.Equal(BrewSessionBoilStepTestData.StepBId, replaceB.Value.CurrentSelection!.StepId);
         Assert.Null(replaceB.Value.Preview);
         Assert.Equal(BrewSessionBoilStepTestData.StepBId, session.Sessions[0].BoilStepId);
-        Assert.Null(session.Sessions[0].CurrentCalculationId);
+        Assert.NotNull(session.Sessions[0].CurrentCalculationId);
+        Assert.NotEqual(
+            BrewSessionBoilStepTestData.CalcId,
+            session.Sessions[0].CurrentCalculationId
+        );
 
         // 3. Clear B: preview first, then confirm -> returns to empty BoilStepId = null
         var previewClear = await repo.ChangeBoilStepAsync(

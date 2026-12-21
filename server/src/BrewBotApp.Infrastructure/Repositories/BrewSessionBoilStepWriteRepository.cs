@@ -17,6 +17,7 @@ public sealed partial class BrewSessionBoilStepWriteRepository(
     IUnitOfWork unitOfWork,
     BrewBotDbContext dbContext,
     IBrewSessionBoilStepConfirmationContext confirmationContext,
+    IBrewActualResultAutoRecalculator actualResultAutoRecalculator,
     TimeProvider? timeProvider = null
 ) : IBrewSessionBoilStepWriteRepository
 {
@@ -31,6 +32,9 @@ public sealed partial class BrewSessionBoilStepWriteRepository(
         dbContext ?? throw new ArgumentNullException(nameof(dbContext));
     private readonly IBrewSessionBoilStepConfirmationContext confirmationContext =
         confirmationContext ?? throw new ArgumentNullException(nameof(confirmationContext));
+    private readonly IBrewActualResultAutoRecalculator actualResultAutoRecalculator =
+        actualResultAutoRecalculator
+        ?? throw new ArgumentNullException(nameof(actualResultAutoRecalculator));
     private readonly TimeProvider timeProvider = timeProvider ?? TimeProvider.System;
 
     public async Task<CommandResult<BrewSessionBoilStepResult>> ChangeBoilStepAsync(
@@ -428,7 +432,6 @@ public sealed partial class BrewSessionBoilStepWriteRepository(
         };
 
         session.BoilStepId = isSet ? targetStep.StepId : null;
-        session.CurrentCalculationId = null;
         session.UpdatedAt = now;
         this.AdvanceSessionVersionOnce(session, nextSessionVersion);
 
@@ -436,7 +439,15 @@ public sealed partial class BrewSessionBoilStepWriteRepository(
         this.unitOfWork.Add(brewEvent);
         this.unitOfWork.Add(audit);
 
-        var commitError = await this.CommitMutationAsync(transaction, cancellationToken);
+        var commitError = await this.CommitMutationAsync(
+            transaction,
+            session,
+            ownerId,
+            nextSessionVersion,
+            now,
+            audit,
+            cancellationToken
+        );
         if (commitError is not null)
         {
             return CommandResult<BrewSessionBoilStepResult>.Failure(commitError);
@@ -547,17 +558,43 @@ public sealed partial class BrewSessionBoilStepWriteRepository(
 
     private async Task<CommandError?> CommitMutationAsync(
         IUnitOfWorkTransaction transaction,
+        BrewSessionRow session,
+        Guid ownerId,
+        long nextSessionVersion,
+        DateTimeOffset now,
+        DomainAuditRow audit,
         CancellationToken cancellationToken
     )
     {
         try
         {
             await this.unitOfWork.SaveChangesAsync(cancellationToken);
+
+            var recalcResult = await this.actualResultAutoRecalculator.ApplyAfterDomainFlushAsync(
+                session,
+                new BrewActualResultWriteContext(
+                    ownerId,
+                    session.Id,
+                    nextSessionVersion,
+                    now,
+                    OperationCreatedCorrectionIdsByRevisionId: null
+                ),
+                cancellationToken
+            );
+            if (!recalcResult.IsSuccess)
+            {
+                audit.Details?.Dispose();
+                await transaction.DisposeAsync();
+                return recalcResult.Error
+                    ?? new CommandError(CommandFailureKind.InvalidData, "Calculation");
+            }
+
             await transaction.CommitAsync(cancellationToken);
             return null;
         }
         catch (DbUpdateConcurrencyException)
         {
+            audit.Details?.Dispose();
             return new CommandError(
                 CommandFailureKind.Conflict,
                 "ExpectedSessionConcurrencyVersion"
@@ -572,7 +609,13 @@ public sealed partial class BrewSessionBoilStepWriteRepository(
                     }
             )
         {
+            audit.Details?.Dispose();
             return new CommandError(CommandFailureKind.Conflict, "IdempotencyKey");
+        }
+        catch
+        {
+            audit.Details?.Dispose();
+            throw;
         }
     }
 

@@ -9,6 +9,7 @@ using BrewBotApp.Application.Inventory;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Application.Recipes;
 using BrewBotApp.Application.WaterChemistry;
+using BrewBotApp.BrewingCalculations.Recipes;
 using BrewBotApp.BrewingCalculations.Volumes;
 using BrewBotApp.Infrastructure;
 using BrewBotApp.Infrastructure.Persistence;
@@ -101,6 +102,10 @@ internal static class PostgresCommandTestServiceCollectionExtensions
         services.AddScoped<IBrewMeasurementSelectionWriteRepository>(sp =>
             sp.GetRequiredService<BrewMeasurementWriteRepository>()
         );
+        services.TryAddSingleton<IBrewRecipeAndBatchCalculator, BrewRecipeAndBatchCalculator>();
+        services.TryAddScoped<IBrewActualResultCalculator, BrewActualResultCalculator>();
+        services.AddScoped<IBrewActualResultWriter, BrewActualResultWriter>();
+        services.AddScoped<IBrewActualResultAutoRecalculator, BrewActualResultAutoRecalculator>();
         services.AddScoped<IWaterProfileReadRepository, WaterProfileReadRepository>();
         services.AddScoped<IWaterProfileWriteRepository, WaterProfileWriteRepository>();
         services.AddScoped<IWaterCalculationReadRepository, WaterCalculationReadRepository>();

@@ -1,7 +1,7 @@
 # Замеры: выбор ролей и приборные поправки (MES-06 / MES-07)
 
 **Статус:** будущая карточка; runtime-адаптер и схема провайдера не реализованы.
-Контракты Application и Infrastructure реализованы в Slice 8B (MES-06/07); явная роль `PreBoilGravity` поддержана существующими командами 8B/8A (без автоматического выбора роли, сохранения 8C-результата или будущих API).
+Контракты Application и Infrastructure реализованы в Slice 8B (MES-06/07) и дополнены в 8C (`APP-MES-08C-TRIGGERS-A`) атомарным автопересчётом `ActualResult` в той же транзакции (без триггеров Steps/PostBrew/Usage и без MES-09 GET); явная роль `PreBoilGravity` поддержана существующими командами 8B/8A.
 Контракты чтения списка ([`brew_measurement_list`](list.md)) и карточки ([`brew_measurement_get`](detail.md)) не изменяются.
 
 ---
@@ -18,7 +18,7 @@
 - Первичное назначение (`Set`) свободной роли выполняется сразу без предпросмотра.
 - Замена существующего выбора (`Set` на другое наблюдение) и снятие (`Clear`) возвращают предпросмотр последствий (`Committed = false`, без изменений в БД) и требуют повторного вызова с тем же `idempotencyKey`, `confirmedPreviewHash` и доверенным серверным подтверждением владельца в течение **30 минут**.
 - При `Set` автоматически вычисляется и сохраняется поправка для выбранной ревизии. При назначении, замене или снятии `OG` также автоматически пересчитывается поправка выбранной зависимой `FG` (рефрактометр с `AlcoholPresent`), включая переходы в/из `Unavailable`.
-- Изменение выбранных входов очищает `BrewSession.CurrentCalculationId` (история расчётов и прошлых поправок сохраняется).
+- Изменение выбранных входов (`Set` или `Clear`) в той же транзакции атомарно пересчитывает `ActualResult` и обновляет `BrewSession.CurrentCalculationId` (история расчётов и прошлых поправок сохраняется, коды последствий preview и хеш `BrewMeasurementSelectionPreview:v2` не меняются; при сбое пересчёта вся транзакция откатывается).
 
 Для OG подходит Density на PostBoil или IntoFermenter с BeforeAlcohol.
 Для FG подходит Density на Fermentation или Packaging с AlcoholPresent либо явным BeforeAlcohol.
@@ -49,7 +49,7 @@
 
 ### Когда вызывать
 
-Для явного вычисления и сохранения приборной поправки (`MeasurementCorrectionRow`) для указанной текущей ревизии наблюдения (включая невыбранное наблюдение) без изменения ролей и без сброса `BrewSession.CurrentCalculationId`.
+Для явного вычисления и сохранения приборной поправки (`MeasurementCorrectionRow`) для указанной текущей ревизии наблюдения (включая невыбранное наблюдение) без изменения ролей. Для невыбранного замера `ActualResult` не пересчитывается и `BrewSession.CurrentCalculationId` не изменяется. Для **выбранного** замера `ActualResult` и `CurrentCalculationId` атомарно пересчитываются в той же транзакции **только** если текущий `ActualResult` отсутствует (либо указывает на `ActualForecast`) или содержимое связанной поправки хотя бы одной выбранной роли этого замера отличается от свежевычисленной; если текущий `ActualResult` уже ссылается на поправку с совпадающим содержимым для каждой выбранной роли, повторный пересчёт не создаётся и `CurrentCalculationId` сохраняется.
 
 Обязательные аргументы `idempotencyKey`, `brewSessionId`, `expectedSessionConcurrencyVersion`,
 `measurementId` и `expectedCurrentRevisionId` проверяются по тем же правилам, что и у назначения роли.
@@ -115,7 +115,7 @@
   - Свидетельство подтверждения на `domain_operation` проверяется строго без вызова провайдера и **без** исключения старой `Revise` (для замены и снятия обязательны совпадающий `ConfirmedPreviewHash`, `ConfirmedAt <= CommittedAt` и ровно один источник: непустой `ConfirmationSourceMessageId` либо 32-байтовый `ConfirmationCallbackDigest`; для первого `Set` и `Correct` все 4 поля пусты; обычный `SourceMessageId` независим).
   - Исторический `schemaVersion = 1` читается без `createdCorrectionCount` и без связей (с теми же проверками истории, фактов и подтверждения); `v1` со связями/новым счётчиком и неизвестная версия отклоняются. **Ограничение v1:** без связей невозможно доказать отсутствие потери необязательной второй поправки или подмены на идентичную строку с той же датой; история не переписывается.
   - Любое повреждение фактов, связей, подтверждения или аудита → `InvalidData` (`IdempotencyKey`) без записи, flush и commit. Другое намерение → `Conflict` (`IdempotencyKey`).
-- **Ошибки:** `AuthenticationRequired`, `PermissionDenied`, `InvalidRequest`, `NotFound` (`BrewSessionId`, `MeasurementId`), `Conflict` (`BrewSessionId`, `ExpectedSessionConcurrencyVersion`, `ExpectedCurrentRevisionId`, `MeasurementId`, `Role`, `ConfirmedPreviewHash`, `IdempotencyKey`), `InvalidData` (`CurrentRevisionId`, `Selections`, `IdempotencyKey`).
+- **Ошибки:** `AuthenticationRequired`, `PermissionDenied`, `InvalidRequest`, `NotFound` (`BrewSessionId`, `MeasurementId`), `Conflict` (`BrewSessionId`, `ExpectedSessionConcurrencyVersion`, `ExpectedCurrentRevisionId`, `MeasurementId`, `Role`, `ConfirmedPreviewHash`, `IdempotencyKey`, а при автопересчёте `ActualResult` также `SessionConcurrencyVersion` с полным откатом транзакции), `InvalidData` (`CurrentRevisionId`, `Selections`, `IdempotencyKey`, а при сбое автопересчёта `ActualResult` также поля стадии расчёта с полным откатом транзакции).
 
 ### Пример вызова (`brew_measurement_change_selection`)
 

@@ -24,22 +24,47 @@ public sealed class BrewMeasurementWriteReplayTests
         var db = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(fixedNow);
         var confirmation = new UnavailableBrewMeasurementConfirmationContext();
         var correction = BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService();
+        var recalculator = BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db);
         var time = new BrewMeasurementWriteRepositoryTests.FixedTimeProvider(fixedNow);
 
         Assert.Throws<ArgumentNullException>(() =>
-            new BrewMeasurementWriteRepository(null!, db, confirmation, correction, time)
+            new BrewMeasurementWriteRepository(
+                null!,
+                db,
+                confirmation,
+                correction,
+                recalculator,
+                time
+            )
         );
         Assert.Throws<ArgumentNullException>(() =>
-            new BrewMeasurementWriteRepository(uow, null!, confirmation, correction, time)
+            new BrewMeasurementWriteRepository(
+                uow,
+                null!,
+                confirmation,
+                correction,
+                recalculator,
+                time
+            )
         );
         Assert.Throws<ArgumentNullException>(() =>
-            new BrewMeasurementWriteRepository(uow, db, null!, correction, time)
+            new BrewMeasurementWriteRepository(uow, db, null!, correction, recalculator, time)
         );
         Assert.Throws<ArgumentNullException>(() =>
-            new BrewMeasurementWriteRepository(uow, db, confirmation, null!, time)
+            new BrewMeasurementWriteRepository(uow, db, confirmation, null!, recalculator, time)
+        );
+        Assert.Throws<ArgumentNullException>(() =>
+            new BrewMeasurementWriteRepository(uow, db, confirmation, correction, null!, time)
         );
 
-        var repo = new BrewMeasurementWriteRepository(uow, db, confirmation, correction, time);
+        var repo = new BrewMeasurementWriteRepository(
+            uow,
+            db,
+            confirmation,
+            correction,
+            recalculator,
+            time
+        );
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
@@ -77,6 +102,7 @@ public sealed class BrewMeasurementWriteReplayTests
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
             BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
             new BrewMeasurementWriteRepositoryTests.FixedTimeProvider(fixedNow)
         );
 
@@ -161,6 +187,7 @@ public sealed class BrewMeasurementWriteReplayTests
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
             BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
             new BrewMeasurementWriteRepositoryTests.FixedTimeProvider(fixedNow)
         );
 
@@ -223,6 +250,7 @@ public sealed class BrewMeasurementWriteReplayTests
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
             BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
             new BrewMeasurementWriteRepositoryTests.FixedTimeProvider(fixedNow)
         );
 
@@ -347,6 +375,7 @@ public sealed class BrewMeasurementWriteReplayTests
             db,
             confirmationContext,
             BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
             new BrewMeasurementWriteRepositoryTests.FixedTimeProvider(fixedNow)
         );
 

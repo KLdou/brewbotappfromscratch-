@@ -20,6 +20,7 @@ using BrewBotApp.Application.Recipes;
 using BrewBotApp.Application.Recipes.Queries;
 using BrewBotApp.Application.WaterChemistry;
 using BrewBotApp.Application.WaterChemistry.Queries;
+using BrewBotApp.BrewingCalculations.Recipes;
 using BrewBotApp.Get.IntegrationTests.Queries;
 using BrewBotApp.Infrastructure;
 using BrewBotApp.Infrastructure.Persistence;
@@ -27,6 +28,7 @@ using BrewBotApp.Infrastructure.Repositories;
 using BrewBotApp.TestSupport.Postgres.Reads;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xunit;
 
 namespace BrewBotApp.Get.IntegrationTests;
@@ -154,6 +156,10 @@ public sealed class PersistentGetFixture : IAsyncLifetime
         services.AddScoped<IBrewMeasurementSelectionWriteRepository>(sp =>
             sp.GetRequiredService<BrewMeasurementWriteRepository>()
         );
+        services.TryAddSingleton<IBrewRecipeAndBatchCalculator, BrewRecipeAndBatchCalculator>();
+        services.TryAddScoped<IBrewActualResultCalculator, BrewActualResultCalculator>();
+        services.AddScoped<IBrewActualResultWriter, BrewActualResultWriter>();
+        services.AddScoped<IBrewActualResultAutoRecalculator, BrewActualResultAutoRecalculator>();
         services.AddScoped<IWaterProfileReadRepository, WaterProfileReadRepository>();
         services.AddScoped<IWaterProfileWriteRepository, WaterProfileWriteRepository>();
         services.AddScoped<IWaterCalculationReadRepository, WaterCalculationReadRepository>();

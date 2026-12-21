@@ -23,7 +23,13 @@ public sealed class BrewSessionBoilStepReplayTests
             BrewSessionBoilStepTestData.BaseNow,
             capturedLocks
         );
-        var repo = new BrewSessionBoilStepWriteRepository(uow, db, confirmation, clock);
+        var repo = new BrewSessionBoilStepWriteRepository(
+            uow,
+            db,
+            confirmation,
+            BrewSessionBoilStepTestData.CreateRealAutoRecalculator(uow, db),
+            clock
+        );
 
         session.Sessions.Add(
             BrewSessionBoilStepTestData.CreateSession(
@@ -174,6 +180,7 @@ public sealed class BrewSessionBoilStepReplayTests
             uow,
             db,
             confirmation,
+            BrewSessionBoilStepTestData.CreateRealAutoRecalculator(uow, db),
             new BrewSessionBoilStepTestData.FixedTimeProvider(BrewSessionBoilStepTestData.BaseNow)
         );
 

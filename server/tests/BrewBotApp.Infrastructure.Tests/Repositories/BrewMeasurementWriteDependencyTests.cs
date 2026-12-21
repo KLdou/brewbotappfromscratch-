@@ -1127,7 +1127,10 @@ public sealed class BrewMeasurementWriteDependencyTests
                 )
             );
             Assert.True(commit.IsSuccess, $"Commit failed: {commit.Error}");
-            var corr = Assert.Single(uow.Corrections);
+            var corr = Assert.Single(
+                uow.Corrections,
+                c => c.MeasurementRevisionId == commit.Value!.RevisionId
+            );
             Assert.Null(corr.OriginalExtractRevisionId);
             Assert.Equal("Calculated", corr.State);
             Assert.Equal(1.012m, corr.CorrectedValue);
@@ -1514,35 +1517,23 @@ public sealed class BrewMeasurementWriteDependencyTests
         IUnitOfWork uow,
         IBrewMeasurementConfirmationContext confirmation,
         TimeProvider clock
-    ) =>
-        new(
+    )
+    {
+        var db = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(baseNow);
+        return new BrewMeasurementWriteRepository(
             uow,
-            BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(baseNow),
+            db,
             confirmation,
             BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
             clock
         );
+    }
 
     private static void SeedSession(
         BrewMeasurementWriteRepositoryTests.MeasurementCapturingUnitOfWork uow,
         long version
-    )
-    {
-        uow.Sessions.Add(
-            new BrewSessionRow
-            {
-                Id = sessionId,
-                UserId = ownerId,
-                BrewPlanId = Guid.NewGuid(),
-                PlanRevisionId = Guid.NewGuid(),
-                Status = "Fermenting",
-                StartedAt = baseNow.AddDays(-2),
-                CreatedAt = baseNow.AddDays(-2),
-                UpdatedAt = baseNow.AddDays(-1),
-                ConcurrencyVersion = version,
-            }
-        );
-    }
+    ) => BrewMeasurementWriteRepositoryTests.SeedSession(uow, "Fermenting", version: version);
 
     private static (
         BrewMeasurementRow Measurement,

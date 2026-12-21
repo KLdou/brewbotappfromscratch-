@@ -9,6 +9,7 @@ using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Communication;
 using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
 using BrewBotApp.Infrastructure.Persistence.Models.Identity;
+using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
 using BrewBotApp.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -970,7 +971,7 @@ public sealed class BrewMeasurementWriteHistoryTests
             Assert.Equal(calcId, session.CommittedSessions.Single().CurrentCalculationId);
         }
 
-        // 3. Normal selected revise succeeds: committed new rows, R2 pointer, single version advance, cleared CurrentCalculationId
+        // 3. Normal selected revise succeeds: committed new rows, R2 pointer, single version advance, updated CurrentCalculationId
         {
             var session = CreateTransactionalEfSession(selectedAsOg: true, calcId);
             var uow = new EfUnitOfWork(session, new FixedTimeProvider(baseNow));
@@ -1023,7 +1024,7 @@ public sealed class BrewMeasurementWriteHistoryTests
             Assert.True(res.IsSuccess, $"Normal revise failed: {res.Error}");
             Assert.Equal(2, res.Value!.RevisionNumber);
             Assert.Equal(1, session.BeginCount);
-            Assert.Equal(3, session.FlushCount); // Phase 1 + Phase 2 + EfUnitOfWork commit flush
+            Assert.Equal(5, session.FlushCount); // Phase 1 + Phase 2 + AutoRecalc Phase 2 + AutoRecalc Phase 3 + EfUnitOfWork commit flush
             Assert.Equal(1, session.CommitCount);
             Assert.Equal(0, session.RollbackCount);
             Assert.Single(session.CommittedOperations);
@@ -1036,7 +1037,8 @@ public sealed class BrewMeasurementWriteHistoryTests
                 session.CommittedMeasurements.Single().CurrentRevisionId
             );
             Assert.Equal(6L, session.CommittedSessions.Single().ConcurrencyVersion);
-            Assert.Null(session.CommittedSessions.Single().CurrentCalculationId);
+            Assert.NotNull(session.CommittedSessions.Single().CurrentCalculationId);
+            Assert.NotEqual(calcId, session.CommittedSessions.Single().CurrentCalculationId);
         }
     }
 
@@ -1177,14 +1179,18 @@ public sealed class BrewMeasurementWriteHistoryTests
         IUnitOfWork uow,
         IBrewMeasurementConfirmationContext confirmation,
         DateTimeOffset? now = null
-    ) =>
-        new(
+    )
+    {
+        var db = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(now ?? baseNow);
+        return new(
             uow,
-            BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(now ?? baseNow),
+            db,
             confirmation,
             BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
             new FixedTimeProvider(now ?? baseNow)
         );
+    }
 
     private static void AssertInvalidDataNoWrites(
         CommandResult<BrewBotApp.Application.BrewMeasurements.Models.Results.BrewMeasurementWriteResult> res,
@@ -1202,13 +1208,45 @@ public sealed class BrewMeasurementWriteHistoryTests
 
     private static void SeedSessionAndSettings(HistoryTestUnitOfWork uow, long version)
     {
+        var planId = Guid.NewGuid();
+        var planRevisionId = Guid.NewGuid();
+        uow.Plans.Add(
+            new BrewPlanRow
+            {
+                Id = planId,
+                UserId = ownerId,
+                SourceRecipeVersionId = Guid.NewGuid(),
+                SourceRecipeName = "Test Recipe",
+                SchedulePrecision = "Date",
+                CurrentRevisionId = planRevisionId,
+                FrozenRevisionId = planRevisionId,
+                Name = "Test Plan",
+                Status = "Confirmed",
+                CreatedAt = baseNow.AddDays(-2),
+                UpdatedAt = baseNow.AddDays(-2),
+                ConcurrencyVersion = 1L,
+            }
+        );
+        uow.PlanRevisions.Add(
+            new BrewPlanRevisionRow
+            {
+                Id = planRevisionId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                SourceRecipeVersionId = Guid.NewGuid(),
+                RevisionNumber = 1,
+                NameSnapshot = "Test Plan",
+                TargetVolumeMl = 20_000m,
+                CreatedAt = baseNow.AddDays(-2),
+            }
+        );
         uow.Sessions.Add(
             new BrewSessionRow
             {
                 Id = sessionId,
                 UserId = ownerId,
-                BrewPlanId = Guid.NewGuid(),
-                PlanRevisionId = Guid.NewGuid(),
+                BrewPlanId = planId,
+                PlanRevisionId = planRevisionId,
                 Status = "Fermenting",
                 StartedAt = baseNow.AddDays(-2),
                 CreatedAt = baseNow.AddDays(-2),
@@ -1319,12 +1357,40 @@ public sealed class BrewMeasurementWriteHistoryTests
         var mId = Guid.NewGuid();
         var rId = Guid.NewGuid();
         var opId = Guid.NewGuid();
+        var planId = Guid.NewGuid();
+        var planRevisionId = Guid.NewGuid();
+        var planRow = new BrewPlanRow
+        {
+            Id = planId,
+            UserId = ownerId,
+            SourceRecipeVersionId = Guid.NewGuid(),
+            SourceRecipeName = "Test Recipe",
+            SchedulePrecision = "Date",
+            CurrentRevisionId = planRevisionId,
+            FrozenRevisionId = planRevisionId,
+            Name = "Test Plan",
+            Status = "Confirmed",
+            CreatedAt = baseNow.AddDays(-2),
+            UpdatedAt = baseNow.AddDays(-2),
+            ConcurrencyVersion = 1L,
+        };
+        var planRevRow = new BrewPlanRevisionRow
+        {
+            Id = planRevisionId,
+            UserId = ownerId,
+            BrewPlanId = planId,
+            SourceRecipeVersionId = Guid.NewGuid(),
+            RevisionNumber = 1,
+            NameSnapshot = "Test Plan",
+            TargetVolumeMl = 20_000m,
+            CreatedAt = baseNow.AddDays(-2),
+        };
         var sessionRow = new BrewSessionRow
         {
             Id = sessionId,
             UserId = ownerId,
-            BrewPlanId = Guid.NewGuid(),
-            PlanRevisionId = Guid.NewGuid(),
+            BrewPlanId = planId,
+            PlanRevisionId = planRevisionId,
             Status = "Fermenting",
             CurrentCalculationId = currentCalculationId,
             StartedAt = baseNow.AddDays(-2),
@@ -1332,6 +1398,27 @@ public sealed class BrewMeasurementWriteHistoryTests
             UpdatedAt = baseNow.AddDays(-1),
             ConcurrencyVersion = 5L,
         };
+        var calculations = new List<BrewCalculationRow>();
+        if (currentCalculationId.HasValue)
+        {
+            calculations.Add(
+                new BrewCalculationRow
+                {
+                    Id = currentCalculationId.Value,
+                    UserId = ownerId,
+                    BrewPlanId = planId,
+                    PlanRevisionId = planRevisionId,
+                    BrewSessionId = sessionId,
+                    Scope = "ActualForecast",
+                    PlanVersion = 1L,
+                    SessionVersion = 5L,
+                    EngineVersion = "1.0.0",
+                    EfficiencySource = "Unknown",
+                    MissingInputCodes = [],
+                    CreatedAt = baseNow.AddDays(-1),
+                }
+            );
+        }
         var measurementRow = new BrewMeasurementRow
         {
             Id = mId,
@@ -1382,6 +1469,9 @@ public sealed class BrewMeasurementWriteHistoryTests
         }
 
         return new TransactionalEfSession(
+            [planRow],
+            [planRevRow],
+            calculations,
             [sessionRow],
             [measurementRow],
             [revisionRow],
@@ -1397,7 +1487,14 @@ public sealed class BrewMeasurementWriteHistoryTests
             (Guid EntityId, string Action, string Json)
         > AuditJsonByOperation { get; } = [];
         public List<BrewSessionRow> Sessions { get; } = [];
+        public List<BrewPlanRow> Plans { get; } = [];
+        public List<BrewPlanRevisionRow> PlanRevisions { get; } = [];
         public List<BrewSessionStepRow> Steps { get; } = [];
+        public List<BrewIngredientUsageRow> Usages { get; } = [];
+        public List<BrewUsageRevisionRow> UsageRevisions { get; } = [];
+        public List<BrewCalculationRow> Calculations { get; } = [];
+        public List<CalculationMeasurementInputRow> CalculationMeasurementInputs { get; } = [];
+        public List<CalculationUsageInputRow> CalculationUsageInputs { get; } = [];
         public List<UserSettingsRow> Settings { get; } = [];
         public List<MeasurementDeviceRow> Devices { get; } = [];
         public List<EquipmentRow> Equipment { get; } = [];
@@ -1467,6 +1564,49 @@ public sealed class BrewMeasurementWriteHistoryTests
             if (typeof(TEntity) == typeof(BrewSessionStepRow))
             {
                 return (IQueryable<TEntity>)new TestAsyncEnumerable<BrewSessionStepRow>(this.Steps);
+            }
+
+            if (typeof(TEntity) == typeof(BrewPlanRow))
+            {
+                return (IQueryable<TEntity>)new TestAsyncEnumerable<BrewPlanRow>(this.Plans);
+            }
+
+            if (typeof(TEntity) == typeof(BrewPlanRevisionRow))
+            {
+                return (IQueryable<TEntity>)
+                    new TestAsyncEnumerable<BrewPlanRevisionRow>(this.PlanRevisions);
+            }
+
+            if (typeof(TEntity) == typeof(BrewIngredientUsageRow))
+            {
+                return (IQueryable<TEntity>)
+                    new TestAsyncEnumerable<BrewIngredientUsageRow>(this.Usages);
+            }
+
+            if (typeof(TEntity) == typeof(BrewUsageRevisionRow))
+            {
+                return (IQueryable<TEntity>)
+                    new TestAsyncEnumerable<BrewUsageRevisionRow>(this.UsageRevisions);
+            }
+
+            if (typeof(TEntity) == typeof(BrewCalculationRow))
+            {
+                return (IQueryable<TEntity>)
+                    new TestAsyncEnumerable<BrewCalculationRow>(this.Calculations);
+            }
+
+            if (typeof(TEntity) == typeof(CalculationMeasurementInputRow))
+            {
+                return (IQueryable<TEntity>)
+                    new TestAsyncEnumerable<CalculationMeasurementInputRow>(
+                        this.CalculationMeasurementInputs
+                    );
+            }
+
+            if (typeof(TEntity) == typeof(CalculationUsageInputRow))
+            {
+                return (IQueryable<TEntity>)
+                    new TestAsyncEnumerable<CalculationUsageInputRow>(this.CalculationUsageInputs);
             }
 
             if (typeof(TEntity) == typeof(UserSettingsRow))
@@ -1557,6 +1697,15 @@ public sealed class BrewMeasurementWriteHistoryTests
                 case BrewEventRow ev:
                     this.Events.Add(ev);
                     break;
+                case BrewCalculationRow calc:
+                    this.Calculations.Add(calc);
+                    break;
+                case CalculationMeasurementInputRow mi:
+                    this.CalculationMeasurementInputs.Add(mi);
+                    break;
+                case CalculationUsageInputRow ui:
+                    this.CalculationUsageInputs.Add(ui);
+                    break;
                 default:
                     throw new NotSupportedException($"Unexpected Add {typeof(TEntity).Name}");
             }
@@ -1589,12 +1738,6 @@ public sealed class BrewMeasurementWriteHistoryTests
         public Task SaveChangesAsync(CancellationToken cancellationToken = default)
         {
             this.SaveCalls++;
-            if (this.LastTransaction is { SessionVersionBumped: false } && this.Sessions.Count > 0)
-            {
-                this.Sessions[0].ConcurrencyVersion++;
-                this.LastTransaction.SessionVersionBumped = true;
-            }
-
             return Task.CompletedTask;
         }
 
@@ -1643,6 +1786,11 @@ public sealed class BrewMeasurementWriteHistoryTests
     {
         private readonly List<DomainOperationRow> committedOperations = [];
         private readonly List<DomainAuditRow> committedAudits = [];
+        private readonly List<BrewPlanRow> committedPlans;
+        private readonly List<BrewPlanRevisionRow> committedPlanRevisions;
+        private readonly List<BrewCalculationRow> committedCalculations;
+        private readonly List<CalculationMeasurementInputRow> committedCalcMeasurementInputs = [];
+        private readonly List<CalculationUsageInputRow> committedCalcUsageInputs = [];
         private readonly List<BrewSessionRow> committedSessions;
         private readonly List<BrewMeasurementRow> committedMeasurements;
         private readonly List<MeasurementRevisionRow> committedRevisions;
@@ -1652,13 +1800,15 @@ public sealed class BrewMeasurementWriteHistoryTests
 
         private List<DomainOperationRow> workingOperations = [];
         private List<DomainAuditRow> workingAudits = [];
+        private List<BrewCalculationRow> workingCalculations = [];
+        private List<CalculationMeasurementInputRow> workingCalcMeasurementInputs = [];
+        private List<CalculationUsageInputRow> workingCalcUsageInputs = [];
         private List<BrewSessionRow> workingSessions = [];
         private List<BrewMeasurementRow> workingMeasurements = [];
         private List<MeasurementRevisionRow> workingRevisions = [];
         private List<BrewMeasurementSelectionRow> workingSelections = [];
         private List<MeasurementCorrectionRow> workingCorrections = [];
         private List<BrewEventRow> workingEvents = [];
-        private bool sessionVersionBumpedInTx;
 
         public IReadOnlyList<DomainOperationRow> CommittedOperations => this.committedOperations;
         public IReadOnlyList<DomainAuditRow> CommittedAudits => this.committedAudits;
@@ -1680,12 +1830,18 @@ public sealed class BrewMeasurementWriteHistoryTests
         public int RollbackCount { get; private set; }
 
         public TransactionalEfSession(
+            IEnumerable<BrewPlanRow> plans,
+            IEnumerable<BrewPlanRevisionRow> planRevisions,
+            IEnumerable<BrewCalculationRow> calculations,
             IEnumerable<BrewSessionRow> sessions,
             IEnumerable<BrewMeasurementRow> measurements,
             IEnumerable<MeasurementRevisionRow> revisions,
             IEnumerable<BrewMeasurementSelectionRow> selections
         )
         {
+            this.committedPlans = plans.ToList();
+            this.committedPlanRevisions = planRevisions.ToList();
+            this.committedCalculations = calculations.Select(CloneCalculation).ToList();
             this.committedSessions = sessions.Select(CloneSession).ToList();
             this.committedMeasurements = measurements.Select(CloneMeasurement).ToList();
             this.committedRevisions = revisions
@@ -1776,6 +1932,47 @@ public sealed class BrewMeasurementWriteHistoryTests
                 return (IQueryable<T>)new TestAsyncEnumerable<ConversationMessageRow>([]);
             }
 
+            if (typeof(T) == typeof(BrewPlanRow))
+            {
+                return (IQueryable<T>)new TestAsyncEnumerable<BrewPlanRow>(this.committedPlans);
+            }
+
+            if (typeof(T) == typeof(BrewPlanRevisionRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<BrewPlanRevisionRow>(this.committedPlanRevisions);
+            }
+
+            if (typeof(T) == typeof(BrewIngredientUsageRow))
+            {
+                return (IQueryable<T>)new TestAsyncEnumerable<BrewIngredientUsageRow>([]);
+            }
+
+            if (typeof(T) == typeof(BrewUsageRevisionRow))
+            {
+                return (IQueryable<T>)new TestAsyncEnumerable<BrewUsageRevisionRow>([]);
+            }
+
+            if (typeof(T) == typeof(BrewCalculationRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<BrewCalculationRow>(this.workingCalculations);
+            }
+
+            if (typeof(T) == typeof(CalculationMeasurementInputRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<CalculationMeasurementInputRow>(
+                        this.workingCalcMeasurementInputs
+                    );
+            }
+
+            if (typeof(T) == typeof(CalculationUsageInputRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<CalculationUsageInputRow>(this.workingCalcUsageInputs);
+            }
+
             throw new NotSupportedException($"Unexpected table {typeof(T).Name}");
         }
 
@@ -1806,6 +2003,15 @@ public sealed class BrewMeasurementWriteHistoryTests
                 case BrewEventRow e:
                     this.workingEvents.Add(CloneEvent(e));
                     break;
+                case BrewCalculationRow calc:
+                    this.workingCalculations.Add(CloneCalculation(calc));
+                    break;
+                case CalculationMeasurementInputRow mi:
+                    this.workingCalcMeasurementInputs.Add(CloneCalculationMeasurementInput(mi));
+                    break;
+                case CalculationUsageInputRow ui:
+                    this.workingCalcUsageInputs.Add(CloneCalculationUsageInput(ui));
+                    break;
                 default:
                     throw new NotSupportedException($"Unexpected Add {typeof(T).Name}");
             }
@@ -1830,7 +2036,6 @@ public sealed class BrewMeasurementWriteHistoryTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             this.BeginCount++;
-            this.sessionVersionBumpedInTx = false;
             this.ResetWorkingFromCommitted();
             return Task.CompletedTask;
         }
@@ -1844,12 +2049,6 @@ public sealed class BrewMeasurementWriteHistoryTests
                 throw this.FlushFailure;
             }
 
-            if (!this.sessionVersionBumpedInTx && this.workingSessions.Count > 0)
-            {
-                this.workingSessions[0].ConcurrencyVersion++;
-                this.sessionVersionBumpedInTx = true;
-            }
-
             this.HasPendingChanges = false;
             return Task.CompletedTask;
         }
@@ -1860,6 +2059,17 @@ public sealed class BrewMeasurementWriteHistoryTests
             this.CommitCount++;
             ReplaceList(this.committedOperations, this.workingOperations, CloneOperation);
             ReplaceList(this.committedAudits, this.workingAudits, CloneAudit);
+            ReplaceList(this.committedCalculations, this.workingCalculations, CloneCalculation);
+            ReplaceList(
+                this.committedCalcMeasurementInputs,
+                this.workingCalcMeasurementInputs,
+                CloneCalculationMeasurementInput
+            );
+            ReplaceList(
+                this.committedCalcUsageInputs,
+                this.workingCalcUsageInputs,
+                CloneCalculationUsageInput
+            );
             ReplaceList(this.committedSessions, this.workingSessions, CloneSession);
             ReplaceList(this.committedMeasurements, this.workingMeasurements, CloneMeasurement);
             ReplaceList(
@@ -1891,6 +2101,13 @@ public sealed class BrewMeasurementWriteHistoryTests
         {
             this.workingOperations = this.committedOperations.Select(CloneOperation).ToList();
             this.workingAudits = this.committedAudits.Select(CloneAudit).ToList();
+            this.workingCalculations = this.committedCalculations.Select(CloneCalculation).ToList();
+            this.workingCalcMeasurementInputs = this
+                .committedCalcMeasurementInputs.Select(CloneCalculationMeasurementInput)
+                .ToList();
+            this.workingCalcUsageInputs = this
+                .committedCalcUsageInputs.Select(CloneCalculationUsageInput)
+                .ToList();
             this.workingSessions = this.committedSessions.Select(CloneSession).ToList();
             this.workingMeasurements = this.committedMeasurements.Select(CloneMeasurement).ToList();
             this.workingRevisions = this
@@ -2017,6 +2234,59 @@ public sealed class BrewMeasurementWriteHistoryTests
                 StepId = e.StepId,
                 MeasurementId = e.MeasurementId,
                 CreatedAt = e.CreatedAt,
+            };
+
+        private static BrewCalculationRow CloneCalculation(BrewCalculationRow c) =>
+            new()
+            {
+                Id = c.Id,
+                UserId = c.UserId,
+                BrewPlanId = c.BrewPlanId,
+                PlanRevisionId = c.PlanRevisionId,
+                BrewSessionId = c.BrewSessionId,
+                Scope = c.Scope,
+                PlanVersion = c.PlanVersion,
+                SessionVersion = c.SessionVersion,
+                EngineVersion = c.EngineVersion,
+                EfficiencySource = c.EfficiencySource,
+                MissingInputCodes = c.MissingInputCodes.ToArray(),
+                CreatedAt = c.CreatedAt,
+            };
+
+        private static CalculationMeasurementInputRow CloneCalculationMeasurementInput(
+            CalculationMeasurementInputRow mi
+        ) =>
+            new()
+            {
+                Id = mi.Id,
+                UserId = mi.UserId,
+                CalculationId = mi.CalculationId,
+                BrewSessionId = mi.BrewSessionId,
+                Role = mi.Role,
+                MeasurementRevisionId = mi.MeasurementRevisionId,
+                CorrectionId = mi.CorrectionId,
+                CreatedAt = mi.CreatedAt,
+            };
+
+        private static CalculationUsageInputRow CloneCalculationUsageInput(
+            CalculationUsageInputRow ui
+        ) =>
+            new()
+            {
+                Id = ui.Id,
+                UserId = ui.UserId,
+                CalculationId = ui.CalculationId,
+                BrewSessionId = ui.BrewSessionId,
+                UsageRevisionId = ui.UsageRevisionId,
+                CanonicalAtCalculationId = ui.CanonicalAtCalculationId,
+                IngredientReferenceId = ui.IngredientReferenceId,
+                EffectiveExtractAsIsPercent = ui.EffectiveExtractAsIsPercent,
+                EffectiveExtractAsIsPercentSource = ui.EffectiveExtractAsIsPercentSource,
+                EffectiveAlphaAcidPercent = ui.EffectiveAlphaAcidPercent,
+                EffectiveAlphaAcidPercentSource = ui.EffectiveAlphaAcidPercentSource,
+                EffectiveColorEbc = ui.EffectiveColorEbc,
+                EffectiveColorEbcSource = ui.EffectiveColorEbcSource,
+                CreatedAt = ui.CreatedAt,
             };
     }
 

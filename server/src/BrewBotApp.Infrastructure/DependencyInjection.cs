@@ -232,6 +232,7 @@ public static class DependencyInjection
             sp.GetRequiredService<BrewMeasurementWriteRepository>()
         );
         services.AddScoped<IBrewActualResultWriter, BrewActualResultWriter>();
+        services.AddScoped<IBrewActualResultAutoRecalculator, BrewActualResultAutoRecalculator>();
         services.AddScoped<IBrewActualResultWriteRepository, BrewActualResultWriteRepository>();
         services.AddScoped<IWaterProfileReadRepository, WaterProfileReadRepository>();
         services.AddScoped<IWaterProfileWriteRepository, WaterProfileWriteRepository>();

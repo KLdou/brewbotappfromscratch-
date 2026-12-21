@@ -25,6 +25,7 @@ public sealed class BrewMeasurementWriteSelectionReplayTests
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
             BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
             new BrewMeasurementWriteRepositoryTests.FixedTimeProvider(baseNow)
         );
 

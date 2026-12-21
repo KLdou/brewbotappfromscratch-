@@ -60,6 +60,7 @@ public sealed class BrewMeasurementWriteSelectionTests
             db,
             new UnavailableBrewMeasurementConfirmationContext(),
             BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
             new BrewMeasurementWriteRepositoryTests.FixedTimeProvider(baseNow)
         );
 
@@ -113,7 +114,7 @@ public sealed class BrewMeasurementWriteSelectionTests
         Assert.Equal(CommandFailureKind.Conflict, unexpectedConfirm.Error?.Kind);
         Assert.Equal("ConfirmedPreviewHash", unexpectedConfirm.Error?.Field);
 
-        // First Set of free role OG commits immediately, clears CurrentCalculationId, acquires Idempotency -> Session
+        // First Set of free role OG commits immediately, updates CurrentCalculationId, acquires Idempotency -> Session
         capturedLocks.Clear();
         var setRes = await repo.ChangeSelectionAsync(
             ownerId,
@@ -128,7 +129,14 @@ public sealed class BrewMeasurementWriteSelectionTests
         Assert.Null(setRes.Value.PreviousSelection);
         Assert.Equal(m1Id, setRes.Value.CurrentSelection!.MeasurementId);
         Assert.Equal(r1Id, setRes.Value.CurrentSelection.RevisionId);
-        Assert.Null(uow.Sessions[0].CurrentCalculationId);
+        Assert.NotNull(uow.Sessions[0].CurrentCalculationId);
+        Assert.NotEqual(calcId, uow.Sessions[0].CurrentCalculationId);
+        Assert.Contains(
+            uow.Calculations,
+            c =>
+                c.Id == uow.Sessions[0].CurrentCalculationId
+                && string.Equals(c.Scope, "ActualResult", StringComparison.Ordinal)
+        );
         Assert.Single(uow.Selections);
         Assert.Equal(
             [
@@ -168,6 +176,7 @@ public sealed class BrewMeasurementWriteSelectionTests
             db,
             confirmationContext,
             BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
             clock
         );
 
@@ -374,6 +383,7 @@ public sealed class BrewMeasurementWriteSelectionTests
             db,
             confirmationContext,
             BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
             clock
         );
 
@@ -550,6 +560,7 @@ public sealed class BrewMeasurementWriteSelectionTests
             db,
             confirmationContext,
             BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
             clock
         );
 

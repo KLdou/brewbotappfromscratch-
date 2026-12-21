@@ -10,6 +10,7 @@ using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Communication;
 using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
 using BrewBotApp.Infrastructure.Persistence.Models.Identity;
+using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
 using BrewBotApp.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
 
@@ -1420,24 +1421,60 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
         IUnitOfWork uow,
         IBrewMeasurementConfirmationContext conf,
         DateTimeOffset? now = null
-    ) =>
-        new(
+    )
+    {
+        var db = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(now ?? baseNow);
+        return new(
             uow,
-            BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(now ?? baseNow),
+            db,
             conf,
             BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
             new FixedTimeProvider(now ?? baseNow)
         );
+    }
 
     private static void SeedSession(SelectionAuditTestUnitOfWork uow, long version)
     {
+        var planId = Guid.NewGuid();
+        var planRevisionId = Guid.NewGuid();
+        uow.Plans.Add(
+            new BrewPlanRow
+            {
+                Id = planId,
+                UserId = ownerId,
+                SourceRecipeVersionId = Guid.NewGuid(),
+                SourceRecipeName = "Selection Audit Recipe",
+                SchedulePrecision = "Date",
+                CurrentRevisionId = planRevisionId,
+                FrozenRevisionId = planRevisionId,
+                Name = "Selection Audit Plan",
+                Status = "Confirmed",
+                CreatedAt = baseNow.AddDays(-2),
+                UpdatedAt = baseNow.AddDays(-2),
+                ConcurrencyVersion = 1L,
+            }
+        );
+        uow.PlanRevisions.Add(
+            new BrewPlanRevisionRow
+            {
+                Id = planRevisionId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                SourceRecipeVersionId = Guid.NewGuid(),
+                RevisionNumber = 1,
+                NameSnapshot = "Selection Audit Plan",
+                TargetVolumeMl = 20_000m,
+                CreatedAt = baseNow.AddDays(-2),
+            }
+        );
         uow.Sessions.Add(
             new BrewSessionRow
             {
                 Id = sessionId,
                 UserId = ownerId,
-                BrewPlanId = Guid.NewGuid(),
-                PlanRevisionId = Guid.NewGuid(),
+                BrewPlanId = planId,
+                PlanRevisionId = planRevisionId,
                 Status = "Fermenting",
                 StartedAt = baseNow.AddDays(-2),
                 CreatedAt = baseNow.AddDays(-2),
@@ -1571,12 +1608,40 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
     {
         var mId = Guid.NewGuid();
         var rId = Guid.NewGuid();
+        var planId = Guid.NewGuid();
+        var planRevisionId = Guid.NewGuid();
+        var p = new BrewPlanRow
+        {
+            Id = planId,
+            UserId = ownerId,
+            SourceRecipeVersionId = Guid.NewGuid(),
+            SourceRecipeName = "Transactional EF Recipe",
+            SchedulePrecision = "Date",
+            CurrentRevisionId = planRevisionId,
+            FrozenRevisionId = planRevisionId,
+            Name = "Transactional EF Plan",
+            Status = "Confirmed",
+            CreatedAt = baseNow.AddDays(-3),
+            UpdatedAt = baseNow.AddDays(-3),
+            ConcurrencyVersion = 1L,
+        };
+        var pr = new BrewPlanRevisionRow
+        {
+            Id = planRevisionId,
+            UserId = ownerId,
+            BrewPlanId = planId,
+            SourceRecipeVersionId = Guid.NewGuid(),
+            RevisionNumber = 1,
+            NameSnapshot = "Transactional EF Plan",
+            TargetVolumeMl = 20_000m,
+            CreatedAt = baseNow.AddDays(-3),
+        };
         var s = new BrewSessionRow
         {
             Id = sessionId,
             UserId = ownerId,
-            BrewPlanId = Guid.NewGuid(),
-            PlanRevisionId = Guid.NewGuid(),
+            BrewPlanId = planId,
+            PlanRevisionId = planRevisionId,
             Status = "Fermenting",
             StartedAt = baseNow.AddDays(-2),
             CreatedAt = baseNow.AddDays(-2),
@@ -1613,7 +1678,7 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
             IsVoid = false,
             CreatedAt = baseNow.AddHours(-1),
         };
-        return new TransactionalEfSession([s], [m], [r]);
+        return new TransactionalEfSession([s], [m], [r], [p], [pr]);
     }
 
     private sealed class SelectionAuditTestUnitOfWork : IUnitOfWork
@@ -1622,6 +1687,11 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
         public List<DomainOperationRow> Operations { get; } = [];
         public List<DomainAuditRow> Audits { get; } = [];
         public List<BrewSessionRow> Sessions { get; } = [];
+        public List<BrewPlanRow> Plans { get; } = [];
+        public List<BrewPlanRevisionRow> PlanRevisions { get; } = [];
+        public List<BrewCalculationRow> Calculations { get; } = [];
+        public List<CalculationMeasurementInputRow> CalculationMeasurementInputs { get; } = [];
+        public List<CalculationUsageInputRow> CalculationUsageInputs { get; } = [];
         public List<BrewMeasurementRow> Measurements { get; } = [];
         public List<MeasurementRevisionRow> Revisions { get; } = [];
         public List<BrewMeasurementSelectionRow> Selections { get; } = [];
@@ -1639,7 +1709,6 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
         public int SelectionTableQueries { get; private set; }
         public int SettingsTableQueries { get; private set; }
         public int DeviceTableQueries { get; private set; }
-        private bool versionBumped;
 
         public string? GetRawAuditJson(Guid auditId) =>
             this.auditJsonById.TryGetValue(auditId, out var j) ? j : null;
@@ -1719,6 +1788,47 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
                 return (IQueryable<TEntity>)new TestAsyncEnumerable<BrewSessionStepRow>([]);
             }
 
+            if (typeof(TEntity) == typeof(BrewPlanRow))
+            {
+                return (IQueryable<TEntity>)new TestAsyncEnumerable<BrewPlanRow>(this.Plans);
+            }
+
+            if (typeof(TEntity) == typeof(BrewPlanRevisionRow))
+            {
+                return (IQueryable<TEntity>)
+                    new TestAsyncEnumerable<BrewPlanRevisionRow>(this.PlanRevisions);
+            }
+
+            if (typeof(TEntity) == typeof(BrewIngredientUsageRow))
+            {
+                return (IQueryable<TEntity>)new TestAsyncEnumerable<BrewIngredientUsageRow>([]);
+            }
+
+            if (typeof(TEntity) == typeof(BrewUsageRevisionRow))
+            {
+                return (IQueryable<TEntity>)new TestAsyncEnumerable<BrewUsageRevisionRow>([]);
+            }
+
+            if (typeof(TEntity) == typeof(BrewCalculationRow))
+            {
+                return (IQueryable<TEntity>)
+                    new TestAsyncEnumerable<BrewCalculationRow>(this.Calculations);
+            }
+
+            if (typeof(TEntity) == typeof(CalculationMeasurementInputRow))
+            {
+                return (IQueryable<TEntity>)
+                    new TestAsyncEnumerable<CalculationMeasurementInputRow>(
+                        this.CalculationMeasurementInputs
+                    );
+            }
+
+            if (typeof(TEntity) == typeof(CalculationUsageInputRow))
+            {
+                return (IQueryable<TEntity>)
+                    new TestAsyncEnumerable<CalculationUsageInputRow>(this.CalculationUsageInputs);
+            }
+
             if (typeof(TEntity) == typeof(BrewMeasurementRow))
             {
                 return (IQueryable<TEntity>)
@@ -1788,6 +1898,15 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
                 case BrewEventRow e:
                     this.Events.Add(e);
                     break;
+                case BrewCalculationRow calc:
+                    this.Calculations.Add(calc);
+                    break;
+                case CalculationMeasurementInputRow mi:
+                    this.CalculationMeasurementInputs.Add(mi);
+                    break;
+                case CalculationUsageInputRow ui:
+                    this.CalculationUsageInputs.Add(ui);
+                    break;
                 default:
                     throw new NotSupportedException(typeof(TEntity).Name);
             }
@@ -1817,19 +1936,11 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
         public Task SaveChangesAsync(CancellationToken ct = default)
         {
             this.SaveCalls++;
-            if (!this.versionBumped && this.Sessions.Count > 0)
-            {
-                this.Sessions[0].ConcurrencyVersion++;
-                this.versionBumped = true;
-            }
             return Task.CompletedTask;
         }
 
-        public Task<IUnitOfWorkTransaction> BeginTransactionAsync(CancellationToken ct = default)
-        {
-            this.versionBumped = false;
-            return Task.FromResult<IUnitOfWorkTransaction>(new DummyTx(() => this.CommitCalls++));
-        }
+        public Task<IUnitOfWorkTransaction> BeginTransactionAsync(CancellationToken ct = default) =>
+            Task.FromResult<IUnitOfWorkTransaction>(new DummyTx(() => this.CommitCalls++));
 
         public Task<T> ExecuteAsync<T>(
             Func<IUnitOfWorkScope, CancellationToken, Task<T>> action,
@@ -1855,17 +1966,26 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
     private sealed class TransactionalEfSession(
         List<BrewSessionRow> initSessions,
         List<BrewMeasurementRow> initMeasurements,
-        List<MeasurementRevisionRow> initRevisions
+        List<MeasurementRevisionRow> initRevisions,
+        List<BrewPlanRow> initPlans,
+        List<BrewPlanRevisionRow> initPlanRevisions
     ) : IUnitOfWorkSession
     {
         private readonly List<BrewSessionRow> committedSessions = initSessions.ToList();
         private readonly List<BrewMeasurementRow> committedMeasurements = initMeasurements.ToList();
         private readonly List<MeasurementRevisionRow> committedRevisions = initRevisions.ToList();
+        private readonly List<BrewPlanRow> committedPlans = initPlans.ToList();
+        private readonly List<BrewPlanRevisionRow> committedPlanRevisions =
+            initPlanRevisions.ToList();
         public List<DomainOperationRow> CommittedOperations { get; } = [];
         public List<DomainAuditRow> CommittedAudits { get; } = [];
         public List<BrewMeasurementSelectionRow> CommittedSelections { get; } = [];
         public List<MeasurementCorrectionRow> CommittedCorrections { get; } = [];
         public List<BrewEventRow> CommittedEvents { get; } = [];
+        public List<BrewCalculationRow> CommittedCalculations { get; } = [];
+        public List<CalculationMeasurementInputRow> CommittedCalculationMeasurementInputs { get; } =
+        [];
+        public List<CalculationUsageInputRow> CommittedCalculationUsageInputs { get; } = [];
         public IReadOnlyList<BrewSessionRow> CommittedSessions => this.committedSessions;
         public IReadOnlyList<BrewMeasurementRow> CommittedMeasurements =>
             this.committedMeasurements;
@@ -1876,6 +1996,9 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
         private List<BrewMeasurementSelectionRow> workSelections = [];
         private List<DomainOperationRow> workOps = [];
         private List<BrewEventRow> workEvents = [];
+        private List<BrewCalculationRow> workCalculations = [];
+        private List<CalculationMeasurementInputRow> workCalculationMeasurementInputs = [];
+        private List<CalculationUsageInputRow> workCalculationUsageInputs = [];
         private List<BrewSessionRow> workSessions = initSessions.Select(CloneSession).ToList();
         public bool HasQueryFault { get; set; }
         public bool HasPendingChanges { get; private set; }
@@ -1981,6 +2104,60 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
                     );
             }
 
+            if (typeof(T) == typeof(BrewPlanRow))
+            {
+                return (IQueryable<T>)new TestAsyncEnumerable<BrewPlanRow>(this.committedPlans);
+            }
+
+            if (typeof(T) == typeof(BrewPlanRevisionRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<BrewPlanRevisionRow>(this.committedPlanRevisions);
+            }
+
+            if (typeof(T) == typeof(BrewSessionStepRow))
+            {
+                return (IQueryable<T>)new TestAsyncEnumerable<BrewSessionStepRow>([]);
+            }
+
+            if (typeof(T) == typeof(BrewIngredientUsageRow))
+            {
+                return (IQueryable<T>)new TestAsyncEnumerable<BrewIngredientUsageRow>([]);
+            }
+
+            if (typeof(T) == typeof(BrewUsageRevisionRow))
+            {
+                return (IQueryable<T>)new TestAsyncEnumerable<BrewUsageRevisionRow>([]);
+            }
+
+            if (typeof(T) == typeof(BrewCalculationRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<BrewCalculationRow>(
+                        this.CommittedCalculations.Concat(this.workCalculations).ToList()
+                    );
+            }
+
+            if (typeof(T) == typeof(CalculationMeasurementInputRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<CalculationMeasurementInputRow>(
+                        this.CommittedCalculationMeasurementInputs.Concat(
+                                this.workCalculationMeasurementInputs
+                            )
+                            .ToList()
+                    );
+            }
+
+            if (typeof(T) == typeof(CalculationUsageInputRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<CalculationUsageInputRow>(
+                        this.CommittedCalculationUsageInputs.Concat(this.workCalculationUsageInputs)
+                            .ToList()
+                    );
+            }
+
             return (IQueryable<T>)new TestAsyncEnumerable<T>([]);
         }
 
@@ -2004,6 +2181,15 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
                     break;
                 case BrewEventRow e:
                     this.workEvents.Add(e);
+                    break;
+                case BrewCalculationRow calc:
+                    this.workCalculations.Add(calc);
+                    break;
+                case CalculationMeasurementInputRow mi:
+                    this.workCalculationMeasurementInputs.Add(mi);
+                    break;
+                case CalculationUsageInputRow ui:
+                    this.workCalculationUsageInputs.Add(ui);
                     break;
             }
         }
@@ -2030,6 +2216,9 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
             this.workSelections = [];
             this.workOps = [];
             this.workEvents = [];
+            this.workCalculations = [];
+            this.workCalculationMeasurementInputs = [];
+            this.workCalculationUsageInputs = [];
             this.workSessions = this.committedSessions.Select(CloneSession).ToList();
             return Task.CompletedTask;
         }
@@ -2053,6 +2242,11 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
             this.CommittedSelections.AddRange(this.workSelections);
             this.CommittedOperations.AddRange(this.workOps);
             this.CommittedEvents.AddRange(this.workEvents);
+            this.CommittedCalculations.AddRange(this.workCalculations);
+            this.CommittedCalculationMeasurementInputs.AddRange(
+                this.workCalculationMeasurementInputs
+            );
+            this.CommittedCalculationUsageInputs.AddRange(this.workCalculationUsageInputs);
             this.committedSessions.Clear();
             this.committedSessions.AddRange(this.workSessions.Select(CloneSession));
             return Task.CompletedTask;
@@ -2066,6 +2260,9 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
             this.workSelections = [];
             this.workOps = [];
             this.workEvents = [];
+            this.workCalculations = [];
+            this.workCalculationMeasurementInputs = [];
+            this.workCalculationUsageInputs = [];
             this.workSessions = this.committedSessions.Select(CloneSession).ToList();
             this.HasPendingChanges = false;
             return Task.CompletedTask;

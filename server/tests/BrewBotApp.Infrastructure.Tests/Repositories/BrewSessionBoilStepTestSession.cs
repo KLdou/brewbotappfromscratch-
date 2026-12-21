@@ -2,6 +2,7 @@ using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Communication;
 using BrewBotApp.Infrastructure.Persistence.Models.Identity;
+using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
 
 namespace BrewBotApp.Infrastructure.Tests.Repositories;
 
@@ -13,6 +14,64 @@ internal sealed class BrewSessionBoilStepTestSession : IUnitOfWorkSession
     public List<DomainAuditRow> Audits { get; } = [];
     public List<BrewSessionRow> Sessions { get; } = [];
     public List<BrewSessionStepRow> Steps { get; } = [];
+    public List<BrewPlanRow> Plans { get; } =
+    [
+        new BrewPlanRow
+        {
+            Id = BrewSessionBoilStepTestData.PlanId,
+            UserId = BrewSessionBoilStepTestData.OwnerId,
+            SourceRecipeVersionId = Guid.NewGuid(),
+            SourceRecipeName = "Boil Test Recipe",
+            SchedulePrecision = "Date",
+            CurrentRevisionId = BrewSessionBoilStepTestData.PlanRevisionId,
+            FrozenRevisionId = BrewSessionBoilStepTestData.PlanRevisionId,
+            Name = "Boil Test Plan",
+            Status = "Confirmed",
+            CreatedAt = BrewSessionBoilStepTestData.BaseNow.AddDays(-2),
+            UpdatedAt = BrewSessionBoilStepTestData.BaseNow.AddDays(-2),
+            ConcurrencyVersion = 1L,
+        },
+    ];
+    public List<BrewPlanRevisionRow> PlanRevisions { get; } =
+    [
+        new BrewPlanRevisionRow
+        {
+            Id = BrewSessionBoilStepTestData.PlanRevisionId,
+            UserId = BrewSessionBoilStepTestData.OwnerId,
+            BrewPlanId = BrewSessionBoilStepTestData.PlanId,
+            SourceRecipeVersionId = Guid.NewGuid(),
+            RevisionNumber = 1,
+            NameSnapshot = "Boil Test Plan",
+            TargetVolumeMl = 20_000m,
+            CreatedAt = BrewSessionBoilStepTestData.BaseNow.AddDays(-2),
+        },
+    ];
+    public List<BrewMeasurementSelectionRow> Selections { get; } = [];
+    public List<BrewMeasurementRow> Measurements { get; } = [];
+    public List<MeasurementRevisionRow> MeasurementRevisions { get; } = [];
+    public List<MeasurementCorrectionRow> MeasurementCorrections { get; } = [];
+    public List<BrewIngredientUsageRow> Usages { get; } = [];
+    public List<BrewUsageRevisionRow> UsageRevisions { get; } = [];
+    public List<BrewCalculationRow> Calculations { get; } =
+    [
+        new BrewCalculationRow
+        {
+            Id = BrewSessionBoilStepTestData.CalcId,
+            UserId = BrewSessionBoilStepTestData.OwnerId,
+            BrewPlanId = BrewSessionBoilStepTestData.PlanId,
+            PlanRevisionId = BrewSessionBoilStepTestData.PlanRevisionId,
+            BrewSessionId = BrewSessionBoilStepTestData.SessionId,
+            Scope = "ActualForecast",
+            PlanVersion = 1L,
+            SessionVersion = 4L,
+            EngineVersion = "1.0.0",
+            EfficiencySource = "Unknown",
+            MissingInputCodes = [],
+            CreatedAt = BrewSessionBoilStepTestData.BaseNow.AddHours(-2),
+        },
+    ];
+    public List<CalculationMeasurementInputRow> CalculationMeasurementInputs { get; } = [];
+    public List<CalculationUsageInputRow> CalculationUsageInputs { get; } = [];
     public List<BrewEventRow> Events { get; } = [];
     public List<ConversationMessageRow> Messages { get; } = [];
 
@@ -48,6 +107,69 @@ internal sealed class BrewSessionBoilStepTestSession : IUnitOfWorkSession
             return (IQueryable<T>)new TestAsyncEnumerable<BrewSessionStepRow>(this.Steps);
         }
 
+        if (typeof(T) == typeof(BrewPlanRow))
+        {
+            return (IQueryable<T>)new TestAsyncEnumerable<BrewPlanRow>(this.Plans);
+        }
+
+        if (typeof(T) == typeof(BrewPlanRevisionRow))
+        {
+            return (IQueryable<T>)new TestAsyncEnumerable<BrewPlanRevisionRow>(this.PlanRevisions);
+        }
+
+        if (typeof(T) == typeof(BrewMeasurementSelectionRow))
+        {
+            return (IQueryable<T>)
+                new TestAsyncEnumerable<BrewMeasurementSelectionRow>(this.Selections);
+        }
+
+        if (typeof(T) == typeof(BrewMeasurementRow))
+        {
+            return (IQueryable<T>)new TestAsyncEnumerable<BrewMeasurementRow>(this.Measurements);
+        }
+
+        if (typeof(T) == typeof(MeasurementRevisionRow))
+        {
+            return (IQueryable<T>)
+                new TestAsyncEnumerable<MeasurementRevisionRow>(this.MeasurementRevisions);
+        }
+
+        if (typeof(T) == typeof(MeasurementCorrectionRow))
+        {
+            return (IQueryable<T>)
+                new TestAsyncEnumerable<MeasurementCorrectionRow>(this.MeasurementCorrections);
+        }
+
+        if (typeof(T) == typeof(BrewIngredientUsageRow))
+        {
+            return (IQueryable<T>)new TestAsyncEnumerable<BrewIngredientUsageRow>(this.Usages);
+        }
+
+        if (typeof(T) == typeof(BrewUsageRevisionRow))
+        {
+            return (IQueryable<T>)
+                new TestAsyncEnumerable<BrewUsageRevisionRow>(this.UsageRevisions);
+        }
+
+        if (typeof(T) == typeof(BrewCalculationRow))
+        {
+            return (IQueryable<T>)new TestAsyncEnumerable<BrewCalculationRow>(this.Calculations);
+        }
+
+        if (typeof(T) == typeof(CalculationMeasurementInputRow))
+        {
+            return (IQueryable<T>)
+                new TestAsyncEnumerable<CalculationMeasurementInputRow>(
+                    this.CalculationMeasurementInputs
+                );
+        }
+
+        if (typeof(T) == typeof(CalculationUsageInputRow))
+        {
+            return (IQueryable<T>)
+                new TestAsyncEnumerable<CalculationUsageInputRow>(this.CalculationUsageInputs);
+        }
+
         if (typeof(T) == typeof(BrewEventRow))
         {
             return (IQueryable<T>)new TestAsyncEnumerable<BrewEventRow>(this.Events);
@@ -76,6 +198,18 @@ internal sealed class BrewSessionBoilStepTestSession : IUnitOfWorkSession
                 break;
             case BrewEventRow ev:
                 this.Events.Add(ev);
+                break;
+            case MeasurementCorrectionRow corr:
+                this.MeasurementCorrections.Add(corr);
+                break;
+            case BrewCalculationRow calc:
+                this.Calculations.Add(calc);
+                break;
+            case CalculationMeasurementInputRow mi:
+                this.CalculationMeasurementInputs.Add(mi);
+                break;
+            case CalculationUsageInputRow ui:
+                this.CalculationUsageInputs.Add(ui);
                 break;
             default:
                 throw new NotSupportedException($"Unexpected Add {typeof(T).Name}");
