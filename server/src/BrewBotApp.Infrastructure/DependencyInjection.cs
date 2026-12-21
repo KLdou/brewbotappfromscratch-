@@ -105,6 +105,7 @@ public static class DependencyInjection
         services.AddScoped<IBrewMeasurementQueries, BrewMeasurementQueries>();
         services.AddScoped<IBrewMeasurementCommands, BrewMeasurementCommands>();
         services.AddScoped<IBrewMeasurementSelectionCommands, BrewMeasurementSelectionCommands>();
+        services.AddScoped<IBrewActualResultCommands, BrewActualResultCommands>();
         services.AddScoped<IBrewMeasurementCorrectionService, BrewMeasurementCorrectionService>();
         services.TryAddScoped<IBrewActualResultCalculator, BrewActualResultCalculator>();
         services.TryAddScoped<
@@ -231,6 +232,7 @@ public static class DependencyInjection
             sp.GetRequiredService<BrewMeasurementWriteRepository>()
         );
         services.AddScoped<IBrewActualResultWriter, BrewActualResultWriter>();
+        services.AddScoped<IBrewActualResultWriteRepository, BrewActualResultWriteRepository>();
         services.AddScoped<IWaterProfileReadRepository, WaterProfileReadRepository>();
         services.AddScoped<IWaterProfileWriteRepository, WaterProfileWriteRepository>();
         services.AddScoped<IWaterCalculationReadRepository, WaterCalculationReadRepository>();
