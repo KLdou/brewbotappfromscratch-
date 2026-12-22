@@ -81,8 +81,12 @@ public static class BrewMeasurementRoleRules
         if (currentCalculationId.HasValue)
         {
             consequences.Add(
-                $"Current session calculation {currentCalculationId.Value:D} will be cleared while preserving historical calculations."
+                $"Current session calculation {currentCalculationId.Value:D} will be replaced with a new ActualResult calculation while preserving historical calculations."
             );
+        }
+        else
+        {
+            consequences.Add("A new ActualResult session calculation will be created.");
         }
 
         foreach (var role in sortedRoles)
@@ -102,7 +106,7 @@ public static class BrewMeasurementRoleRules
                         if (IsDependentFgBinding(dep))
                         {
                             consequences.Add(
-                                "Selected dependent refractometer FG correction will be recalculated using the revised OG (or marked Unavailable if the revised OG correction is unavailable)."
+                                "Selected dependent refractometer FG correction will attempt recalculation using the revised OG (or be recorded as Unavailable if the FG inputs or revised OG correction are unavailable)."
                             );
                         }
                         else
@@ -127,13 +131,13 @@ public static class BrewMeasurementRoleRules
                         )
                         {
                             consequences.Add(
-                                "Revised refractometer FG correction will be recalculated using the selected OG (or marked Unavailable if the OG correction is unavailable)."
+                                "Revised refractometer FG correction will attempt calculation using the selected OG (or be recorded as Unavailable if the FG inputs or selected OG correction are unavailable)."
                             );
                         }
                         else
                         {
                             consequences.Add(
-                                "No OG is currently selected; revised refractometer FG correction will be recorded as Unavailable until OG is selected."
+                                "No OG is currently selected; revised refractometer FG correction will be recorded as Unavailable (selecting OG alone does not guarantee a calculated result if FG or OG inputs are unavailable)."
                             );
                         }
                     }
@@ -190,10 +194,9 @@ public static class BrewMeasurementRoleRules
             "SelectedRolesRetained",
         };
 
-        if (currentCalculationId.HasValue)
-        {
-            codes.Add("CurrentCalculationCleared");
-        }
+        codes.Add(
+            currentCalculationId.HasValue ? "CurrentCalculationReplaced" : "ActualResultCreated"
+        );
 
         foreach (var role in sortedRoles)
         {
@@ -227,7 +230,7 @@ public static class BrewMeasurementRoleRules
                                 BrewMeasurementDependencyBinding.KindSelected,
                                 StringComparison.Ordinal
                             ) && string.Equals(dep.Role, "OG", StringComparison.Ordinal)
-                                ? "FgCorrectionUsesSelectedOg"
+                                ? "FgCorrectionAttemptsSelectedOg"
                                 : "FgCorrectionUnavailableWithoutOg"
                         );
                     }
@@ -287,8 +290,12 @@ public static class BrewMeasurementRoleRules
         if (currentCalculationId.HasValue)
         {
             consequences.Add(
-                $"Current session calculation {currentCalculationId.Value:D} will be cleared while preserving historical calculations."
+                $"Current session calculation {currentCalculationId.Value:D} will be replaced with a new ActualResult calculation while preserving historical calculations."
             );
+        }
+        else
+        {
+            consequences.Add("A new ActualResult session calculation will be created.");
         }
 
         switch (role)
@@ -300,7 +307,7 @@ public static class BrewMeasurementRoleRules
                     consequences.Add(
                         isClear
                             ? "Selected dependent refractometer FG correction will be recalculated as Unavailable because OG is being cleared."
-                            : "Selected dependent refractometer FG correction will be recalculated using the newly selected OG (or marked Unavailable if the OG correction is unavailable)."
+                            : "Selected dependent refractometer FG correction will attempt recalculation using the newly selected OG (or be recorded as Unavailable if the FG inputs or newly selected OG correction are unavailable)."
                     );
                 }
                 else if (hasSelectedIndependentFg)
@@ -319,8 +326,8 @@ public static class BrewMeasurementRoleRules
                     {
                         consequences.Add(
                             hasSelectedOg
-                                ? "Newly selected refractometer FG correction will be calculated using the selected OG (or marked Unavailable if the OG correction is unavailable)."
-                                : "No OG is currently selected; newly selected refractometer FG correction will be recorded as Unavailable until OG is selected."
+                                ? "Newly selected refractometer FG correction will attempt calculation using the selected OG (or be recorded as Unavailable if the FG inputs or selected OG correction are unavailable)."
+                                : "No OG is currently selected; newly selected refractometer FG correction will be recorded as Unavailable (selecting OG alone does not guarantee a calculated result if FG or OG inputs are unavailable)."
                         );
                     }
                     else
@@ -384,10 +391,9 @@ public static class BrewMeasurementRoleRules
             "HistoricalCorrectionsPreserved",
         };
 
-        if (currentCalculationId.HasValue)
-        {
-            codes.Add("CurrentCalculationCleared");
-        }
+        codes.Add(
+            currentCalculationId.HasValue ? "CurrentCalculationReplaced" : "ActualResultCreated"
+        );
 
         switch (role)
         {
@@ -415,7 +421,7 @@ public static class BrewMeasurementRoleRules
                     {
                         codes.Add(
                             hasSelectedOg
-                                ? "FgCorrectionUsesSelectedOg"
+                                ? "FgCorrectionAttemptsSelectedOg"
                                 : "FgCorrectionUnavailableWithoutOg"
                         );
                     }

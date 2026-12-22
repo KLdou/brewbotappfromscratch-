@@ -26,7 +26,7 @@ public sealed class BrewMeasurementWriteHistoricalPreviewTests
     private static readonly DateOnly observedDate = new(2026, 12, 20);
 
     [Fact]
-    public async Task PostBoilVolume_ReviseAsync_rejects_unexpired_4eacf44_preview_accepts_50fb8b2_preview_and_replays_committed_4eacf44_operation()
+    public async Task PostBoilVolume_ReviseAsync_rejects_unexpired_4eacf44_and_50fb8b2_previews_accepts_current_preview_and_replays_committed_4eacf44_operation()
     {
         var uow = new BrewMeasurementWriteRepositoryTests.MeasurementCapturingUnitOfWork();
         var calcId = Guid.NewGuid();
@@ -99,7 +99,7 @@ public sealed class BrewMeasurementWriteHistoricalPreviewTests
             replacement.Notes
         );
 
-        // Fixed facts, key, versions, and exact clock for both old (4eacf44) and new (50fb8b2) preview hashes.
+        // Fixed facts, key, versions, and exact clock for legacy (4eacf44, 50fb8b2) and current preview hashes.
         var issuedAt = baseNow;
         var expiresAt = baseNow.AddMinutes(30);
         var baseReviseCmd = new ReviseBrewMeasurementCommand(
@@ -120,8 +120,24 @@ public sealed class BrewMeasurementWriteHistoricalPreviewTests
             "CurrentCalculationCleared",
             "RoleVolumeCheckpointAffected:PostBoilVolume",
         };
-        // Exact 50fb8b2 / HEAD consequence codes = old + ONE appended code:
-        var expected50fb8b2Codes = old4eacf44Codes.Append("RolePostBoilVolumeAffectsIbu").ToArray();
+        // Exact 50fb8b2 consequence codes = 4eacf44 + ONE appended code:
+        var old50fb8b2Codes = new[]
+        {
+            "PreviousCorrectionsStayOnPreviousRevision",
+            "SelectedRolesRetained",
+            "CurrentCalculationCleared",
+            "RoleVolumeCheckpointAffected:PostBoilVolume",
+            "RolePostBoilVolumeAffectsIbu",
+        };
+        // Independent current codes: replaces CurrentCalculationCleared with CurrentCalculationReplaced
+        var expectedCurrentCodes = new[]
+        {
+            "PreviousCorrectionsStayOnPreviousRevision",
+            "SelectedRolesRetained",
+            "CurrentCalculationReplaced",
+            "RoleVolumeCheckpointAffected:PostBoilVolume",
+            "RolePostBoilVolumeAffectsIbu",
+        };
         var roleStates = new[]
         {
             new BrewMeasurementSelectedRoleState(
@@ -146,6 +162,22 @@ public sealed class BrewMeasurementWriteHistoricalPreviewTests
             issuedAt,
             expiresAt
         );
+        var old50fb8b2PreviewHash = BrewMeasurementRequestHash.ComputeRevisePreviewHash(
+            ownerId,
+            baseReviseCmd,
+            5,
+            volM.ConcurrencyVersion,
+            volR1.Id,
+            volR1.RevisionNumber,
+            previousSnapshot,
+            proposedSnapshot,
+            roleStates,
+            BrewMeasurementDependencyBinding.None(),
+            calcId,
+            old50fb8b2Codes,
+            issuedAt,
+            expiresAt
+        );
         var expectedNewPreviewHash = BrewMeasurementRequestHash.ComputeRevisePreviewHash(
             ownerId,
             baseReviseCmd,
@@ -158,11 +190,12 @@ public sealed class BrewMeasurementWriteHistoricalPreviewTests
             roleStates,
             BrewMeasurementDependencyBinding.None(),
             calcId,
-            expected50fb8b2Codes,
+            expectedCurrentCodes,
             issuedAt,
             expiresAt
         );
-        Assert.NotEqual(oldPreviewHash, expectedNewPreviewHash);
+        Assert.NotEqual(oldPreviewHash, old50fb8b2PreviewHash);
+        Assert.NotEqual(old50fb8b2PreviewHash, expectedNewPreviewHash);
 
         var conf = new StubConfirmationContext
         {
@@ -194,7 +227,7 @@ public sealed class BrewMeasurementWriteHistoricalPreviewTests
             c => c.Contains("Tinseth IBU", StringComparison.Ordinal)
         );
 
-        // 2. Unexpired 4eacf44 preview hash is rejected with Conflict("ConfirmedPreviewHash") and 0 writes
+        // 2. Both unexpired 4eacf44 and 50fb8b2 preview hashes are rejected with Conflict("ConfirmedPreviewHash") and 0 writes
         var oldCmd = PrepareRevise(baseReviseCmd with { ConfirmedPreviewHash = oldPreviewHash });
         var rejected = await repo.ReviseAsync(ownerId, oldCmd);
         Assert.False(rejected.IsSuccess);
@@ -203,7 +236,18 @@ public sealed class BrewMeasurementWriteHistoricalPreviewTests
         Assert.Equal(0, uow.SaveChangesCallCount);
         Assert.True(uow.LastTransaction!.RolledBackCleanly);
 
-        // 3. Current 50fb8b2 preview hash is accepted and commits
+        conf.Current = conf.Current! with { PreviewHash = old50fb8b2PreviewHash };
+        var rejected50 = await repo.ReviseAsync(
+            ownerId,
+            PrepareRevise(baseReviseCmd with { ConfirmedPreviewHash = old50fb8b2PreviewHash })
+        );
+        Assert.False(rejected50.IsSuccess);
+        Assert.Equal(CommandFailureKind.Conflict, rejected50.Error?.Kind);
+        Assert.Equal("ConfirmedPreviewHash", rejected50.Error?.Field);
+        Assert.Equal(0, uow.SaveChangesCallCount);
+        Assert.True(uow.LastTransaction!.RolledBackCleanly);
+
+        // 3. Current preview hash is accepted and commits
         conf.Current = new BrewMeasurementConfirmation(
             ownerId,
             "BrewMeasurementRevise",
@@ -365,7 +409,7 @@ public sealed class BrewMeasurementWriteHistoricalPreviewTests
     }
 
     [Fact]
-    public async Task PostBoilVolume_ChangeSelectionAsync_rejects_unexpired_4eacf44_preview_accepts_50fb8b2_preview_and_replays_committed_4eacf44_operation()
+    public async Task PostBoilVolume_ChangeSelectionAsync_rejects_unexpired_4eacf44_and_50fb8b2_previews_accepts_current_preview_and_replays_committed_4eacf44_operation()
     {
         var uow = new BrewMeasurementWriteRepositoryTests.MeasurementCapturingUnitOfWork();
         var calcId = Guid.NewGuid();
@@ -422,7 +466,22 @@ public sealed class BrewMeasurementWriteHistoricalPreviewTests
             "CurrentCalculationCleared",
             "RoleVolumeCheckpointAffected:PostBoilVolume",
         };
-        var expected50fb8b2Codes = old4eacf44Codes.Append("RolePostBoilVolumeAffectsIbu").ToArray();
+        var old50fb8b2Codes = new[]
+        {
+            "SelectionReplaced:PostBoilVolume",
+            "HistoricalCorrectionsPreserved",
+            "CurrentCalculationCleared",
+            "RoleVolumeCheckpointAffected:PostBoilVolume",
+            "RolePostBoilVolumeAffectsIbu",
+        };
+        var expectedCurrentCodes = new[]
+        {
+            "SelectionReplaced:PostBoilVolume",
+            "HistoricalCorrectionsPreserved",
+            "CurrentCalculationReplaced",
+            "RoleVolumeCheckpointAffected:PostBoilVolume",
+            "RolePostBoilVolumeAffectsIbu",
+        };
         var oldPreviewHash = BrewMeasurementSelectionHash.ComputeSelectionPreviewHash(
             ownerId,
             baseSelCmd,
@@ -444,6 +503,27 @@ public sealed class BrewMeasurementWriteHistoricalPreviewTests
             issuedAt,
             expiresAt
         );
+        var old50fb8b2PreviewHash = BrewMeasurementSelectionHash.ComputeSelectionPreviewHash(
+            ownerId,
+            baseSelCmd,
+            5,
+            sel1.Id,
+            sel1.ConcurrencyVersion,
+            vol1M.ConcurrencyVersion,
+            prevSnap,
+            vol2M.ConcurrencyVersion,
+            propSnap,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            calcId,
+            old50fb8b2Codes,
+            issuedAt,
+            expiresAt
+        );
         var expectedNewPreviewHash = BrewMeasurementSelectionHash.ComputeSelectionPreviewHash(
             ownerId,
             baseSelCmd,
@@ -461,11 +541,12 @@ public sealed class BrewMeasurementWriteHistoricalPreviewTests
             null,
             null,
             calcId,
-            expected50fb8b2Codes,
+            expectedCurrentCodes,
             issuedAt,
             expiresAt
         );
-        Assert.NotEqual(oldPreviewHash, expectedNewPreviewHash);
+        Assert.NotEqual(oldPreviewHash, old50fb8b2PreviewHash);
+        Assert.NotEqual(old50fb8b2PreviewHash, expectedNewPreviewHash);
 
         var conf = new StubConfirmationContext
         {
@@ -508,7 +589,7 @@ public sealed class BrewMeasurementWriteHistoricalPreviewTests
             c => c.Contains("Tinseth IBU", StringComparison.Ordinal)
         );
 
-        // 2. Unexpired 4eacf44 preview hash -> Conflict("ConfirmedPreviewHash"), 0 writes
+        // 2. Both unexpired 4eacf44 and 50fb8b2 preview hashes -> Conflict("ConfirmedPreviewHash"), 0 writes
         var oldPrepared = BrewMeasurementWriteSelectionTests.PrepareSelection(
             "hist-sel-pbv",
             sessionId,
@@ -526,7 +607,27 @@ public sealed class BrewMeasurementWriteHistoricalPreviewTests
         Assert.Equal(0, uow.SaveChangesCallCount);
         Assert.True(uow.LastTransaction!.RolledBackCleanly);
 
-        // 3. Current 50fb8b2 preview hash -> accepted and committed
+        conf.Current = conf.Current! with { PreviewHash = old50fb8b2PreviewHash };
+        var rejected50 = await repo.ChangeSelectionAsync(
+            ownerId,
+            BrewMeasurementWriteSelectionTests.PrepareSelection(
+                "hist-sel-pbv",
+                sessionId,
+                5,
+                "PostBoilVolume",
+                "Set",
+                vol2M.Id,
+                vol2R.Id,
+                old50fb8b2PreviewHash
+            )
+        );
+        Assert.False(rejected50.IsSuccess);
+        Assert.Equal(CommandFailureKind.Conflict, rejected50.Error?.Kind);
+        Assert.Equal("ConfirmedPreviewHash", rejected50.Error?.Field);
+        Assert.Equal(0, uow.SaveChangesCallCount);
+        Assert.True(uow.LastTransaction!.RolledBackCleanly);
+
+        // 3. Current preview hash -> accepted and committed
         conf.Current = new BrewMeasurementConfirmation(
             ownerId,
             "BrewMeasurementSelectionChange",

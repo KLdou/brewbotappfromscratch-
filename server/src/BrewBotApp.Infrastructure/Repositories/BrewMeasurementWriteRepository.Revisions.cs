@@ -260,7 +260,10 @@ public sealed partial class BrewMeasurementWriteRepository
                         cancellationToken
                     );
                 }
+            }
 
+            foreach (var role in selectedRoles)
+            {
                 if (
                     !BrewMeasurementRoleRules.IsCompatible(
                         role,

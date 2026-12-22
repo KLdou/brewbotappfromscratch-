@@ -198,12 +198,16 @@ public static class BrewSessionBoilStepValidation
         if (currentCalculationId.HasValue)
         {
             list.Add(
-                $"Current session calculation {currentCalculationId.Value:D} will be cleared while preserving historical calculations."
+                $"Current session calculation {currentCalculationId.Value:D} will be replaced with a new ActualResult calculation while preserving historical calculations."
             );
+        }
+        else
+        {
+            list.Add("A new ActualResult session calculation will be created.");
         }
 
         list.Add(
-            "Changing the boil step changes the actual boil interval used to match hop additions and calculate Tinseth IBU (recalculation is not performed automatically by this action)."
+            "Changing the boil step changes the actual boil interval used to match hop additions and calculate Tinseth IBU."
         );
 
         if (isClear)
@@ -227,14 +231,12 @@ public static class BrewSessionBoilStepValidation
     )
     {
         var isClear = string.Equals(action, "Clear", StringComparison.Ordinal);
-        var codes = new List<string> { isClear ? "BoilStepCleared" : "BoilStepReplaced" };
-
-        if (currentCalculationId.HasValue)
+        var codes = new List<string>
         {
-            codes.Add("CurrentCalculationCleared");
-        }
-
-        codes.Add("BoilIntervalChangedAffectsHopAdditionsAndTinsethIbu");
+            isClear ? "BoilStepCleared" : "BoilStepReplaced",
+            currentCalculationId.HasValue ? "CurrentCalculationReplaced" : "ActualResultCreated",
+            "BoilIntervalChangedAffectsHopAdditionsAndTinsethIbu",
+        };
 
         if (isClear)
         {

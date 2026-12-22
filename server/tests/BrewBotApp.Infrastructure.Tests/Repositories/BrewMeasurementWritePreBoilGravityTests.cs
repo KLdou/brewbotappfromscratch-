@@ -546,17 +546,16 @@ public sealed class BrewMeasurementWritePreBoilGravityTests
     }
 
     [Fact]
-    public async Task Replace_clear_and_Revise_PreBoilGravity_require_confirmation_clear_calculation_and_replay_cleanly()
+    public async Task Replace_clear_and_Revise_PreBoilGravity_require_confirmation_replace_calculation_preserving_history_and_replay_cleanly()
     {
         var uow = new BrewMeasurementWriteRepositoryTests.MeasurementCapturingUnitOfWork();
-        var calcId = Guid.NewGuid();
-        SeedSession(uow, version: 5, calcId: calcId);
+        SeedSession(uow, version: 5, calcId: null);
         var (pbg1M, pbg1R1) = SeedRefractometer(uow, 13.0m, 1.04m, "PreBoil", "BeforeAlcohol");
         var (pbg2M, pbg2R1) = SeedRefractometer(uow, 12.74m, 1.04m, "PreBoil", "BeforeAlcohol");
         var conf = new TestBrewMeasurementConfirmationContext();
         var repo = CreateRepo(uow, conf, baseNow);
 
-        // 1. Initial Set (v5 -> v6)
+        // 1. Initial Set (v5 -> v6) creates a real ActualResult with real CalculationMeasurementInputRow
         var s1 = await repo.ChangeSelectionAsync(
             ownerId,
             BrewMeasurementWriteSelectionTests.PrepareSelection(
@@ -570,24 +569,14 @@ public sealed class BrewMeasurementWritePreBoilGravityTests
             )
         );
         Assert.True(s1.IsSuccess);
-        uow.Calculations.Add(
-            new BrewCalculationRow
-            {
-                Id = calcId,
-                UserId = ownerId,
-                BrewPlanId = uow.Sessions[0].BrewPlanId,
-                PlanRevisionId = uow.Sessions[0].PlanRevisionId,
-                BrewSessionId = sessionId,
-                Scope = "ActualForecast",
-                PlanVersion = 1L,
-                SessionVersion = uow.Sessions[0].ConcurrencyVersion,
-                EngineVersion = "1.0.0",
-                EfficiencySource = "Unknown",
-                MissingInputCodes = [],
-                CreatedAt = baseNow,
-            }
+        var calcId = uow.Sessions[0].CurrentCalculationId!.Value;
+        var calc1 = uow.Calculations.Single(c => c.Id == calcId);
+        Assert.Equal("ActualResult", calc1.Scope);
+        var calc1Input = Assert.Single(
+            uow.CalculationMeasurementInputs,
+            i => i.CalculationId == calcId && i.Role == "PreBoilGravity"
         );
-        uow.Sessions[0].CurrentCalculationId = calcId;
+        Assert.Equal(pbg1R1.Id, calc1Input.MeasurementRevisionId);
 
         var savesBeforeReplacePreview = uow.SaveChangesCallCount;
         // 2. Replace preview (no writes, Tinseth IBU consequences) -> confirm (v6 -> v7)
@@ -685,12 +674,35 @@ public sealed class BrewMeasurementWritePreBoilGravityTests
         );
         var repOk = await repo.ChangeSelectionAsync(ownerId, repCmd);
         Assert.True(repOk.IsSuccess && repOk.Value!.Committed);
-        Assert.NotNull(uow.Sessions[0].CurrentCalculationId);
-        Assert.Contains(
-            uow.Calculations,
-            c =>
-                c.Id == uow.Sessions[0].CurrentCalculationId
-                && string.Equals(c.Scope, "ActualResult", StringComparison.Ordinal)
+        var calcAfterReplaceId = uow.Sessions[0].CurrentCalculationId!.Value;
+        Assert.NotEqual(calcId, calcAfterReplaceId);
+        var calcAfterReplace = uow.Calculations.Single(c => c.Id == calcAfterReplaceId);
+        Assert.Equal("ActualResult", calcAfterReplace.Scope);
+        var calcAfterReplaceInput = Assert.Single(
+            uow.CalculationMeasurementInputs,
+            i => i.CalculationId == calcAfterReplaceId && i.Role == "PreBoilGravity"
+        );
+        Assert.Equal(pbg2R1.Id, calcAfterReplaceInput.MeasurementRevisionId);
+        var savedCalcAfterReplace = (
+            calcAfterReplace.Id,
+            calcAfterReplace.Scope,
+            calcAfterReplace.SessionVersion,
+            calcAfterReplace.Ibu
+        );
+        var savedInputAfterReplace = (
+            calcAfterReplaceInput.Id,
+            calcAfterReplaceInput.CalculationId,
+            calcAfterReplaceInput.MeasurementRevisionId,
+            calcAfterReplaceInput.CorrectionId
+        );
+        var pbg2R1CorrBeforeRevise = uow.Corrections.Single(c =>
+            c.MeasurementRevisionId == pbg2R1.Id
+        );
+        var savedPbg2R1Corr = (
+            pbg2R1CorrBeforeRevise.Id,
+            pbg2R1CorrBeforeRevise.State,
+            pbg2R1CorrBeforeRevise.CorrectedValue,
+            pbg2R1CorrBeforeRevise.CorrectedUnit
         );
         Assert.Single(
             uow.Audits,
@@ -698,8 +710,7 @@ public sealed class BrewMeasurementWritePreBoilGravityTests
         );
         Assert.Equal(7L, uow.Sessions[0].ConcurrencyVersion);
 
-        // 3. Revise selected PreBoilGravity (R1 -> R2, v7 -> v8)
-        uow.Sessions[0].CurrentCalculationId = calcId;
+        // 3. Revise selected PreBoilGravity (R1 -> R2, v7 -> v8) WITHOUT resetting CurrentCalculationId to old calcId
         conf.Current = null;
         var revObs = new BrewObservationReplacement(
             "Density",
@@ -760,12 +771,96 @@ public sealed class BrewMeasurementWritePreBoilGravityTests
         Assert.True(revOk.IsSuccess && revOk.Value!.Committed);
         Assert.Equal(2, revOk.Value.RevisionNumber);
         Assert.Equal(8L, uow.Sessions[0].ConcurrencyVersion);
-        Assert.NotNull(uow.Sessions[0].CurrentCalculationId);
-        Assert.Contains(
-            uow.Calculations,
-            c =>
-                c.Id == uow.Sessions[0].CurrentCalculationId
-                && string.Equals(c.Scope, "ActualResult", StringComparison.Ordinal)
+        var calcAfterReviseId = uow.Sessions[0].CurrentCalculationId!.Value;
+        Assert.NotEqual(calcAfterReplaceId, calcAfterReviseId);
+        var calcAfterRevise = uow.Calculations.Single(c => c.Id == calcAfterReviseId);
+        Assert.Equal("ActualResult", calcAfterRevise.Scope);
+        var calcAfterReviseInput = Assert.Single(
+            uow.CalculationMeasurementInputs,
+            i => i.CalculationId == calcAfterReviseId && i.Role == "PreBoilGravity"
+        );
+        Assert.Equal(revOk.Value.RevisionId!.Value, calcAfterReviseInput.MeasurementRevisionId);
+        var pbg2R2CorrBeforeClear = uow.Corrections.Single(c =>
+            c.MeasurementRevisionId == revOk.Value.RevisionId.Value
+        );
+        Assert.Equal(pbg2R2CorrBeforeClear.Id, calcAfterReviseInput.CorrectionId);
+        var savedCalcAfterRevise = (
+            calcAfterRevise.Id,
+            calcAfterRevise.Scope,
+            calcAfterRevise.SessionVersion,
+            calcAfterRevise.Ibu
+        );
+        var savedInputAfterRevise = (
+            calcAfterReviseInput.Id,
+            calcAfterReviseInput.CalculationId,
+            calcAfterReviseInput.MeasurementRevisionId,
+            calcAfterReviseInput.CorrectionId
+        );
+        var savedPbg2R2Corr = (
+            pbg2R2CorrBeforeClear.Id,
+            pbg2R2CorrBeforeClear.MeasurementRevisionId,
+            pbg2R2CorrBeforeClear.State,
+            pbg2R2CorrBeforeClear.CorrectedValue,
+            pbg2R2CorrBeforeClear.CorrectedUnit
+        );
+
+        static void AssertActualResultPreserved(
+            BrewMeasurementWriteRepositoryTests.MeasurementCapturingUnitOfWork unitOfWork,
+            (Guid Id, string Scope, long? SessionVersion, decimal? Ibu) expectedCalc,
+            (
+                Guid Id,
+                Guid CalculationId,
+                Guid MeasurementRevisionId,
+                Guid? CorrectionId
+            ) expectedInput,
+            (
+                Guid Id,
+                Guid MeasurementRevisionId,
+                string State,
+                decimal? CorrectedValue,
+                string? CorrectedUnit
+            ) expectedCorr
+        )
+        {
+            var calc = unitOfWork.Calculations.Single(c => c.Id == expectedCalc.Id);
+            Assert.Equal(expectedCalc, (calc.Id, calc.Scope, calc.SessionVersion, calc.Ibu));
+            var input = unitOfWork.CalculationMeasurementInputs.Single(i =>
+                i.CalculationId == expectedCalc.Id && i.Role == "PreBoilGravity"
+            );
+            Assert.Equal(
+                expectedInput,
+                (input.Id, input.CalculationId, input.MeasurementRevisionId, input.CorrectionId)
+            );
+            var corr = unitOfWork.Corrections.Single(c => c.Id == expectedCorr.Id);
+            Assert.Equal(expectedCorr.Id, input.CorrectionId);
+            Assert.Equal(expectedCorr.MeasurementRevisionId, input.MeasurementRevisionId);
+            Assert.Equal(
+                expectedCorr,
+                (
+                    corr.Id,
+                    corr.MeasurementRevisionId,
+                    corr.State,
+                    corr.CorrectedValue,
+                    corr.CorrectedUnit
+                )
+            );
+        }
+
+        var savedPbg2R1CorrWithRev = (
+            savedPbg2R1Corr.Id,
+            pbg2R1.Id,
+            savedPbg2R1Corr.State,
+            savedPbg2R1Corr.CorrectedValue,
+            savedPbg2R1Corr.CorrectedUnit
+        );
+        Assert.Equal(savedPbg2R1Corr.Id, savedInputAfterReplace.CorrectionId);
+
+        // Verify previous ActualResult (Replace), its CalculationMeasurementInputRow, and previous correction are preserved intact
+        AssertActualResultPreserved(
+            uow,
+            savedCalcAfterReplace,
+            savedInputAfterReplace,
+            savedPbg2R1CorrWithRev
         );
         Assert.Equal(pbg2M.Id, uow.Selections.Single().MeasurementId);
         Assert.Single(uow.Corrections, c => c.MeasurementRevisionId == pbg2R1.Id);
@@ -827,6 +922,30 @@ public sealed class BrewMeasurementWritePreBoilGravityTests
         Assert.DoesNotContain(
             uow.Audits,
             a => a.OperationId == clrOk.Value.OperationId && a.EntityKind == "MeasurementCorrection"
+        );
+
+        // Immediately after Clear: verify NEW ActualResult by pointer, NO PreBoilGravity input, and BOTH previous results preserved
+        var calcAfterClearId = uow.Sessions[0].CurrentCalculationId!.Value;
+        Assert.NotEqual(calcAfterReplaceId, calcAfterClearId);
+        Assert.NotEqual(calcAfterReviseId, calcAfterClearId);
+        var calcAfterClear = uow.Calculations.Single(c => c.Id == calcAfterClearId);
+        Assert.Equal("ActualResult", calcAfterClear.Scope);
+        Assert.Equal(9L, calcAfterClear.SessionVersion);
+        Assert.DoesNotContain(
+            uow.CalculationMeasurementInputs,
+            i => i.CalculationId == calcAfterClearId && i.Role == "PreBoilGravity"
+        );
+        AssertActualResultPreserved(
+            uow,
+            savedCalcAfterReplace,
+            savedInputAfterReplace,
+            savedPbg2R1CorrWithRev
+        );
+        AssertActualResultPreserved(
+            uow,
+            savedCalcAfterRevise,
+            savedInputAfterRevise,
+            savedPbg2R2Corr
         );
 
         // 5. Idempotent replay of replace, revise, and clear after expiry & subsequent changes (zero writes)

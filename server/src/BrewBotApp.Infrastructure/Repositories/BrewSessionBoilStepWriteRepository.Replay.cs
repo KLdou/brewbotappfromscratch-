@@ -161,9 +161,17 @@ public sealed partial class BrewSessionBoilStepWriteRepository
                 parsed.PreviousCurrentCalculationId,
                 result.CurrentSelection
             );
+            var legacyCodes = BuildLegacyPreAutoRecalcConsequenceCodes(
+                command.Action,
+                parsed.PreviousCurrentCalculationId,
+                result.CurrentSelection
+            );
             if (
                 parsed.ConsequenceCodes is null
-                || !parsed.ConsequenceCodes.SequenceEqual(expectedCodes, StringComparer.Ordinal)
+                || (
+                    !parsed.ConsequenceCodes.SequenceEqual(expectedCodes, StringComparer.Ordinal)
+                    && !parsed.ConsequenceCodes.SequenceEqual(legacyCodes, StringComparer.Ordinal)
+                )
             )
             {
                 return false;
@@ -256,5 +264,33 @@ public sealed partial class BrewSessionBoilStepWriteRepository
         }
 
         return null;
+    }
+
+    private static IReadOnlyList<string> BuildLegacyPreAutoRecalcConsequenceCodes(
+        string action,
+        Guid? currentCalculationId,
+        BrewSessionBoilStepSnapshot? proposedSelection
+    )
+    {
+        var isClear = string.Equals(action, "Clear", StringComparison.Ordinal);
+        var codes = new List<string> { isClear ? "BoilStepCleared" : "BoilStepReplaced" };
+
+        if (currentCalculationId.HasValue)
+        {
+            codes.Add("CurrentCalculationCleared");
+        }
+
+        codes.Add("BoilIntervalChangedAffectsHopAdditionsAndTinsethIbu");
+
+        if (isClear)
+        {
+            codes.Add("IbuUnavailableWithoutBoilStep");
+        }
+        else if (!BrewSessionBoilStepValidation.HasCompletedPositiveBoilInterval(proposedSelection))
+        {
+            codes.Add("IbuUnavailableWithoutCompletedPositiveBoilInterval");
+        }
+
+        return codes;
     }
 }

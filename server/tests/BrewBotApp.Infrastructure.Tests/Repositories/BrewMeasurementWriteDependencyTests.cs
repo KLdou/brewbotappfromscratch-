@@ -374,31 +374,75 @@ public sealed class BrewMeasurementWriteDependencyTests
 
         // 3. Server clock at 29:59.999999 + 500ns (sub-microsecond server clock truncates to 29:59.999999)
         // with ConfirmedAt strictly earlier than now -> succeeds with post-read timestamp for all rows, preserving ConfirmedAt!
+        // Assign a dependent FG before Clear OG preview so we verify non-empty correction of its revision, Unavailable, reason, and post-read timestamp.
+        var (selDepFgM, selDepFgR) = SeedRefractometer(
+            selUow.Inner,
+            6.24m,
+            "Fermentation",
+            "AlcoholPresent"
+        );
+        SeedSelection(selUow.Inner, "FG", selDepFgM.Id);
+        selClock.UtcNow = baseNow;
+        var selPreview2 = await selRepo.ChangeSelectionAsync(
+            ownerId,
+            BrewMeasurementWriteSelectionTests.PrepareSelection(
+                "clock-sel-ok",
+                sessionId,
+                5,
+                "OG",
+                "Clear",
+                sOgM.Id,
+                sOgR1.Id
+            )
+        );
+        Assert.True(selPreview2.IsSuccess);
+        var sp2 = selPreview2.Value!.Preview!;
+
         var earlierConfirmedAt = baseNow.AddMinutes(10);
         var postReadInstant = justBeforeExpiry;
 
         selUow.OnMessageRead = () => selClock.UtcNow = postReadInstant.AddTicks(5);
         selClock.UtcNow = baseNow.AddMinutes(29);
-        selConf.Current = selConf.Current! with { ConfirmedAtUtc = earlierConfirmedAt };
+        selConf.Current = new BrewMeasurementConfirmation(
+            ownerId,
+            "BrewMeasurementSelectionChange",
+            "clock-sel-ok",
+            sessionId,
+            sOgM.Id,
+            sp2.PreviewHash,
+            sp2.IssuedAtUtc,
+            sp2.ExpiresAtUtc,
+            earlierConfirmedAt,
+            SourceMessageId: selMsgId,
+            CallbackDigest: null
+        );
         var okSel = await selRepo.ChangeSelectionAsync(
             ownerId,
             BrewMeasurementWriteSelectionTests.PrepareSelection(
-                "clock-sel-exp",
+                "clock-sel-ok",
                 sessionId,
                 5,
                 "OG",
                 "Clear",
                 sOgM.Id,
                 sOgR1.Id,
-                sp.PreviewHash
+                sp2.PreviewHash
             )
         );
         Assert.True(okSel.IsSuccess, $"Expected success 1us before expiry: {okSel.Error}");
         Assert.Equal(postReadInstant, okSel.Value!.CommittedAt);
         Assert.Equal(postReadInstant, selUow.Inner.Operations.Single().CommittedAt);
         Assert.Equal(earlierConfirmedAt, selUow.Inner.Operations.Single().ConfirmedAt);
-        Assert.Equal(postReadInstant, selUow.Inner.Audits.Single().CreatedAt);
+        Assert.Equal(
+            postReadInstant,
+            selUow.Inner.Audits.Single(a => a.EntityKind == "BrewMeasurement").CreatedAt
+        );
         Assert.Equal(postReadInstant, selUow.Inner.Events.Single().CreatedAt);
+        var clearedFgCorr = Assert.Single(okSel.Value.Corrections);
+        Assert.Equal(selDepFgR.Id, clearedFgCorr.MeasurementRevisionId);
+        Assert.Equal("Unavailable", clearedFgCorr.State);
+        Assert.Equal("MissingSelectedOriginalGravity", clearedFgCorr.UnavailableReason);
+        Assert.Equal(postReadInstant, clearedFgCorr.CreatedAt);
         Assert.All(selUow.Inner.Corrections, c => Assert.Equal(postReadInstant, c.CreatedAt));
 
         // 4. ReviseAsync positive case: server clock at 29:59.999999 + 500ns with ConfirmedAt strictly earlier than now
@@ -1661,7 +1705,12 @@ public sealed class BrewMeasurementWriteDependencyTests
         {
             if (typeof(TEntity) == typeof(ConversationMessageRow))
             {
-                this.OnMessageRead();
+                return (IQueryable<TEntity>)
+                    (object)
+                        new PostReadClockAdvancingAsyncEnumerable<ConversationMessageRow>(
+                            this.Inner.Messages,
+                            () => this.OnMessageRead()
+                        );
             }
 
             return this.Inner.GetTable<TEntity>();
@@ -1692,6 +1741,110 @@ public sealed class BrewMeasurementWriteDependencyTests
         ) => this.Inner.ExecuteAsync(action, cancellationToken);
 
         public ValueTask DisposeAsync() => this.Inner.DisposeAsync();
+    }
+
+    private sealed class PostReadClockAdvancingAsyncEnumerable<T>
+        : EnumerableQuery<T>,
+            IAsyncEnumerable<T>,
+            IQueryable<T>
+    {
+        private readonly Action onAfterRead;
+
+        public PostReadClockAdvancingAsyncEnumerable(IEnumerable<T> enumerable, Action onAfterRead)
+            : base(enumerable)
+        {
+            this.onAfterRead = onAfterRead;
+        }
+
+        public PostReadClockAdvancingAsyncEnumerable(
+            System.Linq.Expressions.Expression expression,
+            Action onAfterRead
+        )
+            : base(expression)
+        {
+            this.onAfterRead = onAfterRead;
+        }
+
+        public IAsyncEnumerator<T> GetAsyncEnumerator(
+            CancellationToken cancellationToken = default
+        ) => new PostReadEnumerator(this.AsEnumerable().GetEnumerator(), this.onAfterRead);
+
+        IQueryProvider IQueryable.Provider => new PostReadQueryProvider(this, this.onAfterRead);
+
+        private sealed class PostReadEnumerator(IEnumerator<T> inner, Action onAfterRead)
+            : IAsyncEnumerator<T>
+        {
+            private bool fired;
+
+            public T Current => inner.Current;
+
+            public ValueTask<bool> MoveNextAsync()
+            {
+                var hasNext = inner.MoveNext();
+                if (!hasNext && !this.fired)
+                {
+                    this.fired = true;
+                    onAfterRead();
+                }
+
+                return ValueTask.FromResult(hasNext);
+            }
+
+            public ValueTask DisposeAsync()
+            {
+                inner.Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
+
+        private sealed class PostReadQueryProvider(IQueryProvider inner, Action onAfterRead)
+            : Microsoft.EntityFrameworkCore.Query.IAsyncQueryProvider
+        {
+            public IQueryable CreateQuery(System.Linq.Expressions.Expression expression)
+            {
+                var elemType = expression.Type.GetGenericArguments()[0];
+                var enumType = typeof(PostReadClockAdvancingAsyncEnumerable<>).MakeGenericType(
+                    elemType
+                );
+                return (IQueryable)Activator.CreateInstance(enumType, expression, onAfterRead)!;
+            }
+
+            public IQueryable<TElement> CreateQuery<TElement>(
+                System.Linq.Expressions.Expression expression
+            ) => new PostReadClockAdvancingAsyncEnumerable<TElement>(expression, onAfterRead);
+
+            public object? Execute(System.Linq.Expressions.Expression expression)
+            {
+                var result = inner.Execute(expression);
+                onAfterRead();
+                return result;
+            }
+
+            public TResult Execute<TResult>(System.Linq.Expressions.Expression expression)
+            {
+                var result = inner.Execute<TResult>(expression);
+                onAfterRead();
+                return result;
+            }
+
+            public TResult ExecuteAsync<TResult>(
+                System.Linq.Expressions.Expression expression,
+                CancellationToken cancellationToken = default
+            )
+            {
+                var expectedType = typeof(TResult).GetGenericArguments()[0];
+                var execMethod = typeof(IQueryProvider)
+                    .GetMethods()
+                    .Single(m => m.Name == nameof(Execute) && m.IsGenericMethod)
+                    .MakeGenericMethod(expectedType);
+                var result = execMethod.Invoke(inner, [expression]);
+                onAfterRead();
+                var fromResult = typeof(Task)
+                    .GetMethod(nameof(Task.FromResult))!
+                    .MakeGenericMethod(expectedType);
+                return (TResult)fromResult.Invoke(null, [result])!;
+            }
+        }
     }
 
     private sealed class MutableTimeProvider(DateTimeOffset utcNow) : TimeProvider

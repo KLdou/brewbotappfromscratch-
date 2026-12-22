@@ -635,6 +635,242 @@ public sealed class BrewMeasurementWriteScopeTests
         Assert.False(db.ChangeTracker.HasChanges());
     }
 
+    [Fact]
+    public async Task ChangeSelectionAsync_in_shared_identity_map_refreshes_dependent_role_changed_by_scope_B_and_preserves_foreign_tracked_entity()
+    {
+        var db = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(fixedNow);
+        var session = CreateSeededSession(db, ogMeasurementId: meas1Id, currentCalcId: calc1Id);
+        var fg1Id = meas2Id;
+        var fg1RevId = rev2Id;
+        var fg2Id = meas3Id;
+        var fg2RevId = rev3Id;
+        var og2Id = Guid.NewGuid();
+        var og2RevId = Guid.NewGuid();
+
+        var og1Rev = session.Revisions.Single(r => r.Id == rev1Id);
+        og1Rev.Method = "Refractometer";
+        og1Rev.RawValue = 12.0m;
+        og1Rev.RawUnit = "Brix";
+        og1Rev.WortCorrectionFactor = 1.04m;
+        og1Rev.Stage = "PostBoil";
+        og1Rev.FermentationContext = "BeforeAlcohol";
+
+        var fg1Rev = session.Revisions.Single(r => r.Id == fg1RevId);
+        fg1Rev.Method = "Refractometer";
+        fg1Rev.RawValue = 6.24m;
+        fg1Rev.RawUnit = "Brix";
+        fg1Rev.WortCorrectionFactor = 1.04m;
+        fg1Rev.Stage = "Fermentation";
+        fg1Rev.FermentationContext = "AlcoholPresent";
+
+        var fg2Rev = session.Revisions.Single(r => r.Id == fg2RevId);
+        fg2Rev.Method = "Refractometer";
+        fg2Rev.RawValue = 5.20m;
+        fg2Rev.RawUnit = "Brix";
+        fg2Rev.WortCorrectionFactor = 1.04m;
+        fg2Rev.Stage = "Fermentation";
+        fg2Rev.FermentationContext = "AlcoholPresent";
+
+        session.Measurements.Add(
+            new BrewMeasurementRow
+            {
+                Id = og2Id,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                Kind = "Density",
+                CurrentRevisionId = og2RevId,
+                CreatedAt = fixedNow.AddMinutes(-10),
+                UpdatedAt = fixedNow.AddMinutes(-10),
+                ConcurrencyVersion = 1L,
+            }
+        );
+        session.Revisions.Add(
+            new MeasurementRevisionRow
+            {
+                Id = og2RevId,
+                UserId = ownerId,
+                MeasurementId = og2Id,
+                BrewSessionId = sessionId,
+                RevisionNumber = 1,
+                OperationId = Guid.NewGuid(),
+                RawValue = 13.0m,
+                RawUnit = "Brix",
+                Stage = "PostBoil",
+                Method = "Refractometer",
+                WortCorrectionFactor = 1.04m,
+                ObservedOn = observedDate,
+                ObservedTimeZone = "UTC",
+                TimePrecision = "Date",
+                FermentationContext = "BeforeAlcohol",
+                IsVoid = false,
+                CreatedAt = fixedNow.AddMinutes(-10),
+            }
+        );
+
+        session.Selections.Add(
+            new BrewMeasurementSelectionRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                Role = "FG",
+                MeasurementId = fg1Id,
+                OperationId = Guid.NewGuid(),
+                CreatedAt = fixedNow.AddMinutes(-15),
+                UpdatedAt = fixedNow.AddMinutes(-15),
+                ConcurrencyVersion = 1L,
+            }
+        );
+
+        var foreignSession = new BrewSessionRow
+        {
+            Id = otherSessionId,
+            UserId = otherOwnerId,
+            BrewPlanId = Guid.NewGuid(),
+            PlanRevisionId = Guid.NewGuid(),
+            Name = "Foreign Unchanged",
+            Status = "Brewing",
+            CreatedAt = fixedNow.AddDays(-1),
+            UpdatedAt = fixedNow.AddDays(-1),
+            ConcurrencyVersion = 1L,
+        };
+        db.Attach(foreignSession);
+
+        var uow = new EfUnitOfWork(session, new FixedTimeProvider(fixedNow));
+        var conf = new TestBrewMeasurementConfirmationContext();
+        var repo = new BrewMeasurementWriteRepository(
+            uow,
+            db,
+            conf,
+            BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
+            new FixedTimeProvider(fixedNow)
+        );
+
+        // 1. Scope A runs OG replacement preview -> loads both OG and FG selections into ChangeTracker
+        var prev1 = await repo.ChangeSelectionAsync(
+            ownerId,
+            BrewMeasurementWriteSelectionTests.PrepareSelection(
+                "scope-og-rep",
+                sessionId,
+                4,
+                "OG",
+                "Set",
+                og2Id,
+                og2RevId
+            )
+        );
+        Assert.True(prev1.IsSuccess && !prev1.Value!.Committed);
+
+        // 2. Scope B updates ONLY dependent FG selection (fg1Id -> fg2Id, v1 -> v2) and bumps session v4 -> v5
+        session.Selections.Single(s => s.Role == "FG").MeasurementId = fg2Id;
+        session.Selections.Single(s => s.Role == "FG").ConcurrencyVersion = 2L;
+        session.Sessions[0].ConcurrencyVersion = 5L;
+
+        // 3. Scope A repeats preview with v5 and confirms -> recalculates fresh dependent fg2RevId, NOT stale tracked fg1RevId
+        var prev2 = await repo.ChangeSelectionAsync(
+            ownerId,
+            BrewMeasurementWriteSelectionTests.PrepareSelection(
+                "scope-og-rep-2",
+                sessionId,
+                5,
+                "OG",
+                "Set",
+                og2Id,
+                og2RevId
+            )
+        );
+        Assert.True(prev2.IsSuccess && !prev2.Value!.Committed);
+        conf.Current = new BrewMeasurementConfirmation(
+            ownerId,
+            "BrewMeasurementSelectionChange",
+            "scope-og-rep-2",
+            sessionId,
+            og2Id,
+            prev2.Value.Preview!.PreviewHash,
+            prev2.Value.Preview.IssuedAtUtc,
+            prev2.Value.Preview.ExpiresAtUtc,
+            fixedNow,
+            null,
+            Enumerable.Repeat((byte)0x61, 32).ToArray()
+        );
+        var commitOg = await repo.ChangeSelectionAsync(
+            ownerId,
+            BrewMeasurementWriteSelectionTests.PrepareSelection(
+                "scope-og-rep-2",
+                sessionId,
+                5,
+                "OG",
+                "Set",
+                og2Id,
+                og2RevId,
+                prev2.Value.Preview.PreviewHash
+            )
+        );
+        Assert.True(commitOg.IsSuccess, $"OG confirm failed: {commitOg.Error}");
+        Assert.Equal(2, commitOg.Value!.Corrections.Count);
+        Assert.Equal(og2RevId, commitOg.Value.Corrections[0].MeasurementRevisionId);
+        Assert.Equal(fg2RevId, commitOg.Value.Corrections[1].MeasurementRevisionId);
+        Assert.Equal(og2RevId, commitOg.Value.Corrections[1].OriginalExtractRevisionId);
+        Assert.Equal(12.5m, commitOg.Value.Corrections[1].OriginalExtractBrix);
+
+        // 4. Scope B updates ONLY OG selection back to meas1 (rev1Id) and bumps session v6 -> v7;
+        //    Scope A previews and confirms replacing FG (fg2Id -> fg1Id) -> links to fresh OG (rev1Id), not stale tracked og2RevId
+        session.Sessions[0].ConcurrencyVersion = 7L;
+        session.Selections.Single(s => s.Role == "OG").MeasurementId = meas1Id;
+        session.Selections.Single(s => s.Role == "OG").ConcurrencyVersion = 3L;
+
+        var fgPrev = await repo.ChangeSelectionAsync(
+            ownerId,
+            BrewMeasurementWriteSelectionTests.PrepareSelection(
+                "scope-fg-rep",
+                sessionId,
+                7,
+                "FG",
+                "Set",
+                fg1Id,
+                fg1RevId
+            )
+        );
+        Assert.True(fgPrev.IsSuccess && !fgPrev.Value!.Committed);
+        conf.Current = new BrewMeasurementConfirmation(
+            ownerId,
+            "BrewMeasurementSelectionChange",
+            "scope-fg-rep",
+            sessionId,
+            fg1Id,
+            fgPrev.Value.Preview!.PreviewHash,
+            fgPrev.Value.Preview.IssuedAtUtc,
+            fgPrev.Value.Preview.ExpiresAtUtc,
+            fixedNow,
+            null,
+            Enumerable.Repeat((byte)0x62, 32).ToArray()
+        );
+        var commitFg = await repo.ChangeSelectionAsync(
+            ownerId,
+            BrewMeasurementWriteSelectionTests.PrepareSelection(
+                "scope-fg-rep",
+                sessionId,
+                7,
+                "FG",
+                "Set",
+                fg1Id,
+                fg1RevId,
+                fgPrev.Value.Preview.PreviewHash
+            )
+        );
+        Assert.True(commitFg.IsSuccess, $"FG confirm failed: {commitFg.Error}");
+        var fgCorr = Assert.Single(commitFg.Value!.Corrections);
+        Assert.Equal(fg1RevId, fgCorr.MeasurementRevisionId);
+        Assert.Equal(rev1Id, fgCorr.OriginalExtractRevisionId);
+
+        // Foreign tracked entity MUST still be tracked and unchanged in ChangeTracker
+        Assert.Contains(
+            db.ChangeTracker.Entries<BrewSessionRow>(),
+            e => e.Entity.Id == otherSessionId && e.State == EntityState.Unchanged
+        );
+    }
+
     private static IdentityMapUnitOfWorkSession CreateSeededSession(
         BrewBotDbContext db,
         Guid? ogMeasurementId = null,
