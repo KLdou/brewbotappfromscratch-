@@ -42,19 +42,23 @@ public sealed class BrewSessionUsageWriteReplayTests
     {
         var uow = new UsageCapturingUnitOfWork();
         var db = CreateDummyDbContext(fixedNow);
+        var recalc = new NoOpAutoRecalculator();
         var time = new FixedTimeProvider(fixedNow);
 
         Assert.Throws<ArgumentNullException>(() =>
-            new BrewSessionUsageWriteRepository(null!, db, time)
+            new BrewSessionUsageWriteRepository(null!, db, recalc, time)
         );
         Assert.Throws<ArgumentNullException>(() =>
-            new BrewSessionUsageWriteRepository(uow, null!, time)
+            new BrewSessionUsageWriteRepository(uow, null!, recalc, time)
         );
         Assert.Throws<ArgumentNullException>(() =>
-            new BrewSessionUsageWriteRepository(uow, db, null!)
+            new BrewSessionUsageWriteRepository(uow, db, null!, time)
+        );
+        Assert.Throws<ArgumentNullException>(() =>
+            new BrewSessionUsageWriteRepository(uow, db, recalc, null!)
         );
 
-        var repo = new BrewSessionUsageWriteRepository(uow, db, time);
+        var repo = new BrewSessionUsageWriteRepository(uow, db, recalc, time);
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
@@ -96,7 +100,12 @@ public sealed class BrewSessionUsageWriteReplayTests
         uow.Reservations.Add(ownRes);
 
         var db = CreateDummyDbContext(fixedNow, capturedLocks);
-        var repo = new BrewSessionUsageWriteRepository(uow, db, new FixedTimeProvider(fixedNow));
+        var repo = new BrewSessionUsageWriteRepository(
+            uow,
+            db,
+            new NoOpAutoRecalculator(),
+            new FixedTimeProvider(fixedNow)
+        );
 
         var cmd = CreateRecordCmd("rec-1", 20m, planIngredientId: planIngId);
         var result = await repo.RecordIngredientUsageAsync(ownerId, cmd);
@@ -201,7 +210,12 @@ public sealed class BrewSessionUsageWriteReplayTests
         uow.Reservations.Add(otherRes);
 
         var db = CreateDummyDbContext(fixedNow);
-        var repo = new BrewSessionUsageWriteRepository(uow, db, new FixedTimeProvider(fixedNow));
+        var repo = new BrewSessionUsageWriteRepository(
+            uow,
+            db,
+            new NoOpAutoRecalculator(),
+            new FixedTimeProvider(fixedNow)
+        );
 
         // 1. Physical shortage (150 > 100) -> InsufficientPhysicalStock + RollbackCleanAsync
         var shortage = await repo.RecordIngredientUsageAsync(
@@ -310,7 +324,12 @@ public sealed class BrewSessionUsageWriteReplayTests
         );
 
         var db = CreateDummyDbContext(fixedNow);
-        var repo = new BrewSessionUsageWriteRepository(uow, db, new FixedTimeProvider(fixedNow));
+        var repo = new BrewSessionUsageWriteRepository(
+            uow,
+            db,
+            new NoOpAutoRecalculator(),
+            new FixedTimeProvider(fixedNow)
+        );
 
         // 1. Terminal session gate without confirmation
         var gated = await repo.CorrectIngredientUsageAsync(
@@ -345,7 +364,8 @@ public sealed class BrewSessionUsageWriteReplayTests
                 "corr-swap",
                 usageId,
                 replacementPackageId: package2Id,
-                confirmTerminal: true
+                confirmTerminal: true,
+                expectedSessionVersion: 2L
             )
         );
         Assert.Equal(BrewIngredientUsageOperationStatus.Committed, swap.Value!.Status);
@@ -381,7 +401,12 @@ public sealed class BrewSessionUsageWriteReplayTests
         );
 
         var db = CreateDummyDbContext(fixedNow);
-        var repo = new BrewSessionUsageWriteRepository(uow, db, new FixedTimeProvider(fixedNow));
+        var repo = new BrewSessionUsageWriteRepository(
+            uow,
+            db,
+            new NoOpAutoRecalculator(),
+            new FixedTimeProvider(fixedNow)
+        );
 
         // 1. Preview gate when ConfirmAssociation = false
         var preview = await repo.AssociateStandaloneTransactionAsync(
@@ -434,7 +459,12 @@ public sealed class BrewSessionUsageWriteReplayTests
         // 3. Voiding that usage emits ReverseAssociation and NEVER returns stock
         var voided = await repo.CorrectIngredientUsageAsync(
             ownerId,
-            CreateCorrectCmd("void-assoc", associated.Value.Usage!.UsageId, voidUsage: true)
+            CreateCorrectCmd(
+                "void-assoc",
+                associated.Value.Usage!.UsageId,
+                voidUsage: true,
+                expectedSessionVersion: 2L
+            )
         );
         Assert.Equal(BrewIngredientUsageOperationStatus.Committed, voided.Value!.Status);
         Assert.Equal(500m, uow.Packages.Single().CurrentAmount);
@@ -492,14 +522,15 @@ public sealed class BrewSessionUsageWriteReplayTests
         bool voidUsage = false,
         Guid? replacementPackageId = null,
         string? reason = null,
-        bool confirmTerminal = false
+        bool confirmTerminal = false,
+        long expectedSessionVersion = 1L
     ) =>
         new(
             key,
             validHash,
             sessionId,
             usageId,
-            1L,
+            expectedSessionVersion,
             null,
             null,
             voidUsage,
@@ -993,5 +1024,21 @@ public sealed class BrewSessionUsageWriteReplayTests
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => utcNow;
+    }
+
+    private sealed class NoOpAutoRecalculator : IBrewActualResultAutoRecalculator
+    {
+        public Task<
+            CommandResult<BrewActualResultAutoRecalculationResult>
+        > ApplyAfterDomainFlushAsync(
+            BrewSessionRow session,
+            BrewActualResultWriteContext context,
+            CancellationToken cancellationToken = default
+        ) =>
+            Task.FromResult(
+                CommandResult<BrewActualResultAutoRecalculationResult>.Success(
+                    new BrewActualResultAutoRecalculationResult(null)
+                )
+            );
     }
 }

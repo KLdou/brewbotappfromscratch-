@@ -301,7 +301,12 @@ public sealed class BrewSessionPostBrewWriteReplayTests
     {
         var uow = new PostBrewCapturingUnitOfWork();
         var db = CreateDummyDbContext(fixedNow);
-        var repo = new BrewSessionPostBrewWriteRepository(uow, db, new FixedTimeProvider(fixedNow));
+        var repo = new BrewSessionPostBrewWriteRepository(
+            uow,
+            db,
+            new NoOpAutoRecalculator(),
+            new FixedTimeProvider(fixedNow)
+        );
 
         var opId = Guid.NewGuid();
         var ev = new BrewSessionEventSummary(
@@ -378,8 +383,9 @@ public sealed class BrewSessionPostBrewWriteReplayTests
         );
         Assert.True(replayed.IsSuccess);
         Assert.True(replayed.Value!.WasReplayed);
-        Assert.True(uow.LastTransaction!.Committed);
-        Assert.False(uow.LastTransaction.RolledBackCleanly);
+        Assert.False(uow.LastTransaction!.Committed);
+        Assert.True(uow.LastTransaction.RolledBackCleanly);
+        Assert.Equal(0, uow.SaveChangesCallCount);
 
         var mismatch = await repo.TransitionStageAsync(
             ownerId,
@@ -435,7 +441,12 @@ public sealed class BrewSessionPostBrewWriteReplayTests
             }
         );
 
-        var repo = new BrewSessionPostBrewWriteRepository(uow, db, new FixedTimeProvider(fixedNow));
+        var repo = new BrewSessionPostBrewWriteRepository(
+            uow,
+            db,
+            new NoOpAutoRecalculator(),
+            new FixedTimeProvider(fixedNow)
+        );
 
         var res = await repo.RecordEquipmentTransferAsync(
             ownerId,
@@ -544,7 +555,12 @@ public sealed class BrewSessionPostBrewWriteReplayTests
             }
         );
 
-        var repo = new BrewSessionPostBrewWriteRepository(uow, db, new FixedTimeProvider(fixedNow));
+        var repo = new BrewSessionPostBrewWriteRepository(
+            uow,
+            db,
+            new NoOpAutoRecalculator(),
+            new FixedTimeProvider(fixedNow)
+        );
 
         var preview = await repo.CancelSessionAsync(
             ownerId,
@@ -623,7 +639,12 @@ public sealed class BrewSessionPostBrewWriteReplayTests
             }
         );
 
-        var repo = new BrewSessionPostBrewWriteRepository(uow, db, new FixedTimeProvider(fixedNow));
+        var repo = new BrewSessionPostBrewWriteRepository(
+            uow,
+            db,
+            new NoOpAutoRecalculator(),
+            new FixedTimeProvider(fixedNow)
+        );
 
         var res = await repo.CompleteSessionAsync(
             ownerId,
@@ -1053,5 +1074,21 @@ public sealed class BrewSessionPostBrewWriteReplayTests
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => utcNow;
+    }
+
+    private sealed class NoOpAutoRecalculator : IBrewActualResultAutoRecalculator
+    {
+        public Task<
+            CommandResult<BrewActualResultAutoRecalculationResult>
+        > ApplyAfterDomainFlushAsync(
+            BrewSessionRow session,
+            BrewActualResultWriteContext context,
+            CancellationToken cancellationToken = default
+        ) =>
+            Task.FromResult(
+                CommandResult<BrewActualResultAutoRecalculationResult>.Success(
+                    new BrewActualResultAutoRecalculationResult(null)
+                )
+            );
     }
 }

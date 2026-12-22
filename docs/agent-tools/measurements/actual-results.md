@@ -1,9 +1,9 @@
 # Замеры и расчёты: фактический результат варки (MES-08 / MES-09)
 
-**Статус на 2026-12-21:** будущая карточка; runtime AI-адаптер, HTTP API, автоматические триггеры пересчёта в репозиториях записи (следующий шаг) и клиентские GET-запросы MES-09 (финальный шаг 8C) **не реализованы** (не объявлять их готовыми).
-Контракты Application и Infrastructure для явного пересчёта реализованы в задаче `APP-MES-08C-RECALC` и покрыты модульными, SQL-трансляционными и replay-тестами без сервера БД; мутирующая проверка PostgreSQL отложена.
+**Статус на 2026-12-22:** будущая карточка; runtime AI-адаптер, HTTP API и клиентские GET-запросы MES-09 (финальный шаг 8C) **не реализованы** (не объявлять их готовыми).
+Контракты Application и Infrastructure для явного пересчёта (`APP-MES-08C-RECALC`) и автоматические атомарные триггеры пересчёта во всех сценариях записи этапа 8C (`APP-MES-08C-TRIGGERS-A` для замеров и выбора шага кипячения, `APP-MES-08C-TRIGGERS-B` для шагов кипячения, перехода стадии и фактических расходов) реализованы и покрыты модульными, SQL-трансляционными и replay-тестами без сервера БД; мутирующая проверка PostgreSQL отложена.
 
-Основание: [спецификация 8A–8C](../../superpowers/specs/2026-12-14-brew-measurements-and-actual-results-design.md), [план 8C](../../superpowers/plans/2026-12-15-brew-actual-results.md), [план этапа](../../superpowers/plans/2026-12-21-brew-actual-results-recalculate.md).
+Основание: [спецификация 8A–8C](../../superpowers/specs/2026-12-14-brew-measurements-and-actual-results-design.md), [план 8C](../../superpowers/plans/2026-12-15-brew-actual-results.md), [план этапа](../../superpowers/plans/2026-12-21-brew-actual-results-recalculate.md), [триггеры B](../../superpowers/plans/2026-12-21-brew-actual-results-triggers-b.md).
 
 ---
 
@@ -21,7 +21,7 @@
 - Допустимо для неархивированной варки владельца в статусе `Brewing`, `Fermenting`, `Packaging` или `Completed` (`Cancelled` и архивные варки закрыты для записи).
 - 30-минутное подтверждение **не требуется** (пересчёт аддитивный, предыдущие расчёты и поправки сохраняются в истории).
 - При повторном пересчёте переиспользуются подходящие поправки из предыдущего `ActualResult` (при совпадении содержимого), а несвязанные/неполные факты возвращают nullable-метрики с устойчивыми кодами `MissingInputCodes`.
-- Автоматические триггеры пересчёта при правке замеров/ролей/шагов/расходов и GET-чтения результатов MES-09 остаются в следующих задачах 8C.
+- Автоматический пересчёт также встроен во все сценарии записи этапа 8C (`ChangeSelection`, `Revise`/`Correct` выбранного замера, `ChangeBoilStep`, команды шагов и `TransitionStage` при затрагивании выбранного `BoilStepId`, а также все 5 сценариев записи фактического расхода); идемпотентный повтор выполняется без записи в БД. GET-чтения результатов MES-09 остаются в следующей задаче этапа 8C.
 
 ### Аргументы
 
@@ -74,4 +74,4 @@
 
 → `SessionConcurrencyVersion = 8`, `WasReplayed = false`, `CalculationId = "<uuid>"`, `PreviousCalculationId = null`, `Snapshot.AbvPercent = 5.32`, `Snapshot.Ibu = 41.52`, `Snapshot.PostBoilMl = 20000`, `CreatedCorrectionIds = ["..."]`.
 
-Связанные сценарии: [`brew_measurement_change_selection`](selection-and-corrections.md#brew_measurement_change_selection), [`brew_measurement_correct`](selection-and-corrections.md#brew_measurement_correct), [`brew_session_change_boil_step`](../sessions/boil-step.md#brew_session_change_boil_step).
+Связанные сценарии: [`brew_measurement_change_selection`](selection-and-corrections.md#brew_measurement_change_selection), [`brew_measurement_correct`](selection-and-corrections.md#brew_measurement_correct), [`brew_session_change_boil_step`](../sessions/boil-step.md#brew_session_change_boil_step), [`brew_session_start_step`](../sessions/lifecycle-and-steps.md#brew_session_start_step), [`brew_session_transition_stage`](../sessions/fermentation-packaging-completion.md#brew_session_transition_stage), [`brew_session_record_usage`](../sessions/usage-and-analysis.md#brew_session_record_usage).

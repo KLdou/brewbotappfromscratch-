@@ -22,7 +22,9 @@ public sealed partial class BrewSessionUsageWriteRepository
         ValidateOwner(ownerId);
         ArgumentNullException.ThrowIfNull(command);
 
-        await using var transaction = await this.unitOfWork.BeginTransactionAsync(
+        await using var transaction = await BrewSessionTransactionGuard.BeginCleanTransactionAsync(
+            this.dbContext,
+            this.unitOfWork,
             cancellationToken
         );
 
@@ -599,9 +601,11 @@ public sealed partial class BrewSessionUsageWriteRepository
 
             if (replacementPackage is null)
             {
-                session.CurrentCalculationId = null;
                 session.UpdatedAt = now;
-                this.MarkUpdatedAtModified(session);
+                var voidSessionNextVersion = this.AdvanceSessionRowVersion(
+                    session,
+                    command.ExpectedSessionConcurrencyVersion
+                );
 
                 this.unitOfWork.Add(
                     new BrewEventRow
@@ -626,7 +630,7 @@ public sealed partial class BrewSessionUsageWriteRepository
                     operationId,
                     session.Id,
                     session.Status,
-                    session.ConcurrencyVersion + 1L,
+                    voidSessionNextVersion,
                     Usage: null,
                     VoidedUsageId: usage.Id,
                     InventoryItemId: primaryPkgId ?? usage.InventoryItemId,
@@ -667,6 +671,26 @@ public sealed partial class BrewSessionUsageWriteRepository
                 usage.UpdatedAt = now;
                 this.MarkUpdatedAtModified(usage);
                 await this.unitOfWork.SaveChangesAsync(cancellationToken);
+
+                var voidRecalcResult =
+                    await this.actualResultAutoRecalculator.ApplyAfterDomainFlushAsync(
+                        session,
+                        new BrewActualResultWriteContext(
+                            ownerId,
+                            session.Id,
+                            voidSessionNextVersion,
+                            now
+                        ),
+                        cancellationToken
+                    );
+                if (!voidRecalcResult.IsSuccess)
+                {
+                    return CommandResult<BrewIngredientUsageOperationResult>.Failure(
+                        voidRecalcResult.Error
+                            ?? new CommandError(CommandFailureKind.InvalidData, "Calculation")
+                    );
+                }
+
                 await transaction.CommitAsync(cancellationToken);
                 return CommandResult<BrewIngredientUsageOperationResult>.Success(voidResult);
             }
@@ -783,9 +807,11 @@ public sealed partial class BrewSessionUsageWriteRepository
                 );
             }
 
-            session.CurrentCalculationId = null;
             session.UpdatedAt = now;
-            this.MarkUpdatedAtModified(session);
+            var swapSessionNextVersion = this.AdvanceSessionRowVersion(
+                session,
+                command.ExpectedSessionConcurrencyVersion
+            );
 
             this.unitOfWork.Add(
                 new BrewEventRow
@@ -817,7 +843,7 @@ public sealed partial class BrewSessionUsageWriteRepository
                 operationId,
                 session.Id,
                 session.Status,
-                session.ConcurrencyVersion + 1L,
+                swapSessionNextVersion,
                 Usage: MapActualIngredient(newUsageRow, newRevRow),
                 VoidedUsageId: usage.Id,
                 InventoryItemId: repPkg.Id,
@@ -861,6 +887,25 @@ public sealed partial class BrewSessionUsageWriteRepository
             using (this.dbContext.SuppressConcurrencyVersionAdvance())
             {
                 await this.unitOfWork.SaveChangesAsync(cancellationToken);
+            }
+
+            var swapRecalcResult =
+                await this.actualResultAutoRecalculator.ApplyAfterDomainFlushAsync(
+                    session,
+                    new BrewActualResultWriteContext(
+                        ownerId,
+                        session.Id,
+                        swapSessionNextVersion,
+                        now
+                    ),
+                    cancellationToken
+                );
+            if (!swapRecalcResult.IsSuccess)
+            {
+                return CommandResult<BrewIngredientUsageOperationResult>.Failure(
+                    swapRecalcResult.Error
+                        ?? new CommandError(CommandFailureKind.InvalidData, "Calculation")
+                );
             }
 
             await transaction.CommitAsync(cancellationToken);
@@ -1064,9 +1109,11 @@ public sealed partial class BrewSessionUsageWriteRepository
         };
         this.unitOfWork.Add(nextRevRow);
 
-        session.CurrentCalculationId = null;
         session.UpdatedAt = now;
-        this.MarkUpdatedAtModified(session);
+        var corrSessionNextVersion = this.AdvanceSessionRowVersion(
+            session,
+            command.ExpectedSessionConcurrencyVersion
+        );
 
         this.unitOfWork.Add(
             new BrewEventRow
@@ -1098,7 +1145,7 @@ public sealed partial class BrewSessionUsageWriteRepository
             operationId,
             session.Id,
             session.Status,
-            session.ConcurrencyVersion + 1L,
+            corrSessionNextVersion,
             Usage: MapActualIngredient(usage, nextRevRow),
             VoidedUsageId: null,
             InventoryItemId: primaryPkgId ?? usage.InventoryItemId,
@@ -1138,6 +1185,20 @@ public sealed partial class BrewSessionUsageWriteRepository
         usage.UpdatedAt = now;
         this.MarkUpdatedAtModified(usage);
         await this.unitOfWork.SaveChangesAsync(cancellationToken);
+
+        var corrRecalcResult = await this.actualResultAutoRecalculator.ApplyAfterDomainFlushAsync(
+            session,
+            new BrewActualResultWriteContext(ownerId, session.Id, corrSessionNextVersion, now),
+            cancellationToken
+        );
+        if (!corrRecalcResult.IsSuccess)
+        {
+            return CommandResult<BrewIngredientUsageOperationResult>.Failure(
+                corrRecalcResult.Error
+                    ?? new CommandError(CommandFailureKind.InvalidData, "Calculation")
+            );
+        }
+
         await transaction.CommitAsync(cancellationToken);
         return CommandResult<BrewIngredientUsageOperationResult>.Success(corrResult);
     }
@@ -1154,7 +1215,9 @@ public sealed partial class BrewSessionUsageWriteRepository
         ValidateOwner(ownerId);
         ArgumentNullException.ThrowIfNull(command);
 
-        await using var transaction = await this.unitOfWork.BeginTransactionAsync(
+        await using var transaction = await BrewSessionTransactionGuard.BeginCleanTransactionAsync(
+            this.dbContext,
+            this.unitOfWork,
             cancellationToken
         );
 
@@ -1423,9 +1486,11 @@ public sealed partial class BrewSessionUsageWriteRepository
             cancellationToken
         );
 
-        session.CurrentCalculationId = null;
         session.UpdatedAt = now;
-        this.MarkUpdatedAtModified(session);
+        var sessionNextVersion = this.AdvanceSessionRowVersion(
+            session,
+            command.ExpectedSessionConcurrencyVersion
+        );
 
         this.unitOfWork.Add(
             new BrewEventRow
@@ -1457,7 +1522,7 @@ public sealed partial class BrewSessionUsageWriteRepository
             operationId,
             session.Id,
             session.Status,
-            session.ConcurrencyVersion + 1L,
+            sessionNextVersion,
             Usage: MapActualIngredient(usageRow, revisionRow),
             VoidedUsageId: null,
             InventoryItemId: package.Id,
@@ -1493,6 +1558,10 @@ public sealed partial class BrewSessionUsageWriteRepository
 
         var saveError = await this.CommitTwoPhaseUsageRevisionAsync(
             transaction,
+            session,
+            ownerId,
+            sessionNextVersion,
+            now,
             usageRow,
             revisionRow.Id,
             advanceUsageVersion: false,

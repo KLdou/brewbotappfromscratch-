@@ -22,7 +22,9 @@ public sealed partial class BrewSessionPostBrewWriteRepository
         ValidateOwner(ownerId);
         ArgumentNullException.ThrowIfNull(command);
 
-        await using var transaction = await this.unitOfWork.BeginTransactionAsync(
+        await using var transaction = await BrewSessionTransactionGuard.BeginCleanTransactionAsync(
+            this.dbContext,
+            this.unitOfWork,
             cancellationToken
         );
 
@@ -63,7 +65,7 @@ public sealed partial class BrewSessionPostBrewWriteRepository
                     );
                 }
 
-                await transaction.CommitAsync(cancellationToken);
+                await transaction.RollbackCleanAsync(cancellationToken);
                 return CommandResult<RecordBrewPackagingResult>.Success(replayResult);
             }
         }
@@ -297,7 +299,7 @@ public sealed partial class BrewSessionPostBrewWriteRepository
         this.unitOfWork.Add(auditRow);
 
         // Phase 1: flush BrewEventRow + PackagingEntryRows before setting end_event_id.
-        var saveErr1 = await this.SaveWithExceptionMappingAsync(transaction, cancellationToken);
+        var saveErr1 = await this.SaveWithExceptionMappingAsync(cancellationToken);
         if (saveErr1 is not null)
         {
             return CommandResult<RecordBrewPackagingResult>.Failure(saveErr1);
@@ -313,7 +315,7 @@ public sealed partial class BrewSessionPostBrewWriteRepository
                 this.AdvanceEquipmentUseRowVersion(use);
             }
 
-            var saveErr2 = await this.SaveWithExceptionMappingAsync(transaction, cancellationToken);
+            var saveErr2 = await this.SaveWithExceptionMappingAsync(cancellationToken);
             if (saveErr2 is not null)
             {
                 return CommandResult<RecordBrewPackagingResult>.Failure(saveErr2);

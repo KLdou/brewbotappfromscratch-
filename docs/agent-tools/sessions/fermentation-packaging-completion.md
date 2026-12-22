@@ -1,6 +1,6 @@
 # Варки: брожение, переливы, розлив, завершение и отмена (`BRE-13`..`BRE-18`)
 
-Статус на 2026-12-14: Application (`IBrewSessionPostBrewCommands`, `IBrewSessionPostBrewQueries`) и Infrastructure (`BrewSessionPostBrewWriteRepository`, `BrewSessionPostBrewReadRepository`) реализованы и покрыты модульными, SQL-трансляционными, replay-тестами и скомпилированными PostgreSQL-тестами (выполнение мутирующих и недоступных по правам GET PostgreSQL-проверок отложено согласно политике). Runtime AI-адаптеры ещё не реализованы.
+Статус на 2026-12-21: Application (`IBrewSessionPostBrewCommands`, `IBrewSessionPostBrewQueries`) и Infrastructure (`BrewSessionPostBrewWriteRepository`, `BrewSessionPostBrewReadRepository`) реализованы и покрыты модульными, SQL-трансляционными, replay-тестами и скомпилированными PostgreSQL-тестами (выполнение мутирующих и недоступных по правам GET PostgreSQL-проверок отложено согласно политике). `TransitionStageAsync` автоматически атомарно пересчитывает `ActualResult` и обновляет `CurrentCalculationId` в той же транзакции, если `CompleteStepId` или `StartStepId` совпадает с выбранным `BoilStepId` сессии (`RecordEquipmentTransfer`, `RecordPackaging`, `CompleteSession`, `CancelSession` не запускают пересчёт и сохраняют `CurrentCalculationId`). Runtime AI-адаптеры ещё не реализованы.
 
 Основание: [спецификация дизайна](../../superpowers/specs/2026-12-14-brew-session-fermentation-packaging-completion-design.md).
 Контракты находятся в каталоге `server/src/BrewBotApp.Application/BrewSessions/`.
@@ -46,10 +46,10 @@
 | `fillEquipmentId` / `fillPlanEquipmentId` / `fillRole` | `string?` | Опциональное заполнение ёмкости (`fillRole` по умолчанию `"Fermenter"`, до `100` символов; `fillPlanEquipmentId` и `fillRole` требуют `fillEquipmentId`). |
 | `notes` | `string?` | Необязательный, до `4000` символов, без `\0`. |
 
-**Ошибки:** `AuthenticationRequired`, `PermissionDenied`, `InvalidRequest`, `NotFound`, `Conflict` (`ArchivedAt`, `Status`, `ExpectedSessionConcurrencyVersion`, `IdempotencyKey`, `FillEquipmentId`).
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied`, `InvalidRequest`, `NotFound`, `Conflict` (`ArchivedAt`, `Status`, `ExpectedSessionConcurrencyVersion`, `IdempotencyKey`, `FillEquipmentId`), а также ошибки целостности автопересчёта `ActualResult` (`InvalidData`, с полным откатом транзакции при затрагивании выбранного `BoilStepId`).
 
 **Успешный ответ:** [`TransitionBrewSessionStageResult`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Results/TransitionBrewSessionStageResult.cs).
-`Warnings` содержит неблокирующие предупреждения (`EquipmentCurrentlyOccupied`, `EquipmentOperationalStatus`).
+`Warnings` содержит неблокирующие предупреждения (`EquipmentCurrentlyOccupied`, `EquipmentOperationalStatus`). При передаче `completeStepId` или `startStepId`, равного выбранному `BoilStepId` сессии, в той же транзакции автоматически пересчитывается `ActualResult` и обновляется `CurrentCalculationId` без повторного продвижения версии. Идемпотентный повтор возвращает сохранённый снимок без записи в БД и без повторного автопересчёта.
 
 **Пример:**
 - Запрос: *«Начал основное брожение в ЦКТ #1 при 18–20 °C»*

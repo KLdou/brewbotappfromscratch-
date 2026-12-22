@@ -27,7 +27,9 @@ public sealed partial class BrewSessionPostBrewWriteRepository
         ValidateOwner(ownerId);
         ArgumentNullException.ThrowIfNull(command);
 
-        await using var transaction = await this.unitOfWork.BeginTransactionAsync(
+        await using var transaction = await BrewSessionTransactionGuard.BeginCleanTransactionAsync(
+            this.dbContext,
+            this.unitOfWork,
             cancellationToken
         );
 
@@ -69,7 +71,7 @@ public sealed partial class BrewSessionPostBrewWriteRepository
                     );
                 }
 
-                await transaction.CommitAsync(cancellationToken);
+                await transaction.RollbackCleanAsync(cancellationToken);
                 return CommandResult<CompleteBrewSessionResult>.Success(replayResult);
             }
         }
@@ -441,7 +443,7 @@ public sealed partial class BrewSessionPostBrewWriteRepository
         this.unitOfWork.Add(auditRow);
 
         // Phase 1: flush BrewEventRow + terminal session/plan/reservations before setting end_event_id.
-        var saveErr1 = await this.SaveWithExceptionMappingAsync(transaction, cancellationToken);
+        var saveErr1 = await this.SaveWithExceptionMappingAsync(cancellationToken);
         if (saveErr1 is not null)
         {
             return CommandResult<CompleteBrewSessionResult>.Failure(saveErr1);
@@ -457,7 +459,7 @@ public sealed partial class BrewSessionPostBrewWriteRepository
                 this.AdvanceEquipmentUseRowVersion(use);
             }
 
-            var saveErr2 = await this.SaveWithExceptionMappingAsync(transaction, cancellationToken);
+            var saveErr2 = await this.SaveWithExceptionMappingAsync(cancellationToken);
             if (saveErr2 is not null)
             {
                 return CommandResult<CompleteBrewSessionResult>.Failure(saveErr2);
@@ -481,7 +483,9 @@ public sealed partial class BrewSessionPostBrewWriteRepository
         ValidateOwner(ownerId);
         ArgumentNullException.ThrowIfNull(command);
 
-        await using var transaction = await this.unitOfWork.BeginTransactionAsync(
+        await using var transaction = await BrewSessionTransactionGuard.BeginCleanTransactionAsync(
+            this.dbContext,
+            this.unitOfWork,
             cancellationToken
         );
 
@@ -523,7 +527,7 @@ public sealed partial class BrewSessionPostBrewWriteRepository
                     );
                 }
 
-                await transaction.CommitAsync(cancellationToken);
+                await transaction.RollbackCleanAsync(cancellationToken);
                 return CommandResult<CancelBrewSessionResult>.Success(replayResult);
             }
         }
@@ -842,7 +846,7 @@ public sealed partial class BrewSessionPostBrewWriteRepository
         );
         this.unitOfWork.Add(auditRow);
 
-        var saveErr = await this.SaveWithExceptionMappingAsync(transaction, cancellationToken);
+        var saveErr = await this.SaveWithExceptionMappingAsync(cancellationToken);
         if (saveErr is not null)
         {
             return CommandResult<CancelBrewSessionResult>.Failure(saveErr);

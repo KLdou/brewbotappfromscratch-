@@ -27,16 +27,21 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
 
     private readonly IUnitOfWork unitOfWork;
     private readonly BrewBotDbContext dbContext;
+    private readonly IBrewActualResultAutoRecalculator actualResultAutoRecalculator;
     private readonly TimeProvider timeProvider;
 
     public BrewSessionUsageWriteRepository(
         IUnitOfWork unitOfWork,
         BrewBotDbContext dbContext,
+        IBrewActualResultAutoRecalculator actualResultAutoRecalculator,
         TimeProvider timeProvider
     )
     {
         this.unitOfWork = unitOfWork ?? throw new ArgumentNullException(nameof(unitOfWork));
         this.dbContext = dbContext ?? throw new ArgumentNullException(nameof(dbContext));
+        this.actualResultAutoRecalculator =
+            actualResultAutoRecalculator
+            ?? throw new ArgumentNullException(nameof(actualResultAutoRecalculator));
         this.timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
     }
 
@@ -50,7 +55,9 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
         ValidateOwner(ownerId);
         ArgumentNullException.ThrowIfNull(command);
 
-        await using var transaction = await this.unitOfWork.BeginTransactionAsync(
+        await using var transaction = await BrewSessionTransactionGuard.BeginCleanTransactionAsync(
+            this.dbContext,
+            this.unitOfWork,
             cancellationToken
         );
 
@@ -413,9 +420,11 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
             }
         }
 
-        session.CurrentCalculationId = null;
         session.UpdatedAt = now;
-        this.MarkUpdatedAtModified(session);
+        var sessionNextVersion = this.AdvanceSessionRowVersion(
+            session,
+            command.ExpectedSessionConcurrencyVersion
+        );
 
         this.unitOfWork.Add(
             new BrewEventRow
@@ -436,7 +445,6 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
             }
         );
 
-        var sessionNextVersion = session.ConcurrencyVersion + 1L;
         var actualDto = MapActualIngredient(usageRow, revisionRow);
         var result = new BrewIngredientUsageOperationResult(
             BrewIngredientUsageOperationStatus.Committed,
@@ -479,6 +487,10 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
 
         var saveError = await this.CommitTwoPhaseUsageRevisionAsync(
             transaction,
+            session,
+            ownerId,
+            sessionNextVersion,
+            now,
             usageRow,
             revisionRow.Id,
             advanceUsageVersion: false,

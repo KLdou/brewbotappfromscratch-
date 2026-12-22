@@ -1,0 +1,1458 @@
+using System.Data.Common;
+using System.Diagnostics.CodeAnalysis;
+using System.Text.Json;
+using BrewBotApp.Application.BrewMeasurements;
+using BrewBotApp.Application.BrewSessions.Models.Commands;
+using BrewBotApp.Application.Common.Commands;
+using BrewBotApp.Application.Persistence;
+using BrewBotApp.BrewingCalculations.Measurements;
+using BrewBotApp.BrewingCalculations.Recipes;
+using BrewBotApp.BrewingCalculations.Units;
+using BrewBotApp.Infrastructure.Persistence;
+using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
+using BrewBotApp.Infrastructure.Persistence.Models.Communication;
+using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
+using BrewBotApp.Infrastructure.Persistence.Models.Identity;
+using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
+using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
+using BrewBotApp.Infrastructure.Repositories;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Npgsql;
+
+namespace BrewBotApp.Infrastructure.Tests.Repositories;
+
+public sealed class BrewSessionPostBrewAutoRecalculationTests
+{
+    private static readonly Guid ownerId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1");
+    private static readonly Guid sessionId = Guid.Parse("88888888-8888-8888-8888-888888888801");
+    private static readonly Guid planId = Guid.Parse("77777777-7777-7777-7777-777777777701");
+    private static readonly Guid planRevisionId = Guid.Parse(
+        "66666666-6666-6666-6666-666666666601"
+    );
+    private static readonly Guid boilStepId = Guid.Parse("10000000-0000-0000-0000-000000000001");
+    private static readonly Guid nonBoilStepId = Guid.Parse("10000000-0000-0000-0000-000000000002");
+    private static readonly Guid planBoilStepId = Guid.Parse(
+        "20000000-0000-0000-0000-000000000001"
+    );
+    private static readonly Guid planNonBoilStepId = Guid.Parse(
+        "20000000-0000-0000-0000-000000000002"
+    );
+    private static readonly Guid equipmentId1 = Guid.Parse("99999999-9999-9999-9999-999999999901");
+    private static readonly Guid equipmentId2 = Guid.Parse("99999999-9999-9999-9999-999999999902");
+    private static readonly DateTimeOffset baseNow = new(2026, 12, 21, 12, 0, 0, TimeSpan.Zero);
+    private static readonly string validHash = new('a', 64);
+
+    [Fact]
+    public void Constructor_rejects_null_dependencies()
+    {
+        var session = new PostBrewAutoRecalcTestSession();
+        var clock = new FixedTimeProvider(baseNow);
+        var uow = new EfUnitOfWork(session, clock);
+        var db = CreateDummyDbContext(baseNow);
+        var recalc = new TrackingAutoRecalculator();
+
+        Assert.Throws<ArgumentNullException>(() =>
+            new BrewSessionPostBrewWriteRepository(null!, db, recalc, clock)
+        );
+        Assert.Throws<ArgumentNullException>(() =>
+            new BrewSessionPostBrewWriteRepository(uow, null!, recalc, clock)
+        );
+        Assert.Throws<ArgumentNullException>(() =>
+            new BrewSessionPostBrewWriteRepository(uow, db, null!, clock)
+        );
+        Assert.Throws<ArgumentNullException>(() =>
+            new BrewSessionPostBrewWriteRepository(uow, db, recalc, null!)
+        );
+    }
+
+    [Fact]
+    public async Task TransitionStageAsync_skips_when_no_steps_or_non_boil_step_and_recalculates_for_selected_boil_step_complete_and_start()
+    {
+        var boilStart = baseNow.AddHours(-1);
+        var boilEnd = baseNow;
+
+        // 1. CompleteStepId == session.BoilStepId -> exact Tinseth IBU = 41.52m, single version + 1, 0 extra audit rows, replay works
+        var session = CreateStandardSession(
+            status: "Brewing",
+            concurrencyVersion: 4L,
+            boilStepId: boilStepId,
+            hopOccurredAt: boilStart
+        );
+        var forecastId = Guid.NewGuid();
+        session.Calculations.Add(MakeForecastCalc(forecastId, 4L));
+        session.Sessions[0].CurrentCalculationId = forecastId;
+
+        session.Steps.Add(
+            CreateStep(
+                nonBoilStepId,
+                planNonBoilStepId,
+                "Whirlpool",
+                position: 0,
+                status: "Pending",
+                concurrencyVersion: 1L
+            )
+        );
+        session.Steps.Add(
+            CreateStep(
+                boilStepId,
+                planBoilStepId,
+                "Boil",
+                position: 1,
+                status: "Active",
+                concurrencyVersion: 2L,
+                actualStartAt: boilStart
+            )
+        );
+
+        using var db = CreateDummyDbContext(baseNow);
+        var repo = CreateRealRepo(session, dbOverride: db);
+
+        // 1a. Transition with no steps -> 0 new calcs, CurrentCalculationId preserved
+        var noStepsCmd = new PreparedTransitionBrewSessionStage(
+            "pb-no-steps",
+            validHash,
+            sessionId,
+            4L,
+            "Fermenting",
+            "PrimaryFermentation",
+            null,
+            boilEnd,
+            18m,
+            20m,
+            StartStepId: null,
+            CompleteStepId: null,
+            FillEquipmentId: null,
+            FillPlanEquipmentId: null,
+            FillRole: null,
+            Notes: null
+        );
+        var noStepsRes = await repo.TransitionStageAsync(ownerId, noStepsCmd);
+        Assert.True(noStepsRes.IsSuccess, $"Unexpected error: {noStepsRes.Error}");
+        Assert.Equal(5L, noStepsRes.Value!.SessionConcurrencyVersion);
+        Assert.Single(session.Calculations);
+        Assert.Equal(forecastId, session.Sessions[0].CurrentCalculationId);
+
+        // 1b. Non-boil StartStepId -> 0 new calcs, CurrentCalculationId preserved
+        var nonBoilRes = await repo.TransitionStageAsync(
+            ownerId,
+            new PreparedTransitionBrewSessionStage(
+                "pb-non-boil",
+                validHash,
+                sessionId,
+                5L,
+                "Fermenting",
+                "SecondaryFermentation",
+                null,
+                boilEnd,
+                null,
+                null,
+                StartStepId: nonBoilStepId,
+                CompleteStepId: null,
+                FillEquipmentId: null,
+                FillPlanEquipmentId: null,
+                FillRole: null,
+                Notes: null
+            )
+        );
+        Assert.True(nonBoilRes.IsSuccess, $"Unexpected error: {nonBoilRes.Error}");
+        Assert.Equal(6L, nonBoilRes.Value!.SessionConcurrencyVersion);
+        Assert.Single(session.Calculations);
+        Assert.Equal(forecastId, session.Sessions[0].CurrentCalculationId);
+
+        // 1c. CompleteStepId == session.BoilStepId -> new ActualResult with 41.52 IBU, single version+1, 0 extra audit rows
+        var completeBoilCmd = new PreparedTransitionBrewSessionStage(
+            "pb-comp-boil",
+            validHash,
+            sessionId,
+            6L,
+            "Fermenting",
+            "Conditioning",
+            null,
+            boilEnd,
+            null,
+            null,
+            StartStepId: null,
+            CompleteStepId: boilStepId,
+            FillEquipmentId: null,
+            FillPlanEquipmentId: null,
+            FillRole: null,
+            Notes: null
+        );
+        var completeBoilRes = await repo.TransitionStageAsync(ownerId, completeBoilCmd);
+        Assert.True(completeBoilRes.IsSuccess, $"Unexpected error: {completeBoilRes.Error}");
+        Assert.Equal(7L, completeBoilRes.Value!.SessionConcurrencyVersion);
+        Assert.Equal(7L, session.Sessions[0].ConcurrencyVersion);
+        Assert.Equal(2, session.Calculations.Count);
+        var calcId = session.Sessions[0].CurrentCalculationId!.Value;
+        Assert.NotEqual(forecastId, calcId);
+        var calc = session.Calculations.Single(c => c.Id == calcId);
+        Assert.Equal("ActualResult", calc.Scope);
+        Assert.Equal(7L, calc.SessionVersion);
+        Assert.Equal(41.52m, calc.Ibu);
+        Assert.Equal(5.32m, calc.AbvPercent);
+        Assert.Equal(boilStepId, calc.BoilStepId);
+        Assert.Equal(3L, calc.BoilStepVersion);
+        Assert.Equal("Completed", calc.BoilStepStatus);
+        Assert.Equal(boilStart, calc.BoilStartedAt);
+        Assert.Equal(boilEnd, calc.BoilEndedAt);
+        Assert.Single(session.Audits, a => a.OperationId == completeBoilRes.Value.OperationId);
+
+        // 1d. Replay works without extra calculations or writes
+        Assert.Equal(3, session.CommitCount);
+        var commitsBeforeReplay = session.CommitCount;
+        var flushesBeforeReplay = session.FlushCount;
+        var rollbacksBeforeReplay = session.RollbackCount;
+        var opsBeforeReplay = session.Operations.Count;
+        var eventsBeforeReplay = session.Events.Count;
+        var auditsBeforeReplay = session.Audits.Count;
+        var replay = await repo.TransitionStageAsync(ownerId, completeBoilCmd);
+        Assert.True(replay.IsSuccess && replay.Value!.WasReplayed);
+        Assert.Equal(completeBoilRes.Value.OperationId, replay.Value.OperationId);
+        Assert.Equal(2, session.Calculations.Count);
+        Assert.Equal(opsBeforeReplay, session.Operations.Count);
+        Assert.Equal(eventsBeforeReplay, session.Events.Count);
+        Assert.Equal(auditsBeforeReplay, session.Audits.Count);
+        Assert.Equal(flushesBeforeReplay, session.FlushCount);
+        Assert.Equal(commitsBeforeReplay, session.CommitCount);
+        Assert.Equal(rollbacksBeforeReplay + 1, session.RollbackCount);
+        Assert.False(db.ChangeTracker.HasChanges());
+        Assert.Equal(calc.Id, session.Sessions[0].CurrentCalculationId);
+
+        // 2. StartStepId == session.BoilStepId -> new ActualResult with BoilStepStatus = "Active"
+        var startSession = CreateStandardSession(
+            status: "Brewing",
+            concurrencyVersion: 1L,
+            boilStepId: boilStepId
+        );
+        startSession.Steps.Add(
+            CreateStep(
+                boilStepId,
+                planBoilStepId,
+                "Boil",
+                position: 0,
+                status: "Pending",
+                concurrencyVersion: 1L
+            )
+        );
+        var startRepo = CreateRealRepo(startSession);
+        var startBoilRes = await startRepo.TransitionStageAsync(
+            ownerId,
+            new PreparedTransitionBrewSessionStage(
+                "pb-start-boil",
+                validHash,
+                sessionId,
+                1L,
+                "Fermenting",
+                "PrimaryFermentation",
+                null,
+                baseNow,
+                null,
+                null,
+                StartStepId: boilStepId,
+                CompleteStepId: null,
+                FillEquipmentId: null,
+                FillPlanEquipmentId: null,
+                FillRole: null,
+                Notes: null
+            )
+        );
+        Assert.True(startBoilRes.IsSuccess, $"Unexpected error: {startBoilRes.Error}");
+        Assert.Equal(2L, startSession.Sessions[0].ConcurrencyVersion);
+        var startCalc = Assert.Single(startSession.Calculations);
+        Assert.Equal(startSession.Sessions[0].CurrentCalculationId, startCalc.Id);
+        Assert.Equal("ActualResult", startCalc.Scope);
+        Assert.Equal(boilStepId, startCalc.BoilStepId);
+        Assert.Equal("Active", startCalc.BoilStepStatus);
+        Assert.Equal(baseNow, startCalc.BoilStartedAt);
+        Assert.Null(startCalc.BoilEndedAt);
+    }
+
+    [Fact]
+    public async Task StageAsync_failure_inside_TransitionStageAsync_rolls_back_cleanly_without_commit()
+    {
+        var session = CreateStandardSession(
+            status: "Brewing",
+            concurrencyVersion: 4L,
+            boilStepId: boilStepId
+        );
+        session.Steps.Add(
+            CreateStep(
+                boilStepId,
+                planBoilStepId,
+                "Boil",
+                position: 0,
+                status: "Active",
+                concurrencyVersion: 2L,
+                actualStartAt: baseNow.AddHours(-1)
+            )
+        );
+        var failure = new CommandError(CommandFailureKind.InvalidData, "BrewPlanId");
+        var failingRecalculator = new BrewActualResultAutoRecalculator(
+            new EfUnitOfWork(new PostBrewAutoRecalcTestSession(), new FixedTimeProvider(baseNow)),
+            CreateDummyDbContext(baseNow),
+            new FailingWriter(failure)
+        );
+        var repo = CreateRealRepo(session, failingRecalculator);
+
+        var res = await repo.TransitionStageAsync(
+            ownerId,
+            new PreparedTransitionBrewSessionStage(
+                "pb-fail-boil",
+                validHash,
+                sessionId,
+                4L,
+                "Fermenting",
+                "PrimaryFermentation",
+                null,
+                baseNow,
+                null,
+                null,
+                StartStepId: null,
+                CompleteStepId: boilStepId,
+                FillEquipmentId: null,
+                FillPlanEquipmentId: null,
+                FillRole: null,
+                Notes: null
+            )
+        );
+
+        Assert.False(res.IsSuccess);
+        Assert.Equal(failure, res.Error);
+        Assert.Equal(0, session.CommitCount);
+        Assert.Equal(1, session.RollbackCount);
+        Assert.Empty(session.Calculations);
+    }
+
+    [Fact]
+    public async Task Dirty_DbContext_tracker_with_AutoDetectChanges_disabled_rejects_all_entry_points_without_saving_or_clearing_tracker()
+    {
+        var session = CreateStandardSession(
+            status: "Brewing",
+            concurrencyVersion: 4L,
+            boilStepId: boilStepId
+        );
+        using var db = CreateDummyDbContext(baseNow);
+        db.ChangeTracker.AutoDetectChangesEnabled = false;
+        var foreignSession = new BrewSessionRow
+        {
+            Id = Guid.NewGuid(),
+            UserId = ownerId,
+            BrewPlanId = Guid.NewGuid(),
+            PlanRevisionId = Guid.NewGuid(),
+            Name = "Foreign",
+            Status = "Brewing",
+            CreatedAt = baseNow,
+            UpdatedAt = baseNow,
+            ConcurrencyVersion = 1L,
+        };
+        db.Attach(foreignSession);
+        foreignSession.Name = "Dirty foreign change";
+
+        var repo = CreateRealRepo(session, dbOverride: db);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            repo.TransitionStageAsync(
+                ownerId,
+                new PreparedTransitionBrewSessionStage(
+                    "dirty-pb-transition",
+                    validHash,
+                    sessionId,
+                    4L,
+                    "Fermenting",
+                    null,
+                    null,
+                    baseNow,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null
+                )
+            )
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            repo.RecordEquipmentTransferAsync(
+                ownerId,
+                new PreparedRecordBrewEquipmentTransfer(
+                    "dirty-pb-transfer",
+                    validHash,
+                    sessionId,
+                    4L,
+                    "Transfer",
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    baseNow,
+                    null
+                )
+            )
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            repo.RecordPackagingAsync(
+                ownerId,
+                new PreparedRecordBrewPackaging(
+                    "dirty-pb-packaging",
+                    validHash,
+                    sessionId,
+                    4L,
+                    [new BrewPackagingEntryInput("Bottle", 20, 500m)],
+                    DateOnly.FromDateTime(baseNow.UtcDateTime),
+                    baseNow,
+                    TransitionToPackaging: true,
+                    ReleaseEquipmentUseIds: [],
+                    Notes: null
+                )
+            )
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            repo.CompleteSessionAsync(
+                ownerId,
+                new PreparedCompleteBrewSession(
+                    "dirty-pb-complete",
+                    validHash,
+                    sessionId,
+                    4L,
+                    baseNow,
+                    [],
+                    null
+                )
+            )
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            repo.CancelSessionAsync(
+                ownerId,
+                new PreparedCancelBrewSession(
+                    "dirty-pb-cancel",
+                    validHash,
+                    sessionId,
+                    4L,
+                    ConfirmCancellation: true,
+                    CancelledAt: baseNow,
+                    Reason: "Test",
+                    Notes: null
+                )
+            )
+        );
+
+        Assert.Equal(0, session.BeginCount);
+        Assert.Equal(0, session.FlushCount);
+        Assert.Equal(0, session.CommitCount);
+        Assert.Single(db.ChangeTracker.Entries());
+        Assert.True(db.ChangeTracker.HasChanges());
+        Assert.Equal("Dirty foreign change", foreignSession.Name);
+    }
+
+    [Fact]
+    public async Task SaveWithExceptionMappingAsync_on_real_EfUnitOfWork_maps_conflicts_without_double_rollback_and_propagates_other_failures()
+    {
+        static PreparedTransitionBrewSessionStage MakeTransitionCmd(string key) =>
+            new(
+                key,
+                validHash,
+                sessionId,
+                4L,
+                "Fermenting",
+                "PrimaryFermentation",
+                null,
+                baseNow,
+                null,
+                null,
+                StartStepId: null,
+                CompleteStepId: boilStepId,
+                FillEquipmentId: null,
+                FillPlanEquipmentId: null,
+                FillRole: null,
+                Notes: null
+            );
+
+        static PostBrewAutoRecalcTestSession CreateBoilSession()
+        {
+            var s = CreateStandardSession(
+                status: "Brewing",
+                concurrencyVersion: 4L,
+                boilStepId: boilStepId
+            );
+            s.Steps.Add(
+                CreateStep(
+                    boilStepId,
+                    planBoilStepId,
+                    "Boil",
+                    position: 0,
+                    status: "Active",
+                    concurrencyVersion: 2L,
+                    actualStartAt: baseNow.AddHours(-1)
+                )
+            );
+            return s;
+        }
+
+        // 1. DbUpdateConcurrencyException -> Conflict("ExpectedSessionConcurrencyVersion"), single rollback, 0 auto-recalc
+        var sConc = CreateBoilSession();
+        sConc.OnFlush = () => throw new DbUpdateConcurrencyException("concurrency");
+        var tracker1 = new TrackingAutoRecalculator();
+        var concRes = await CreateRealRepo(sConc, tracker1)
+            .TransitionStageAsync(ownerId, MakeTransitionCmd("pb-flush-conc"));
+        Assert.False(concRes.IsSuccess);
+        Assert.Equal(
+            new CommandError(CommandFailureKind.Conflict, "ExpectedSessionConcurrencyVersion"),
+            concRes.Error
+        );
+        Assert.Equal(0, sConc.CommitCount);
+        Assert.Equal(1, sConc.RollbackCount);
+        Assert.Equal(0, tracker1.CallCount);
+
+        // 2. Unique violation on uq_domain_operation_idempotency -> Conflict("IdempotencyKey"), single rollback, 0 auto-recalc
+        var sDup = CreateBoilSession();
+        sDup.OnFlush = () =>
+            throw new DbUpdateException(
+                "dup",
+                new PostgresException(
+                    "duplicate key",
+                    "ERROR",
+                    "ERROR",
+                    PostgresErrorCodes.UniqueViolation,
+                    constraintName: "uq_domain_operation_idempotency"
+                )
+            );
+        var tracker2 = new TrackingAutoRecalculator();
+        var dupRes = await CreateRealRepo(sDup, tracker2)
+            .TransitionStageAsync(ownerId, MakeTransitionCmd("pb-flush-dup"));
+        Assert.False(dupRes.IsSuccess);
+        Assert.Equal(new CommandError(CommandFailureKind.Conflict, "IdempotencyKey"), dupRes.Error);
+        Assert.Equal(0, sDup.CommitCount);
+        Assert.Equal(1, sDup.RollbackCount);
+        Assert.Equal(0, tracker2.CallCount);
+
+        // 3. OperationCanceledException propagates untouched
+        var sCancel = CreateBoilSession();
+        sCancel.OnFlush = () => throw new OperationCanceledException("canceled");
+        var tracker3 = new TrackingAutoRecalculator();
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            CreateRealRepo(sCancel, tracker3)
+                .TransitionStageAsync(ownerId, MakeTransitionCmd("pb-flush-cancel"))
+        );
+        Assert.Equal(1, sCancel.RollbackCount);
+        Assert.Equal(0, tracker3.CallCount);
+
+        // 4. Unrelated exception propagates untouched
+        var sOther = CreateBoilSession();
+        sOther.OnFlush = () => throw new InvalidOperationException("unexpected failure");
+        var tracker4 = new TrackingAutoRecalculator();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            CreateRealRepo(sOther, tracker4)
+                .TransitionStageAsync(ownerId, MakeTransitionCmd("pb-flush-other"))
+        );
+        Assert.Equal(1, sOther.RollbackCount);
+        Assert.Equal(0, tracker4.CallCount);
+
+        // 5. CommitOutcomeUnknownException propagates untouched
+        var sUnknown = CreateBoilSession();
+        sUnknown.OnCommit = () => throw new IOException("connection dropped during commit");
+        await Assert.ThrowsAsync<CommitOutcomeUnknownException>(() =>
+            CreateRealRepo(sUnknown)
+                .TransitionStageAsync(ownerId, MakeTransitionCmd("pb-commit-unknown"))
+        );
+    }
+
+    [Fact]
+    public async Task RecordEquipmentTransfer_RecordPackaging_CompleteSession_and_CancelSession_do_not_invoke_auto_recalculator()
+    {
+        var tracker = new TrackingAutoRecalculator();
+        var initialCalcId = Guid.NewGuid();
+        var session = CreateStandardSession(
+            status: "Fermenting",
+            concurrencyVersion: 1L,
+            boilStepId: boilStepId
+        );
+        session.Sessions[0].CurrentCalculationId = initialCalcId;
+        session.Equipment.Add(
+            new EquipmentRow
+            {
+                Id = equipmentId1,
+                UserId = ownerId,
+                Kind = "Fermenter",
+                Name = "Primary #1",
+                OperationalStatus = "Serviceable",
+                CapacityMl = 25000m,
+                CreatedAt = baseNow.AddDays(-1),
+                UpdatedAt = baseNow.AddDays(-1),
+                ConcurrencyVersion = 1L,
+            }
+        );
+        session.Equipment.Add(
+            new EquipmentRow
+            {
+                Id = equipmentId2,
+                UserId = ownerId,
+                Kind = "Fermenter",
+                Name = "Secondary #2",
+                OperationalStatus = "Serviceable",
+                CapacityMl = 25000m,
+                CreatedAt = baseNow.AddDays(-1),
+                UpdatedAt = baseNow.AddDays(-1),
+                ConcurrencyVersion = 1L,
+            }
+        );
+
+        var repo = CreateRealRepo(session, tracker);
+
+        // 1. RecordEquipmentTransferAsync
+        var transfer = await repo.RecordEquipmentTransferAsync(
+            ownerId,
+            new PreparedRecordBrewEquipmentTransfer(
+                "pb-other-xfer",
+                validHash,
+                sessionId,
+                1L,
+                "Fill",
+                null,
+                equipmentId1,
+                null,
+                "Fermenter",
+                20000m,
+                baseNow,
+                null
+            )
+        );
+        Assert.True(transfer.IsSuccess, $"Unexpected error: {transfer.Error}");
+        Assert.Equal(0, tracker.CallCount);
+        Assert.Equal(initialCalcId, session.Sessions[0].CurrentCalculationId);
+
+        // 2. RecordPackagingAsync
+        var packaging = await repo.RecordPackagingAsync(
+            ownerId,
+            new PreparedRecordBrewPackaging(
+                "pb-other-pkg",
+                validHash,
+                sessionId,
+                2L,
+                [new BrewPackagingEntryInput("Bottle", 20, 500m)],
+                DateOnly.FromDateTime(baseNow.UtcDateTime),
+                baseNow,
+                TransitionToPackaging: true,
+                ReleaseEquipmentUseIds: [],
+                Notes: null
+            )
+        );
+        Assert.True(packaging.IsSuccess, $"Unexpected error: {packaging.Error}");
+        Assert.Equal(0, tracker.CallCount);
+        Assert.Equal(initialCalcId, session.Sessions[0].CurrentCalculationId);
+
+        // 3. CompleteSessionAsync
+        var complete = await repo.CompleteSessionAsync(
+            ownerId,
+            new PreparedCompleteBrewSession(
+                "pb-other-comp",
+                validHash,
+                sessionId,
+                3L,
+                baseNow,
+                [],
+                null
+            )
+        );
+        Assert.True(complete.IsSuccess, $"Unexpected error: {complete.Error}");
+        Assert.Equal(0, tracker.CallCount);
+        Assert.Equal(initialCalcId, session.Sessions[0].CurrentCalculationId);
+
+        // 4. CancelSessionAsync on another active session
+        var cancelSession = CreateStandardSession(
+            status: "Brewing",
+            concurrencyVersion: 1L,
+            boilStepId: boilStepId
+        );
+        var cancelCalcId = Guid.NewGuid();
+        cancelSession.Sessions[0].CurrentCalculationId = cancelCalcId;
+        var cancelRepo = CreateRealRepo(cancelSession, tracker);
+        var cancel = await cancelRepo.CancelSessionAsync(
+            ownerId,
+            new PreparedCancelBrewSession(
+                "pb-other-cancel",
+                validHash,
+                sessionId,
+                1L,
+                ConfirmCancellation: true,
+                CancelledAt: baseNow,
+                Reason: "Test cancel",
+                Notes: null
+            )
+        );
+        Assert.True(cancel.IsSuccess, $"Unexpected error: {cancel.Error}");
+        Assert.Equal(0, tracker.CallCount);
+        Assert.Equal(cancelCalcId, cancelSession.Sessions[0].CurrentCalculationId);
+    }
+
+    private static PostBrewAutoRecalcTestSession CreateStandardSession(
+        string status,
+        long concurrencyVersion,
+        Guid? boilStepId,
+        DateTimeOffset? hopOccurredAt = null
+    )
+    {
+        var session = new PostBrewAutoRecalcTestSession();
+        session.Plans.Add(
+            new BrewPlanRow
+            {
+                Id = planId,
+                UserId = ownerId,
+                SourceRecipeVersionId = Guid.NewGuid(),
+                SourceRecipeName = "PostBrew Recalc Recipe",
+                SchedulePrecision = "Date",
+                CurrentRevisionId = planRevisionId,
+                FrozenRevisionId = planRevisionId,
+                Name = "PostBrew Recalc Plan",
+                Status = "Started",
+                CreatedAt = baseNow.AddDays(-5),
+                UpdatedAt = baseNow.AddDays(-5),
+                ConcurrencyVersion = 2L,
+            }
+        );
+        session.PlanRevisions.Add(
+            new BrewPlanRevisionRow
+            {
+                Id = planRevisionId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                SourceRecipeVersionId = Guid.NewGuid(),
+                RevisionNumber = 1,
+                NameSnapshot = "PostBrew Recalc Plan",
+                TargetVolumeMl = 20_000m,
+                CreatedAt = baseNow.AddDays(-5),
+            }
+        );
+        session.PlanSteps.AddRange([
+            new BrewPlanStepRow
+            {
+                Id = planBoilStepId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = planRevisionId,
+                Kind = "Timed",
+                Name = "Boil",
+                Position = 0,
+                DurationSeconds = 3600,
+            },
+            new BrewPlanStepRow
+            {
+                Id = planNonBoilStepId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = planRevisionId,
+                Kind = "Timed",
+                Name = "Whirlpool",
+                Position = 1,
+                DurationSeconds = 900,
+            },
+        ]);
+        session.Sessions.Add(
+            new BrewSessionRow
+            {
+                Id = sessionId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = planRevisionId,
+                Name = "PostBrew Recalc Session",
+                Status = status,
+                StartedAt = baseNow.AddHours(-4),
+                BoilStepId = boilStepId,
+                CreatedAt = baseNow.AddHours(-4),
+                UpdatedAt = baseNow.AddHours(-1),
+                ConcurrencyVersion = concurrencyVersion,
+            }
+        );
+
+        SeedSelectedDensity(session, "OG", "PostBoil", "BeforeAlcohol", 1.050m);
+        SeedSelectedDensity(session, "FG", "Fermentation", "AlcoholPresent", 1.010m);
+        SeedSelectedDensity(session, "PreBoilGravity", "PreBoil", "BeforeAlcohol", 1.050m);
+        SeedSelectedPostBoilVolume(session, 20m);
+
+        var usageId = Guid.NewGuid();
+        var usageRevId = Guid.NewGuid();
+        session.Usages.Add(
+            new BrewIngredientUsageRow
+            {
+                Id = usageId,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                BrewPlanId = planId,
+                PlanRevisionId = planRevisionId,
+                CurrentRevisionId = usageRevId,
+                CreatedAt = baseNow.AddHours(-3),
+                UpdatedAt = baseNow.AddHours(-3),
+                ConcurrencyVersion = 1L,
+            }
+        );
+        session.UsageRevisions.Add(
+            new BrewUsageRevisionRow
+            {
+                Id = usageRevId,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                UsageId = usageId,
+                RevisionNumber = 1,
+                OperationId = Guid.NewGuid(),
+                IsVoid = false,
+                IngredientKind = "Hop",
+                OriginalName = "Cascade",
+                Amount = 30m,
+                Unit = "g",
+                Form = "WholeLeaf",
+                AlphaAcidPercent = 12m,
+                OccurredAt = hopOccurredAt ?? baseNow.AddHours(-1),
+                CreatedAt = baseNow.AddHours(-3),
+            }
+        );
+
+        return session;
+    }
+
+    private static BrewSessionStepRow CreateStep(
+        Guid stepId,
+        Guid planStepId,
+        string name,
+        int position,
+        string status,
+        long concurrencyVersion,
+        DateTimeOffset? actualStartAt = null
+    ) =>
+        new()
+        {
+            Id = stepId,
+            UserId = ownerId,
+            BrewSessionId = sessionId,
+            BrewPlanId = planId,
+            PlanRevisionId = planRevisionId,
+            PlanStepId = planStepId,
+            Kind = "Timed",
+            NameSnapshot = name,
+            Position = position,
+            Status = status,
+            EstimatedStartAt = baseNow.AddHours(-2),
+            EstimatedEndAt = baseNow.AddHours(-1),
+            ActualStartAt = actualStartAt,
+            CreatedAt = baseNow.AddHours(-3),
+            UpdatedAt = baseNow.AddHours(-1),
+            ConcurrencyVersion = concurrencyVersion,
+        };
+
+    private static BrewCalculationRow MakeForecastCalc(Guid id, long sessionVersion) =>
+        new()
+        {
+            Id = id,
+            UserId = ownerId,
+            BrewPlanId = planId,
+            PlanRevisionId = planRevisionId,
+            BrewSessionId = sessionId,
+            Scope = "ActualForecast",
+            PlanVersion = 2L,
+            SessionVersion = sessionVersion,
+            EngineVersion = "1.0.0",
+            EfficiencySource = "Unknown",
+            MissingInputCodes = [],
+            CreatedAt = baseNow.AddMinutes(-30),
+        };
+
+    private static void SeedSelectedDensity(
+        PostBrewAutoRecalcTestSession session,
+        string role,
+        string stage,
+        string context,
+        decimal sg
+    )
+    {
+        var mId = Guid.NewGuid();
+        var rId = Guid.NewGuid();
+        session.Measurements.Add(
+            new BrewMeasurementRow
+            {
+                Id = mId,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                Kind = "Density",
+                CurrentRevisionId = rId,
+                CreatedAt = baseNow.AddHours(-2),
+                UpdatedAt = baseNow.AddHours(-2),
+                ConcurrencyVersion = 1L,
+            }
+        );
+        session.MeasurementRevisions.Add(
+            new MeasurementRevisionRow
+            {
+                Id = rId,
+                UserId = ownerId,
+                MeasurementId = mId,
+                BrewSessionId = sessionId,
+                RevisionNumber = 1,
+                OperationId = Guid.NewGuid(),
+                RawValue = sg,
+                RawUnit = "SG",
+                Stage = stage,
+                Method = "Hydrometer",
+                TemperatureC = 20m,
+                CalibrationTemperatureC = 20m,
+                ObservedOn = DateOnly.FromDateTime(baseNow.UtcDateTime),
+                ObservedTimeZone = "UTC",
+                TimePrecision = "Date",
+                FermentationContext = context,
+                IsVoid = false,
+                CreatedAt = baseNow.AddHours(-2),
+            }
+        );
+        session.Selections.Add(
+            new BrewMeasurementSelectionRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                Role = role,
+                MeasurementId = mId,
+                OperationId = Guid.NewGuid(),
+                CreatedAt = baseNow.AddHours(-2),
+                UpdatedAt = baseNow.AddHours(-2),
+                ConcurrencyVersion = 1L,
+            }
+        );
+    }
+
+    private static void SeedSelectedPostBoilVolume(
+        PostBrewAutoRecalcTestSession session,
+        decimal liters
+    )
+    {
+        var mId = Guid.NewGuid();
+        var rId = Guid.NewGuid();
+        session.Measurements.Add(
+            new BrewMeasurementRow
+            {
+                Id = mId,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                Kind = "Volume",
+                CurrentRevisionId = rId,
+                CreatedAt = baseNow.AddHours(-2),
+                UpdatedAt = baseNow.AddHours(-2),
+                ConcurrencyVersion = 1L,
+            }
+        );
+        session.MeasurementRevisions.Add(
+            new MeasurementRevisionRow
+            {
+                Id = rId,
+                UserId = ownerId,
+                MeasurementId = mId,
+                BrewSessionId = sessionId,
+                RevisionNumber = 1,
+                OperationId = Guid.NewGuid(),
+                RawValue = liters,
+                RawUnit = "L",
+                Stage = "PostBoil",
+                Method = "Volumetric",
+                ObservedOn = DateOnly.FromDateTime(baseNow.UtcDateTime),
+                ObservedTimeZone = "UTC",
+                TimePrecision = "Date",
+                FermentationContext = "Unknown",
+                IsVoid = false,
+                CreatedAt = baseNow.AddHours(-2),
+            }
+        );
+        session.Selections.Add(
+            new BrewMeasurementSelectionRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                Role = "PostBoilVolume",
+                MeasurementId = mId,
+                OperationId = Guid.NewGuid(),
+                CreatedAt = baseNow.AddHours(-2),
+                UpdatedAt = baseNow.AddHours(-2),
+                ConcurrencyVersion = 1L,
+            }
+        );
+    }
+
+    private static BrewSessionPostBrewWriteRepository CreateRealRepo(
+        PostBrewAutoRecalcTestSession session,
+        IBrewActualResultAutoRecalculator? recalcOverride = null,
+        BrewBotDbContext? dbOverride = null
+    )
+    {
+        var clock = new FixedTimeProvider(baseNow);
+        var uow = new EfUnitOfWork(session, clock);
+        var db = dbOverride ?? BrewSessionBoilStepTestData.CreateDummyDbContext(baseNow);
+        session.TrackedContext = db;
+        var writer = new BrewActualResultWriter(
+            uow,
+            new BrewActualResultCalculator(
+                new BrewMeasurementCorrectionService(
+                    new MeasurementCorrectionCalculator(),
+                    new UnitConversionCalculator()
+                ),
+                new MeasurementCorrectionCalculator(),
+                new BrewRecipeAndBatchCalculator()
+            )
+        );
+        var recalc = recalcOverride ?? new BrewActualResultAutoRecalculator(uow, db, writer);
+        return new BrewSessionPostBrewWriteRepository(uow, db, recalc, clock);
+    }
+
+    private static BrewBotDbContext CreateDummyDbContext(DateTimeOffset now) =>
+        BrewSessionBoilStepTestData.CreateDummyDbContext(now);
+
+    private sealed class PostBrewAutoRecalcTestSession : IUnitOfWorkSession
+    {
+        private readonly Dictionary<Guid, string> capturedAuditJson = [];
+
+        public List<DomainOperationRow> Operations { get; } = [];
+        public List<DomainAuditRow> Audits { get; } = [];
+        public List<BrewSessionRow> Sessions { get; } = [];
+        public List<BrewSessionStepRow> Steps { get; } = [];
+        public List<BrewPlanRow> Plans { get; } = [];
+        public List<BrewPlanRevisionRow> PlanRevisions { get; } = [];
+        public List<BrewPlanStepRow> PlanSteps { get; } = [];
+        public List<EquipmentRow> Equipment { get; } = [];
+        public List<BrewPlanEquipmentRow> PlanEquipment { get; } = [];
+        public List<BrewEquipmentUseRow> EquipmentUses { get; } = [];
+        public List<PackagingEntryRow> PackagingEntries { get; } = [];
+        public List<InventoryReservationRow> Reservations { get; } = [];
+        public List<ReservationEventRow> ReservationEvents { get; } = [];
+        public List<UserSettingsRow> UserSettings { get; } = [];
+        public List<BrewMeasurementSelectionRow> Selections { get; } = [];
+        public List<BrewMeasurementRow> Measurements { get; } = [];
+        public List<MeasurementRevisionRow> MeasurementRevisions { get; } = [];
+        public List<MeasurementCorrectionRow> MeasurementCorrections { get; } = [];
+        public List<BrewIngredientUsageRow> Usages { get; } = [];
+        public List<BrewUsageRevisionRow> UsageRevisions { get; } = [];
+        public List<BrewEventRow> Events { get; } = [];
+        public List<BrewCalculationRow> Calculations { get; } = [];
+        public List<CalculationMeasurementInputRow> CalculationMeasurementInputs { get; } = [];
+        public List<CalculationUsageInputRow> CalculationUsageInputs { get; } = [];
+        public List<ConversationMessageRow> Messages { get; } = [];
+
+        public bool HasQueryFault => false;
+        public BrewBotDbContext? TrackedContext { get; set; }
+        public bool HasPendingChanges => this.TrackedContext?.ChangeTracker.HasChanges() == true;
+        public int BeginCount { get; private set; }
+        public int FlushCount { get; private set; }
+        public int CommitCount { get; private set; }
+        public int RollbackCount { get; private set; }
+        public Action? OnFlush { get; set; }
+        public Action? OnCommit { get; set; }
+
+        public IQueryable<T> GetTable<T>()
+            where T : class
+        {
+            if (typeof(T) == typeof(DomainOperationRow))
+            {
+                return (IQueryable<T>)new TestAsyncEnumerable<DomainOperationRow>(this.Operations);
+            }
+
+            if (typeof(T) == typeof(DomainAuditRow))
+            {
+                foreach (var audit in this.Audits)
+                {
+                    if (this.capturedAuditJson.TryGetValue(audit.Id, out var json))
+                    {
+                        audit.Details = JsonDocument.Parse(json);
+                    }
+                }
+
+                return (IQueryable<T>)new TestAsyncEnumerable<DomainAuditRow>(this.Audits);
+            }
+
+            if (typeof(T) == typeof(BrewSessionRow))
+            {
+                return (IQueryable<T>)new TestAsyncEnumerable<BrewSessionRow>(this.Sessions);
+            }
+
+            if (typeof(T) == typeof(BrewSessionStepRow))
+            {
+                return (IQueryable<T>)new TestAsyncEnumerable<BrewSessionStepRow>(this.Steps);
+            }
+
+            if (typeof(T) == typeof(BrewPlanRow))
+            {
+                return (IQueryable<T>)new TestAsyncEnumerable<BrewPlanRow>(this.Plans);
+            }
+
+            if (typeof(T) == typeof(BrewPlanRevisionRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<BrewPlanRevisionRow>(this.PlanRevisions);
+            }
+
+            if (typeof(T) == typeof(BrewPlanStepRow))
+            {
+                return (IQueryable<T>)new TestAsyncEnumerable<BrewPlanStepRow>(this.PlanSteps);
+            }
+
+            if (typeof(T) == typeof(EquipmentRow))
+            {
+                return (IQueryable<T>)new TestAsyncEnumerable<EquipmentRow>(this.Equipment);
+            }
+
+            if (typeof(T) == typeof(BrewPlanEquipmentRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<BrewPlanEquipmentRow>(this.PlanEquipment);
+            }
+
+            if (typeof(T) == typeof(BrewEquipmentUseRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<BrewEquipmentUseRow>(this.EquipmentUses);
+            }
+
+            if (typeof(T) == typeof(PackagingEntryRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<PackagingEntryRow>(this.PackagingEntries);
+            }
+
+            if (typeof(T) == typeof(InventoryReservationRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<InventoryReservationRow>(this.Reservations);
+            }
+
+            if (typeof(T) == typeof(ReservationEventRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<ReservationEventRow>(this.ReservationEvents);
+            }
+
+            if (typeof(T) == typeof(UserSettingsRow))
+            {
+                return (IQueryable<T>)new TestAsyncEnumerable<UserSettingsRow>(this.UserSettings);
+            }
+
+            if (typeof(T) == typeof(BrewMeasurementSelectionRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<BrewMeasurementSelectionRow>(this.Selections);
+            }
+
+            if (typeof(T) == typeof(BrewMeasurementRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<BrewMeasurementRow>(this.Measurements);
+            }
+
+            if (typeof(T) == typeof(MeasurementRevisionRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<MeasurementRevisionRow>(this.MeasurementRevisions);
+            }
+
+            if (typeof(T) == typeof(MeasurementCorrectionRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<MeasurementCorrectionRow>(this.MeasurementCorrections);
+            }
+
+            if (typeof(T) == typeof(BrewIngredientUsageRow))
+            {
+                return (IQueryable<T>)new TestAsyncEnumerable<BrewIngredientUsageRow>(this.Usages);
+            }
+
+            if (typeof(T) == typeof(BrewUsageRevisionRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<BrewUsageRevisionRow>(this.UsageRevisions);
+            }
+
+            if (typeof(T) == typeof(BrewEventRow))
+            {
+                return (IQueryable<T>)new TestAsyncEnumerable<BrewEventRow>(this.Events);
+            }
+
+            if (typeof(T) == typeof(BrewCalculationRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<BrewCalculationRow>(this.Calculations);
+            }
+
+            if (typeof(T) == typeof(CalculationMeasurementInputRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<CalculationMeasurementInputRow>(
+                        this.CalculationMeasurementInputs
+                    );
+            }
+
+            if (typeof(T) == typeof(CalculationUsageInputRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<CalculationUsageInputRow>(this.CalculationUsageInputs);
+            }
+
+            if (typeof(T) == typeof(ConversationMessageRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<ConversationMessageRow>(this.Messages);
+            }
+
+            throw new NotSupportedException($"Unexpected table {typeof(T).Name}");
+        }
+
+        public void Add<T>(T entity)
+            where T : class
+        {
+            switch (entity)
+            {
+                case DomainOperationRow op:
+                    this.Operations.Add(op);
+                    break;
+                case DomainAuditRow audit:
+                    this.Audits.Add(audit);
+                    break;
+                case BrewEquipmentUseRow use:
+                    this.EquipmentUses.Add(use);
+                    break;
+                case PackagingEntryRow pkg:
+                    this.PackagingEntries.Add(pkg);
+                    break;
+                case ReservationEventRow re:
+                    this.ReservationEvents.Add(re);
+                    break;
+                case BrewEventRow ev:
+                    this.Events.Add(ev);
+                    break;
+                case MeasurementCorrectionRow corr:
+                    this.MeasurementCorrections.Add(corr);
+                    break;
+                case BrewCalculationRow calc:
+                    this.Calculations.Add(calc);
+                    break;
+                case CalculationMeasurementInputRow mi:
+                    this.CalculationMeasurementInputs.Add(mi);
+                    break;
+                case CalculationUsageInputRow ui:
+                    this.CalculationUsageInputs.Add(ui);
+                    break;
+                default:
+                    throw new NotSupportedException($"Unexpected Add {typeof(T).Name}");
+            }
+        }
+
+        public void AddRange<T>(IReadOnlyCollection<T> entities)
+            where T : class
+        {
+            foreach (var entity in entities)
+            {
+                this.Add(entity);
+            }
+        }
+
+        public void Remove<T>(T entity)
+            where T : class => throw new NotSupportedException();
+
+        public void RemoveRange<T>(IReadOnlyCollection<T> entities)
+            where T : class => throw new NotSupportedException();
+
+        public Task BeginAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            this.BeginCount++;
+            return Task.CompletedTask;
+        }
+
+        public Task FlushAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            this.FlushCount++;
+            this.OnFlush?.Invoke();
+            foreach (var audit in this.Audits)
+            {
+                if (!this.capturedAuditJson.ContainsKey(audit.Id) && audit.Details is not null)
+                {
+                    this.capturedAuditJson[audit.Id] = JsonSerializer.Serialize(
+                        audit.Details.RootElement
+                    );
+                }
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public Task CommitAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            this.OnCommit?.Invoke();
+            this.CommitCount++;
+            return Task.CompletedTask;
+        }
+
+        public Task RollbackAsync(CancellationToken cancellationToken)
+        {
+            this.RollbackCount++;
+            return Task.CompletedTask;
+        }
+
+        public Task DisposeTransactionAsync(CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class TrackingAutoRecalculator : IBrewActualResultAutoRecalculator
+    {
+        public int CallCount { get; private set; }
+
+        public Task<
+            CommandResult<BrewActualResultAutoRecalculationResult>
+        > ApplyAfterDomainFlushAsync(
+            BrewSessionRow session,
+            BrewActualResultWriteContext context,
+            CancellationToken cancellationToken = default
+        )
+        {
+            this.CallCount++;
+            return Task.FromResult(
+                CommandResult<BrewActualResultAutoRecalculationResult>.Success(
+                    new BrewActualResultAutoRecalculationResult(null)
+                )
+            );
+        }
+    }
+
+    private sealed class FailingWriter(CommandError error) : IBrewActualResultWriter
+    {
+        public Task<CommandResult<BrewActualResultWriteReceipt>> StageAsync(
+            BrewActualResultWriteContext context,
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult(CommandResult<BrewActualResultWriteReceipt>.Failure(error));
+    }
+
+    private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => utcNow;
+    }
+
+    private sealed class NoOpDbInterceptor : DbCommandInterceptor
+    {
+        public override InterceptionResult<int> NonQueryExecuting(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result
+        ) => InterceptionResult<int>.SuppressWithResult(0);
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        ) => ValueTask.FromResult(InterceptionResult<int>.SuppressWithResult(0));
+
+        public override InterceptionResult<object> ScalarExecuting(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<object> result
+        ) => InterceptionResult<object>.SuppressWithResult(0);
+
+        public override ValueTask<InterceptionResult<object>> ScalarExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<object> result,
+            CancellationToken cancellationToken = default
+        ) => ValueTask.FromResult(InterceptionResult<object>.SuppressWithResult(0));
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result
+        ) => InterceptionResult<DbDataReader>.SuppressWithResult(new EmptyReader());
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default
+        ) =>
+            ValueTask.FromResult(
+                InterceptionResult<DbDataReader>.SuppressWithResult(new EmptyReader())
+            );
+    }
+
+    private sealed class EmptyReader : DbDataReader
+    {
+        public override int FieldCount => 0;
+        public override int RecordsAffected => 0;
+        public override bool HasRows => false;
+        public override bool IsClosed => false;
+        public override int Depth => 0;
+        public override object this[int ordinal] => throw new NotSupportedException();
+        public override object this[string name] => throw new NotSupportedException();
+
+        public override bool GetBoolean(int ordinal) => throw new NotSupportedException();
+
+        public override byte GetByte(int ordinal) => throw new NotSupportedException();
+
+        public override long GetBytes(
+            int ordinal,
+            long dataOffset,
+            byte[]? buffer,
+            int bufferOffset,
+            int length
+        ) => 0;
+
+        public override char GetChar(int ordinal) => throw new NotSupportedException();
+
+        public override long GetChars(
+            int ordinal,
+            long dataOffset,
+            char[]? buffer,
+            int bufferOffset,
+            int length
+        ) => 0;
+
+        public override string GetDataTypeName(int ordinal) => string.Empty;
+
+        public override DateTime GetDateTime(int ordinal) => throw new NotSupportedException();
+
+        public override decimal GetDecimal(int ordinal) => throw new NotSupportedException();
+
+        public override double GetDouble(int ordinal) => throw new NotSupportedException();
+
+        public override System.Collections.IEnumerator GetEnumerator() =>
+            Array.Empty<object>().GetEnumerator();
+
+        [return: DynamicallyAccessedMembers(
+            DynamicallyAccessedMemberTypes.PublicFields
+                | DynamicallyAccessedMemberTypes.PublicProperties
+        )]
+        public override Type GetFieldType(int ordinal) => typeof(object);
+
+        public override float GetFloat(int ordinal) => throw new NotSupportedException();
+
+        public override Guid GetGuid(int ordinal) => throw new NotSupportedException();
+
+        public override short GetInt16(int ordinal) => throw new NotSupportedException();
+
+        public override int GetInt32(int ordinal) => throw new NotSupportedException();
+
+        public override long GetInt64(int ordinal) => throw new NotSupportedException();
+
+        public override string GetName(int ordinal) => string.Empty;
+
+        public override int GetOrdinal(string name) => -1;
+
+        public override string GetString(int ordinal) => string.Empty;
+
+        public override object GetValue(int ordinal) => DBNull.Value;
+
+        public override int GetValues(object[] values) => 0;
+
+        public override bool IsDBNull(int ordinal) => true;
+
+        public override bool NextResult() => false;
+
+        public override bool Read() => false;
+    }
+}

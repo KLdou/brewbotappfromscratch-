@@ -32,7 +32,9 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
         ValidateOwner(ownerId);
         ArgumentNullException.ThrowIfNull(command);
 
-        await using var transaction = await this.unitOfWork.BeginTransactionAsync(
+        await using var transaction = await BrewSessionTransactionGuard.BeginCleanTransactionAsync(
+            this.dbContext,
+            this.unitOfWork,
             cancellationToken
         );
 
@@ -138,7 +140,9 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
         ValidateOwner(ownerId);
         ArgumentNullException.ThrowIfNull(command);
 
-        await using var transaction = await this.unitOfWork.BeginTransactionAsync(
+        await using var transaction = await BrewSessionTransactionGuard.BeginCleanTransactionAsync(
+            this.dbContext,
+            this.unitOfWork,
             cancellationToken
         );
 
@@ -266,7 +270,9 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
         ValidateOwner(ownerId);
         ArgumentNullException.ThrowIfNull(command);
 
-        await using var transaction = await this.unitOfWork.BeginTransactionAsync(
+        await using var transaction = await BrewSessionTransactionGuard.BeginCleanTransactionAsync(
+            this.dbContext,
+            this.unitOfWork,
             cancellationToken
         );
 
@@ -432,7 +438,9 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
         ValidateOwner(ownerId);
         ArgumentNullException.ThrowIfNull(command);
 
-        await using var transaction = await this.unitOfWork.BeginTransactionAsync(
+        await using var transaction = await BrewSessionTransactionGuard.BeginCleanTransactionAsync(
+            this.dbContext,
+            this.unitOfWork,
             cancellationToken
         );
 
@@ -649,7 +657,7 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
             );
         }
 
-        await transaction.CommitAsync(cancellationToken);
+        await transaction.RollbackCleanAsync(cancellationToken);
 
         return CommandResult<BrewSessionStepTransitionResult>.Success(
             new BrewSessionStepTransitionResult(
@@ -935,14 +943,73 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
             );
             this.unitOfWork.Add(auditRow);
 
-            var saveErr = await this.CommitWithExceptionMappingAsync(
-                transaction,
-                "ExpectedSessionConcurrencyVersion",
-                cancellationToken
-            );
-            if (saveErr is not null)
+            var affectsSelectedBoilStep =
+                sessionRow.BoilStepId.HasValue
+                && (
+                    sessionRow.BoilStepId.Value == updatedStepId
+                    || (
+                        startedNextStepId.HasValue
+                        && sessionRow.BoilStepId.Value == startedNextStepId.Value
+                    )
+                );
+
+            if (!affectsSelectedBoilStep)
             {
-                return CommandResult<BrewSessionStepTransitionResult>.Failure(saveErr);
+                var saveErr = await this.CommitWithExceptionMappingAsync(
+                    transaction,
+                    "ExpectedSessionConcurrencyVersion",
+                    cancellationToken
+                );
+                if (saveErr is not null)
+                {
+                    return CommandResult<BrewSessionStepTransitionResult>.Failure(saveErr);
+                }
+            }
+            else
+            {
+                var saveErr = await this.SaveWithExceptionMappingAsync(
+                    "ExpectedSessionConcurrencyVersion",
+                    cancellationToken
+                );
+                if (saveErr is not null)
+                {
+                    return CommandResult<BrewSessionStepTransitionResult>.Failure(saveErr);
+                }
+
+                var recalcResult =
+                    await this.actualResultAutoRecalculator.ApplyAfterDomainFlushAsync(
+                        sessionRow,
+                        new BrewActualResultWriteContext(
+                            ownerId,
+                            sessionRow.Id,
+                            nextSessionVersion,
+                            now
+                        ),
+                        cancellationToken
+                    );
+                if (!recalcResult.IsSuccess)
+                {
+                    this.DetachIfTracked(auditRow);
+                    foreach (var ev in events)
+                    {
+                        this.DetachIfTracked(ev);
+                    }
+
+                    return CommandResult<BrewSessionStepTransitionResult>.Failure(
+                        recalcResult.Error
+                            ?? new CommandError(CommandFailureKind.InvalidData, "Calculation")
+                    );
+                }
+
+                var commitErr = await this.CommitWithExceptionMappingAsync(
+                    transaction,
+                    "ExpectedSessionConcurrencyVersion",
+                    cancellationToken
+                );
+                if (commitErr is not null)
+                {
+                    return CommandResult<BrewSessionStepTransitionResult>.Failure(commitErr);
+                }
             }
 
             this.DetachIfTracked(auditRow);

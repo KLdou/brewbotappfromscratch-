@@ -1,6 +1,6 @@
 # Варки: запуск сессии, шаги, тайминги, прогресс и метаданные
 
-Статус на 2026-12-13: Application (`IBrewSessionProgressQueries`, `IBrewSessionLifecycleCommands`, `IBrewSessionStepCommands`) и Infrastructure (`BrewSessionProgressReadRepository`, `BrewSessionWriteRepository`) реализованы и покрыты модульными, SQL-трансляционными, replay-тестами и целевой PostgreSQL-проверкой. Runtime AI-адаптеры ещё не реализованы.
+Статус на 2026-12-22: Application (`IBrewSessionProgressQueries`, `IBrewSessionLifecycleCommands`, `IBrewSessionStepCommands`) и Infrastructure (`BrewSessionProgressReadRepository`, `BrewSessionWriteRepository`) реализованы и покрыты модульными, SQL-трансляционными, replay-тестами и целевой PostgreSQL-проверкой. Команды шагов (`StartStep`, `CompleteStep`, `ReportTemperatureReached`, `CorrectStepTiming`) автоматически атомарно пересчитывают `ActualResult` и обновляют `CurrentCalculationId`, если затронут выбранный `BoilStepId` сессии (для `Cancelled` сессий очищают `CurrentCalculationId = null` без создания нового расчёта; для прочих шагов, `StartSession` и `UpdateSessionMetadata` пересчёт не выполняется; ошибки целостности автопересчёта `InvalidData` откатывают транзакцию целиком). Предпросмотр нехватки запасов (`StartSession`) и идемпотентный повтор всех команд выполняются без записи в БД и без повторного автопересчёта. Runtime AI-адаптеры ещё не реализованы.
 
 Основание: [спецификация дизайна](../../superpowers/specs/2026-12-11-brew-session-start-steps-and-progress-design.md), [план реализации](../../superpowers/plans/2026-12-11-brew-session-start-steps-and-progress.md).
 Контракты находятся в каталоге `server/src/BrewBotApp.Application/BrewSessions/`.
@@ -137,7 +137,7 @@
 и `CancellationToken`; возвращает `CommandResult<BrewSessionStepTransitionResult>`.
 
 **Проектное описание для модели:**
-«Отметить фактическое начало шага (`Pending -> Active`) на активной сессии (`Brewing`/`Fermenting`/`Packaging`), записать `ActualStartAt` и `EstimatedEndAt`, каскадно пересчитать оценки ожидающих зависимых шагов (`SYS-04`), увеличить версии сессии и затронутых шагов и добавить событие `StepStarted`».
+«Отметить фактическое начало шага (`Pending -> Active`) на активной сессии (`Brewing`/`Fermenting`/`Packaging`), записать `ActualStartAt` и `EstimatedEndAt`, каскадно пересчитать оценки ожидающих зависимых шагов (`SYS-04`), увеличить версии сессии и затронутых шагов и добавить событие `StepStarted`. Если начатый шаг является выбранным `BoilStepId` сессии, в той же транзакции автоматически пересчитывается `ActualResult` и обновляется `CurrentCalculationId` без повторного продвижения версии».
 
 **Аргументы:**
 
@@ -172,7 +172,7 @@
 и `CancellationToken`; возвращает `CommandResult<BrewSessionStepTransitionResult>`.
 
 **Проектное описание для модели:**
-«Явно завершить шаг (`Active` или `Pending` -> `Completed`) на активной сессии: зафиксировать `ActualEndAt`, при необходимости `ActualStartAt`, каскадно пересчитать зависимые шаги (`SYS-04`) и записать событие `StepCompleted`. Истечение таймера никогда не завершает шаг автоматически».
+«Явно завершить шаг (`Active` или `Pending` -> `Completed`) на активной сессии: зафиксировать `ActualEndAt`, при необходимости `ActualStartAt`, каскадно пересчитать зависимые шаги (`SYS-04`) и записать событие `StepCompleted`. Истечение таймера никогда не завершает шаг автоматически. Если завершённый шаг является выбранным `BoilStepId` сессии, в той же транзакции автоматически пересчитывается `ActualResult` и обновляется `CurrentCalculationId`».
 
 **Аргументы:**
 
@@ -207,7 +207,7 @@
 и `CancellationToken`; возвращает `CommandResult<BrewSessionStepTransitionResult>`.
 
 **Проектное описание для модели:**
-«Зафиксировать достижение целевой температуры на шаге (`Active`/`Pending` -> `Completed` в момент `reachedAt`) с записью `TemperatureReached` в `brew_event`; при `autoStartNextStep = true` (по умолчанию) сразу перевести следующий ожидающий соседний шаг в `Active` начиная с `reachedAt` и пересчитать все последующие тайминги».
+«Зафиксировать достижение целевой температуры на шаге (`Active`/`Pending` -> `Completed` в момент `reachedAt`) с записью `TemperatureReached` в `brew_event`; при `autoStartNextStep = true` (по умолчанию) сразу перевести следующий ожидающий соседний шаг в `Active` начиная с `reachedAt` и пересчитать все последующие тайминги. Если завершённый или автоматически запущенный шаг является выбранным `BoilStepId`, в той же транзакции пересчитывается `ActualResult` и обновляется `CurrentCalculationId`».
 
 **Аргументы:**
 
@@ -244,7 +244,7 @@
 и `CancellationToken`; возвращает `CommandResult<BrewSessionStepTransitionResult>`.
 
 **Проектное описание для модели:**
-«Исправить `ActualStartAt` и/или `ActualEndAt` шага в статусе `Active` (только `ActualStartAt`) или `Completed`, проверить `ActualEndAt >= ActualStartAt`, на активной сессии пересчитать зависимые оценки `Pending`-шагов (`SYS-04`) и зафиксировать событие `StepTimingCorrected` с прежними и новыми отметками времени. Никогда не возобновляет и не меняет терминальный статус `Completed`/`Cancelled`».
+«Исправить `ActualStartAt` и/или `ActualEndAt` шага в статусе `Active` (только `ActualStartAt`) или `Completed`, проверить `ActualEndAt >= ActualStartAt`, на активной сессии пересчитать зависимые оценки `Pending`-шагов (`SYS-04`) и зафиксировать событие `StepTimingCorrected` с прежними и новыми отметками времени. Никогда не возобновляет и не меняет терминальный статус `Completed`/`Cancelled`. Если исправляется выбранный `BoilStepId`, на `Brewing`/`Fermenting`/`Packaging`/`Completed` сессии в той же транзакции пересчитывается `ActualResult`, а на `Cancelled` очищается `CurrentCalculationId = null` без создания нового расчёта».
 
 **Аргументы:**
 

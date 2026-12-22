@@ -52,6 +52,7 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
     private readonly BrewBotDbContext dbContext;
     private readonly IBrewPlanReservationReadRepository reservationReadRepository;
     private readonly IBrewVolumeAndEquipmentCalculator volumeCalculator;
+    private readonly IBrewActualResultAutoRecalculator actualResultAutoRecalculator;
     private readonly TimeProvider timeProvider;
 
     public BrewSessionWriteRepository(
@@ -59,6 +60,7 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
         BrewBotDbContext dbContext,
         IBrewPlanReservationReadRepository reservationReadRepository,
         IBrewVolumeAndEquipmentCalculator volumeCalculator,
+        IBrewActualResultAutoRecalculator actualResultAutoRecalculator,
         TimeProvider timeProvider
     )
     {
@@ -69,6 +71,9 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
             ?? throw new ArgumentNullException(nameof(reservationReadRepository));
         this.volumeCalculator =
             volumeCalculator ?? throw new ArgumentNullException(nameof(volumeCalculator));
+        this.actualResultAutoRecalculator =
+            actualResultAutoRecalculator
+            ?? throw new ArgumentNullException(nameof(actualResultAutoRecalculator));
         this.timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
     }
 
@@ -82,7 +87,9 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
         ValidateOwner(ownerId);
         ArgumentNullException.ThrowIfNull(command);
 
-        await using var transaction = await this.unitOfWork.BeginTransactionAsync(
+        await using var transaction = await BrewSessionTransactionGuard.BeginCleanTransactionAsync(
+            this.dbContext,
+            this.unitOfWork,
             cancellationToken
         );
 
@@ -163,7 +170,7 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
 
             return CommandResult<StartBrewSessionResult>.Success(
                 new StartBrewSessionResult(
@@ -318,7 +325,7 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
             || coverage.Lines.Any(l => l.PhysicalBackingShortfallAmount > 0m);
         if (hasShortfalls && !command.ConfirmStartWithShortfalls)
         {
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
 
             return CommandResult<StartBrewSessionResult>.Success(
                 new StartBrewSessionResult(
@@ -620,7 +627,9 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
         ValidateOwner(ownerId);
         ArgumentNullException.ThrowIfNull(command);
 
-        await using var transaction = await this.unitOfWork.BeginTransactionAsync(
+        await using var transaction = await BrewSessionTransactionGuard.BeginCleanTransactionAsync(
+            this.dbContext,
+            this.unitOfWork,
             cancellationToken
         );
 
@@ -676,7 +685,7 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
 
             return CommandResult<UpdateBrewSessionMetadataResult>.Success(
                 new UpdateBrewSessionMetadataResult(

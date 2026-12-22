@@ -100,7 +100,7 @@ public sealed partial class BrewSessionUsageWriteRepository
                 return (null, auditError);
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return (CommandResult<BrewIngredientUsageOperationResult>.Success(payload!), null);
         }
 
@@ -758,8 +758,28 @@ public sealed partial class BrewSessionUsageWriteRepository
         }
     }
 
+    private long AdvanceSessionRowVersion(BrewSessionRow row, long expectedConcurrencyVersion)
+    {
+        var nextVersion = checked(expectedConcurrencyVersion + 1L);
+        var entry = this.dbContext.Entry(row);
+        if (entry.State != EntityState.Detached)
+        {
+            entry.Property(nameof(BrewSessionRow.UpdatedAt)).IsModified = true;
+        }
+        else
+        {
+            row.ConcurrencyVersion = nextVersion;
+        }
+
+        return nextVersion;
+    }
+
     private async Task<CommandError?> CommitTwoPhaseUsageRevisionAsync(
         IUnitOfWorkTransaction transaction,
+        BrewSessionRow session,
+        Guid ownerId,
+        long nextSessionVersion,
+        DateTimeOffset operationAtUtc,
         BrewIngredientUsageRow newUsageRow,
         Guid newRevisionId,
         bool advanceUsageVersion,
@@ -777,6 +797,22 @@ public sealed partial class BrewSessionUsageWriteRepository
         else
         {
             await this.unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+
+        var recalcResult = await this.actualResultAutoRecalculator.ApplyAfterDomainFlushAsync(
+            session,
+            new BrewActualResultWriteContext(
+                ownerId,
+                session.Id,
+                nextSessionVersion,
+                operationAtUtc
+            ),
+            cancellationToken
+        );
+        if (!recalcResult.IsSuccess)
+        {
+            return recalcResult.Error
+                ?? new CommandError(CommandFailureKind.InvalidData, "Calculation");
         }
 
         await transaction.CommitAsync(cancellationToken);

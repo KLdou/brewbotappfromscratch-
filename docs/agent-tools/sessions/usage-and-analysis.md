@@ -1,6 +1,6 @@
 # Варки: фактический расход ингредиентов, исправления, привязка списаний, прогноз и хронология
 
-Статус на 2026-12-14: Application (`IBrewSessionUsageCommands`, `IBrewSessionAnalysisQueries`) и Infrastructure (`BrewSessionUsageWriteRepository`, `BrewSessionAnalysisReadRepository`) реализованы и покрыты модульными, SQL-трансляционными, replay-тестами и целевой PostgreSQL GET-проверкой (`sessions.forecast`). Целевая GET-проверка `sessions.timeline` отложена до выдачи `GRANT SELECT` на `brew_event` для read-only роли `inventory-history-v1`. Мутирующие PostgreSQL-тесты (`BrewSessionSlice7BDatabaseTests`) скомпилированы и отложены по [политике целевых интеграционных тестов](../../decisions/2026-10-11-targeted-integration-tests.md). Runtime AI-адаптеры ещё не реализованы.
+Статус на 2026-12-21: Application (`IBrewSessionUsageCommands`, `IBrewSessionAnalysisQueries`) и Infrastructure (`BrewSessionUsageWriteRepository`, `BrewSessionAnalysisReadRepository`) реализованы и покрыты модульными, SQL-трансляционными, replay-тестами и целевой PostgreSQL GET-проверкой (`sessions.forecast`). Все команды записи фактического расхода (`RecordIngredientUsage`, `CorrectIngredientUsage` — ревизия/отмена/замена упаковки, `AssociateStandaloneTransaction`) автоматически атомарно пересчитывают `ActualResult` и обновляют `CurrentCalculationId` в той же транзакции с сохранением предпочтений поправок замеров (для `Cancelled` сессий очищают `CurrentCalculationId = null` без создания нового расчёта). Целевая GET-проверка `sessions.timeline` отложена до выдачи `GRANT SELECT` на `brew_event` для read-only роли `inventory-history-v1`. Мутирующие PostgreSQL-тесты (`BrewSessionSlice7BDatabaseTests`) скомпилированы и отложены по [политике целевых интеграционных тестов](../../decisions/2026-10-11-targeted-integration-tests.md). Runtime AI-адаптеры ещё не реализованы.
 
 Основание: [спецификация дизайна](../../superpowers/specs/2026-12-14-brew-session-usage-forecast-timeline-design.md).
 Контракты находятся в каталоге `server/src/BrewBotApp.Application/BrewSessions/`.
@@ -41,9 +41,10 @@
 - `notes` (`string?`, до `4000` символов)
 - `confirmCrossPlanReservationImpact` (`bool`, по умолчанию `false`), `targetAffectedPlanId` (`string?` UUID), `confirmTerminalSessionMutation` (`bool`, по умолчанию `false`)
 
-**Ошибки и исходы:**
-- Ошибки: `AuthenticationRequired`, `PermissionDenied`, `InvalidRequest`, `NotFound` (`BrewSessionId`, `InventoryItemId`, `PlanIngredientId`), `Conflict` (`ArchivedAt`, `ExpectedSessionConcurrencyVersion`, `ExpectedPackageConcurrencyVersion`, `StockMode`, `IdempotencyKey`).
-- Статусы `BrewIngredientUsageOperationResult`: `Committed`, `InsufficientPhysicalStock` (при нехватке физического остатка — запись не выполняется), `ConfirmationRequired` (требуется `ConfirmTerminalSessionMutation` или `ConfirmCrossPlanReservationImpact`, с перечислением `AffectedPlans` и флагом `RequiresTargetPlanClarification` при одинаковых/неизвестных датах планов).
+- **Ошибки и исходы:**
+  - Ошибки: `AuthenticationRequired`, `PermissionDenied`, `InvalidRequest`, `NotFound` (`BrewSessionId`, `InventoryItemId`, `PlanIngredientId`), `Conflict` (`ArchivedAt`, `ExpectedSessionConcurrencyVersion`, `ExpectedPackageConcurrencyVersion`, `StockMode`, `IdempotencyKey`), а также ошибки целостности автопересчёта `ActualResult` (`InvalidData`, с полным откатом транзакции).
+  - При `Committed` на не-`Cancelled` сессиях атомарно создаётся новый `ActualResult` (с сохранением предпочтений поправок из предыдущего расчёта и единственным продвижением версии сессии); на `Cancelled` сессиях `CurrentCalculationId` сбрасывается в `null` без создания нового расчёта. Идемпотентный повтор возвращает сохранённый ответ без записи в БД и без повторного автопересчёта.
+  - Статусы `BrewIngredientUsageOperationResult`: `Committed`, `InsufficientPhysicalStock` (при нехватке физического остатка — запись не выполняется), `ConfirmationRequired` (требуется `ConfirmTerminalSessionMutation` или `ConfirmCrossPlanReservationImpact`, с перечислением `AffectedPlans` и флагом `RequiresTargetPlanClarification` при одинаковых/неизвестных датах планов).
 
 ---
 
@@ -69,6 +70,7 @@
 **Побочные эффекты и инварианты:**
 - Создаёт новую неизменяемую `BrewUsageRevision` (`RevisionNumber + 1`) или аннулирует расход (`IsVoid = true, Amount = 0`).
 - Возврат/досписание склада идёт только по `StockEffect`-связям через `InventoryTransaction(Kind = "Correction")`; при отмене/уменьшении расхода, связанного через `Associate`, создаётся `UsageLedgerAllocation(Kind = "ReverseAssociation")` **без** возврата физического остатка.
+- При замене упаковки создаёт ровно один новый `ActualResult` после установки и сохранения обоих указателей `CurrentRevisionId` (аннулирующей ревизии у старого расхода и первой ревизии у нового расхода). На `Cancelled` сессиях сбрасывает `CurrentCalculationId = null` без создания нового расчёта. Ошибки целостности автопересчёта (`InvalidData`) откатывают транзакцию целиком; идемпотентный повтор выполняется без записи в БД.
 - Статус `Completed`/`Cancelled` и замороженный `BrewPlan` не меняются.
 
 ---
@@ -91,6 +93,7 @@
 - `planIngredientId` (`string?` UUID), `notes` (`string?`, до `4000` символов)
 - `confirmAssociation` (`bool`, при `false` возвращает `ConfirmationRequired` с `AssociationPreview` и нулём записей)
 - `confirmTerminalSessionMutation` (`bool`)
+- При `Committed` на не-`Cancelled` сессиях атомарно создаётся новый `ActualResult`; на `Cancelled` сбрасывается `CurrentCalculationId = null` без создания нового расчёта. Ошибки целостности автопересчёта (`InvalidData`) откатывают транзакцию целиком; идемпотентный повтор выполняется без записи в БД.
 
 ---
 

@@ -49,25 +49,29 @@ public sealed class BrewSessionWriteReplayTests
         var db = CreateDummyDbContext(fixedNow);
         var resRepo = new BrewPlanReservationReadRepository(uow);
         var calc = new BrewVolumeAndEquipmentCalculator();
+        var recalc = new NoOpAutoRecalculator();
         var time = new FixedTimeProvider(fixedNow);
 
         Assert.Throws<ArgumentNullException>(() =>
-            new BrewSessionWriteRepository(null!, db, resRepo, calc, time)
+            new BrewSessionWriteRepository(null!, db, resRepo, calc, recalc, time)
         );
         Assert.Throws<ArgumentNullException>(() =>
-            new BrewSessionWriteRepository(uow, null!, resRepo, calc, time)
+            new BrewSessionWriteRepository(uow, null!, resRepo, calc, recalc, time)
         );
         Assert.Throws<ArgumentNullException>(() =>
-            new BrewSessionWriteRepository(uow, db, null!, calc, time)
+            new BrewSessionWriteRepository(uow, db, null!, calc, recalc, time)
         );
         Assert.Throws<ArgumentNullException>(() =>
-            new BrewSessionWriteRepository(uow, db, resRepo, null!, time)
+            new BrewSessionWriteRepository(uow, db, resRepo, null!, recalc, time)
         );
         Assert.Throws<ArgumentNullException>(() =>
-            new BrewSessionWriteRepository(uow, db, resRepo, calc, null!)
+            new BrewSessionWriteRepository(uow, db, resRepo, calc, null!, time)
+        );
+        Assert.Throws<ArgumentNullException>(() =>
+            new BrewSessionWriteRepository(uow, db, resRepo, calc, recalc, null!)
         );
 
-        var repo = new BrewSessionWriteRepository(uow, db, resRepo, calc, time);
+        var repo = new BrewSessionWriteRepository(uow, db, resRepo, calc, recalc, time);
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
@@ -328,6 +332,7 @@ public sealed class BrewSessionWriteReplayTests
             CreateDummyDbContext(fixedNow, capturedLocks),
             new BrewPlanReservationReadRepository(uow),
             new BrewVolumeAndEquipmentCalculator(),
+            new NoOpAutoRecalculator(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -357,7 +362,9 @@ public sealed class BrewSessionWriteReplayTests
         Assert.Empty(uow.AddedEntities);
         Assert.Equal("Planned", plan.Status);
         Assert.Null(plan.FrozenRevisionId);
-        Assert.Equal(1, uow.CommittedTransactionCount);
+        Assert.Equal(0, uow.CommittedTransactionCount);
+        Assert.Equal(1, uow.CleanRolledBackTransactionCount);
+        Assert.Empty(uow.PhaseStates);
         Assert.Equal(0, uow.DisposedUncommittedTransactionCount);
 
         // 2. Confirmed start -> 4-phase save, topological step waves, advisory lock order, zero stock/reservation/equipment-use mutations
@@ -422,6 +429,7 @@ public sealed class BrewSessionWriteReplayTests
         Assert.Equal("SessionStarted", uow.AddedEntities.OfType<BrewEventRow>().Single().Kind);
 
         // 3. Replay returns exact snapshot
+        var phasesBeforeReplay = uow.PhaseStates.Count;
         var replay = await repo.StartSessionAsync(
             ownerId,
             new PreparedStartBrewSession(
@@ -442,7 +450,9 @@ public sealed class BrewSessionWriteReplayTests
             val.SessionDetails.Metadata.BrewSessionId,
             replay.Value.SessionDetails!.Metadata.BrewSessionId
         );
-        Assert.Equal(3, uow.CommittedTransactionCount);
+        Assert.Equal(1, uow.CommittedTransactionCount);
+        Assert.Equal(2, uow.CleanRolledBackTransactionCount);
+        Assert.Equal(phasesBeforeReplay, uow.PhaseStates.Count);
         Assert.Equal(0, uow.DisposedUncommittedTransactionCount);
     }
 
@@ -464,6 +474,7 @@ public sealed class BrewSessionWriteReplayTests
             CreateDummyDbContext(fixedNow, capturedLocks),
             new BrewPlanReservationReadRepository(uow),
             new BrewVolumeAndEquipmentCalculator(),
+            new NoOpAutoRecalculator(),
             new FixedTimeProvider(fixedNow.AddMinutes(45)) // "Now" = 10:45
         );
 
@@ -808,6 +819,7 @@ public sealed class BrewSessionWriteReplayTests
             CreateDummyDbContext(fixedNow),
             new BrewPlanReservationReadRepository(uow),
             new BrewVolumeAndEquipmentCalculator(),
+            new NoOpAutoRecalculator(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -1253,6 +1265,7 @@ public sealed class BrewSessionWriteReplayTests
             db,
             new BrewPlanReservationReadRepository(uow),
             new BrewVolumeAndEquipmentCalculator(),
+            new NoOpAutoRecalculator(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -1450,6 +1463,7 @@ public sealed class BrewSessionWriteReplayTests
             CreateDummyDbContext(fixedNow),
             new BrewPlanReservationReadRepository(uow),
             new BrewVolumeAndEquipmentCalculator(),
+            new NoOpAutoRecalculator(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -1596,6 +1610,7 @@ public sealed class BrewSessionWriteReplayTests
             CreateDummyDbContext(fixedNow),
             new BrewPlanReservationReadRepository(uow),
             new BrewVolumeAndEquipmentCalculator(),
+            new NoOpAutoRecalculator(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -1699,6 +1714,7 @@ public sealed class BrewSessionWriteReplayTests
             CreateDummyDbContext(fixedNow),
             new BrewPlanReservationReadRepository(uow),
             new BrewVolumeAndEquipmentCalculator(),
+            new NoOpAutoRecalculator(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -1746,6 +1762,7 @@ public sealed class BrewSessionWriteReplayTests
             CreateDummyDbContext(fixedNow),
             new BrewPlanReservationReadRepository(dupPlanUow),
             new BrewVolumeAndEquipmentCalculator(),
+            new NoOpAutoRecalculator(),
             new FixedTimeProvider(fixedNow)
         );
         var dupRes = await dupPlanRepo.StartSessionAsync(
@@ -1831,6 +1848,7 @@ public sealed class BrewSessionWriteReplayTests
             CreateDummyDbContext(fixedNow),
             new BrewPlanReservationReadRepository(physUow),
             new BrewVolumeAndEquipmentCalculator(),
+            new NoOpAutoRecalculator(),
             new FixedTimeProvider(fixedNow)
         );
         var physGate = await physRepo.StartSessionAsync(
@@ -1871,6 +1889,7 @@ public sealed class BrewSessionWriteReplayTests
             CreateDummyDbContext(fixedNow),
             new BrewPlanReservationReadRepository(uow),
             new BrewVolumeAndEquipmentCalculator(),
+            new NoOpAutoRecalculator(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -2019,6 +2038,7 @@ public sealed class BrewSessionWriteReplayTests
             db,
             new BrewPlanReservationReadRepository(uow),
             new BrewVolumeAndEquipmentCalculator(),
+            new NoOpAutoRecalculator(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -2185,6 +2205,7 @@ public sealed class BrewSessionWriteReplayTests
             db,
             new BrewPlanReservationReadRepository(uow),
             new BrewVolumeAndEquipmentCalculator(),
+            new NoOpAutoRecalculator(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -2213,6 +2234,7 @@ public sealed class BrewSessionWriteReplayTests
             db,
             new StubCoverageReadRepo(new QueryError(QueryFailureKind.AuthenticationRequired)),
             new BrewVolumeAndEquipmentCalculator(),
+            new NoOpAutoRecalculator(),
             new FixedTimeProvider(fixedNow)
         );
         var authRes = await authRepo.StartSessionAsync(
@@ -2258,6 +2280,7 @@ public sealed class BrewSessionWriteReplayTests
             CreateDummyDbContext(fixedNow),
             new BrewPlanReservationReadRepository(uow),
             new BrewVolumeAndEquipmentCalculator(),
+            new NoOpAutoRecalculator(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -2307,6 +2330,7 @@ public sealed class BrewSessionWriteReplayTests
             db,
             new BrewPlanReservationReadRepository(uow),
             new BrewVolumeAndEquipmentCalculator(),
+            new NoOpAutoRecalculator(),
             new FixedTimeProvider(fixedNow)
         );
 
@@ -3063,5 +3087,21 @@ public sealed class BrewSessionWriteReplayTests
             this.items[index] = value;
 
         protected override void SetParameter(string parameterName, DbParameter value) { }
+    }
+
+    private sealed class NoOpAutoRecalculator : IBrewActualResultAutoRecalculator
+    {
+        public Task<
+            CommandResult<BrewActualResultAutoRecalculationResult>
+        > ApplyAfterDomainFlushAsync(
+            BrewSessionRow session,
+            BrewActualResultWriteContext context,
+            CancellationToken cancellationToken = default
+        ) =>
+            Task.FromResult(
+                CommandResult<BrewActualResultAutoRecalculationResult>.Success(
+                    new BrewActualResultAutoRecalculationResult(null)
+                )
+            );
     }
 }
