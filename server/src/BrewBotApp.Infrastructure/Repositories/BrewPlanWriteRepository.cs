@@ -111,7 +111,7 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<CreateBrewPlanDraftResult>.Success(
                 new CreateBrewPlanDraftResult(
                     existingOperation.Id,
@@ -532,7 +532,7 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<UpdateBrewPlanDraftResult>.Success(
                 new UpdateBrewPlanDraftResult(
                     existingOperation.Id,
@@ -1057,7 +1057,7 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<SetBrewPlanEquipmentResult>.Success(
                 new SetBrewPlanEquipmentResult(
                     existingOperation.Id,
@@ -1334,7 +1334,7 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<SetBrewPlanWaterResult>.Success(
                 new SetBrewPlanWaterResult(
                     existingOperation.Id,
@@ -1640,7 +1640,7 @@ public sealed class BrewPlanWriteRepository : IBrewPlanWriteRepository
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<ApplyBrewPlanSubstitutionResult>.Success(
                 new ApplyBrewPlanSubstitutionResult(
                     existingOperation.Id,

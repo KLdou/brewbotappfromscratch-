@@ -105,7 +105,7 @@ public sealed class MeasurementDeviceWriteRepository : IMeasurementDeviceWriteRe
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<CreateMeasurementDeviceResult>.Success(
                 new CreateMeasurementDeviceResult(
                     existingOperation.Id,
@@ -380,7 +380,7 @@ public sealed class MeasurementDeviceWriteRepository : IMeasurementDeviceWriteRe
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<UpdateMeasurementDeviceResult>.Success(
                 new UpdateMeasurementDeviceResult(
                     existingOperation.Id,

@@ -102,7 +102,7 @@ public sealed class EquipmentWriteRepository : IEquipmentWriteRepository
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<CreateEquipmentResult>.Success(
                 new CreateEquipmentResult(
                     existingOperation.Id,
@@ -294,7 +294,7 @@ public sealed class EquipmentWriteRepository : IEquipmentWriteRepository
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<UpdateEquipmentResult>.Success(
                 new UpdateEquipmentResult(
                     existingOperation.Id,
@@ -550,7 +550,7 @@ public sealed class EquipmentWriteRepository : IEquipmentWriteRepository
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<SetEquipmentPowersResult>.Success(
                 new SetEquipmentPowersResult(
                     existingOperation.Id,
@@ -806,7 +806,7 @@ public sealed class EquipmentWriteRepository : IEquipmentWriteRepository
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<ArchiveEquipmentResult>.Success(
                 new ArchiveEquipmentResult(
                     existingOperation.Id,

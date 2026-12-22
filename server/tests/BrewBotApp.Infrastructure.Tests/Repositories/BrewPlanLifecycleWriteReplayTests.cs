@@ -776,12 +776,16 @@ public sealed class BrewPlanLifecycleWriteReplayTests
         );
         Assert.True(retryRes.IsSuccess);
 
+        var commitsBeforeRetryReplay = uow.CommitCallCount;
+        var rollbacksCleanBeforeRetryReplay = uow.RollbackCleanCallCount;
         var retryReplay = await repo.RetryPlanAsync(
             ownerId,
             new PreparedRetryBrewPlan("k-r", validHash, planId, "Retry 1", null, false)
         );
         Assert.True(retryReplay.IsSuccess);
         Assert.True(retryReplay.Value!.WasReplayed);
+        Assert.Equal(commitsBeforeRetryReplay, uow.CommitCallCount);
+        Assert.Equal(rollbacksCleanBeforeRetryReplay + 1, uow.RollbackCleanCallCount);
         Assert.Equal(
             retryRes.Value!.PlanDetails.Metadata.PlanId,
             retryReplay.Value.PlanDetails.Metadata.PlanId
@@ -812,6 +816,8 @@ public sealed class BrewPlanLifecycleWriteReplayTests
             )
         );
         Assert.True(schedRes.IsSuccess);
+        var commitsBeforeSchedReplay = uow.CommitCallCount;
+        var rollbacksCleanBeforeSchedReplay = uow.RollbackCleanCallCount;
         var schedReplay = await repo.SchedulePlanAsync(
             ownerId,
             new PreparedScheduleBrewPlan(
@@ -827,42 +833,56 @@ public sealed class BrewPlanLifecycleWriteReplayTests
         );
         Assert.True(schedReplay.IsSuccess);
         Assert.True(schedReplay.Value!.WasReplayed);
+        Assert.Equal(commitsBeforeSchedReplay, uow.CommitCallCount);
+        Assert.Equal(rollbacksCleanBeforeSchedReplay + 1, uow.RollbackCleanCallCount);
 
         var confRes = await repo.ConfirmPlanAsync(
             ownerId,
             new PreparedConfirmBrewPlan("k-c", validHash, planId, 2L)
         );
         Assert.True(confRes.IsSuccess);
+        var commitsBeforeConfReplay = uow.CommitCallCount;
+        var rollbacksCleanBeforeConfReplay = uow.RollbackCleanCallCount;
         var confReplay = await repo.ConfirmPlanAsync(
             ownerId,
             new PreparedConfirmBrewPlan("k-c", validHash, planId, 2L)
         );
         Assert.True(confReplay.IsSuccess);
         Assert.True(confReplay.Value!.WasReplayed);
+        Assert.Equal(commitsBeforeConfReplay, uow.CommitCallCount);
+        Assert.Equal(rollbacksCleanBeforeConfReplay + 1, uow.RollbackCleanCallCount);
 
         var cancelRes = await repo.CancelPlanAsync(
             ownerId,
             new PreparedCancelBrewPlan("k-x", validHash, planId, 3L, null)
         );
         Assert.True(cancelRes.IsSuccess);
+        var commitsBeforeCancelReplay = uow.CommitCallCount;
+        var rollbacksCleanBeforeCancelReplay = uow.RollbackCleanCallCount;
         var cancelReplay = await repo.CancelPlanAsync(
             ownerId,
             new PreparedCancelBrewPlan("k-x", validHash, planId, 3L, null)
         );
         Assert.True(cancelReplay.IsSuccess);
         Assert.True(cancelReplay.Value!.WasReplayed);
+        Assert.Equal(commitsBeforeCancelReplay, uow.CommitCallCount);
+        Assert.Equal(rollbacksCleanBeforeCancelReplay + 1, uow.RollbackCleanCallCount);
 
         var archRes = await repo.ArchivePlanAsync(
             ownerId,
             new PreparedArchiveBrewPlan("k-a", validHash, planId, 4L)
         );
         Assert.True(archRes.IsSuccess);
+        var commitsBeforeArchReplay = uow.CommitCallCount;
+        var rollbacksCleanBeforeArchReplay = uow.RollbackCleanCallCount;
         var archReplay = await repo.ArchivePlanAsync(
             ownerId,
             new PreparedArchiveBrewPlan("k-a", validHash, planId, 4L)
         );
         Assert.True(archReplay.IsSuccess);
         Assert.True(archReplay.Value!.WasReplayed);
+        Assert.Equal(commitsBeforeArchReplay, uow.CommitCallCount);
+        Assert.Equal(rollbacksCleanBeforeArchReplay + 1, uow.RollbackCleanCallCount);
 
         // Corrupt audit document -> InvalidData("IdempotencyKey")
         var archAudit = uow
@@ -1741,6 +1761,9 @@ public sealed class BrewPlanLifecycleWriteReplayTests
             return this.inner.SaveChangesAsync(cancellationToken);
         }
 
+        public int CommitCallCount { get; private set; }
+        public int RollbackCleanCallCount { get; private set; }
+
         public Task<IUnitOfWorkTransaction> BeginTransactionAsync(
             CancellationToken cancellationToken = default
         ) => Task.FromResult<IUnitOfWorkTransaction>(new CapturingTransaction(this));
@@ -1748,11 +1771,20 @@ public sealed class BrewPlanLifecycleWriteReplayTests
         private sealed class CapturingTransaction(CapturingUnitOfWork owner)
             : IUnitOfWorkTransaction
         {
-            public Task CommitAsync(CancellationToken cancellationToken = default) =>
-                owner.SaveChangesAsync(cancellationToken);
+            public Task CommitAsync(CancellationToken cancellationToken = default)
+            {
+                owner.CommitCallCount++;
+                return owner.SaveChangesAsync(cancellationToken);
+            }
 
             public Task RollbackAsync(CancellationToken cancellationToken = default) =>
                 Task.CompletedTask;
+
+            public Task RollbackCleanAsync(CancellationToken cancellationToken = default)
+            {
+                owner.RollbackCleanCallCount++;
+                return Task.CompletedTask;
+            }
 
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }

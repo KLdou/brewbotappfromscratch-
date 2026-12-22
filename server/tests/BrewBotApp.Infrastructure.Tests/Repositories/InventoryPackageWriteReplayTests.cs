@@ -192,6 +192,9 @@ public sealed class InventoryPackageWriteReplayTests
         var replayResult = await replayRepo.UpdatePackageAsync(ownerId, prepared);
         Assert.True(replayResult.IsSuccess, $"Unexpected replay error: {replayResult.Error}");
         Assert.True(replayResult.Value!.WasReplayed);
+        Assert.Equal(0, replayUow.SaveChangesCallCount);
+        Assert.Equal(0, replayUow.CommitCallCount);
+        Assert.Equal(1, replayUow.RollbackCleanCallCount);
         Assert.Null(replayResult.Value.Package.GrainState);
         Assert.Equal(new DateOnly(2026, 11, 15), replayResult.Value.Package.MilledOn);
     }
@@ -1038,6 +1041,9 @@ public sealed class InventoryPackageWriteReplayTests
 
         Assert.True(replayed.IsSuccess, $"Unexpected error: {replayed.Error}");
         Assert.True(replayed.Value!.WasReplayed);
+        Assert.Equal(0, uow.SaveChangesCallCount);
+        Assert.Equal(0, uow.CommitCallCount);
+        Assert.Equal(1, uow.RollbackCleanCallCount);
         Assert.Equal(opId, replayed.Value.OperationId);
         Assert.Equal(committedAt, replayed.Value.ArchivedAt);
         Assert.Equal(3L, replayed.Value.PackageConcurrencyVersion);

@@ -14,6 +14,9 @@ public sealed class RepositoryTestUnitOfWork : IUnitOfWork
     public IReadOnlyList<object> RemovedEntities => this.removed;
     public int SaveChangesCallCount { get; private set; }
     public int BeginTransactionCallCount { get; private set; }
+    public int CommitCallCount { get; private set; }
+    public int RollbackCallCount { get; private set; }
+    public int RollbackCleanCallCount { get; private set; }
     public int DisposeCallCount { get; private set; }
 
     public IRepository<T> GetRepository<T>()
@@ -117,11 +120,23 @@ public sealed class RepositoryTestUnitOfWork : IUnitOfWork
 
     private sealed class DummyTransaction(RepositoryTestUnitOfWork owner) : IUnitOfWorkTransaction
     {
-        public Task CommitAsync(CancellationToken cancellationToken = default) =>
-            owner.SaveChangesAsync(cancellationToken);
+        public Task CommitAsync(CancellationToken cancellationToken = default)
+        {
+            owner.CommitCallCount++;
+            return owner.SaveChangesAsync(cancellationToken);
+        }
 
-        public Task RollbackAsync(CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
+        public Task RollbackAsync(CancellationToken cancellationToken = default)
+        {
+            owner.RollbackCallCount++;
+            return Task.CompletedTask;
+        }
+
+        public Task RollbackCleanAsync(CancellationToken cancellationToken = default)
+        {
+            owner.RollbackCleanCallCount++;
+            return Task.CompletedTask;
+        }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }

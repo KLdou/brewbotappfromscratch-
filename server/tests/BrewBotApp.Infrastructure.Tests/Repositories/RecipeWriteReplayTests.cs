@@ -233,9 +233,13 @@ public sealed class RecipeWriteReplayTests
             },
         ]);
 
+        var commitsBeforeReplay = uow.CommitCallCount;
+        var rollbacksCleanBeforeReplay = uow.RollbackCleanCallCount;
         var replay = await repo.CreateRecipeAsync(ownerId, prepared);
         Assert.True(replay.IsSuccess);
         Assert.True(replay.Value!.WasReplayed);
+        Assert.Equal(commitsBeforeReplay, uow.CommitCallCount);
+        Assert.Equal(rollbacksCleanBeforeReplay + 1, uow.RollbackCleanCallCount);
         Assert.Equal(first.Value.OperationId, replay.Value.OperationId);
         Assert.Equal(first.Value.Recipe.CurrentVersionId, replay.Value.Recipe.CurrentVersionId);
 
@@ -323,6 +327,44 @@ public sealed class RecipeWriteReplayTests
         Assert.Equal(policyId, res.Value.Recipe.Version.CalculationPolicyId);
         Assert.Equal("BeerXML", res.Value.Recipe.Source.SourceKind);
         Assert.Equal(2L, res.Value.Recipe.Recipe.ConcurrencyVersion);
+
+        // Replay CreateRecipeRevisionAsync without commit.
+        uow.RegisterTable([
+            new DomainOperationRow
+            {
+                Id = res.Value.OperationId,
+                UserId = ownerId,
+                Kind = "CreateRecipeRevision",
+                IdempotencyKey = revPrepared.IdempotencyKey,
+                RequestHash = revPrepared.RequestHash,
+                Status = "Committed",
+                CommittedAt = res.Value.CommittedAt,
+                CreatedAt = res.Value.CommittedAt,
+                UpdatedAt = res.Value.CommittedAt,
+                ConcurrencyVersion = 1L,
+            },
+        ]);
+        using var revAuditDoc = JsonDocument.Parse(Assert.Single(uow.CapturedAuditJson));
+        uow.RegisterTable([
+            new DomainAuditRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                OperationId = res.Value.OperationId,
+                EntityKind = "Recipe",
+                EntityId = recipeId,
+                Action = "RecipeRevisionCreated",
+                Details = revAuditDoc,
+                CreatedAt = res.Value.CommittedAt,
+            },
+        ]);
+        var commitsBeforeRevReplay = uow.CommitCallCount;
+        var rollbacksCleanBeforeRevReplay = uow.RollbackCleanCallCount;
+        var revReplay = await repo.CreateRecipeRevisionAsync(ownerId, revPrepared);
+        Assert.True(revReplay.IsSuccess, $"Unexpected replay error: {revReplay.Error}");
+        Assert.True(revReplay.Value!.WasReplayed);
+        Assert.Equal(commitsBeforeRevReplay, uow.CommitCallCount);
+        Assert.Equal(rollbacksCleanBeforeRevReplay + 1, uow.RollbackCleanCallCount);
 
         // Concurrency conflict after revision.
         var stale = await repo.CreateRecipeRevisionAsync(
@@ -492,6 +534,58 @@ public sealed class RecipeWriteReplayTests
         Assert.Equal("Pale Ale", rootOnly.Value.Recipe.Version.NameSnapshot);
         Assert.Equal(v1Id, rootOnly.Value.Recipe.CurrentVersionId);
         Assert.Equal(2L, rootOnly.Value.Recipe.Recipe.ConcurrencyVersion);
+
+        // Replay UpdateRecipeMetadataAsync without commit.
+        uow.RegisterTable([
+            new DomainOperationRow
+            {
+                Id = rootOnly.Value.OperationId,
+                UserId = ownerId,
+                Kind = "UpdateRecipeMetadata",
+                IdempotencyKey = "meta-1",
+                RequestHash = validRequestHash,
+                Status = "Committed",
+                CommittedAt = rootOnly.Value.CommittedAt,
+                CreatedAt = rootOnly.Value.CommittedAt,
+                UpdatedAt = rootOnly.Value.CommittedAt,
+                ConcurrencyVersion = 1L,
+            },
+        ]);
+        using var metaAuditDoc = JsonDocument.Parse(uow.CapturedAuditJson[0]);
+        uow.RegisterTable([
+            new DomainAuditRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                OperationId = rootOnly.Value.OperationId,
+                EntityKind = "Recipe",
+                EntityId = recipeId,
+                Action = "RecipeMetadataUpdated",
+                Details = metaAuditDoc,
+                CreatedAt = rootOnly.Value.CommittedAt,
+            },
+        ]);
+        var commitsBeforeMetaReplay = uow.CommitCallCount;
+        var rollbacksCleanBeforeMetaReplay = uow.RollbackCleanCallCount;
+        var metaReplay = await repo.UpdateRecipeMetadataAsync(
+            ownerId,
+            new PreparedUpdateRecipeMetadata(
+                "meta-1",
+                validRequestHash,
+                recipeId,
+                1L,
+                RecipeFieldPatch<string>.Set("Renamed Ale"),
+                RecipeFieldPatch<string>.Set("Public"),
+                RecipeFieldPatch<string?>.Set("Note"),
+                RecipeFieldPatch<string?>.Unchanged,
+                RecipeFieldPatch<Guid?>.Unchanged,
+                RecipeFieldPatch<PreparedRecipeSource>.Unchanged
+            )
+        );
+        Assert.True(metaReplay.IsSuccess, $"Unexpected replay error: {metaReplay.Error}");
+        Assert.True(metaReplay.Value!.WasReplayed);
+        Assert.Equal(commitsBeforeMetaReplay, uow.CommitCallCount);
+        Assert.Equal(rollbacksCleanBeforeMetaReplay + 1, uow.RollbackCleanCallCount);
 
         // 2. Style update -> CreatedNewRevision = true, clones ingredients + hierarchical steps cleanly.
         var styleUpdate = await repo.UpdateRecipeMetadataAsync(
@@ -773,6 +867,47 @@ public sealed class RecipeWriteReplayTests
         Assert.Equal(1, arch.Value!.LinkedBrewPlanCount);
         Assert.Equal(2L, arch.Value.ConcurrencyVersion);
 
+        // Replay ArchiveRecipeAsync without commit.
+        uow.RegisterTable([
+            new DomainOperationRow
+            {
+                Id = arch.Value.OperationId,
+                UserId = ownerId,
+                Kind = "ArchiveRecipe",
+                IdempotencyKey = "arch-1",
+                RequestHash = validRequestHash,
+                Status = "Committed",
+                CommittedAt = arch.Value.CommittedAt,
+                CreatedAt = arch.Value.CommittedAt,
+                UpdatedAt = arch.Value.CommittedAt,
+                ConcurrencyVersion = 1L,
+            },
+        ]);
+        using var archAuditDoc = JsonDocument.Parse(Assert.Single(uow.CapturedAuditJson));
+        uow.RegisterTable([
+            new DomainAuditRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                OperationId = arch.Value.OperationId,
+                EntityKind = "Recipe",
+                EntityId = recipeId,
+                Action = "RecipeArchived",
+                Details = archAuditDoc,
+                CreatedAt = arch.Value.CommittedAt,
+            },
+        ]);
+        var commitsBeforeArchReplay = uow.CommitCallCount;
+        var rollbacksCleanBeforeArchReplay = uow.RollbackCleanCallCount;
+        var archReplay = await repo.ArchiveRecipeAsync(
+            ownerId,
+            new PreparedArchiveRecipe("arch-1", validRequestHash, recipeId, 1L)
+        );
+        Assert.True(archReplay.IsSuccess, $"Unexpected replay error: {archReplay.Error}");
+        Assert.True(archReplay.Value!.WasReplayed);
+        Assert.Equal(commitsBeforeArchReplay, uow.CommitCallCount);
+        Assert.Equal(rollbacksCleanBeforeArchReplay + 1, uow.RollbackCleanCallCount);
+
         // Second archive hits Conflict("RecipeId").
         var doubleArch = await repo.ArchiveRecipeAsync(
             ownerId,
@@ -952,6 +1087,9 @@ public sealed class RecipeWriteReplayTests
             return this.inner.SaveChangesAsync(cancellationToken);
         }
 
+        public int CommitCallCount { get; private set; }
+        public int RollbackCleanCallCount { get; private set; }
+
         public Task<IUnitOfWorkTransaction> BeginTransactionAsync(
             CancellationToken cancellationToken = default
         ) => Task.FromResult<IUnitOfWorkTransaction>(new CapturingTransaction(this));
@@ -959,11 +1097,20 @@ public sealed class RecipeWriteReplayTests
         private sealed class CapturingTransaction(RecipeCapturingUnitOfWork owner)
             : IUnitOfWorkTransaction
         {
-            public Task CommitAsync(CancellationToken cancellationToken = default) =>
-                owner.SaveChangesAsync(cancellationToken);
+            public Task CommitAsync(CancellationToken cancellationToken = default)
+            {
+                owner.CommitCallCount++;
+                return owner.SaveChangesAsync(cancellationToken);
+            }
 
             public Task RollbackAsync(CancellationToken cancellationToken = default) =>
                 Task.CompletedTask;
+
+            public Task RollbackCleanAsync(CancellationToken cancellationToken = default)
+            {
+                owner.RollbackCleanCallCount++;
+                return Task.CompletedTask;
+            }
 
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }

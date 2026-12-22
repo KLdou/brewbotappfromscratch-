@@ -119,7 +119,7 @@ public sealed class BrewPlanLifecycleWriteRepository : IBrewPlanLifecycleWriteRe
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<ScheduleBrewPlanResult>.Success(
                 new ScheduleBrewPlanResult(
                     existingOperation.Id,
@@ -292,7 +292,7 @@ public sealed class BrewPlanLifecycleWriteRepository : IBrewPlanLifecycleWriteRe
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<ConfirmBrewPlanResult>.Success(
                 new ConfirmBrewPlanResult(
                     existingOperation.Id,
@@ -1026,7 +1026,7 @@ public sealed class BrewPlanLifecycleWriteRepository : IBrewPlanLifecycleWriteRe
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<CancelBrewPlanResult>.Success(
                 new CancelBrewPlanResult(
                     existingOperation.Id,
@@ -1321,7 +1321,7 @@ public sealed class BrewPlanLifecycleWriteRepository : IBrewPlanLifecycleWriteRe
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<RetryBrewPlanResult>.Success(
                 new RetryBrewPlanResult(
                     existingOperation.Id,
@@ -1706,7 +1706,7 @@ public sealed class BrewPlanLifecycleWriteRepository : IBrewPlanLifecycleWriteRe
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<ArchiveBrewPlanResult>.Success(
                 new ArchiveBrewPlanResult(
                     existingOperation.Id,

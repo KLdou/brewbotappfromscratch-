@@ -102,7 +102,7 @@ public sealed class AccountWriteRepository : IAccountWriteRepository
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<UpdateAccountProfileResult>.Success(
                 new UpdateAccountProfileResult(
                     existingOperation.Id,
@@ -272,7 +272,7 @@ public sealed class AccountWriteRepository : IAccountWriteRepository
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<UpdateAccountSettingsResult>.Success(
                 new UpdateAccountSettingsResult(
                     existingOperation.Id,

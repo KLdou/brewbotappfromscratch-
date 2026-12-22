@@ -466,6 +466,9 @@ public sealed class InventoryMappingReplayTests
         Assert.True(result.IsSuccess, $"Unexpected error: {result.Error}");
         var val = result.Value!;
         Assert.True(val.WasReplayed);
+        Assert.Equal(0, uow.SaveChangesCallCount);
+        Assert.Equal(0, uow.CommitCallCount);
+        Assert.Equal(1, uow.RollbackCleanCallCount);
         Assert.Equal(opId, val.OperationId);
         Assert.Equal(mappingEventId, val.MappingEventId);
         Assert.Equal(canonicalOldId, val.PreviousCanonicalIngredientId);

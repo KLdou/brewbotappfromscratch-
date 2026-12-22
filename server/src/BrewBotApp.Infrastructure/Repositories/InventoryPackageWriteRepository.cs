@@ -68,7 +68,7 @@ public sealed class InventoryPackageWriteRepository : IInventoryPackageWriteRepo
             );
             if (replayResult.IsSuccess)
             {
-                await transaction.CommitAsync(cancellationToken);
+                await transaction.RollbackCleanAsync(cancellationToken);
             }
 
             return replayResult;
@@ -194,7 +194,7 @@ public sealed class InventoryPackageWriteRepository : IInventoryPackageWriteRepo
             );
             if (replayResult.IsSuccess)
             {
-                await transaction.CommitAsync(cancellationToken);
+                await transaction.RollbackCleanAsync(cancellationToken);
             }
 
             return replayResult;

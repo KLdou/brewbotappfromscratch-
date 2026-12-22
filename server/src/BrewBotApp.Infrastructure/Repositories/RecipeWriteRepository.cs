@@ -107,7 +107,7 @@ public sealed class RecipeWriteRepository : IRecipeWriteRepository
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<CreateRecipeResult>.Success(
                 new CreateRecipeResult(
                     existingOperation.Id,
@@ -380,7 +380,7 @@ public sealed class RecipeWriteRepository : IRecipeWriteRepository
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<CreateRecipeRevisionResult>.Success(
                 new CreateRecipeRevisionResult(
                     existingOperation.Id,
@@ -711,7 +711,7 @@ public sealed class RecipeWriteRepository : IRecipeWriteRepository
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<UpdateRecipeMetadataResult>.Success(
                 new UpdateRecipeMetadataResult(
                     existingOperation.Id,
@@ -1371,7 +1371,7 @@ public sealed class RecipeWriteRepository : IRecipeWriteRepository
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<ArchiveRecipeResult>.Success(
                 new ArchiveRecipeResult(
                     existingOperation.Id,

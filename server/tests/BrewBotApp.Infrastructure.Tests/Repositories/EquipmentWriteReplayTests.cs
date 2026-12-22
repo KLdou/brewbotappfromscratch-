@@ -121,9 +121,13 @@ public sealed class EquipmentWriteReplayTests
         uow.RegisterTable([opRow]);
         uow.RegisterTable([CloneAuditWithDocument(auditRow, auditDoc)]);
 
+        var commitsBeforeReplay = uow.CommitCallCount;
+        var rollbacksCleanBeforeReplay = uow.RollbackCleanCallCount;
         var replay = await repo.CreateEquipmentAsync(ownerId, prepared);
         Assert.True(replay.IsSuccess);
         Assert.True(replay.Value!.WasReplayed);
+        Assert.Equal(commitsBeforeReplay, uow.CommitCallCount);
+        Assert.Equal(rollbacksCleanBeforeReplay + 1, uow.RollbackCleanCallCount);
         Assert.Equal("Main Kettle", replay.Value.Equipment.Equipment.Name);
         Assert.Equal(
             created.Value.Equipment.Equipment.EquipmentId,
@@ -277,6 +281,8 @@ public sealed class EquipmentWriteReplayTests
         uow.RegisterTable([opRow]);
         uow.RegisterTable([CloneAuditWithDocument(auditRow, auditDoc)]);
 
+        var commitsBeforeReplay = uow.CommitCallCount;
+        var rollbacksCleanBeforeReplay = uow.RollbackCleanCallCount;
         var replay = await repo.UpdateEquipmentAsync(
             ownerId,
             new PreparedUpdateEquipment(
@@ -298,6 +304,8 @@ public sealed class EquipmentWriteReplayTests
         );
         Assert.True(replay.IsSuccess);
         Assert.True(replay.Value!.WasReplayed);
+        Assert.Equal(commitsBeforeReplay, uow.CommitCallCount);
+        Assert.Equal(rollbacksCleanBeforeReplay + 1, uow.RollbackCleanCallCount);
         Assert.Equal("Faulty", replay.Value.Equipment.Equipment.OperationalStatus);
     }
 
@@ -467,9 +475,13 @@ public sealed class EquipmentWriteReplayTests
         uow.RegisterTable([opRow]);
         uow.RegisterTable([CloneAuditWithDocument(auditRow, auditDoc)]);
 
+        var commitsBeforeReplay = uow.CommitCallCount;
+        var rollbacksCleanBeforeReplay = uow.RollbackCleanCallCount;
         var replay = await repo.ArchiveEquipmentAsync(ownerId, prepared);
         Assert.True(replay.IsSuccess);
         Assert.True(replay.Value!.WasReplayed);
+        Assert.Equal(commitsBeforeReplay, uow.CommitCallCount);
+        Assert.Equal(rollbacksCleanBeforeReplay + 1, uow.RollbackCleanCallCount);
         Assert.Single(replay.Value.ActiveOccupancies);
     }
 
@@ -763,9 +775,13 @@ public sealed class EquipmentWriteReplayTests
         uow.RegisterTable([opRow]);
         uow.RegisterTable([CloneAuditWithDocument(auditRow, auditDoc)]);
 
+        var commitsBeforeReplay = uow.CommitCallCount;
+        var rollbacksCleanBeforeReplay = uow.RollbackCleanCallCount;
         var setReplay = await repo.SetEquipmentPowersAsync(ownerId, setReq);
         Assert.True(setReplay.IsSuccess);
         Assert.True(setReplay.Value!.WasReplayed);
+        Assert.Equal(commitsBeforeReplay, uow.CommitCallCount);
+        Assert.Equal(rollbacksCleanBeforeReplay + 1, uow.RollbackCleanCallCount);
         Assert.Equal(new[] { 2000, 3000 }, setReplay.Value.Powers.Select(p => p.Watts).ToArray());
     }
 
@@ -1226,6 +1242,9 @@ public sealed class EquipmentWriteReplayTests
             return this.inner.SaveChangesAsync(cancellationToken);
         }
 
+        public int CommitCallCount { get; private set; }
+        public int RollbackCleanCallCount { get; private set; }
+
         public Task<IUnitOfWorkTransaction> BeginTransactionAsync(
             CancellationToken cancellationToken = default
         ) => Task.FromResult<IUnitOfWorkTransaction>(new CapturingTransaction(this));
@@ -1233,11 +1252,20 @@ public sealed class EquipmentWriteReplayTests
         private sealed class CapturingTransaction(AuditCapturingUnitOfWork owner)
             : IUnitOfWorkTransaction
         {
-            public Task CommitAsync(CancellationToken cancellationToken = default) =>
-                owner.SaveChangesAsync(cancellationToken);
+            public Task CommitAsync(CancellationToken cancellationToken = default)
+            {
+                owner.CommitCallCount++;
+                return owner.SaveChangesAsync(cancellationToken);
+            }
 
             public Task RollbackAsync(CancellationToken cancellationToken = default) =>
                 Task.CompletedTask;
+
+            public Task RollbackCleanAsync(CancellationToken cancellationToken = default)
+            {
+                owner.RollbackCleanCallCount++;
+                return Task.CompletedTask;
+            }
 
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }

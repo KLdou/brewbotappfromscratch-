@@ -133,7 +133,7 @@ public sealed class InventoryReceiptRepository : IInventoryReceiptRepository
             }
 
             var replayed = replayedRows[0];
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<RecordInventoryReceiptResult>.Success(
                 new RecordInventoryReceiptResult(
                     existingOperation.Id,

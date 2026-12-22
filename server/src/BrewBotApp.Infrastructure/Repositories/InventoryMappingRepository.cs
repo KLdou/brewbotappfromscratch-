@@ -67,7 +67,7 @@ public sealed class InventoryMappingRepository : IInventoryMappingRepository
             );
             if (replayResult.IsSuccess)
             {
-                await transaction.CommitAsync(cancellationToken);
+                await transaction.RollbackCleanAsync(cancellationToken);
             }
 
             return replayResult;

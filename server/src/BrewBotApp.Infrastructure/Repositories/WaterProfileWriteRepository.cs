@@ -101,7 +101,7 @@ public sealed class WaterProfileWriteRepository : IWaterProfileWriteRepository
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<CreateWaterProfileResult>.Success(
                 new CreateWaterProfileResult(
                     existingOperation.Id,
@@ -252,7 +252,7 @@ public sealed class WaterProfileWriteRepository : IWaterProfileWriteRepository
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<UpdateWaterProfileResult>.Success(
                 new UpdateWaterProfileResult(
                     existingOperation.Id,
@@ -417,7 +417,7 @@ public sealed class WaterProfileWriteRepository : IWaterProfileWriteRepository
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<ArchiveWaterProfileResult>.Success(
                 new ArchiveWaterProfileResult(
                     existingOperation.Id,

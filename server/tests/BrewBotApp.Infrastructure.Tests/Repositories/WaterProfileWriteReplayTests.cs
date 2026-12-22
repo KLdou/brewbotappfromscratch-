@@ -149,6 +149,8 @@ public sealed class WaterProfileWriteReplayTests
         var replay = await replayRepo.CreateProfileAsync(ownerId, prepared);
         Assert.True(replay.IsSuccess, $"Unexpected replay error: {replay.Error}");
         Assert.True(replay.Value!.WasReplayed);
+        Assert.Equal(0, replayUow.CommitCallCount);
+        Assert.Equal(1, replayUow.RollbackCleanCallCount);
         Assert.Equal(first.Value.OperationId, replay.Value.OperationId);
         Assert.Equal("Munich Tap", replay.Value.Profile.Name);
         Assert.Equal(75m, replay.Value.Profile.CaPpm);
@@ -379,6 +381,8 @@ public sealed class WaterProfileWriteReplayTests
         var replay = await replayRepo.UpdateProfileAsync(ownerId, updPrepared);
         Assert.True(replay.IsSuccess);
         Assert.True(replay.Value!.WasReplayed);
+        Assert.Equal(0, replayUow.CommitCallCount);
+        Assert.Equal(1, replayUow.RollbackCleanCallCount);
         Assert.Equal(2L, replay.Value.Profile.ConcurrencyVersion);
 
         var missingDocOnUpdate = await repo.UpdateProfileAsync(
@@ -527,6 +531,8 @@ public sealed class WaterProfileWriteReplayTests
         var replay = await replayRepo.ArchiveProfileAsync(ownerId, prepared);
         Assert.True(replay.IsSuccess);
         Assert.True(replay.Value!.WasReplayed);
+        Assert.Equal(0, replayUow.CommitCallCount);
+        Assert.Equal(1, replayUow.RollbackCleanCallCount);
         Assert.Equal(3L, replay.Value.ConcurrencyVersion);
 
         var secondArchive = await repo.ArchiveProfileAsync(
@@ -676,6 +682,9 @@ public sealed class WaterProfileWriteReplayTests
             return this.inner.SaveChangesAsync(cancellationToken);
         }
 
+        public int CommitCallCount { get; private set; }
+        public int RollbackCleanCallCount { get; private set; }
+
         public Task<IUnitOfWorkTransaction> BeginTransactionAsync(
             CancellationToken cancellationToken = default
         ) => Task.FromResult<IUnitOfWorkTransaction>(new CapturingTransaction(this));
@@ -683,11 +692,20 @@ public sealed class WaterProfileWriteReplayTests
         private sealed class CapturingTransaction(AuditCapturingUnitOfWork owner)
             : IUnitOfWorkTransaction
         {
-            public Task CommitAsync(CancellationToken cancellationToken = default) =>
-                owner.SaveChangesAsync(cancellationToken);
+            public Task CommitAsync(CancellationToken cancellationToken = default)
+            {
+                owner.CommitCallCount++;
+                return owner.SaveChangesAsync(cancellationToken);
+            }
 
             public Task RollbackAsync(CancellationToken cancellationToken = default) =>
                 Task.CompletedTask;
+
+            public Task RollbackCleanAsync(CancellationToken cancellationToken = default)
+            {
+                owner.RollbackCleanCallCount++;
+                return Task.CompletedTask;
+            }
 
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }

@@ -222,9 +222,13 @@ public sealed class BrewPlanWriteReplayTests
             },
         ]);
 
+        var commitsBeforeReplay = uow.CommitCallCount;
+        var rollbacksCleanBeforeReplay = uow.RollbackCleanCallCount;
         var replay = await repo.CreateDraftPlanAsync(ownerId, command);
         Assert.True(replay.IsSuccess, $"Unexpected replay error: {replay.Error}");
         Assert.True(replay.Value!.WasReplayed);
+        Assert.Equal(commitsBeforeReplay, uow.CommitCallCount);
+        Assert.Equal(rollbacksCleanBeforeReplay + 1, uow.RollbackCleanCallCount);
         Assert.Equal(res.Value.OperationId, replay.Value.OperationId);
         Assert.Equal(
             res.Value.PlanDetails.Metadata.PlanId,
@@ -535,9 +539,13 @@ public sealed class BrewPlanWriteReplayTests
             uow.CapturedAuditJson[0],
             now
         );
+        var commitsBeforeReplays = uow.CommitCallCount;
+        var rollbacksCleanBeforeReplays = uow.RollbackCleanCallCount;
         var rootReplay = await repo.UpdateDraftPlanAsync(ownerId, rootCmd);
         Assert.True(rootReplay.IsSuccess);
         Assert.True(rootReplay.Value!.WasReplayed);
+        Assert.Equal(commitsBeforeReplays, uow.CommitCallCount);
+        Assert.Equal(rollbacksCleanBeforeReplays + 1, uow.RollbackCleanCallCount);
 
         RegisterCommittedReplay(
             uow,
@@ -554,6 +562,8 @@ public sealed class BrewPlanWriteReplayTests
         var eqReplay = await repo.SetDraftEquipmentAsync(ownerId, eqCmd);
         Assert.True(eqReplay.IsSuccess);
         Assert.True(eqReplay.Value!.WasReplayed);
+        Assert.Equal(commitsBeforeReplays, uow.CommitCallCount);
+        Assert.Equal(rollbacksCleanBeforeReplays + 2, uow.RollbackCleanCallCount);
 
         RegisterCommittedReplay(
             uow,
@@ -570,6 +580,8 @@ public sealed class BrewPlanWriteReplayTests
         var subReplay = await repo.ApplyDraftSubstitutionAsync(ownerId, subCmd);
         Assert.True(subReplay.IsSuccess);
         Assert.True(subReplay.Value!.WasReplayed);
+        Assert.Equal(commitsBeforeReplays, uow.CommitCallCount);
+        Assert.Equal(rollbacksCleanBeforeReplays + 3, uow.RollbackCleanCallCount);
     }
 
     [Fact]
@@ -755,9 +767,13 @@ public sealed class BrewPlanWriteReplayTests
             uow.CapturedAuditJson[0],
             now
         );
+        var commitsBeforeReplay = uow.CommitCallCount;
+        var rollbacksCleanBeforeReplay = uow.RollbackCleanCallCount;
         var replay = await repo.SetDraftWaterAsync(ownerId, cmd);
         Assert.True(replay.IsSuccess);
         Assert.True(replay.Value!.WasReplayed);
+        Assert.Equal(commitsBeforeReplay, uow.CommitCallCount);
+        Assert.Equal(rollbacksCleanBeforeReplay + 1, uow.RollbackCleanCallCount);
     }
 
     [Fact]
@@ -1573,6 +1589,9 @@ public sealed class BrewPlanWriteReplayTests
             return this.inner.SaveChangesAsync(cancellationToken);
         }
 
+        public int CommitCallCount { get; private set; }
+        public int RollbackCleanCallCount { get; private set; }
+
         public Task<IUnitOfWorkTransaction> BeginTransactionAsync(
             CancellationToken cancellationToken = default
         ) => Task.FromResult<IUnitOfWorkTransaction>(new CapturingTransaction(this));
@@ -1580,11 +1599,20 @@ public sealed class BrewPlanWriteReplayTests
         private sealed class CapturingTransaction(BrewPlanCapturingUnitOfWork owner)
             : IUnitOfWorkTransaction
         {
-            public Task CommitAsync(CancellationToken cancellationToken = default) =>
-                owner.SaveChangesAsync(cancellationToken);
+            public Task CommitAsync(CancellationToken cancellationToken = default)
+            {
+                owner.CommitCallCount++;
+                return owner.SaveChangesAsync(cancellationToken);
+            }
 
             public Task RollbackAsync(CancellationToken cancellationToken = default) =>
                 Task.CompletedTask;
+
+            public Task RollbackCleanAsync(CancellationToken cancellationToken = default)
+            {
+                owner.RollbackCleanCallCount++;
+                return Task.CompletedTask;
+            }
 
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }

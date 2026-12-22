@@ -85,7 +85,7 @@ public sealed class InventoryWasteRepository : IInventoryWasteRepository
             );
             if (replayResult.IsSuccess)
             {
-                await transaction.CommitAsync(cancellationToken);
+                await transaction.RollbackCleanAsync(cancellationToken);
             }
 
             return replayResult;
@@ -141,7 +141,7 @@ public sealed class InventoryWasteRepository : IInventoryWasteRepository
             )
         )
         {
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<RecordInventoryWasteResult>.Success(
                 new RecordInventoryWasteResult(
                     RecordInventoryWasteStatus.InsufficientPhysicalStock,
@@ -176,7 +176,7 @@ public sealed class InventoryWasteRepository : IInventoryWasteRepository
             == RecordInventoryWasteStatus.ConfirmationRequired
         )
         {
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<RecordInventoryWasteResult>.Success(
                 new RecordInventoryWasteResult(
                     RecordInventoryWasteStatus.ConfirmationRequired,

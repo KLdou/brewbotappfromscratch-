@@ -48,7 +48,8 @@ public sealed class InventoryBalanceReplayTests
             liveCurrentAmount: 999m,
             liveConcurrencyVersion: 9L,
             liveArchivedAt: committedAt.AddHours(1),
-            out var correction
+            out var correction,
+            out var uow
         );
 
         var result = await repository.CorrectPackageBalanceAsync(ownerId, correction);
@@ -56,6 +57,9 @@ public sealed class InventoryBalanceReplayTests
         Assert.True(result.IsSuccess, $"Unexpected error: {result.Error}");
         var value = result.Value!;
         Assert.True(value.WasReplayed);
+        Assert.Equal(0, uow.SaveChangesCallCount);
+        Assert.Equal(0, uow.CommitCallCount);
+        Assert.Equal(1, uow.RollbackCleanCallCount);
         Assert.Equal(173m, value.PreviousAmount);
         Assert.Equal(73m, value.CorrectedAmount);
         Assert.Equal(-100m, value.DeltaAmount);
@@ -272,6 +276,35 @@ public sealed class InventoryBalanceReplayTests
         long liveConcurrencyVersion,
         DateTimeOffset? liveArchivedAt,
         out PreparedInventoryBalanceCorrection correction
+    ) =>
+        CreateRepository(
+            remainingAmount,
+            unit,
+            expectedConcurrencyVersion,
+            persistedDelta,
+            persistedUnit,
+            committedAt,
+            auditJson,
+            liveCurrentAmount,
+            liveConcurrencyVersion,
+            liveArchivedAt,
+            out correction,
+            out _
+        );
+
+    private static InventoryBalanceRepository CreateRepository(
+        decimal remainingAmount,
+        string unit,
+        long expectedConcurrencyVersion,
+        decimal persistedDelta,
+        string persistedUnit,
+        DateTimeOffset committedAt,
+        string auditJson,
+        decimal liveCurrentAmount,
+        long liveConcurrencyVersion,
+        DateTimeOffset? liveArchivedAt,
+        out PreparedInventoryBalanceCorrection correction,
+        out RepositoryTestUnitOfWork uow
     )
     {
         var operationId = Guid.NewGuid();
@@ -300,7 +333,7 @@ public sealed class InventoryBalanceReplayTests
         correction = captureRepo.Captured!;
         var requestHash = correction.RequestHash;
 
-        var uow = new RepositoryTestUnitOfWork();
+        uow = new RepositoryTestUnitOfWork();
         uow.RegisterTable([
             new DomainOperationRow
             {

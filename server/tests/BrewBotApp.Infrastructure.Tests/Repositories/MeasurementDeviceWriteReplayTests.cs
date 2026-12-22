@@ -134,9 +134,13 @@ public sealed class MeasurementDeviceWriteReplayTests
             uow.RegisterTable([opRow]);
             uow.RegisterTable(clonedAudits);
 
+            var commitsBeforeReplay = uow.CommitCallCount;
+            var rollbacksCleanBeforeReplay = uow.RollbackCleanCallCount;
             var replay = await repo.CreateDeviceAsync(ownerId, prepared);
             Assert.True(replay.IsSuccess, $"Unexpected replay error: {replay.Error}");
             Assert.True(replay.Value!.WasReplayed);
+            Assert.Equal(commitsBeforeReplay, uow.CommitCallCount);
+            Assert.Equal(rollbacksCleanBeforeReplay + 1, uow.RollbackCleanCallCount);
             Assert.Equal(first.Value.OperationId, replay.Value.OperationId);
             Assert.Equal(first.Value.Device, replay.Value.Device);
 
@@ -482,9 +486,13 @@ public sealed class MeasurementDeviceWriteReplayTests
         uow.RegisterTable([opRow]);
         uow.RegisterTable([CloneAuditWithDocument(auditRow, auditDoc)]);
 
+        var commitsBeforeReplay = uow.CommitCallCount;
+        var rollbacksCleanBeforeReplay = uow.RollbackCleanCallCount;
         var replay = await repo.UpdateDeviceAsync(ownerId, update);
         Assert.True(replay.IsSuccess);
         Assert.True(replay.Value!.WasReplayed);
+        Assert.Equal(commitsBeforeReplay, uow.CommitCallCount);
+        Assert.Equal(rollbacksCleanBeforeReplay + 1, uow.RollbackCleanCallCount);
         Assert.Equal(first.Value!.Device, replay.Value.Device);
 
         using var corrupted = JsonDocument.Parse("""{"SchemaVersion":1}""");
@@ -1058,6 +1066,9 @@ public sealed class MeasurementDeviceWriteReplayTests
             return this.inner.SaveChangesAsync(cancellationToken);
         }
 
+        public int CommitCallCount { get; private set; }
+        public int RollbackCleanCallCount { get; private set; }
+
         public Task<IUnitOfWorkTransaction> BeginTransactionAsync(
             CancellationToken cancellationToken = default
         ) => Task.FromResult<IUnitOfWorkTransaction>(new CapturingTransaction(this));
@@ -1065,11 +1076,20 @@ public sealed class MeasurementDeviceWriteReplayTests
         private sealed class CapturingTransaction(AuditCapturingUnitOfWork owner)
             : IUnitOfWorkTransaction
         {
-            public Task CommitAsync(CancellationToken cancellationToken = default) =>
-                owner.SaveChangesAsync(cancellationToken);
+            public Task CommitAsync(CancellationToken cancellationToken = default)
+            {
+                owner.CommitCallCount++;
+                return owner.SaveChangesAsync(cancellationToken);
+            }
 
             public Task RollbackAsync(CancellationToken cancellationToken = default) =>
                 Task.CompletedTask;
+
+            public Task RollbackCleanAsync(CancellationToken cancellationToken = default)
+            {
+                owner.RollbackCleanCallCount++;
+                return Task.CompletedTask;
+            }
 
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }
