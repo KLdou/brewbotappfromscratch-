@@ -411,12 +411,16 @@ public sealed class BrewMeasurementWriteHistoryTests
         };
         foreach (var (name, mutate) in unconfMutations)
         {
-            var (uow, repo, _) = await RecordInitialAsync(recCmd);
+            var (uow, repo, initial) = await RecordInitialAsync(recCmd);
             mutate(uow.Operations.Single());
+            uow.ResetCounters();
             var res = await repo.RecordAsync(ownerId, recCmd);
-            Assert.False(res.IsSuccess, $"Expected InvalidData for unconfirmed case {name}");
-            Assert.Equal(CommandFailureKind.InvalidData, res.Error?.Kind);
-            Assert.Equal("IdempotencyKey", res.Error?.Field);
+            AssertInvalidDataNoWrites(
+                res,
+                uow,
+                initial.OperationId!.Value,
+                $"unconfirmed case {name}"
+            );
         }
     }
 
@@ -645,6 +649,159 @@ public sealed class BrewMeasurementWriteHistoryTests
         Assert.Equal(0, uow.SelectionTableQueries);
         Assert.Equal(0, uow.SettingsTableQueries);
         Assert.Equal(0, uow.DeviceTableQueries);
+    }
+
+    [Fact]
+    public async Task ReviseAsync_replay_enforces_confirmation_age_window_relative_to_CommittedAt_and_proves_zero_mutations_on_audit_corruption()
+    {
+        var (uow, _, confirmCmd, opId) = await SeedConfirmedReviseAsync();
+        var op = uow.Operations.Single(o => o.Id == opId);
+        var committedAt = op.CommittedAt!.Value;
+        var monthLaterRepo = CreateRepo(
+            uow,
+            new UnavailableBrewMeasurementConfirmationContext(),
+            committedAt.AddDays(35)
+        );
+
+        // Test both confirmation evidence forms: source message id and callback digest
+        var evidenceModes = new (Guid? SourceMsg, byte[]? CallbackDigest)[]
+        {
+            (op.ConfirmationSourceMessageId ?? Guid.NewGuid(), null),
+            (null, Enumerable.Repeat((byte)0x5A, 32).ToArray()),
+        };
+
+        foreach (var (sourceMsg, digest) in evidenceModes)
+        {
+            op.ConfirmationSourceMessageId = sourceMsg;
+            op.ConfirmationCallbackDigest = digest;
+
+            // 1. Exact 0 age -> valid even 35 days later
+            op.ConfirmedAt = committedAt;
+            uow.ResetCounters();
+            var zeroAge = await monthLaterRepo.ReviseAsync(ownerId, confirmCmd);
+            Assert.True(zeroAge.IsSuccess && zeroAge.Value!.WasReplayed);
+            Assert.Equal(0, uow.AddCalls);
+            Assert.Equal(0, uow.RemoveCalls);
+            Assert.Equal(0, uow.SaveCalls);
+            Assert.Equal(0, uow.CommitCalls);
+            Assert.Equal(1, uow.RollbackCleanCalls);
+
+            // 2. 29:59.999999 -> valid even 35 days later
+            op.ConfirmedAt = committedAt - TimeSpan.FromMinutes(30) + TimeSpan.FromTicks(10);
+            uow.ResetCounters();
+            var maxValidAge = await monthLaterRepo.ReviseAsync(ownerId, confirmCmd);
+            Assert.True(maxValidAge.IsSuccess && maxValidAge.Value!.WasReplayed);
+            Assert.Equal(0, uow.AddCalls);
+            Assert.Equal(0, uow.RemoveCalls);
+            Assert.Equal(0, uow.SaveCalls);
+            Assert.Equal(0, uow.CommitCalls);
+            Assert.Equal(1, uow.RollbackCleanCalls);
+
+            // 3. Exactly 30:00.000000 -> InvalidData("IdempotencyKey"), 0 writes, 1 clean rollback
+            op.ConfirmedAt = committedAt - TimeSpan.FromMinutes(30);
+            uow.ResetCounters();
+            var exactThirty = await monthLaterRepo.ReviseAsync(ownerId, confirmCmd);
+            Assert.False(exactThirty.IsSuccess);
+            Assert.Equal(CommandFailureKind.InvalidData, exactThirty.Error?.Kind);
+            Assert.Equal("IdempotencyKey", exactThirty.Error?.Field);
+            Assert.Equal(0, uow.AddCalls);
+            Assert.Equal(0, uow.RemoveCalls);
+            Assert.Equal(0, uow.SaveCalls);
+            Assert.Equal(0, uow.CommitCalls);
+            Assert.Equal(1, uow.RollbackCleanCalls);
+
+            // 4. > 30 minutes -> InvalidData("IdempotencyKey"), 0 writes, 1 clean rollback
+            op.ConfirmedAt = committedAt - TimeSpan.FromMinutes(31);
+            uow.ResetCounters();
+            var overThirty = await monthLaterRepo.ReviseAsync(ownerId, confirmCmd);
+            Assert.False(overThirty.IsSuccess);
+            Assert.Equal(CommandFailureKind.InvalidData, overThirty.Error?.Kind);
+            Assert.Equal("IdempotencyKey", overThirty.Error?.Field);
+            Assert.Equal(0, uow.AddCalls);
+            Assert.Equal(0, uow.RemoveCalls);
+            Assert.Equal(0, uow.SaveCalls);
+            Assert.Equal(0, uow.CommitCalls);
+            Assert.Equal(1, uow.RollbackCleanCalls);
+
+            // 5. Future ConfirmedAt > CommittedAt -> InvalidData("IdempotencyKey"), 0 writes, 1 clean rollback
+            op.ConfirmedAt = committedAt + TimeSpan.FromTicks(10);
+            uow.ResetCounters();
+            var futureConf = await monthLaterRepo.ReviseAsync(ownerId, confirmCmd);
+            Assert.False(futureConf.IsSuccess);
+            Assert.Equal(CommandFailureKind.InvalidData, futureConf.Error?.Kind);
+            Assert.Equal("IdempotencyKey", futureConf.Error?.Field);
+            Assert.Equal(0, uow.AddCalls);
+            Assert.Equal(0, uow.RemoveCalls);
+            Assert.Equal(0, uow.SaveCalls);
+            Assert.Equal(0, uow.CommitCalls);
+            Assert.Equal(1, uow.RollbackCleanCalls);
+        }
+
+        // 6. Legacy 8A confirmed Revise (all confirmation columns empty) remains valid
+        op.ConfirmedPreviewHash = null;
+        op.ConfirmedAt = null;
+        op.ConfirmationSourceMessageId = null;
+        op.ConfirmationCallbackDigest = null;
+        uow.ResetCounters();
+        var legacyOk = await monthLaterRepo.ReviseAsync(ownerId, confirmCmd);
+        Assert.True(legacyOk.IsSuccess && legacyOk.Value!.WasReplayed);
+        Assert.Equal(0, uow.AddCalls);
+        Assert.Equal(0, uow.RemoveCalls);
+        Assert.Equal(0, uow.SaveCalls);
+        Assert.Equal(0, uow.CommitCalls);
+        Assert.Equal(1, uow.RollbackCleanCalls);
+
+        // 7. RecordAsync (without confirmation) audit corruption -> InvalidData("IdempotencyKey"), 0 Add/Remove/Save/Commit, 1 clean rollback
+        var recUow = new HistoryTestUnitOfWork();
+        SeedSessionAndSettings(recUow, version: 2);
+        var recRepo = CreateRepo(
+            recUow,
+            new UnavailableBrewMeasurementConfirmationContext(),
+            baseNow
+        );
+        var recRawCmd = new RecordBrewMeasurementCommand(
+            "rec-corrupt-1",
+            sessionId,
+            2,
+            new BrewObservationInput(
+                "Density",
+                1.050m,
+                observedDate,
+                "SG",
+                "Hydrometer",
+                null,
+                "UTC",
+                null,
+                "PostBoil",
+                null,
+                "BeforeAlcohol",
+                20m,
+                null
+            )
+        );
+        var recCmd = new PreparedRecordBrewMeasurement(
+            recRawCmd,
+            BrewMeasurementRequestHash.ComputeRecordHash(recRawCmd)
+        );
+        var recFirst = await recRepo.RecordAsync(ownerId, recCmd);
+        Assert.True(recFirst.IsSuccess);
+        var recOpId = recFirst.Value!.OperationId!.Value;
+        var origRecAudit = recUow.AuditJsonByOperation[recOpId];
+        recUow.AuditJsonByOperation[recOpId] = (
+            origRecAudit.EntityId,
+            origRecAudit.Action,
+            "{\"schemaVersion\":999}"
+        );
+        recUow.ResetCounters();
+        var recCorrupt = await recRepo.RecordAsync(ownerId, recCmd);
+        Assert.False(recCorrupt.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, recCorrupt.Error?.Kind);
+        Assert.Equal("IdempotencyKey", recCorrupt.Error?.Field);
+        Assert.Equal(0, recUow.AddCalls);
+        Assert.Equal(0, recUow.RemoveCalls);
+        Assert.Equal(0, recUow.SaveCalls);
+        Assert.Equal(0, recUow.CommitCalls);
+        Assert.Equal(1, recUow.RollbackCleanCalls);
     }
 
     [Fact]
@@ -1195,14 +1352,23 @@ public sealed class BrewMeasurementWriteHistoryTests
     private static void AssertInvalidDataNoWrites(
         CommandResult<BrewBotApp.Application.BrewMeasurements.Models.Results.BrewMeasurementWriteResult> res,
         HistoryTestUnitOfWork uow,
-        Guid expectedOpId
+        Guid expectedOpId,
+        string? context = null
     )
     {
-        Assert.False(res.IsSuccess, $"Expected InvalidData for op {expectedOpId}");
+        Assert.False(
+            res.IsSuccess,
+            context is null
+                ? $"Expected InvalidData for op {expectedOpId}"
+                : $"Expected InvalidData for {context} (op {expectedOpId})"
+        );
         Assert.Equal(CommandFailureKind.InvalidData, res.Error?.Kind);
         Assert.Equal("IdempotencyKey", res.Error?.Field);
+        Assert.Equal(0, uow.AddCalls);
+        Assert.Equal(0, uow.RemoveCalls);
         Assert.Equal(0, uow.SaveCalls);
         Assert.Equal(0, uow.CommitCalls);
+        Assert.Equal(1, uow.RollbackCleanCalls);
         Assert.True(uow.LastTransaction!.RolledBackCleanly);
     }
 
@@ -1507,6 +1673,9 @@ public sealed class BrewMeasurementWriteHistoryTests
 
         public int SaveCalls { get; private set; }
         public int CommitCalls { get; private set; }
+        public int AddCalls { get; private set; }
+        public int RemoveCalls { get; private set; }
+        public int RollbackCleanCalls { get; private set; }
         public int SessionTableQueries { get; private set; }
         public int SelectionTableQueries { get; private set; }
         public int SettingsTableQueries { get; private set; }
@@ -1517,6 +1686,9 @@ public sealed class BrewMeasurementWriteHistoryTests
         {
             this.SaveCalls = 0;
             this.CommitCalls = 0;
+            this.AddCalls = 0;
+            this.RemoveCalls = 0;
+            this.RollbackCleanCalls = 0;
             this.SessionTableQueries = 0;
             this.SelectionTableQueries = 0;
             this.SettingsTableQueries = 0;
@@ -1669,6 +1841,7 @@ public sealed class BrewMeasurementWriteHistoryTests
         public void Add<TEntity>(TEntity entity)
             where TEntity : class
         {
+            this.AddCalls++;
             switch (entity)
             {
                 case DomainOperationRow op:
@@ -1723,6 +1896,7 @@ public sealed class BrewMeasurementWriteHistoryTests
         public void Remove<TEntity>(TEntity entity)
             where TEntity : class
         {
+            this.RemoveCalls++;
             if (entity is BrewMeasurementSelectionRow sel)
             {
                 this.Selections.Remove(sel);
@@ -1733,7 +1907,11 @@ public sealed class BrewMeasurementWriteHistoryTests
         }
 
         public void RemoveRange<TEntity>(IEnumerable<TEntity> entities)
-            where TEntity : class => throw new NotSupportedException();
+            where TEntity : class
+        {
+            this.RemoveCalls++;
+            throw new NotSupportedException();
+        }
 
         public Task SaveChangesAsync(CancellationToken cancellationToken = default)
         {
@@ -1745,7 +1923,10 @@ public sealed class BrewMeasurementWriteHistoryTests
             CancellationToken cancellationToken = default
         )
         {
-            var tx = new TrackingTransaction(() => this.CommitCalls++);
+            var tx = new TrackingTransaction(
+                () => this.CommitCalls++,
+                () => this.RollbackCleanCalls++
+            );
             this.LastTransaction = tx;
             return Task.FromResult<IUnitOfWorkTransaction>(tx);
         }
@@ -1758,7 +1939,8 @@ public sealed class BrewMeasurementWriteHistoryTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class TrackingTransaction(Action onCommit) : IUnitOfWorkTransaction
+    private sealed class TrackingTransaction(Action onCommit, Action onRollbackClean)
+        : IUnitOfWorkTransaction
     {
         public bool RolledBackCleanly { get; private set; }
         public bool SessionVersionBumped { get; set; }
@@ -1772,6 +1954,7 @@ public sealed class BrewMeasurementWriteHistoryTests
         public Task RollbackCleanAsync(CancellationToken cancellationToken = default)
         {
             this.RolledBackCleanly = true;
+            onRollbackClean();
             return Task.CompletedTask;
         }
 

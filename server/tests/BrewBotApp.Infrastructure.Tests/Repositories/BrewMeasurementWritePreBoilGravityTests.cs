@@ -15,6 +15,203 @@ public sealed class BrewMeasurementWritePreBoilGravityTests
     private static readonly DateOnly observedDate = new(2026, 12, 20);
 
     [Fact]
+    public async Task ChangeSelectionAsync_Set_matrix_distinguishes_stored_incompatible_binding_duplicate_and_new_incompatible_target()
+    {
+        // A. PreBoilGravity with stored incompatible PostBoil density binding
+        var uow = new BrewMeasurementWriteRepositoryTests.MeasurementCapturingUnitOfWork();
+        SeedSession(uow, version: 5, calcId: null);
+        var (badPostBoilM, badPostBoilR) = SeedRefractometer(
+            uow,
+            13.0m,
+            1.04m,
+            "PostBoil",
+            "BeforeAlcohol"
+        );
+        var (goodPreBoilM, goodPreBoilR) = SeedRefractometer(
+            uow,
+            12.0m,
+            1.04m,
+            "PreBoil",
+            "BeforeAlcohol"
+        );
+        var (otherBadPostBoilM, otherBadPostBoilR) = SeedRefractometer(
+            uow,
+            14.0m,
+            1.04m,
+            "PostBoil",
+            "BeforeAlcohol"
+        );
+        uow.Selections.Add(
+            new BrewMeasurementSelectionRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                Role = "PreBoilGravity",
+                MeasurementId = badPostBoilM.Id,
+                OperationId = Guid.NewGuid(),
+                CreatedAt = baseNow.AddMinutes(-10),
+                UpdatedAt = baseNow.AddMinutes(-10),
+                ConcurrencyVersion = 1L,
+            }
+        );
+
+        var repo = CreateRepo(uow, new UnavailableBrewMeasurementConfirmationContext(), baseNow);
+
+        // 1. Repeated Set on stored incompatible PreBoilGravity binding -> InvalidData("Selections"), like Clear, 0 writes
+        var repeatBadPbg = await repo.ChangeSelectionAsync(
+            ownerId,
+            BrewMeasurementWriteSelectionTests.PrepareSelection(
+                "matrix-pbg-repeat-bad",
+                sessionId,
+                5,
+                "PreBoilGravity",
+                "Set",
+                badPostBoilM.Id,
+                badPostBoilR.Id
+            )
+        );
+        Assert.False(repeatBadPbg.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, repeatBadPbg.Error?.Kind);
+        Assert.Equal("Selections", repeatBadPbg.Error?.Field);
+        Assert.Equal(0, uow.SaveChangesCallCount);
+        Assert.True(uow.LastTransaction!.RolledBackCleanly);
+
+        // Verify Clear on same stored incompatible binding also returns InvalidData("Selections")
+        var clearBadPbg = await repo.ChangeSelectionAsync(
+            ownerId,
+            BrewMeasurementWriteSelectionTests.PrepareSelection(
+                "matrix-pbg-clear-bad",
+                sessionId,
+                5,
+                "PreBoilGravity",
+                "Clear",
+                badPostBoilM.Id,
+                badPostBoilR.Id
+            )
+        );
+        Assert.False(clearBadPbg.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, clearBadPbg.Error?.Kind);
+        Assert.Equal("Selections", clearBadPbg.Error?.Field);
+        Assert.Equal(0, uow.SaveChangesCallCount);
+
+        // 2. New incompatible target for PreBoilGravity -> Conflict("Role"), 0 writes
+        var newBadPbg = await repo.ChangeSelectionAsync(
+            ownerId,
+            BrewMeasurementWriteSelectionTests.PrepareSelection(
+                "matrix-pbg-new-bad",
+                sessionId,
+                5,
+                "PreBoilGravity",
+                "Set",
+                otherBadPostBoilM.Id,
+                otherBadPostBoilR.Id
+            )
+        );
+        Assert.False(newBadPbg.IsSuccess);
+        Assert.Equal(CommandFailureKind.Conflict, newBadPbg.Error?.Kind);
+        Assert.Equal("Role", newBadPbg.Error?.Field);
+        Assert.Equal(0, uow.SaveChangesCallCount);
+
+        // 3. Compatible duplicate Set -> Conflict("MeasurementId"), 0 writes
+        uow.Selections.Clear();
+        uow.Selections.Add(
+            new BrewMeasurementSelectionRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                Role = "PreBoilGravity",
+                MeasurementId = goodPreBoilM.Id,
+                OperationId = Guid.NewGuid(),
+                CreatedAt = baseNow.AddMinutes(-10),
+                UpdatedAt = baseNow.AddMinutes(-10),
+                ConcurrencyVersion = 1L,
+            }
+        );
+        var dupGoodPbg = await repo.ChangeSelectionAsync(
+            ownerId,
+            BrewMeasurementWriteSelectionTests.PrepareSelection(
+                "matrix-pbg-dup-good",
+                sessionId,
+                5,
+                "PreBoilGravity",
+                "Set",
+                goodPreBoilM.Id,
+                goodPreBoilR.Id
+            )
+        );
+        Assert.False(dupGoodPbg.IsSuccess);
+        Assert.Equal(CommandFailureKind.Conflict, dupGoodPbg.Error?.Kind);
+        Assert.Equal("MeasurementId", dupGoodPbg.Error?.Field);
+        Assert.Equal(0, uow.SaveChangesCallCount);
+
+        // B. Existing role (OG) with stored incompatible AlcoholPresent binding
+        var (badOgM, badOgR) = SeedRefractometer(
+            uow,
+            6.5m,
+            1.04m,
+            "Fermentation",
+            "AlcoholPresent"
+        );
+        var (otherBadOgM, otherBadOgR) = SeedRefractometer(
+            uow,
+            6.0m,
+            1.04m,
+            "Fermentation",
+            "AlcoholPresent"
+        );
+        uow.Selections.Add(
+            new BrewMeasurementSelectionRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                Role = "OG",
+                MeasurementId = badOgM.Id,
+                OperationId = Guid.NewGuid(),
+                CreatedAt = baseNow.AddMinutes(-10),
+                UpdatedAt = baseNow.AddMinutes(-10),
+                ConcurrencyVersion = 1L,
+            }
+        );
+
+        var repeatBadOg = await repo.ChangeSelectionAsync(
+            ownerId,
+            BrewMeasurementWriteSelectionTests.PrepareSelection(
+                "matrix-og-repeat-bad",
+                sessionId,
+                5,
+                "OG",
+                "Set",
+                badOgM.Id,
+                badOgR.Id
+            )
+        );
+        Assert.False(repeatBadOg.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, repeatBadOg.Error?.Kind);
+        Assert.Equal("Selections", repeatBadOg.Error?.Field);
+        Assert.Equal(0, uow.SaveChangesCallCount);
+
+        var newBadOg = await repo.ChangeSelectionAsync(
+            ownerId,
+            BrewMeasurementWriteSelectionTests.PrepareSelection(
+                "matrix-og-new-bad",
+                sessionId,
+                5,
+                "OG",
+                "Set",
+                otherBadOgM.Id,
+                otherBadOgR.Id
+            )
+        );
+        Assert.False(newBadOg.IsSuccess);
+        Assert.Equal(CommandFailureKind.Conflict, newBadOg.Error?.Kind);
+        Assert.Equal("Role", newBadOg.Error?.Field);
+        Assert.Equal(0, uow.SaveChangesCallCount);
+    }
+
+    [Fact]
     public async Task ChangeSelectionAsync_first_Set_selects_exact_PreBoilGravity_with_independent_corrections_and_Unavailable_allowed()
     {
         var uow = new BrewMeasurementWriteRepositoryTests.MeasurementCapturingUnitOfWork();

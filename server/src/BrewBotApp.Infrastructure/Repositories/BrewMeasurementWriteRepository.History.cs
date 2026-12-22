@@ -122,6 +122,7 @@ public sealed partial class BrewMeasurementWriteRepository
             return true;
         }
 
+        var confirmedUtc = hasConfirmedAt ? row.ConfirmedAt!.Value.ToUniversalTime() : default;
         if (
             !hasPreviewHash
             || !string.Equals(
@@ -130,7 +131,8 @@ public sealed partial class BrewMeasurementWriteRepository
                 StringComparison.Ordinal
             )
             || !hasConfirmedAt
-            || row.ConfirmedAt!.Value.ToUniversalTime() > committedUtc
+            || confirmedUtc > committedUtc
+            || (committedUtc - confirmedUtc) >= confirmationLifetime
             || hasSourceMessage == hasCallbackDigest
         )
         {

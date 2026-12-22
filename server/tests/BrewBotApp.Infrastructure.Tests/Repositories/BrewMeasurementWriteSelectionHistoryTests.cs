@@ -309,31 +309,37 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
 
         // 1. Missing link row -> InvalidData
         uow.Audits.Remove(origLinks[0]);
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await repo.ChangeSelectionAsync(ownerId, setOgCmd), uow);
         uow.Audits.Add(origLinks[0]);
 
         // 2. Extra link row -> InvalidData
         var extraLink = CloneAuditLink(origLinks[0], Guid.NewGuid(), Guid.NewGuid());
         uow.Audits.Add(extraLink);
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await repo.ChangeSelectionAsync(ownerId, setOgCmd), uow);
         uow.Audits.Remove(extraLink);
 
         // 3. Duplicate link row (same EntityId) -> InvalidData
         var dupLink = CloneAuditLink(origLinks[0], Guid.NewGuid(), origLinks[0].EntityId);
         uow.Audits.Add(dupLink);
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await repo.ChangeSelectionAsync(ownerId, setOgCmd), uow);
         uow.Audits.Remove(dupLink);
 
         // 4. Link row with wrong Action / wrong CreatedAt / non-null Details -> InvalidData
         origLinks[0].Action = "Deleted";
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await repo.ChangeSelectionAsync(ownerId, setOgCmd), uow);
         origLinks[0].Action = "Created";
 
         origLinks[0].CreatedAt = origLinks[0].CreatedAt.AddSeconds(1);
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await repo.ChangeSelectionAsync(ownerId, setOgCmd), uow);
         origLinks[0].CreatedAt = setOg.Value.CommittedAt!.Value;
 
         uow.SetRawAuditJson(origLinks[0].Id, "{}");
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await repo.ChangeSelectionAsync(ownerId, setOgCmd), uow);
         uow.SetRawAuditJson(origLinks[0].Id, null);
 
@@ -345,6 +351,7 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
         var swappedNode = JsonNode.Parse(origMainJson)!.AsObject();
         swappedNode["corrections"]![0]!["correctionId"] = equivId.ToString("D");
         uow.SetRawAuditJson(origMain.Id, swappedNode.ToJsonString());
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await repo.ChangeSelectionAsync(ownerId, setOgCmd), uow);
         uow.Corrections.Remove(equivRow);
         uow.SetRawAuditJson(origMain.Id, origMainJson);
@@ -354,6 +361,7 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
         droppedNode["corrections"]!.AsArray().RemoveAt(1);
         droppedNode["createdCorrectionCount"] = 1;
         uow.SetRawAuditJson(origMain.Id, droppedNode.ToJsonString());
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await repo.ChangeSelectionAsync(ownerId, setOgCmd), uow);
         uow.SetRawAuditJson(origMain.Id, origMainJson);
 
@@ -604,6 +612,7 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
             CreatedAt = t0,
         };
         uow.Audits.Add(badLink);
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await repo.ChangeSelectionAsync(legOwner, pSel), uow);
         uow.Audits.Remove(badLink);
 
@@ -611,21 +620,25 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
         var badCountNode = JsonNode.Parse(selV1Json)!.AsObject();
         badCountNode["createdCorrectionCount"] = 1;
         uow.SetRawAuditJson(selMainId, badCountNode.ToJsonString());
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await repo.ChangeSelectionAsync(legOwner, pSel), uow);
         uow.SetRawAuditJson(selMainId, selV1Json);
 
         // Tampered rawValue on revision row -> InvalidData
         uow.Revisions.Single().RawValue = 99m;
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await repo.ChangeSelectionAsync(legOwner, pSel), uow);
         uow.Revisions.Single().RawValue = 21.45m;
 
         // Void revision -> InvalidData
         uow.Revisions.Single().IsVoid = true;
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await repo.CorrectAsync(legOwner, pCor), uow);
         uow.Revisions.Single().IsVoid = false;
 
         // Tampered correction row value -> InvalidData
         uow.Corrections.Single(c => c.Id == legCorCorr).CorrectedValue = 20000m;
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await repo.CorrectAsync(legOwner, pCor), uow);
         uow.Corrections.Single(c => c.Id == legCorCorr).CorrectedValue = 21450m;
 
@@ -849,16 +862,19 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
         op.ConfirmedAt = null;
         op.ConfirmationSourceMessageId = null;
         op.ConfirmationCallbackDigest = null;
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await repo.ChangeSelectionAsync(ownerId, clrCmd), uow);
 
         // Partial / invalid evidence must fail
         op.ConfirmedPreviewHash = prev.Value.Preview.PreviewHash;
         op.ConfirmedAt = baseNow;
         op.ConfirmationSourceMessageId = Guid.Empty;
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await repo.ChangeSelectionAsync(ownerId, clrCmd), uow);
 
         op.ConfirmationSourceMessageId = null;
         op.ConfirmationCallbackDigest = Enumerable.Repeat((byte)0x11, 31).ToArray();
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await repo.ChangeSelectionAsync(ownerId, clrCmd), uow);
 
         // Valid 32-byte CallbackDigest passes
@@ -868,11 +884,13 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
 
         // Both sources present -> InvalidData
         op.ConfirmationSourceMessageId = msgId;
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await repo.ChangeSelectionAsync(ownerId, clrCmd), uow);
 
         // Unconfirmed Set with confirmation column populated -> InvalidData
         var setOp = uow.Operations.Single(o => o.IdempotencyKey == "ev-set");
         setOp.ConfirmedAt = baseNow;
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(
             await repo.ChangeSelectionAsync(
                 ownerId,
@@ -1034,6 +1052,73 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
         Assert.Equal("IdempotencyKey", badBrixRes.Error?.Field);
         Assert.Equal(0, uow.SaveCalls);
         Assert.Equal(0, uow.CommitCalls);
+        Assert.Equal(0, uow.AddCalls);
+        Assert.Equal(0, uow.RemoveCalls);
+        Assert.Equal(1, uow.RollbackCleanCalls);
+
+        // B2. Text that decimal.TryParse(NumberStyles.Number, InvariantCulture) rounds to exact same 12.5m
+        var roundingSameBrix = "12.5000000000000000000000000001";
+        Assert.True(
+            decimal.TryParse(
+                roundingSameBrix,
+                System.Globalization.NumberStyles.Number,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var parsedSameBrix
+            )
+                && parsedSameBrix == origBrix
+        );
+        var fgRoundingSameJson = fgOrigJson.Replace(
+            $"\"originalExtractBrix\":\"{origBrixStr}\"",
+            $"\"originalExtractBrix\":\"{roundingSameBrix}\"",
+            StringComparison.Ordinal
+        );
+        Assert.NotEqual(fgOrigJson, fgRoundingSameJson);
+        uow.SetRawAuditJson(fgMain.Id, fgRoundingSameJson);
+        uow.ResetCounters();
+        var roundingSameRes = await repo.CorrectAsync(ownerId, corFgCmd);
+        Assert.False(
+            roundingSameRes.IsSuccess,
+            "Expected InvalidData for rounding-to-same originalExtractBrix"
+        );
+        Assert.Equal(CommandFailureKind.InvalidData, roundingSameRes.Error?.Kind);
+        Assert.Equal("IdempotencyKey", roundingSameRes.Error?.Field);
+        Assert.Equal(0, uow.AddCalls);
+        Assert.Equal(0, uow.RemoveCalls);
+        Assert.Equal(0, uow.SaveCalls);
+        Assert.Equal(0, uow.CommitCalls);
+        Assert.Equal(1, uow.RollbackCleanCalls);
+
+        // B3. Group separator text accepted by decimal.TryParse(NumberStyles.Number, InvariantCulture)
+        var groupSepBrix = "0,012.5";
+        Assert.True(
+            decimal.TryParse(
+                groupSepBrix,
+                System.Globalization.NumberStyles.Number,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var parsedGroupBrix
+            )
+                && parsedGroupBrix == origBrix
+        );
+        var fgGroupSepJson = fgOrigJson.Replace(
+            $"\"originalExtractBrix\":\"{origBrixStr}\"",
+            $"\"originalExtractBrix\":\"{groupSepBrix}\"",
+            StringComparison.Ordinal
+        );
+        Assert.NotEqual(fgOrigJson, fgGroupSepJson);
+        uow.SetRawAuditJson(fgMain.Id, fgGroupSepJson);
+        uow.ResetCounters();
+        var groupSepRes = await repo.CorrectAsync(ownerId, corFgCmd);
+        Assert.False(
+            groupSepRes.IsSuccess,
+            "Expected InvalidData for group-separator originalExtractBrix"
+        );
+        Assert.Equal(CommandFailureKind.InvalidData, groupSepRes.Error?.Kind);
+        Assert.Equal("IdempotencyKey", groupSepRes.Error?.Field);
+        Assert.Equal(0, uow.AddCalls);
+        Assert.Equal(0, uow.RemoveCalls);
+        Assert.Equal(0, uow.SaveCalls);
+        Assert.Equal(0, uow.CommitCalls);
+        Assert.Equal(1, uow.RollbackCleanCalls);
 
         // C. Restore original FG JSON -> succeeds
         uow.SetRawAuditJson(fgMain.Id, fgOrigJson);
@@ -1160,12 +1245,14 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
         var missingIdNode = JsonNode.Parse(repOrigJson)!.AsObject();
         missingIdNode["corrections"]![0]!.AsObject().Remove("correctionId");
         uow.SetRawAuditJson(repMain.Id, missingIdNode.ToJsonString());
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await expiredRepo.ChangeSelectionAsync(ownerId, repCmd), uow);
 
         // Unknown schemaVersion (3)
         var badVerNode = JsonNode.Parse(repOrigJson)!.AsObject();
         badVerNode["schemaVersion"] = 3;
         uow.SetRawAuditJson(repMain.Id, badVerNode.ToJsonString());
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await expiredRepo.ChangeSelectionAsync(ownerId, repCmd), uow);
 
         // Corrupted previousSelection (wrong revisionNumber / method / rawUnit)
@@ -1181,48 +1268,58 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
             var badPrev = JsonNode.Parse(repOrigJson)!.AsObject();
             badPrev["previousSelection"]![prop] = val;
             uow.SetRawAuditJson(repMain.Id, badPrev.ToJsonString());
+            uow.ResetCounters();
             AssertInvalidDataNoWrites(await expiredRepo.ChangeSelectionAsync(ownerId, repCmd), uow);
         }
         uow.SetRawAuditJson(repMain.Id, repOrigJson);
 
         // Missing revision row
         uow.Revisions.Remove(og1R1);
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await expiredRepo.ChangeSelectionAsync(ownerId, repCmd), uow);
         uow.Revisions.Add(og1R1);
 
         // Wrong owner / wrong session on historical revision and correction rows (same ID)
         og2R1.UserId = otherOwnerId;
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await expiredRepo.ChangeSelectionAsync(ownerId, repCmd), uow);
         og2R1.UserId = ownerId;
         og2R1.BrewSessionId = otherSessionId;
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await expiredRepo.ChangeSelectionAsync(ownerId, repCmd), uow);
         og2R1.BrewSessionId = sessionId;
 
         var fgCorrRow = uow.Corrections.Single(c => c.Id == rep.Value.Corrections[1].CorrectionId);
         fgCorrRow.UserId = otherOwnerId;
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await expiredRepo.ChangeSelectionAsync(ownerId, repCmd), uow);
         fgCorrRow.UserId = ownerId;
         fgCorrRow.BrewSessionId = otherSessionId;
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await expiredRepo.ChangeSelectionAsync(ownerId, repCmd), uow);
         fgCorrRow.BrewSessionId = sessionId;
 
         // Mutated FormulaVersion, CreatedAt, and nullable fields on correction row
         var origFormulaVer = fgCorrRow.FormulaVersion;
         fgCorrRow.FormulaVersion = "9.9.9";
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await expiredRepo.ChangeSelectionAsync(ownerId, repCmd), uow);
         fgCorrRow.FormulaVersion = origFormulaVer;
 
         fgCorrRow.CreatedAt = fgCorrRow.CreatedAt.AddSeconds(1);
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await expiredRepo.ChangeSelectionAsync(ownerId, repCmd), uow);
         fgCorrRow.CreatedAt = rep.Value.CommittedAt!.Value;
 
         var origOgBrix = fgCorrRow.OriginalExtractBrix;
         fgCorrRow.OriginalExtractBrix = origOgBrix + 0.1m;
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await expiredRepo.ChangeSelectionAsync(ownerId, repCmd), uow);
         fgCorrRow.OriginalExtractBrix = origOgBrix;
 
         var origOgRevId = fgCorrRow.OriginalExtractRevisionId;
         fgCorrRow.OriginalExtractRevisionId = null;
+        uow.ResetCounters();
         AssertInvalidDataNoWrites(await expiredRepo.ChangeSelectionAsync(ownerId, repCmd), uow);
         fgCorrRow.OriginalExtractRevisionId = origOgRevId;
 
@@ -1359,6 +1456,410 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
         Assert.Equal(1, efSession.RollbackCount);
     }
 
+    [Fact]
+    public async Task ChangeSelectionAsync_replay_enforces_confirmation_age_window_and_single_batch_executions()
+    {
+        var (uow, _, repCmd, repOk, _, _, _, _) = await SeedConfirmedSetOgWithDependentFgAsync();
+        var repOp = uow.Operations.Single(o => o.Id == repOk.OperationId);
+        var committedAt = repOp.CommittedAt!.Value;
+        var monthLaterRepo = CreateRepo(
+            uow,
+            new UnavailableBrewMeasurementConfirmationContext(),
+            committedAt.AddDays(35)
+        );
+
+        var evidenceModes = new (Guid? SourceMsg, byte[]? Digest)[]
+        {
+            (Guid.NewGuid(), null),
+            (null, Enumerable.Repeat((byte)0x7C, 32).ToArray()),
+        };
+
+        foreach (var (sourceMsg, digest) in evidenceModes)
+        {
+            repOp.ConfirmationSourceMessageId = sourceMsg;
+            repOp.ConfirmationCallbackDigest = digest;
+
+            // 0 age -> valid even 35 days later, proves 1 batched revision + 1 batched correction execution and 0 forbidden GetTable
+            repOp.ConfirmedAt = committedAt;
+            uow.ResetCounters();
+            var okZero = await monthLaterRepo.ChangeSelectionAsync(ownerId, repCmd);
+            Assert.True(okZero.IsSuccess && okZero.Value!.WasReplayed);
+            Assert.Equal(2, okZero.Value.Corrections.Count);
+            Assert.Equal(1, uow.RevisionEnumerations);
+            Assert.Equal(1, uow.CorrectionEnumerations);
+            Assert.Equal(0, uow.SessionTableQueries);
+            Assert.Equal(0, uow.SelectionTableQueries);
+            Assert.Equal(0, uow.SettingsTableQueries);
+            Assert.Equal(0, uow.DeviceTableQueries);
+            Assert.Equal(0, uow.AddCalls);
+            Assert.Equal(0, uow.RemoveCalls);
+            Assert.Equal(0, uow.SaveCalls);
+            Assert.Equal(0, uow.CommitCalls);
+            Assert.Equal(1, uow.RollbackCleanCalls);
+
+            // 29:59.999999 -> valid even 35 days later
+            repOp.ConfirmedAt = committedAt - TimeSpan.FromMinutes(30) + TimeSpan.FromTicks(10);
+            uow.ResetCounters();
+            var okMax = await monthLaterRepo.ChangeSelectionAsync(ownerId, repCmd);
+            Assert.True(okMax.IsSuccess && okMax.Value!.WasReplayed);
+            Assert.Equal(1, uow.RollbackCleanCalls);
+
+            // Exact 30:00.000000 -> InvalidData("IdempotencyKey"), 0 writes, 1 clean rollback
+            repOp.ConfirmedAt = committedAt - TimeSpan.FromMinutes(30);
+            uow.ResetCounters();
+            AssertInvalidDataNoWrites(
+                await monthLaterRepo.ChangeSelectionAsync(ownerId, repCmd),
+                uow
+            );
+
+            // > 30 min -> InvalidData("IdempotencyKey")
+            repOp.ConfirmedAt = committedAt - TimeSpan.FromMinutes(31);
+            uow.ResetCounters();
+            AssertInvalidDataNoWrites(
+                await monthLaterRepo.ChangeSelectionAsync(ownerId, repCmd),
+                uow
+            );
+
+            // Future -> InvalidData("IdempotencyKey")
+            repOp.ConfirmedAt = committedAt + TimeSpan.FromTicks(10);
+            uow.ResetCounters();
+            AssertInvalidDataNoWrites(
+                await monthLaterRepo.ChangeSelectionAsync(ownerId, repCmd),
+                uow
+            );
+        }
+    }
+
+    [Fact]
+    public async Task ChangeSelectionAsync_Set_OG_replay_enforces_dependent_FG_consistency_for_v2_and_v1_audits()
+    {
+        var (uow, _, repCmd, repOk, _, _, _, _) = await SeedConfirmedSetOgWithDependentFgAsync();
+        var repOp = uow.Operations.Single(o => o.Id == repOk.OperationId);
+        var committedAt = repOp.CommittedAt!.Value;
+        var monthLaterRepo = CreateRepo(
+            uow,
+            new UnavailableBrewMeasurementConfirmationContext(),
+            committedAt.AddDays(35)
+        );
+
+        var expectedOgCorrId = repOk.Corrections[0].CorrectionId;
+        var expectedFgCorrId = repOk.Corrections[1].CorrectionId;
+        var repMainAudit = uow.Audits.Single(a =>
+            a.OperationId == repOk.OperationId && a.EntityKind == "BrewMeasurement"
+        );
+        var origV2Json = uow.GetRawAuditJson(repMainAudit.Id)!;
+        var ogCorrRow = uow.Corrections.Single(c => c.Id == expectedOgCorrId);
+        var fgCorrRow = uow.Corrections.Single(c => c.Id == expectedFgCorrId);
+
+        async Task VerifyDependentOgInvariantsForAuditJsonAsync(string validJson, string label)
+        {
+            // Positive control: valid replay of the exact same 2 corrections and IDs BEFORE tampering
+            uow.SetRawAuditJson(repMainAudit.Id, validJson);
+            uow.ResetCounters();
+            var baseline = await monthLaterRepo.ChangeSelectionAsync(ownerId, repCmd);
+            Assert.True(
+                baseline.IsSuccess && baseline.Value!.WasReplayed,
+                $"Baseline valid replay failed for {label}: {baseline.Error}"
+            );
+            Assert.Equal(2, baseline.Value.Corrections.Count);
+            Assert.Equal(expectedOgCorrId, baseline.Value.Corrections[0].CorrectionId);
+            Assert.Equal(expectedFgCorrId, baseline.Value.Corrections[1].CorrectionId);
+            Assert.Equal(0, uow.AddCalls);
+            Assert.Equal(0, uow.RemoveCalls);
+            Assert.Equal(0, uow.SaveCalls);
+            Assert.Equal(0, uow.CommitCalls);
+            Assert.Equal(1, uow.RollbackCleanCalls);
+
+            // A. Dependent FG OriginalExtractBrix = 13.5m != OG CorrectedValue (12.5m Brix) (consistent JSON + DB row tampering)
+            fgCorrRow.OriginalExtractBrix = 13.5m;
+            var mismatchBrixJson = validJson.Replace(
+                "\"originalExtractBrix\":\"12.5\"",
+                "\"originalExtractBrix\":\"13.5\"",
+                StringComparison.Ordinal
+            );
+            Assert.NotEqual(validJson, mismatchBrixJson);
+            uow.SetRawAuditJson(repMainAudit.Id, mismatchBrixJson);
+            uow.ResetCounters();
+            AssertInvalidDataNoWrites(
+                await monthLaterRepo.ChangeSelectionAsync(ownerId, repCmd),
+                uow
+            );
+            fgCorrRow.OriginalExtractBrix = 12.5m;
+
+            // B. Unavailable OG while dependent FG is Calculated (consistent JSON + DB row tampering)
+            ogCorrRow.State = "Unavailable";
+            ogCorrRow.CorrectedValue = null;
+            ogCorrRow.CorrectedUnit = null;
+            ogCorrRow.UnavailableReason = "MissingWortCorrectionFactor";
+            var unavailOgJson = validJson.Replace(
+                "\"state\":\"Calculated\",\"correctedValue\":\"12.5\",\"correctedUnit\":\"Brix\",\"originalExtractRevisionId\":null,\"originalExtractBrix\":null,\"unavailableReason\":null",
+                "\"state\":\"Unavailable\",\"correctedValue\":null,\"correctedUnit\":null,\"originalExtractRevisionId\":null,\"originalExtractBrix\":null,\"unavailableReason\":\"MissingWortCorrectionFactor\"",
+                StringComparison.Ordinal
+            );
+            Assert.NotEqual(validJson, unavailOgJson);
+            uow.SetRawAuditJson(repMainAudit.Id, unavailOgJson);
+            uow.ResetCounters();
+            AssertInvalidDataNoWrites(
+                await monthLaterRepo.ChangeSelectionAsync(ownerId, repCmd),
+                uow
+            );
+
+            // Restore OG row & JSON
+            ogCorrRow.State = "Calculated";
+            ogCorrRow.CorrectedValue = 12.5m;
+            ogCorrRow.CorrectedUnit = "Brix";
+            ogCorrRow.UnavailableReason = null;
+            uow.SetRawAuditJson(repMainAudit.Id, validJson);
+        }
+
+        // 1. Verify on v2 audit (with schemaVersion=2, createdCorrectionCount=2, and 2 link rows)
+        await VerifyDependentOgInvariantsForAuditJsonAsync(origV2Json, "v2");
+
+        // 2. Verify on v1 audit (schemaVersion=1, NO createdCorrectionCount, NO link rows)
+        var savedLinks = uow
+            .Audits.Where(a =>
+                a.OperationId == repOk.OperationId
+                && a.EntityKind == BrewMeasurementCorrectionAuditLinks.EntityKind
+            )
+            .ToList();
+        foreach (var l in savedLinks)
+        {
+            uow.Audits.Remove(l);
+        }
+
+        var validV1Json = origV2Json
+            .Replace("\"schemaVersion\":2,", "\"schemaVersion\":1,", StringComparison.Ordinal)
+            .Replace("\"createdCorrectionCount\":2,", string.Empty, StringComparison.Ordinal);
+        Assert.NotEqual(origV2Json, validV1Json);
+        await VerifyDependentOgInvariantsForAuditJsonAsync(validV1Json, "v1");
+    }
+
+    [Fact]
+    public async Task CorrectAsync_replay_enforces_Brix_raw_unit_for_known_refractometer_1_0_0_formulas_including_hydrometer_bypass()
+    {
+        var (uow, repo, _, _, og2M, og2R, fgM, fgR) =
+            await SeedConfirmedSetOgWithDependentFgAsync();
+
+        // 1. Explicit CorrectAsync on refractometer_wcf 1.0.0 with tampered RawUnit = "SG" -> InvalidData("IdempotencyKey")
+        var corOgCmd = BrewMeasurementWriteCorrectionTests.PrepareCorrect(
+            "hg-cor-og-wcf",
+            sessionId,
+            8,
+            og2M.Id,
+            og2R.Id
+        );
+        var corOg = await repo.CorrectAsync(ownerId, corOgCmd);
+        Assert.True(corOg.IsSuccess);
+        var corOgMain = uow.Audits.Single(a =>
+            a.OperationId == corOg.Value!.OperationId && a.EntityKind == "BrewMeasurement"
+        );
+        var corOgOrigJson = uow.GetRawAuditJson(corOgMain.Id)!;
+        var corOgRow = uow.Corrections.Single(c =>
+            c.Id == corOg.Value!.Corrections[0].CorrectionId
+        );
+
+        og2R.RawUnit = "SG";
+        uow.ResetCounters();
+        AssertInvalidDataNoWrites(await repo.CorrectAsync(ownerId, corOgCmd), uow);
+
+        // Unknown historical formula version "2.0.0" with RawUnit = "SG" -> still allowed
+        corOgRow.FormulaVersion = "2.0.0";
+        uow.SetRawAuditJson(
+            corOgMain.Id,
+            corOgOrigJson.Replace(
+                "\"formulaVersion\":\"1.0.0\"",
+                "\"formulaVersion\":\"2.0.0\"",
+                StringComparison.Ordinal
+            )
+        );
+        uow.ResetCounters();
+        var okUnknownVer = await repo.CorrectAsync(ownerId, corOgCmd);
+        Assert.True(okUnknownVer.IsSuccess && okUnknownVer.Value!.WasReplayed);
+
+        // Restore og2R and corOgRow
+        og2R.RawUnit = "Brix";
+        corOgRow.FormulaVersion = "1.0.0";
+        uow.SetRawAuditJson(corOgMain.Id, corOgOrigJson);
+
+        // 2. Explicit CorrectAsync on refractometer_terrill_cubic 1.0.0 with tampered RawUnit = "SG" -> InvalidData("IdempotencyKey")
+        var corFgCmd = BrewMeasurementWriteCorrectionTests.PrepareCorrect(
+            "hg-cor-fg-terrill",
+            sessionId,
+            9,
+            fgM.Id,
+            fgR.Id
+        );
+        var corFg = await repo.CorrectAsync(ownerId, corFgCmd);
+        Assert.True(corFg.IsSuccess);
+        fgR.RawUnit = "SG";
+        uow.ResetCounters();
+        AssertInvalidDataNoWrites(await repo.CorrectAsync(ownerId, corFgCmd), uow);
+        fgR.RawUnit = "Brix";
+
+        // 3. Hydrometer SG bypass: valid Hydrometer CorrectAsync (raw SG, result SG, no dependency),
+        //    then tamper JSON + DB row FormulaKey/Version to refractometer_wcf 1.0.0 without touching raw SG or result SG.
+        var hydroMId = Guid.NewGuid();
+        var hydroRId = Guid.NewGuid();
+        var hydroM = new BrewMeasurementRow
+        {
+            Id = hydroMId,
+            UserId = ownerId,
+            BrewSessionId = sessionId,
+            Kind = "Density",
+            CurrentRevisionId = hydroRId,
+            CreatedAt = baseNow.AddHours(-1),
+            UpdatedAt = baseNow.AddHours(-1),
+            ConcurrencyVersion = 1L,
+        };
+        var hydroR = new MeasurementRevisionRow
+        {
+            Id = hydroRId,
+            UserId = ownerId,
+            MeasurementId = hydroMId,
+            BrewSessionId = sessionId,
+            RevisionNumber = 1,
+            OperationId = Guid.NewGuid(),
+            RawValue = 1.050m,
+            RawUnit = "SG",
+            Stage = "PostBoil",
+            Method = "Hydrometer",
+            TemperatureC = 20m,
+            CalibrationTemperatureC = 20m,
+            ObservedOn = observedDate,
+            ObservedTimeZone = "UTC",
+            TimePrecision = "Date",
+            FermentationContext = "BeforeAlcohol",
+            IsVoid = false,
+            CreatedAt = baseNow.AddHours(-1),
+        };
+        uow.Measurements.Add(hydroM);
+        uow.Revisions.Add(hydroR);
+
+        var corHydroCmd = BrewMeasurementWriteCorrectionTests.PrepareCorrect(
+            "hg-cor-hydro-bypass",
+            sessionId,
+            10,
+            hydroM.Id,
+            hydroR.Id
+        );
+        var corHydro = await repo.CorrectAsync(ownerId, corHydroCmd);
+        Assert.True(corHydro.IsSuccess);
+        var hydroMain = uow.Audits.Single(a =>
+            a.OperationId == corHydro.Value!.OperationId && a.EntityKind == "BrewMeasurement"
+        );
+        var hydroOrigJson = uow.GetRawAuditJson(hydroMain.Id)!;
+        var hydroCorrRow = uow.Corrections.Single(c =>
+            c.Id == corHydro.Value!.Corrections[0].CorrectionId
+        );
+
+        // Positive control: original hydrometer replay succeeds
+        uow.ResetCounters();
+        var hydroBaseline = await repo.CorrectAsync(ownerId, corHydroCmd);
+        Assert.True(hydroBaseline.IsSuccess && hydroBaseline.Value!.WasReplayed);
+
+        // Tamper JSON + DB row formulaKey to refractometer_wcf (version stays 1.0.0, rawUnit stays SG, correctedUnit stays SG)
+        hydroCorrRow.FormulaKey = "refractometer_wcf";
+        var hydroTamperedJson = hydroOrigJson.Replace(
+            "\"formulaKey\":\"hydrometer_temp_lyons\"",
+            "\"formulaKey\":\"refractometer_wcf\"",
+            StringComparison.Ordinal
+        );
+        Assert.NotEqual(hydroOrigJson, hydroTamperedJson);
+        uow.SetRawAuditJson(hydroMain.Id, hydroTamperedJson);
+        uow.ResetCounters();
+        AssertInvalidDataNoWrites(await repo.CorrectAsync(ownerId, corHydroCmd), uow);
+    }
+
+    private static async Task<(
+        SelectionAuditTestUnitOfWork Uow,
+        BrewMeasurementWriteRepository Repo,
+        PreparedChangeBrewMeasurementSelection RepCmd,
+        BrewBotApp.Application.BrewMeasurements.Models.Results.BrewMeasurementSelectionResult RepOk,
+        BrewMeasurementRow Og2M,
+        MeasurementRevisionRow Og2R,
+        BrewMeasurementRow FgM,
+        MeasurementRevisionRow FgR
+    )> SeedConfirmedSetOgWithDependentFgAsync()
+    {
+        var uow = new SelectionAuditTestUnitOfWork();
+        SeedSession(uow, version: 5);
+        var (og1M, og1R) = SeedRefractometer(uow, 12.0m, "PostBoil", "BeforeAlcohol");
+        var (og2M, og2R) = SeedRefractometer(uow, 13.0m, "PostBoil", "BeforeAlcohol");
+        var (fgM, fgR) = SeedRefractometer(uow, 6.24m, "Fermentation", "AlcoholPresent");
+        var conf = new TestBrewMeasurementConfirmationContext();
+        var repo = CreateRepo(uow, conf);
+
+        var setOg1 = await repo.ChangeSelectionAsync(
+            ownerId,
+            BrewMeasurementWriteSelectionTests.PrepareSelection(
+                "hg-set-og1",
+                sessionId,
+                5,
+                "OG",
+                "Set",
+                og1M.Id,
+                og1R.Id
+            )
+        );
+        Assert.True(setOg1.IsSuccess);
+        var setFg = await repo.ChangeSelectionAsync(
+            ownerId,
+            BrewMeasurementWriteSelectionTests.PrepareSelection(
+                "hg-set-fg",
+                sessionId,
+                6,
+                "FG",
+                "Set",
+                fgM.Id,
+                fgR.Id
+            )
+        );
+        Assert.True(setFg.IsSuccess);
+
+        var prev = await repo.ChangeSelectionAsync(
+            ownerId,
+            BrewMeasurementWriteSelectionTests.PrepareSelection(
+                "hg-rep-og2",
+                sessionId,
+                7,
+                "OG",
+                "Set",
+                og2M.Id,
+                og2R.Id
+            )
+        );
+        Assert.True(prev.IsSuccess && !prev.Value!.Committed);
+        conf.Current = new BrewMeasurementConfirmation(
+            ownerId,
+            "BrewMeasurementSelectionChange",
+            "hg-rep-og2",
+            sessionId,
+            og2M.Id,
+            prev.Value.Preview!.PreviewHash,
+            prev.Value.Preview.IssuedAtUtc,
+            prev.Value.Preview.ExpiresAtUtc,
+            baseNow,
+            null,
+            Enumerable.Repeat((byte)0x7C, 32).ToArray()
+        );
+        var repCmd = BrewMeasurementWriteSelectionTests.PrepareSelection(
+            "hg-rep-og2",
+            sessionId,
+            7,
+            "OG",
+            "Set",
+            og2M.Id,
+            og2R.Id,
+            prev.Value.Preview.PreviewHash
+        );
+        var repOk = await repo.ChangeSelectionAsync(ownerId, repCmd);
+        Assert.True(repOk.IsSuccess && repOk.Value!.Committed);
+        Assert.Equal(2, repOk.Value.Corrections.Count);
+        Assert.Equal(12.5m, repOk.Value.Corrections[0].CorrectedValue);
+        Assert.Equal(12.5m, repOk.Value.Corrections[1].OriginalExtractBrix);
+        return (uow, repo, repCmd, repOk.Value, og2M, og2R, fgM, fgR);
+    }
+
     private static void AssertMainAuditV2(
         SelectionAuditTestUnitOfWork uow,
         Guid opId,
@@ -1413,8 +1914,11 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
         Assert.False(res.IsSuccess);
         Assert.Equal(CommandFailureKind.InvalidData, res.Error?.Kind);
         Assert.Equal("IdempotencyKey", res.Error?.Field);
+        Assert.Equal(0, uow.AddCalls);
+        Assert.Equal(0, uow.RemoveCalls);
         Assert.Equal(0, uow.SaveCalls);
         Assert.Equal(0, uow.CommitCalls);
+        Assert.Equal(1, uow.RollbackCleanCalls);
     }
 
     private static BrewMeasurementWriteRepository CreateRepo(
@@ -1701,6 +2205,11 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
 
         public int SaveCalls { get; private set; }
         public int CommitCalls { get; private set; }
+        public int AddCalls { get; private set; }
+        public int RemoveCalls { get; private set; }
+        public int RollbackCleanCalls { get; private set; }
+        public int RevisionEnumerations { get; private set; }
+        public int CorrectionEnumerations { get; private set; }
         public int OperationTableQueries { get; private set; }
         public int AuditTableQueries { get; private set; }
         public int RevisionTableQueries { get; private set; }
@@ -1720,6 +2229,11 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
         {
             this.SaveCalls = 0;
             this.CommitCalls = 0;
+            this.AddCalls = 0;
+            this.RemoveCalls = 0;
+            this.RollbackCleanCalls = 0;
+            this.RevisionEnumerations = 0;
+            this.CorrectionEnumerations = 0;
             this.OperationTableQueries = 0;
             this.AuditTableQueries = 0;
             this.RevisionTableQueries = 0;
@@ -1839,7 +2353,12 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
             {
                 this.RevisionTableQueries++;
                 return (IQueryable<TEntity>)
-                    new TestAsyncEnumerable<MeasurementRevisionRow>(this.Revisions);
+                    new TestAsyncEnumerable<MeasurementRevisionRow>(
+                        new CountingEnumerable<MeasurementRevisionRow>(
+                            this.Revisions,
+                            () => this.RevisionEnumerations++
+                        )
+                    );
             }
 
             if (typeof(TEntity) == typeof(BrewMeasurementSelectionRow))
@@ -1852,7 +2371,12 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
             {
                 this.CorrectionTableQueries++;
                 return (IQueryable<TEntity>)
-                    new TestAsyncEnumerable<MeasurementCorrectionRow>(this.Corrections);
+                    new TestAsyncEnumerable<MeasurementCorrectionRow>(
+                        new CountingEnumerable<MeasurementCorrectionRow>(
+                            this.Corrections,
+                            () => this.CorrectionEnumerations++
+                        )
+                    );
             }
 
             if (typeof(TEntity) == typeof(BrewEventRow))
@@ -1872,6 +2396,7 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
         public void Add<TEntity>(TEntity entity)
             where TEntity : class
         {
+            this.AddCalls++;
             switch (entity)
             {
                 case DomainOperationRow op:
@@ -1924,6 +2449,7 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
         public void Remove<TEntity>(TEntity entity)
             where TEntity : class
         {
+            this.RemoveCalls++;
             if (entity is BrewMeasurementSelectionRow s)
             {
                 this.Selections.Remove(s);
@@ -1931,7 +2457,11 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
         }
 
         public void RemoveRange<TEntity>(IEnumerable<TEntity> entities)
-            where TEntity : class => throw new NotSupportedException();
+            where TEntity : class
+        {
+            this.RemoveCalls++;
+            throw new NotSupportedException();
+        }
 
         public Task SaveChangesAsync(CancellationToken ct = default)
         {
@@ -1940,7 +2470,9 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
         }
 
         public Task<IUnitOfWorkTransaction> BeginTransactionAsync(CancellationToken ct = default) =>
-            Task.FromResult<IUnitOfWorkTransaction>(new DummyTx(() => this.CommitCalls++));
+            Task.FromResult<IUnitOfWorkTransaction>(
+                new DummyTx(() => this.CommitCalls++, () => this.RollbackCleanCalls++)
+            );
 
         public Task<T> ExecuteAsync<T>(
             Func<IUnitOfWorkScope, CancellationToken, Task<T>> action,
@@ -1950,7 +2482,20 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class DummyTx(Action onCommit) : IUnitOfWorkTransaction
+    private sealed class CountingEnumerable<T>(IEnumerable<T> inner, Action onEnumerate)
+        : IEnumerable<T>
+    {
+        public IEnumerator<T> GetEnumerator()
+        {
+            onEnumerate();
+            return inner.GetEnumerator();
+        }
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() =>
+            this.GetEnumerator();
+    }
+
+    private sealed class DummyTx(Action onCommit, Action onRollbackClean) : IUnitOfWorkTransaction
     {
         public Task CommitAsync(CancellationToken ct = default)
         {
@@ -1958,7 +2503,11 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
             return Task.CompletedTask;
         }
 
-        public Task RollbackCleanAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public Task RollbackCleanAsync(CancellationToken ct = default)
+        {
+            onRollbackClean();
+            return Task.CompletedTask;
+        }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }

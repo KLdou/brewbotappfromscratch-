@@ -443,6 +443,7 @@ public sealed partial class BrewMeasurementWriteRepository
         }
 
         // No legacy empty-columns exception for ChangeSelection (unlike pre-563514c Revise).
+        var confirmedUtc = hasConfirmedAt ? ev.ConfirmedAt!.Value.ToUniversalTime() : default;
         if (
             !allowConfirmed
             || !hasPreviewHash
@@ -452,7 +453,8 @@ public sealed partial class BrewMeasurementWriteRepository
                 StringComparison.Ordinal
             )
             || !hasConfirmedAt
-            || ev.ConfirmedAt!.Value.ToUniversalTime() > committedUtc
+            || confirmedUtc > committedUtc
+            || (committedUtc - confirmedUtc) >= confirmationLifetime
             || hasSourceMessage == hasCallbackDigest
             || (hasSourceMessage && ev.HasEmptyConfirmationSourceMessageId)
             || (hasCallbackDigest && !ev.HasValidConfirmationCallbackDigestLength)
@@ -645,6 +647,23 @@ public sealed partial class BrewMeasurementWriteRepository
                 return false;
             }
 
+            var requiresBrixRawUnit =
+                string.Equals(dto.FormulaVersion, "1.0.0", StringComparison.Ordinal)
+                && (
+                    string.Equals(dto.FormulaKey, "refractometer_wcf", StringComparison.Ordinal)
+                    || string.Equals(
+                        dto.FormulaKey,
+                        "refractometer_terrill_cubic",
+                        StringComparison.Ordinal
+                    )
+                );
+            if (
+                requiresBrixRawUnit && !string.Equals(rev.RawUnit, "Brix", StringComparison.Ordinal)
+            )
+            {
+                return false;
+            }
+
             if (string.Equals(rev.MeasurementKind, "Volume", StringComparison.Ordinal))
             {
                 return string.Equals(dto.CorrectedUnit, "ml", StringComparison.Ordinal)
@@ -750,15 +769,28 @@ public sealed partial class BrewMeasurementWriteRepository
                     return false;
                 }
 
-                if (
-                    string.Equals(dep.State, "Calculated", StringComparison.Ordinal)
-                    && (
-                        dep.OriginalExtractRevisionId != command.ExpectedCurrentRevisionId
+                if (string.Equals(dep.State, "Calculated", StringComparison.Ordinal))
+                {
+                    var ogCorr = corrections[0];
+                    if (
+                        !string.Equals(ogCorr.State, "Calculated", StringComparison.Ordinal)
+                        || dep.OriginalExtractRevisionId != command.ExpectedCurrentRevisionId
                         || !dep.OriginalExtractBrix.HasValue
                     )
-                )
-                {
-                    return false;
+                    {
+                        return false;
+                    }
+
+                    if (
+                        string.Equals(ogCorr.CorrectedUnit, "Brix", StringComparison.Ordinal)
+                        && (
+                            !ogCorr.CorrectedValue.HasValue
+                            || dep.OriginalExtractBrix.Value != ogCorr.CorrectedValue.Value
+                        )
+                    )
+                    {
+                        return false;
+                    }
                 }
             }
 

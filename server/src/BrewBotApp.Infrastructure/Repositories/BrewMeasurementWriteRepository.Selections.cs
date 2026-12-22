@@ -91,14 +91,27 @@ public sealed partial class BrewMeasurementWriteRepository
 
         if (isSet)
         {
+            var isTargetCompatible = BrewMeasurementRoleRules.IsCompatible(
+                command.Command.Role,
+                target!.Kind,
+                target.Stage,
+                target.FermentationContext
+            );
+
             if (
-                !BrewMeasurementRoleRules.IsCompatible(
-                    command.Command.Role,
-                    target!.Kind,
-                    target.Stage,
-                    target.FermentationContext
-                )
+                existingForRole is not null
+                && existingForRole.MeasurementId == target.MeasurementId
             )
+            {
+                await transaction.RollbackCleanAsync(cancellationToken);
+                return CommandResult<BrewMeasurementSelectionResult>.Failure(
+                    isTargetCompatible
+                        ? new CommandError(CommandFailureKind.Conflict, "MeasurementId")
+                        : new CommandError(CommandFailureKind.InvalidData, "Selections")
+                );
+            }
+
+            if (!isTargetCompatible)
             {
                 await transaction.RollbackCleanAsync(cancellationToken);
                 return CommandResult<BrewMeasurementSelectionResult>.Failure(
@@ -108,14 +121,6 @@ public sealed partial class BrewMeasurementWriteRepository
 
             if (existingForRole is not null)
             {
-                if (existingForRole.MeasurementId == target.MeasurementId)
-                {
-                    await transaction.RollbackCleanAsync(cancellationToken);
-                    return CommandResult<BrewMeasurementSelectionResult>.Failure(
-                        new CommandError(CommandFailureKind.Conflict, "MeasurementId")
-                    );
-                }
-
                 if (existingForRole.ConcurrencyVersion == long.MaxValue)
                 {
                     await transaction.RollbackCleanAsync(cancellationToken);
