@@ -19,6 +19,7 @@ public sealed class EfUnitOfWork : IUnitOfWork
     private bool callbackActive;
     private bool callbackUsed;
     private bool activeTransactionFlushed;
+    private CommitCleanup? pendingCommitCleanup;
 
     public EfUnitOfWork(
         BrewBotDbContext context,
@@ -422,9 +423,11 @@ public sealed class EfUnitOfWork : IUnitOfWork
             EfUnitOfWork.commitTimeout,
             this.timeProvider
         );
+        Task? commitTask = null;
         try
         {
-            await this.session.CommitAsync(commitTimeout.Token).WaitAsync(commitTimeout.Token);
+            commitTask = this.session.CommitAsync(commitTimeout.Token);
+            await commitTask.WaitAsync(commitTimeout.Token);
         }
         catch (Exception failure)
         {
@@ -435,6 +438,36 @@ public sealed class EfUnitOfWork : IUnitOfWork
                 this.activeTransaction = null;
                 transaction.MarkCompleted();
             }
+
+            if (commitTask is not null && !commitTask.IsCompleted)
+            {
+                var deferredCleanup = CommitCleanup.Start(
+                    commitTask,
+                    this.session,
+                    this.timeProvider,
+                    cleanupTimeout
+                );
+                lock (this.gate)
+                {
+                    this.pendingCommitCleanup = deferredCleanup;
+                }
+
+                ExceptionDispatchInfo.Capture(unknownOutcome).Throw();
+            }
+
+            if (
+                commitTask is not null
+                && commitTask.IsFaulted
+                && commitTask.Exception is { } aggregate
+                && !aggregate.InnerExceptions.Contains(failure)
+            )
+            {
+                PersistenceDiagnostics.ReportCleanupFailure(
+                    "deferred commit completion",
+                    aggregate.GetBaseException()
+                );
+            }
+
             await RunCleanupPreservingAsync(
                 unknownOutcome,
                 token => this.session.DisposeTransactionAsync(token)
@@ -683,6 +716,18 @@ public sealed class EfUnitOfWork : IUnitOfWork
 
     private async Task DisposeSessionBestEffortAsync()
     {
+        CommitCleanup? deferredCleanup;
+        lock (this.gate)
+        {
+            deferredCleanup = this.pendingCommitCleanup;
+        }
+
+        if (deferredCleanup is not null)
+        {
+            await deferredCleanup.DisposeSessionOrDeferAsync();
+            return;
+        }
+
         try
         {
             using var timeout = new CancellationTokenSource(cleanupTimeout, this.timeProvider);
@@ -701,6 +746,18 @@ public sealed class EfUnitOfWork : IUnitOfWork
 
     private async Task DisposeSessionPreservingAsync(Exception primaryFailure)
     {
+        CommitCleanup? deferredCleanup;
+        lock (this.gate)
+        {
+            deferredCleanup = this.pendingCommitCleanup;
+        }
+
+        if (deferredCleanup is not null)
+        {
+            await deferredCleanup.DisposeSessionOrDeferAsync();
+            return;
+        }
+
         try
         {
             using var timeout = new CancellationTokenSource(cleanupTimeout, this.timeProvider);

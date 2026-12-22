@@ -21,6 +21,8 @@ public sealed class BrewBotDbContext(
 {
     private readonly TimeProvider timeProvider = timeProvider ?? TimeProvider.System;
     private int suppressConcurrencyVersionAdvanceDepth;
+    private CommitCleanup? deferredCommitCleanup;
+    private int contextDisposeRequested;
     internal QueryFaultState QueryFaultState { get; } = new();
 
     public DbSet<AppUserRow> AppUsers => Set<AppUserRow>();
@@ -93,6 +95,50 @@ public sealed class BrewBotDbContext(
         this.suppressConcurrencyVersionAdvanceDepth++;
         return new ConcurrencyVersionSuppressionScope(this);
     }
+
+    internal void AttachDeferredCommitCleanup(CommitCleanup cleanup)
+    {
+        ArgumentNullException.ThrowIfNull(cleanup);
+        Volatile.Write(ref this.deferredCommitCleanup, cleanup);
+    }
+
+    public override void Dispose()
+    {
+        if (Volatile.Read(ref this.deferredCommitCleanup) is { } cleanup)
+        {
+            if (Interlocked.Exchange(ref this.contextDisposeRequested, 1) != 0)
+            {
+                return;
+            }
+
+            if (cleanup.TryDeferContextDisposal(DisposeBaseAsync))
+            {
+                return;
+            }
+        }
+
+        base.Dispose();
+    }
+
+    public override ValueTask DisposeAsync()
+    {
+        if (Volatile.Read(ref this.deferredCommitCleanup) is { } cleanup)
+        {
+            if (Interlocked.Exchange(ref this.contextDisposeRequested, 1) != 0)
+            {
+                return ValueTask.CompletedTask;
+            }
+
+            if (cleanup.TryDeferContextDisposal(DisposeBaseAsync))
+            {
+                return ValueTask.CompletedTask;
+            }
+        }
+
+        return base.DisposeAsync();
+    }
+
+    private ValueTask DisposeBaseAsync() => base.DisposeAsync();
 
     private void AdvanceConcurrencyVersions()
     {

@@ -752,13 +752,26 @@ public sealed class UnitOfWorkPhaseTests
         var commitTask = transaction.CommitAsync();
         await commitEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
 
-        clock.Advance(TimeSpan.FromSeconds(21));
+        clock.Advance(TimeSpan.FromSeconds(19));
+        Assert.False(commitTask.IsCompleted);
+
+        clock.Advance(TimeSpan.FromSeconds(2));
 
         var ex = await Assert.ThrowsAsync<CommitOutcomeUnknownException>(() =>
             commitTask.WaitAsync(TimeSpan.FromSeconds(2))
         );
         Assert.IsAssignableFrom<OperationCanceledException>(ex.InnerException);
+        Assert.DoesNotContain("transaction-dispose", session.Events);
+        Assert.DoesNotContain("rollback", session.Events);
+        Assert.Single(session.Events, e => e == "commit");
         await Assert.ThrowsAsync<InvalidOperationException>(() => unitOfWork.SaveChangesAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            unitOfWork.BeginTransactionAsync()
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transaction.CommitAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transaction.RollbackCleanAsync());
+
+        neverCompletingCommit.TrySetResult();
     }
 
     private static (ThrowingTraceListener Listener, Action Cleanup) InstallThrowingTraceListener()

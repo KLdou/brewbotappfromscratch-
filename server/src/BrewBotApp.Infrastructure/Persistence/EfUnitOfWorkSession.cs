@@ -10,6 +10,9 @@ internal sealed class EfUnitOfWorkSession(BrewBotDbContext context) : IUnitOfWor
 
     public bool HasPendingChanges => context.ChangeTracker.HasChanges();
 
+    public void AttachDeferredCommitCleanup(CommitCleanup cleanup) =>
+        context.AttachDeferredCommitCleanup(cleanup);
+
     public IQueryable<T> GetTable<T>()
         where T : class => context.Set<T>();
 

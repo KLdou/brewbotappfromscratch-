@@ -19,4 +19,5 @@ internal interface IUnitOfWorkSession : IAsyncDisposable
     Task CommitAsync(CancellationToken cancellationToken);
     Task RollbackAsync(CancellationToken cancellationToken);
     Task DisposeTransactionAsync(CancellationToken cancellationToken);
+    void AttachDeferredCommitCleanup(CommitCleanup cleanup) { }
 }
