@@ -26,7 +26,14 @@
   raw `Get-Content`, batch full files, or collapse source into long lines.
 - Aim for 100 lines. Limit **combined shell output per call** to 150 lines or about 6,000
   characters, whichever comes first. Filter before printing, including long lines and JSON.
-  If output is truncated, narrow the query and resume at the missing range.
+  In custom `exec` / `tools.exec_command` wrappers, cap `max_output_tokens` at `2000` (never
+  `12000`). If output is truncated, narrow the query and resume at the missing range.
+- Batch independent read-only checks (`git status --short`, `git diff --stat`, symbol search,
+  sliced reads, `get-external-review-status.ps1`) into a single shell/JS call instead of
+  separate round-trips.
+- Keep session context lean: after completing and committing 1–2 tasks, or when context exceeds
+  ~80k tokens, run/recommend `/compact` or start a fresh session rather than continuing at
+  130k+ tokens.
 - Start reviews with `git status --short` and `git diff --stat`. Always scope patches to
   named files. Omit `artifacts/`, `.artifacts/`, `bin/` and `obj/` from routine patch output.
   Review intentionally changed tooling separately. Cover every changed hunk in slices.
