@@ -1,6 +1,6 @@
 # Варки: выбор фактического шага кипячения
 
-**Статус на 2026-12-22:** будущая карточка; runtime AI-адаптер, HTTP API, выдача текущего `BoilStepId` в GET и MES-09 GET не реализованы (не объявлять их готовыми).
+**Статус на 2026-12-22:** будущая карточка; runtime AI-адаптер, HTTP API и выдача текущего `BoilStepId` в GET сессии не реализованы (не объявлять их готовыми); Application/Infrastructure GET-чтения MES-09 реализованы в [`actual-results.md`](../measurements/actual-results.md).
 Контракты Application и Infrastructure реализованы в задаче `APP-MES-08C-BOIL`, а атомарный автопересчёт `ActualResult` в той же транзакции подключён в `APP-MES-08C-TRIGGERS-A`; всё покрыто модульными, SQL-трансляционными и replay-тестами без сервера БД; мутирующая проверка PostgreSQL отложена.
 
 Основание: [спецификация 8A–8C](../../superpowers/specs/2026-12-14-brew-measurements-and-actual-results-design.md), [план 8C](../../superpowers/plans/2026-12-15-brew-actual-results.md), [план этапа выбора шага](../../superpowers/plans/2026-12-21-brew-actual-results-boil.md), [план этапа авто-триггеров A](../../superpowers/plans/2026-12-21-brew-actual-results-triggers-a.md).

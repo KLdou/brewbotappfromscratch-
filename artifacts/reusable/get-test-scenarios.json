@@ -257,6 +257,32 @@
         "BrewBotApp.Get.IntegrationTests.Queries.InventoryMatchingReadTests.OwnerB_isolation_and_no_usable_stock_with_substitutes_disabled_enforce_scope",
         "BrewBotApp.Get.IntegrationTests.Queries.InventoryMatchingReadTests.Unknown_canonical_returns_not_found_and_invalid_or_unauthenticated_calls_execute_no_sql"
       ]
+    },
+    "actualresults.current": {
+      "traitValue": "actualresults.current",
+      "description": "Owned current actual brew result pointer resolution, boil snapshot, inputs, visibility, and SELECT-only guards",
+      "methods": [
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewActualResultCurrentReadTests.OwnerC_MainSession_returns_CalcCurrentActualResult_despite_later_forecast_with_exact_metrics_boil_and_inputs",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewActualResultCurrentReadTests.OwnerC_EmptyHistory_Cancelled_and_Archived_sessions_follow_visibility_and_null_pointer_rules",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewActualResultCurrentReadTests.Foreign_owner_missing_session_and_invalid_inputs_execute_no_leaks_or_sql"
+      ]
+    },
+    "actualresults.history": {
+      "traitValue": "actualresults.history",
+      "description": "Owned actual brew result history ordering, tie-splitting pagination, scope filtering, and visibility",
+      "methods": [
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewActualResultHistoryReadTests.OwnerC_MainSession_history_excludes_plan_and_forecast_orders_ties_and_pages_cleanly",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewActualResultHistoryReadTests.OwnerC_EmptyHistory_Cancelled_Archived_and_foreign_owner_history_visibility"
+      ]
+    },
+    "actualresults.details": {
+      "traitValue": "actualresults.details",
+      "description": "Owned actual brew result details by ID, historical boil bounds, raw vs corrected measurement inputs, legacy nulls, and scope isolation",
+      "methods": [
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewActualResultDetailsReadTests.OwnerC_MainSession_current_and_historical_changed_preserve_exact_snapshots_raw_vs_corrected_and_boil_bounds",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewActualResultDetailsReadTests.OwnerC_MainSession_legacy_unlabelled_preserves_null_role_correction_and_boil_with_missing_codes",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewActualResultDetailsReadTests.OwnerC_Cancelled_Archived_wrong_session_scope_and_foreign_owner_return_exact_results_or_not_found"
+      ]
     }
   }
 }

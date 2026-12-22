@@ -1,6 +1,6 @@
 # Замеры: выбор ролей и приборные поправки (MES-06 / MES-07)
 
-**Статус:** будущая карточка; runtime AI-адаптер, HTTP API и MES-09 GET не реализованы.
+**Статус:** будущая карточка; runtime AI-адаптер и HTTP API не реализованы (Application/Infrastructure GET-чтения MES-09 реализованы в [`actual-results.md`](actual-results.md)).
 Контракты Application и Infrastructure реализованы в Slice 8B (MES-06/07) и дополнены в 8C атомарным автопересчётом `ActualResult` в той же транзакции; явная роль `PreBoilGravity` поддержана существующими командами 8B/8A.
 Контракты чтения списка ([`brew_measurement_list`](list.md)) и карточки ([`brew_measurement_get`](detail.md)) не изменяются.
 
