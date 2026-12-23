@@ -103,6 +103,7 @@ public sealed partial class BrewActualResultWriteRepository
                     command.BrewSessionId,
                     parsed.CalculationId,
                     committedUtc,
+                    parsed.SchemaVersion,
                     parsed.MeasurementInputs,
                     expectedCreatedCorrectionSet,
                     out var measurementInputs,
@@ -160,6 +161,7 @@ public sealed partial class BrewActualResultWriteRepository
                     ownerId,
                     command.BrewSessionId,
                     parsed.CalculationId,
+                    parsed.SchemaVersion,
                     parsed.UsageInputs,
                     out var usageInputs
                 )
@@ -377,6 +379,7 @@ public sealed partial class BrewActualResultWriteRepository
         Guid sessionId,
         Guid calculationId,
         DateTimeOffset committedUtc,
+        int schemaVersion,
         IReadOnlyList<BrewActualResultAuditSnapshots.AuditMeasurementInputKey> expectedKeys,
         HashSet<Guid> expectedCreatedCorrectionIds,
         out BrewActualResultMeasurementInput[] inputs,
@@ -421,7 +424,6 @@ public sealed partial class BrewActualResultWriteRepository
                 || string.IsNullOrWhiteSpace(row.CorrectionFormulaKey)
                 || string.IsNullOrWhiteSpace(row.CorrectionFormulaVersion)
                 || !row.CorrectionCreatedAt.HasValue
-                || row.CorrectionCreatedAt.Value.ToUniversalTime() > committedUtc
             )
             {
                 return false;
@@ -450,6 +452,24 @@ public sealed partial class BrewActualResultWriteRepository
                 return false;
             }
 
+            decimal? derivedExtractBrix = null;
+            if (schemaVersion == BrewActualResultAuditSnapshots.CurrentSchemaVersion)
+            {
+                if (
+                    expectedKey.Outcome is null
+                    || !DoesCorrectionRowMatchAuditOutcome(row, expectedKey.Outcome)
+                )
+                {
+                    return false;
+                }
+
+                derivedExtractBrix = expectedKey.Outcome.DerivedExtractBrix;
+            }
+            else if (expectedKey.Outcome is not null)
+            {
+                return false;
+            }
+
             matchedCorrectionIds.Add(row.CorrectionId.Value);
             built.Add(
                 new BrewActualResultMeasurementInput(
@@ -467,7 +487,7 @@ public sealed partial class BrewActualResultWriteRepository
                         OriginalExtractRevisionId: row.CorrectionOriginalExtractRevisionId,
                         OriginalExtractBrix: row.CorrectionOriginalExtractBrix,
                         UnavailableReason: row.CorrectionUnavailableReason,
-                        DerivedExtractBrix: null
+                        DerivedExtractBrix: derivedExtractBrix
                     )
                 )
             );
@@ -476,6 +496,32 @@ public sealed partial class BrewActualResultWriteRepository
         inputs = built.OrderBy(i => i.Role, StringComparer.Ordinal).ToArray();
         return true;
     }
+
+    private static bool DoesCorrectionRowMatchAuditOutcome(
+        ReplayMeasurementInputProjection row,
+        BrewMeasurementCorrectionOutcome expected
+    ) =>
+        expected.MeasurementRevisionId == row.MeasurementRevisionId
+        && string.Equals(row.CorrectionFormulaKey, expected.FormulaKey, StringComparison.Ordinal)
+        && string.Equals(
+            row.CorrectionFormulaVersion,
+            expected.FormulaVersion,
+            StringComparison.Ordinal
+        )
+        && string.Equals(row.CorrectionState, expected.State, StringComparison.Ordinal)
+        && row.CorrectionCorrectedValue == expected.CorrectedValue
+        && string.Equals(
+            row.CorrectionCorrectedUnit,
+            expected.CorrectedUnit,
+            StringComparison.Ordinal
+        )
+        && row.CorrectionOriginalExtractRevisionId == expected.OriginalExtractRevisionId
+        && row.CorrectionOriginalExtractBrix == expected.OriginalExtractBrix
+        && string.Equals(
+            row.CorrectionUnavailableReason,
+            expected.UnavailableReason,
+            StringComparison.Ordinal
+        );
 
     private static bool IsValidCorrectionRowState(ReplayMeasurementInputProjection row)
     {
@@ -501,6 +547,7 @@ public sealed partial class BrewActualResultWriteRepository
         Guid ownerId,
         Guid sessionId,
         Guid calculationId,
+        int schemaVersion,
         IReadOnlyList<BrewActualResultAuditSnapshots.AuditUsageInputKey> expectedKeys,
         out BrewActualResultUsageInput[] inputs
     )
@@ -548,6 +595,21 @@ public sealed partial class BrewActualResultWriteRepository
                 return false;
             }
 
+            if (schemaVersion == BrewActualResultAuditSnapshots.CurrentSchemaVersion)
+            {
+                if (
+                    expectedKey.Values is null
+                    || !DoesUsageRowMatchAuditValues(row, expectedKey.Values)
+                )
+                {
+                    return false;
+                }
+            }
+            else if (expectedKey.Values is not null)
+            {
+                return false;
+            }
+
             built.Add(
                 new BrewActualResultUsageInput(
                     UsageId: row.UsageId.Value,
@@ -567,6 +629,31 @@ public sealed partial class BrewActualResultWriteRepository
         inputs = built.OrderBy(i => i.UsageId.ToString("D"), StringComparer.Ordinal).ToArray();
         return true;
     }
+
+    private static bool DoesUsageRowMatchAuditValues(
+        ReplayUsageInputProjection row,
+        BrewActualResultAuditSnapshots.AuditUsageInputValues expected
+    ) =>
+        row.CanonicalAtCalculationId == expected.CanonicalAtCalculationId
+        && row.IngredientReferenceId == expected.IngredientReferenceId
+        && row.EffectiveExtractAsIsPercent == expected.EffectiveExtractAsIsPercent
+        && string.Equals(
+            row.EffectiveExtractAsIsPercentSource,
+            expected.EffectiveExtractAsIsPercentSource,
+            StringComparison.Ordinal
+        )
+        && row.EffectiveAlphaAcidPercent == expected.EffectiveAlphaAcidPercent
+        && string.Equals(
+            row.EffectiveAlphaAcidPercentSource,
+            expected.EffectiveAlphaAcidPercentSource,
+            StringComparison.Ordinal
+        )
+        && row.EffectiveColorEbc == expected.EffectiveColorEbc
+        && string.Equals(
+            row.EffectiveColorEbcSource,
+            expected.EffectiveColorEbcSource,
+            StringComparison.Ordinal
+        );
 
     private static CommandError ReplayInvalidData() =>
         new(CommandFailureKind.InvalidData, "IdempotencyKey");

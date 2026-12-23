@@ -5,9 +5,10 @@ using BrewBotApp.Application.BrewMeasurements.Models.Results;
 
 namespace BrewBotApp.Infrastructure.Repositories;
 
-internal static class BrewActualResultAuditSnapshots
+internal static partial class BrewActualResultAuditSnapshots
 {
-    private const int currentSchemaVersion = 1;
+    internal const int LegacySchemaVersion = 1;
+    internal const int CurrentSchemaVersion = 2;
 
     private static readonly Regex strictDecimalRegex = new(
         @"^-?\d+(?:\.\d+)?$",
@@ -23,10 +24,26 @@ internal static class BrewActualResultAuditSnapshots
         string Role,
         Guid MeasurementId,
         Guid MeasurementRevisionId,
-        Guid CorrectionId
+        Guid CorrectionId,
+        BrewMeasurementCorrectionOutcome? Outcome
     );
 
-    internal sealed record AuditUsageInputKey(Guid UsageId, Guid UsageRevisionId);
+    internal sealed record AuditUsageInputValues(
+        Guid? CanonicalAtCalculationId,
+        Guid? IngredientReferenceId,
+        decimal? EffectiveExtractAsIsPercent,
+        string EffectiveExtractAsIsPercentSource,
+        decimal? EffectiveAlphaAcidPercent,
+        string EffectiveAlphaAcidPercentSource,
+        decimal? EffectiveColorEbc,
+        string EffectiveColorEbcSource
+    );
+
+    internal sealed record AuditUsageInputKey(
+        Guid UsageId,
+        Guid UsageRevisionId,
+        AuditUsageInputValues? Values
+    );
 
     internal sealed record ParsedRecalculateAudit(
         int SchemaVersion,
@@ -84,7 +101,7 @@ internal static class BrewActualResultAuditSnapshots
         using (var writer = new Utf8JsonWriter(stream))
         {
             writer.WriteStartObject();
-            writer.WriteNumber("schemaVersion", currentSchemaVersion);
+            writer.WriteNumber("schemaVersion", CurrentSchemaVersion);
             writer.WriteString("brewSessionId", result.BrewSessionId.ToString("D"));
             writer.WriteNumber(
                 "expectedSessionConcurrencyVersion",
@@ -134,33 +151,8 @@ internal static class BrewActualResultAuditSnapshots
             WriteNullableDateTimeOffset(writer, "boilEndedAt", snapshot.BoilEndedAt);
             WriteStringArray(writer, "missingInputCodes", snapshot.MissingInputCodes);
 
-            writer.WriteNumber("measurementInputCount", receipt.MeasurementInputs.Count);
-            writer.WritePropertyName("measurementInputs");
-            writer.WriteStartArray();
-            foreach (var mi in receipt.MeasurementInputs)
-            {
-                writer.WriteStartObject();
-                writer.WriteString("role", mi.Role);
-                writer.WriteString("measurementId", mi.MeasurementId.ToString("D"));
-                writer.WriteString("measurementRevisionId", mi.MeasurementRevisionId.ToString("D"));
-                writer.WriteString("correctionId", mi.CorrectionId.ToString("D"));
-                writer.WriteEndObject();
-            }
-
-            writer.WriteEndArray();
-
-            writer.WriteNumber("usageInputCount", receipt.UsageInputs.Count);
-            writer.WritePropertyName("usageInputs");
-            writer.WriteStartArray();
-            foreach (var ui in receipt.UsageInputs)
-            {
-                writer.WriteStartObject();
-                writer.WriteString("usageId", ui.UsageId.ToString("D"));
-                writer.WriteString("usageRevisionId", ui.UsageRevisionId.ToString("D"));
-                writer.WriteEndObject();
-            }
-
-            writer.WriteEndArray();
+            WriteMeasurementInputsV2(writer, snapshot.MeasurementInputs);
+            WriteUsageInputsV2(writer, snapshot.UsageInputs);
             writer.WriteEndObject();
         }
 
@@ -182,7 +174,7 @@ internal static class BrewActualResultAuditSnapshots
         var root = document.RootElement;
         if (
             !TryReadRequiredInt(root, "schemaVersion", out var schemaVersion)
-            || schemaVersion != currentSchemaVersion
+            || (schemaVersion != LegacySchemaVersion && schemaVersion != CurrentSchemaVersion)
             || !TryReadRequiredGuid(root, "brewSessionId", out var brewSessionId)
             || !TryReadRequiredLong(
                 root,
@@ -250,11 +242,11 @@ internal static class BrewActualResultAuditSnapshots
             || !TryReadStringArray(root, "missingInputCodes", out var missingInputCodes)
             || !TryReadRequiredInt(root, "measurementInputCount", out var measurementInputCount)
             || measurementInputCount < 0
-            || !TryReadMeasurementInputs(root, out var measurementInputs)
+            || !TryReadMeasurementInputs(root, schemaVersion, out var measurementInputs)
             || measurementInputs.Count != measurementInputCount
             || !TryReadRequiredInt(root, "usageInputCount", out var usageInputCount)
             || usageInputCount < 0
-            || !TryReadUsageInputs(root, out var usageInputs)
+            || !TryReadUsageInputs(root, schemaVersion, out var usageInputs)
             || usageInputs.Count != usageInputCount
         )
         {
@@ -592,92 +584,6 @@ internal static class BrewActualResultAuditSnapshots
         }
 
         values = list;
-        return true;
-    }
-
-    private static bool TryReadMeasurementInputs(
-        JsonElement obj,
-        out IReadOnlyList<AuditMeasurementInputKey> inputs
-    )
-    {
-        inputs = [];
-        if (
-            !obj.TryGetProperty("measurementInputs", out var arr)
-            || arr.ValueKind != JsonValueKind.Array
-        )
-        {
-            return false;
-        }
-
-        var list = new List<AuditMeasurementInputKey>();
-        var seenRoles = new HashSet<string>(StringComparer.Ordinal);
-        var seenMeas = new HashSet<Guid>();
-        var seenRevs = new HashSet<Guid>();
-
-        foreach (var item in arr.EnumerateArray())
-        {
-            if (item.ValueKind != JsonValueKind.Object)
-            {
-                return false;
-            }
-
-            if (
-                !TryReadRequiredString(item, "role", out var role)
-                || string.IsNullOrWhiteSpace(role)
-                || !seenRoles.Add(role)
-                || !TryReadRequiredGuid(item, "measurementId", out var measurementId)
-                || !seenMeas.Add(measurementId)
-                || !TryReadRequiredGuid(item, "measurementRevisionId", out var revId)
-                || !seenRevs.Add(revId)
-                || !TryReadRequiredGuid(item, "correctionId", out var corrId)
-            )
-            {
-                return false;
-            }
-
-            list.Add(new AuditMeasurementInputKey(role, measurementId, revId, corrId));
-        }
-
-        inputs = list;
-        return true;
-    }
-
-    private static bool TryReadUsageInputs(
-        JsonElement obj,
-        out IReadOnlyList<AuditUsageInputKey> inputs
-    )
-    {
-        inputs = [];
-        if (!obj.TryGetProperty("usageInputs", out var arr) || arr.ValueKind != JsonValueKind.Array)
-        {
-            return false;
-        }
-
-        var list = new List<AuditUsageInputKey>();
-        var seenUsages = new HashSet<Guid>();
-        var seenRevs = new HashSet<Guid>();
-
-        foreach (var item in arr.EnumerateArray())
-        {
-            if (item.ValueKind != JsonValueKind.Object)
-            {
-                return false;
-            }
-
-            if (
-                !TryReadRequiredGuid(item, "usageId", out var usageId)
-                || !seenUsages.Add(usageId)
-                || !TryReadRequiredGuid(item, "usageRevisionId", out var revId)
-                || !seenRevs.Add(revId)
-            )
-            {
-                return false;
-            }
-
-            list.Add(new AuditUsageInputKey(usageId, revId));
-        }
-
-        inputs = list;
         return true;
     }
 

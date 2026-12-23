@@ -39,6 +39,23 @@ public sealed class BrewActualResultCommandWriteTests
         Assert.Equal(20000m, val.Snapshot.PostBoilMl);
         Assert.Equal(4, val.CreatedCorrectionIds.Count);
         Assert.Equal(4, val.CreatedCorrectionIds.Distinct().Count());
+        Assert.Equal(4, val.Snapshot.MeasurementInputs.Count);
+        Assert.All(
+            val.Snapshot.MeasurementInputs,
+            mi =>
+            {
+                Assert.True(mi.CorrectionId.HasValue);
+                Assert.NotEqual(Guid.Empty, mi.CorrectionId.Value);
+                Assert.Contains(mi.CorrectionId.Value, val.CreatedCorrectionIds);
+            }
+        );
+        var ogInput = Assert.Single(val.Snapshot.MeasurementInputs, mi => mi.Role == "OG");
+        Assert.True(ogInput.CorrectionOutcome.DerivedExtractBrix.HasValue);
+        var volInput = Assert.Single(
+            val.Snapshot.MeasurementInputs,
+            mi => mi.Role == "PostBoilVolume"
+        );
+        Assert.Null(volInput.CorrectionOutcome.DerivedExtractBrix);
 
         // Session pointer updated and ConcurrencyVersion advanced once
         Assert.Equal(val.CalculationId, session.Sessions[0].CurrentCalculationId);
@@ -88,7 +105,7 @@ public sealed class BrewActualResultCommandWriteTests
         Assert.Equal(val.OperationId, mainAudit.OperationId);
         Assert.Equal(BaseNow, mainAudit.CreatedAt);
         Assert.NotNull(mainAudit.Details);
-        Assert.Equal(1, mainAudit.Details!.RootElement.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal(2, mainAudit.Details!.RootElement.GetProperty("schemaVersion").GetInt32());
         Assert.Equal(
             4,
             mainAudit.Details.RootElement.GetProperty("createdCorrectionCount").GetInt32()

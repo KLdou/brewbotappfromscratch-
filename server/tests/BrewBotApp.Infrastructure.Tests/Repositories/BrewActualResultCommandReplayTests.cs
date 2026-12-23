@@ -97,7 +97,9 @@ public sealed class BrewActualResultCommandReplayTests
             res1.Value.Snapshot.MeasurementInputs.Count,
             r1.Snapshot.MeasurementInputs.Count
         );
+        Assert.Equal(res1.Value.Snapshot.MeasurementInputs, r1.Snapshot.MeasurementInputs);
         Assert.Equal(res1.Value.Snapshot.UsageInputs.Count, r1.Snapshot.UsageInputs.Count);
+        Assert.Equal(res1.Value.Snapshot.UsageInputs, r1.Snapshot.UsageInputs);
         Assert.Throws<ObjectDisposedException>(() => audit1Main.Details!.RootElement.GetRawText());
 
         // Replay second op (0 created corrections)
@@ -113,6 +115,11 @@ public sealed class BrewActualResultCommandReplayTests
         Assert.Equal(res2.Value!.CalculationId, replay2.Value.CalculationId);
         Assert.Equal(res1.Value.CalculationId, replay2.Value.PreviousCalculationId);
         Assert.Empty(replay2.Value.CreatedCorrectionIds);
+        Assert.Equal(
+            res2.Value.Snapshot.MeasurementInputs,
+            replay2.Value.Snapshot.MeasurementInputs
+        );
+        Assert.Equal(res2.Value.Snapshot.UsageInputs, replay2.Value.Snapshot.UsageInputs);
         Assert.Equal(0, session.CommitCount - 2); // Only 2 commits total from initial runs
 
         // Reset audit1Main for negative tests below

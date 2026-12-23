@@ -166,6 +166,14 @@ public sealed partial class BrewActualResultWriteRepository(
             // Phase 2: Flush calculation graph, operation, event, and audit rows BEFORE setting
             // session.CurrentCalculationId to satisfy FK brew_session.current_calculation_id -> brew_calculation.id.
             var receipt = stageResult.Value;
+            if (!TryNormalizePublicSnapshot(receipt, out var normalizedSnapshot))
+            {
+                await transaction.DisposeAsync();
+                return CommandResult<BrewActualResultCommandResult>.Failure(
+                    new CommandError(CommandFailureKind.InvalidData, "Calculation")
+                );
+            }
+
             var operationId = Guid.NewGuid();
 
             var operation = InventoryOperationPersistence.CreateOperationRow(
@@ -202,7 +210,7 @@ public sealed partial class BrewActualResultWriteRepository(
                 WasReplayed: false,
                 CalculationId: receipt.CalculationId,
                 PreviousCalculationId: previousCalculationId,
-                Snapshot: receipt.Snapshot,
+                Snapshot: normalizedSnapshot!,
                 CreatedCorrectionIds: receipt.CreatedCorrectionIds
             );
 
@@ -391,6 +399,103 @@ public sealed partial class BrewActualResultWriteRepository(
         {
             session.ConcurrencyVersion = nextVersion;
         }
+    }
+
+    private static bool TryNormalizePublicSnapshot(
+        BrewActualResultWriteReceipt receipt,
+        out BrewActualResultSnapshot? normalizedSnapshot
+    )
+    {
+        normalizedSnapshot = null;
+        var snapshot = receipt.Snapshot;
+        if (
+            snapshot is null
+            || snapshot.MeasurementInputs is null
+            || snapshot.UsageInputs is null
+            || receipt.MeasurementInputs is null
+            || receipt.UsageInputs is null
+            || snapshot.MeasurementInputs.Count != receipt.MeasurementInputs.Count
+            || snapshot.UsageInputs.Count != receipt.UsageInputs.Count
+        )
+        {
+            return false;
+        }
+
+        var receiptMeasurementsByKey = new Dictionary<
+            (string Role, Guid RevisionId),
+            BrewActualResultMeasurementInputReceipt
+        >(receipt.MeasurementInputs.Count);
+        foreach (var item in receipt.MeasurementInputs)
+        {
+            if (
+                string.IsNullOrWhiteSpace(item.Role)
+                || item.MeasurementId == Guid.Empty
+                || item.MeasurementRevisionId == Guid.Empty
+                || item.CorrectionId == Guid.Empty
+                || !receiptMeasurementsByKey.TryAdd((item.Role, item.MeasurementRevisionId), item)
+            )
+            {
+                return false;
+            }
+        }
+
+        var normalizedMeasurements = new List<BrewActualResultMeasurementInput>(
+            snapshot.MeasurementInputs.Count
+        );
+        var seenMeasurementKeys = new HashSet<(string Role, Guid RevisionId)>();
+        foreach (var mi in snapshot.MeasurementInputs)
+        {
+            var key = (mi.Role, mi.MeasurementRevisionId);
+            if (
+                !seenMeasurementKeys.Add(key)
+                || !receiptMeasurementsByKey.TryGetValue(key, out var receiptItem)
+                || mi.MeasurementId != receiptItem.MeasurementId
+                || (mi.CorrectionId.HasValue && mi.CorrectionId.Value != receiptItem.CorrectionId)
+                || mi.CorrectionOutcome is null
+            )
+            {
+                return false;
+            }
+
+            normalizedMeasurements.Add(mi with { CorrectionId = receiptItem.CorrectionId });
+        }
+
+        var receiptUsagesById = new Dictionary<Guid, Guid>(receipt.UsageInputs.Count);
+        foreach (var item in receipt.UsageInputs)
+        {
+            if (
+                item.UsageId == Guid.Empty
+                || item.UsageRevisionId == Guid.Empty
+                || !receiptUsagesById.TryAdd(item.UsageId, item.UsageRevisionId)
+            )
+            {
+                return false;
+            }
+        }
+
+        var seenUsageIds = new HashSet<Guid>();
+        foreach (var ui in snapshot.UsageInputs)
+        {
+            if (
+                !seenUsageIds.Add(ui.UsageId)
+                || !receiptUsagesById.TryGetValue(ui.UsageId, out var expectedRevId)
+                || ui.UsageRevisionId != expectedRevId
+            )
+            {
+                return false;
+            }
+        }
+
+        normalizedSnapshot = snapshot with
+        {
+            MeasurementInputs = normalizedMeasurements
+                .OrderBy(i => i.Role, StringComparer.Ordinal)
+                .ToArray(),
+            UsageInputs = snapshot
+                .UsageInputs.OrderBy(i => i.UsageId.ToString("D"), StringComparer.Ordinal)
+                .ToArray(),
+        };
+        return true;
     }
 
     private static void ValidateOwner(Guid ownerId)
