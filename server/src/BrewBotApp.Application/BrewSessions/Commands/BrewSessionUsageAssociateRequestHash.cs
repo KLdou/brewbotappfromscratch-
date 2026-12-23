@@ -10,11 +10,14 @@ internal static class BrewSessionUsageAssociateRequestHash
         Guid? planIngredientId,
         string? notes,
         bool confirmAssociation,
-        bool confirmTerminalSessionMutation
+        bool confirmTerminalSessionMutation,
+        bool outsidePlan = false
     )
     {
         var writer = new BrewSessionRequestHashWriter();
-        writer.WriteString("AssociateBrewUsageTransaction:v1");
+        writer.WriteString(
+            outsidePlan ? "AssociateBrewUsageTransaction:v2" : "AssociateBrewUsageTransaction:v1"
+        );
         writer.WriteGuid(brewSessionId);
         writer.WriteInt64(expectedSessionConcurrencyVersion);
         writer.WriteGuid(inventoryTransactionId);
@@ -23,6 +26,11 @@ internal static class BrewSessionUsageAssociateRequestHash
         writer.WriteNullableString(notes);
         writer.WriteBool(confirmAssociation);
         writer.WriteBool(confirmTerminalSessionMutation);
+        if (outsidePlan)
+        {
+            writer.WriteBool(true);
+        }
+
         return writer.ComputeHexHash();
     }
 }

@@ -428,7 +428,8 @@ public sealed partial class BrewSessionUsageWriteRepository
         Guid ownerId,
         Guid sessionPlanId,
         Guid sessionPlanRevisionId,
-        Guid? planIngredientId,
+        bool sessionIsTerminal,
+        Guid? resolvedPlanIngredientId,
         InventoryItemRow package,
         decimal previousPackageAmount,
         decimal resultingPackageAmount,
@@ -440,8 +441,9 @@ public sealed partial class BrewSessionUsageWriteRepository
             ownerId,
             sessionPlanId,
             sessionPlanRevisionId,
-            planIngredientId,
-            package,
+            sessionIsTerminal,
+            resolvedPlanIngredientId,
+            package.InitialUnit,
             cancellationToken
         );
 
@@ -548,19 +550,27 @@ public sealed partial class BrewSessionUsageWriteRepository
         Guid ownerId,
         Guid sessionPlanId,
         Guid sessionPlanRevisionId,
-        Guid? planIngredientId,
-        InventoryItemRow package,
+        bool sessionIsTerminal,
+        Guid? resolvedPlanIngredientId,
+        string unit,
         CancellationToken cancellationToken
     )
     {
-        var candidates = await this
+        if (sessionIsTerminal || !resolvedPlanIngredientId.HasValue)
+        {
+            return null;
+        }
+
+        return await this
             .unitOfWork.GetTable<InventoryReservationRow>()
             .AsNoTracking()
             .Where(r =>
                 r.UserId == ownerId
                 && r.BrewPlanId == sessionPlanId
                 && r.PlanRevisionId == sessionPlanRevisionId
-                && r.RequiredUnit == package.InitialUnit
+                && r.PlanIngredientId == resolvedPlanIngredientId.Value
+                && r.RequiredUnit == unit
+                && r.Status == "Active"
             )
             .Select(r => new BrewSessionReservationImpactCalculator.OwnPlanReservationSnapshot(
                 r.Id,
@@ -574,31 +584,7 @@ public sealed partial class BrewSessionUsageWriteRepository
                 r.RequiredUnit,
                 r.Status
             ))
-            .ToListAsync(cancellationToken);
-
-        if (candidates.Count == 0)
-        {
-            return null;
-        }
-
-        if (planIngredientId.HasValue)
-        {
-            var exact = candidates.FirstOrDefault(c =>
-                c.PlanIngredientId == planIngredientId.Value
-            );
-            if (exact is not null)
-            {
-                return exact;
-            }
-        }
-
-        return candidates.FirstOrDefault(c =>
-            c.InventoryItemId == package.Id
-            || (
-                package.CanonicalIngredientId.HasValue
-                && c.CanonicalIngredientId == package.CanonicalIngredientId
-            )
-        );
+            .SingleOrDefaultAsync(cancellationToken);
     }
 
     private async Task ApplyReservationImpactPlanAsync(
@@ -774,7 +760,8 @@ public sealed partial class BrewSessionUsageWriteRepository
         Guid ownerId,
         Guid sessionPlanId,
         Guid sessionPlanRevisionId,
-        Guid? planIngredientId,
+        bool sessionIsTerminal,
+        Guid? resolvedPlanIngredientId,
         InventoryItemRow package,
         decimal amount,
         Guid operationId,
@@ -786,8 +773,9 @@ public sealed partial class BrewSessionUsageWriteRepository
             ownerId,
             sessionPlanId,
             sessionPlanRevisionId,
-            planIngredientId,
-            package,
+            sessionIsTerminal,
+            resolvedPlanIngredientId,
+            package.InitialUnit,
             cancellationToken
         );
         if (ownSnapshot is null)

@@ -24,5 +24,6 @@ public sealed record BrewIngredientUsageOperationResult(
     StandaloneTransactionAssociationPreview? AssociationPreview,
     IReadOnlyList<BrewSessionUsageWarning> Warnings,
     DateTimeOffset? CommittedAt,
-    bool WasReplayed
+    bool WasReplayed,
+    IReadOnlyList<BrewUsagePlanLineChoice>? PlanIngredientChoices = null
 );

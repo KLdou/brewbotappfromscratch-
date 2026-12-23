@@ -30,5 +30,6 @@ public sealed record RecordBrewIngredientUsageCommand(
     string? Notes = null,
     bool ConfirmCrossPlanReservationImpact = false,
     Guid? TargetAffectedPlanId = null,
-    bool ConfirmTerminalSessionMutation = false
+    bool ConfirmTerminalSessionMutation = false,
+    bool OutsidePlan = false
 );

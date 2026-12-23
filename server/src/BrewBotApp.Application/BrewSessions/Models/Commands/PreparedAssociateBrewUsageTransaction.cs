@@ -10,5 +10,6 @@ public sealed record PreparedAssociateBrewUsageTransaction(
     Guid? PlanIngredientId,
     string? Notes,
     bool ConfirmAssociation,
-    bool ConfirmTerminalSessionMutation
+    bool ConfirmTerminalSessionMutation,
+    bool OutsidePlan = false
 );

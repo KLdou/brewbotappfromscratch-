@@ -108,26 +108,19 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
 
         InventoryItemRow? package = null;
         Guid? resolvedAssumedCanonicalId = null;
+        Guid? resolvedPlanIngredientId = command.PlanIngredientId;
+        IReadOnlyList<BrewUsagePlanLineChoice>? planIngredientChoices = null;
+        if (command.OutsidePlan && command.PlanIngredientId.HasValue)
+        {
+            return await RollbackCleanAndFailAsync(
+                transaction,
+                new CommandError(CommandFailureKind.InvalidRequest, "OutsidePlan"),
+                cancellationToken
+            );
+        }
+
         if (isTracked)
         {
-            if (
-                command.PlanIngredientId.HasValue
-                && !await this.PlanIngredientExistsAsync(
-                    ownerId,
-                    session.BrewPlanId,
-                    session.PlanRevisionId,
-                    command.PlanIngredientId.Value,
-                    cancellationToken
-                )
-            )
-            {
-                return await RollbackCleanAndFailAsync(
-                    transaction,
-                    new CommandError(CommandFailureKind.NotFound, "PlanIngredientId"),
-                    cancellationToken
-                );
-            }
-
             var (loadedPkg, pkgError) = await this.LoadOwnedPackageForUsageAsync(
                 ownerId,
                 command.InventoryItemId!.Value,
@@ -150,6 +143,23 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
                     cancellationToken
                 );
             }
+
+            var (resolvedLineId, choices, lineError) = await this.ResolveTrackedPlanIngredientAsync(
+                ownerId,
+                session.BrewPlanId,
+                session.PlanRevisionId,
+                command.PlanIngredientId,
+                command.OutsidePlan,
+                package,
+                cancellationToken
+            );
+            if (lineError is not null)
+            {
+                return await RollbackCleanAndFailAsync(transaction, lineError, cancellationToken);
+            }
+
+            resolvedPlanIngredientId = resolvedLineId;
+            planIngredientChoices = choices;
         }
         else
         {
@@ -167,6 +177,10 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
             }
 
             resolvedAssumedCanonicalId = resolvedId;
+            if (command.OutsidePlan)
+            {
+                resolvedPlanIngredientId = null;
+            }
         }
 
         var warnings = BuildUsageWarnings(
@@ -175,6 +189,20 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
             command.AlphaAcidPercent ?? package?.AlphaAcidPercent,
             DateOnly.FromDateTime(now.UtcDateTime)
         );
+
+        // Ambiguous tracked plan-line gate runs BEFORE terminal/shortage/cross-plan confirmation
+        if (planIngredientChoices is not null)
+        {
+            await transaction.RollbackCleanAsync(cancellationToken);
+            return CommandResult<BrewIngredientUsageOperationResult>.Success(
+                CreatePlanLineChoiceResult(
+                    session,
+                    package!,
+                    planIngredientChoices,
+                    warnings: warnings
+                )
+            );
+        }
 
         // Terminal session confirmation gate (Completed / Cancelled)
         if (IsTerminalSessionStatus(session.Status) && !command.ConfirmTerminalSessionMutation)
@@ -211,7 +239,8 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
                 ownerId,
                 session.BrewPlanId,
                 session.PlanRevisionId,
-                command.PlanIngredientId,
+                IsTerminalSessionStatus(session.Status),
+                resolvedPlanIngredientId,
                 pkg,
                 pkg.CurrentAmount,
                 resultingAmount,
@@ -316,7 +345,7 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
             UserId = ownerId,
             BrewSessionId = session.Id,
             BrewPlanId = session.BrewPlanId,
-            PlanIngredientId = command.PlanIngredientId,
+            PlanIngredientId = resolvedPlanIngredientId,
             InventoryItemId = package?.Id,
             CanonicalIngredientId = effectiveCanonicalId,
             StockMode = command.StockMode,

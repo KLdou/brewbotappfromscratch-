@@ -877,6 +877,7 @@ public sealed class BrewSessionUsageWriteReplayTests
                 UserId = ownerId,
                 BrewPlanId = planId,
                 PlanRevisionId = revisionId,
+                CanonicalIngredientId = canonicalHopId,
                 OriginalName = "Magnum",
                 Amount = 20m,
                 Unit = "g",

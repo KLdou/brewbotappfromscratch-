@@ -33,11 +33,14 @@ internal static class BrewSessionUsageRecordRequestHash
         string? notes,
         bool confirmCrossPlanReservationImpact,
         Guid? targetAffectedPlanId,
-        bool confirmTerminalSessionMutation
+        bool confirmTerminalSessionMutation,
+        bool outsidePlan = false
     )
     {
         var writer = new BrewSessionRequestHashWriter();
-        writer.WriteString("RecordBrewIngredientUsage:v1");
+        writer.WriteString(
+            outsidePlan ? "RecordBrewIngredientUsage:v2" : "RecordBrewIngredientUsage:v1"
+        );
         writer.WriteGuid(brewSessionId);
         writer.WriteInt64(expectedSessionConcurrencyVersion);
         writer.WriteString(stockMode);
@@ -67,6 +70,11 @@ internal static class BrewSessionUsageRecordRequestHash
         writer.WriteBool(confirmCrossPlanReservationImpact);
         writer.WriteNullableString(targetAffectedPlanId?.ToString("D"));
         writer.WriteBool(confirmTerminalSessionMutation);
+        if (outsidePlan)
+        {
+            writer.WriteBool(true);
+        }
+
         return writer.ComputeHexHash();
     }
 }

@@ -9,5 +9,6 @@ public sealed record AssociateBrewUsageTransactionCommand(
     Guid? PlanIngredientId = null,
     string? Notes = null,
     bool ConfirmAssociation = false,
-    bool ConfirmTerminalSessionMutation = false
+    bool ConfirmTerminalSessionMutation = false,
+    bool OutsidePlan = false
 );

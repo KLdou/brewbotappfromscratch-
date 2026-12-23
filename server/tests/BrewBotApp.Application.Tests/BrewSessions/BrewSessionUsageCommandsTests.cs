@@ -1,3 +1,6 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
 using BrewBotApp.Application.BrewSessions;
 using BrewBotApp.Application.BrewSessions.Commands;
 using BrewBotApp.Application.BrewSessions.Models.Commands;
@@ -217,6 +220,7 @@ public sealed class BrewSessionUsageCommandsTests
     {
         public int CallCount { get; private set; }
         public PreparedRecordBrewIngredientUsage? LastRecord { get; private set; }
+        public PreparedAssociateBrewUsageTransaction? LastAssociate { get; private set; }
 
         public Task<CommandResult<BrewIngredientUsageOperationResult>> RecordIngredientUsageAsync(
             Guid ownerId,
@@ -306,7 +310,218 @@ public sealed class BrewSessionUsageCommandsTests
         )
         {
             this.CallCount++;
-            throw new NotImplementedException();
+            this.LastAssociate = command;
+            return Task.FromResult(
+                CommandResult<BrewIngredientUsageOperationResult>.Success(
+                    new BrewIngredientUsageOperationResult(
+                        BrewIngredientUsageOperationStatus.Committed,
+                        Guid.NewGuid(),
+                        command.BrewSessionId,
+                        "Brewing",
+                        2L,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        false,
+                        false,
+                        false,
+                        false,
+                        null,
+                        [],
+                        null,
+                        [],
+                        DateTimeOffset.UtcNow,
+                        false
+                    )
+                )
+            );
         }
+    }
+
+    [Fact]
+    public async Task OutsidePlan_validates_exclusivity_preserves_v1_default_hash_and_hashes_true_distinctly()
+    {
+        var repo = new FakeUsageWriteRepo();
+        var sut = CreateSut(ownerId, repo);
+        var planLineId = Guid.NewGuid();
+
+        // Record: OutsidePlan=true + PlanIngredientId -> InvalidRequest("OutsidePlan")
+        var recConflict = await sut.RecordIngredientUsageAsync(
+            new RecordBrewIngredientUsageCommand(
+                "k-rec-bad",
+                sessionId,
+                1L,
+                "Tracked",
+                packageId,
+                20m,
+                "g",
+                PlanIngredientId: planLineId,
+                OutsidePlan: true
+            )
+        );
+        Assert.False(recConflict.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidRequest, recConflict.Error!.Kind);
+        Assert.Equal("OutsidePlan", recConflict.Error.Field);
+
+        // Associate: OutsidePlan=true + PlanIngredientId -> InvalidRequest("OutsidePlan")
+        var assocConflict = await sut.AssociateStandaloneTransactionAsync(
+            new AssociateBrewUsageTransactionCommand(
+                "k-assoc-bad",
+                sessionId,
+                1L,
+                txId,
+                20m,
+                PlanIngredientId: planLineId,
+                OutsidePlan: true
+            )
+        );
+        Assert.False(assocConflict.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidRequest, assocConflict.Error!.Kind);
+        Assert.Equal("OutsidePlan", assocConflict.Error.Field);
+        Assert.Equal(0, repo.CallCount);
+
+        // Record: OutsidePlan=false preserves exact v1 hash bytes; true produces distinct hash
+        var recDefault = await sut.RecordIngredientUsageAsync(
+            new RecordBrewIngredientUsageCommand(
+                "k-rec-false",
+                sessionId,
+                1L,
+                "Tracked",
+                packageId,
+                20m,
+                "g"
+            )
+        );
+        Assert.True(recDefault.IsSuccess);
+        var recFalseHash = repo.LastRecord!.RequestHash;
+        Assert.False(repo.LastRecord.OutsidePlan);
+        var expectedRecV1 = ComputeExpectedRecordV1Hash(
+            sessionId,
+            1L,
+            "Tracked",
+            packageId,
+            20m,
+            "g"
+        );
+        Assert.Equal(expectedRecV1, recFalseHash);
+
+        var recOutside = await sut.RecordIngredientUsageAsync(
+            new RecordBrewIngredientUsageCommand(
+                "k-rec-true",
+                sessionId,
+                1L,
+                "Tracked",
+                packageId,
+                20m,
+                "g",
+                OutsidePlan: true
+            )
+        );
+        Assert.True(recOutside.IsSuccess);
+        Assert.True(repo.LastRecord!.OutsidePlan);
+        Assert.NotEqual(recFalseHash, repo.LastRecord.RequestHash);
+
+        // Associate: OutsidePlan=false preserves exact v1 hash bytes; true produces distinct hash
+        var assocDefault = await sut.AssociateStandaloneTransactionAsync(
+            new AssociateBrewUsageTransactionCommand("k-assoc-false", sessionId, 1L, txId, 20m)
+        );
+        Assert.True(assocDefault.IsSuccess);
+        var assocFalseHash = repo.LastAssociate!.RequestHash;
+        Assert.False(repo.LastAssociate.OutsidePlan);
+        var expectedAssocV1 = ComputeExpectedAssociateV1Hash(sessionId, 1L, txId, 20m);
+        Assert.Equal(expectedAssocV1, assocFalseHash);
+
+        var assocOutside = await sut.AssociateStandaloneTransactionAsync(
+            new AssociateBrewUsageTransactionCommand(
+                "k-assoc-true",
+                sessionId,
+                1L,
+                txId,
+                20m,
+                OutsidePlan: true
+            )
+        );
+        Assert.True(assocOutside.IsSuccess);
+        Assert.True(repo.LastAssociate!.OutsidePlan);
+        Assert.NotEqual(assocFalseHash, repo.LastAssociate.RequestHash);
+    }
+
+    private static string ComputeExpectedRecordV1Hash(
+        Guid brewSessionId,
+        long version,
+        string stockMode,
+        Guid itemId,
+        decimal amount,
+        string unit
+    )
+    {
+        using var ms = new MemoryStream();
+        WriteStr(ms, "RecordBrewIngredientUsage:v1");
+        WriteStr(ms, brewSessionId.ToString("D"));
+        WriteI64(ms, version);
+        WriteStr(ms, stockMode);
+        WriteNullStr(ms, itemId.ToString("D"));
+        ms.WriteByte(0); // expectedPackageConcurrencyVersion
+        ms.WriteByte(0); // canonicalIngredientId
+        ms.WriteByte(0); // originalName
+        ms.WriteByte(0); // planIngredientId
+        WriteNullStr(ms, amount.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        WriteStr(ms, unit);
+        for (var i = 0; i < 16; i++)
+        {
+            ms.WriteByte(0); // 14 ingredient props + occurredAt + notes
+        }
+        ms.WriteByte(0); // confirmCrossPlan
+        ms.WriteByte(0); // targetAffectedPlanId
+        ms.WriteByte(0); // confirmTerminal
+        return Convert.ToHexStringLower(SHA256.HashData(ms.ToArray()));
+    }
+
+    private static string ComputeExpectedAssociateV1Hash(
+        Guid brewSessionId,
+        long version,
+        Guid transactionId,
+        decimal amount
+    )
+    {
+        using var ms = new MemoryStream();
+        WriteStr(ms, "AssociateBrewUsageTransaction:v1");
+        WriteStr(ms, brewSessionId.ToString("D"));
+        WriteI64(ms, version);
+        WriteStr(ms, transactionId.ToString("D"));
+        WriteNullStr(ms, amount.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        ms.WriteByte(0); // planIngredientId
+        ms.WriteByte(0); // notes
+        ms.WriteByte(0); // confirmAssociation
+        ms.WriteByte(0); // confirmTerminal
+        return Convert.ToHexStringLower(SHA256.HashData(ms.ToArray()));
+    }
+
+    private static void WriteStr(MemoryStream ms, string value)
+    {
+        var bytes = Encoding.UTF8.GetBytes(value);
+        Span<byte> len = stackalloc byte[4];
+        BinaryPrimitives.WriteInt32BigEndian(len, bytes.Length);
+        ms.Write(len);
+        ms.Write(bytes);
+    }
+
+    private static void WriteNullStr(MemoryStream ms, string value)
+    {
+        ms.WriteByte(1);
+        WriteStr(ms, value);
+    }
+
+    private static void WriteI64(MemoryStream ms, long value)
+    {
+        Span<byte> buf = stackalloc byte[8];
+        BinaryPrimitives.WriteInt64BigEndian(buf, value);
+        ms.Write(buf);
     }
 }

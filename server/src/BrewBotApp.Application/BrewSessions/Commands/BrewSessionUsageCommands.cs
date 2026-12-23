@@ -116,6 +116,11 @@ public sealed class BrewSessionUsageCommands : IBrewSessionUsageCommands
             return Fail("PlanIngredientId");
         }
 
+        if (command.OutsidePlan && command.PlanIngredientId.HasValue)
+        {
+            return Fail("OutsidePlan");
+        }
+
         if (command.TargetAffectedPlanId == Guid.Empty)
         {
             return Fail("TargetAffectedPlanId");
@@ -232,7 +237,8 @@ public sealed class BrewSessionUsageCommands : IBrewSessionUsageCommands
             normalizedNotes,
             command.ConfirmCrossPlanReservationImpact,
             command.TargetAffectedPlanId,
-            command.ConfirmTerminalSessionMutation
+            command.ConfirmTerminalSessionMutation,
+            command.OutsidePlan
         );
 
         var prepared = new PreparedRecordBrewIngredientUsage(
@@ -266,7 +272,8 @@ public sealed class BrewSessionUsageCommands : IBrewSessionUsageCommands
             normalizedNotes,
             command.ConfirmCrossPlanReservationImpact,
             command.TargetAffectedPlanId,
-            command.ConfirmTerminalSessionMutation
+            command.ConfirmTerminalSessionMutation,
+            command.OutsidePlan
         );
 
         return this.writeRepository.RecordIngredientUsageAsync(
@@ -592,6 +599,11 @@ public sealed class BrewSessionUsageCommands : IBrewSessionUsageCommands
             return Fail("PlanIngredientId");
         }
 
+        if (command.OutsidePlan && command.PlanIngredientId.HasValue)
+        {
+            return Fail("OutsidePlan");
+        }
+
         if (
             !BrewSessionUsageValidation.TryValidatePositiveAmount(
                 command.Amount,
@@ -624,7 +636,8 @@ public sealed class BrewSessionUsageCommands : IBrewSessionUsageCommands
             command.PlanIngredientId,
             normalizedNotes,
             command.ConfirmAssociation,
-            command.ConfirmTerminalSessionMutation
+            command.ConfirmTerminalSessionMutation,
+            command.OutsidePlan
         );
 
         var prepared = new PreparedAssociateBrewUsageTransaction(
@@ -637,7 +650,8 @@ public sealed class BrewSessionUsageCommands : IBrewSessionUsageCommands
             command.PlanIngredientId,
             normalizedNotes,
             command.ConfirmAssociation,
-            command.ConfirmTerminalSessionMutation
+            command.ConfirmTerminalSessionMutation,
+            command.OutsidePlan
         );
 
         return this.writeRepository.AssociateStandaloneTransactionAsync(

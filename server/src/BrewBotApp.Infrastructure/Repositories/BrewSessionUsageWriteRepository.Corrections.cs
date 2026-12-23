@@ -310,6 +310,7 @@ public sealed partial class BrewSessionUsageWriteRepository
                 ownerId,
                 session.BrewPlanId,
                 session.PlanRevisionId,
+                IsTerminalSessionStatus(session.Status),
                 command.PlanIngredientId.IsSpecified
                     ? command.PlanIngredientId.Value
                     : usage.PlanIngredientId,
@@ -357,6 +358,7 @@ public sealed partial class BrewSessionUsageWriteRepository
                 ownerId,
                 session.BrewPlanId,
                 session.PlanRevisionId,
+                IsTerminalSessionStatus(session.Status),
                 command.PlanIngredientId.IsSpecified
                     ? command.PlanIngredientId.Value
                     : usage.PlanIngredientId,
@@ -1264,20 +1266,11 @@ public sealed partial class BrewSessionUsageWriteRepository
         }
 
         var session = sessionRow!;
-        if (
-            command.PlanIngredientId.HasValue
-            && !await this.PlanIngredientExistsAsync(
-                ownerId,
-                session.BrewPlanId,
-                session.PlanRevisionId,
-                command.PlanIngredientId.Value,
-                cancellationToken
-            )
-        )
+        if (command.OutsidePlan && command.PlanIngredientId.HasValue)
         {
             return await RollbackCleanAndFailAsync(
                 transaction,
-                new CommandError(CommandFailureKind.NotFound, "PlanIngredientId"),
+                new CommandError(CommandFailureKind.InvalidRequest, "OutsidePlan"),
                 cancellationToken
             );
         }
@@ -1361,6 +1354,21 @@ public sealed partial class BrewSessionUsageWriteRepository
             );
         }
 
+        var (resolvedPlanIngredientId, planIngredientChoices, lineError) =
+            await this.ResolveTrackedPlanIngredientAsync(
+                ownerId,
+                session.BrewPlanId,
+                session.PlanRevisionId,
+                command.PlanIngredientId,
+                command.OutsidePlan,
+                package,
+                cancellationToken
+            );
+        if (lineError is not null)
+        {
+            return await RollbackCleanAndFailAsync(transaction, lineError, cancellationToken);
+        }
+
         var preview = new StandaloneTransactionAssociationPreview(
             txRow.Id,
             package.Id,
@@ -1372,6 +1380,20 @@ public sealed partial class BrewSessionUsageWriteRepository
             package.InitialUnit,
             txRow.OccurredAt
         );
+
+        // Ambiguous tracked plan-line gate runs BEFORE terminal/association confirmation
+        if (planIngredientChoices is not null)
+        {
+            await transaction.RollbackCleanAsync(cancellationToken);
+            return CommandResult<BrewIngredientUsageOperationResult>.Success(
+                CreatePlanLineChoiceResult(
+                    session,
+                    package,
+                    planIngredientChoices,
+                    associationPreview: preview
+                )
+            );
+        }
 
         var isTerminal = IsTerminalSessionStatus(session.Status);
         if (!command.ConfirmAssociation || (isTerminal && !command.ConfirmTerminalSessionMutation))
@@ -1420,7 +1442,7 @@ public sealed partial class BrewSessionUsageWriteRepository
             UserId = ownerId,
             BrewSessionId = session.Id,
             BrewPlanId = session.BrewPlanId,
-            PlanIngredientId = command.PlanIngredientId,
+            PlanIngredientId = resolvedPlanIngredientId,
             InventoryItemId = package.Id,
             CanonicalIngredientId = package.CanonicalIngredientId,
             StockMode = stockModeTracked,
@@ -1487,7 +1509,8 @@ public sealed partial class BrewSessionUsageWriteRepository
             ownerId,
             session.BrewPlanId,
             session.PlanRevisionId,
-            command.PlanIngredientId,
+            isTerminal,
+            resolvedPlanIngredientId,
             package,
             command.Amount,
             operationId,

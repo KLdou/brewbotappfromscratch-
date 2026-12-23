@@ -5,4 +5,5 @@ public enum BrewIngredientUsageOperationStatus
     Committed = 0,
     InsufficientPhysicalStock = 1,
     ConfirmationRequired = 2,
+    PlanIngredientChoiceRequired = 3,
 }
