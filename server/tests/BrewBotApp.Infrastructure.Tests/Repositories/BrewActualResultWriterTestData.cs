@@ -482,6 +482,7 @@ internal static class BrewActualResultWriterTestData
     public sealed class CountingUnitOfWork(RepositoryTestUnitOfWork inner) : IUnitOfWork
     {
         public Dictionary<Type, int> MaterializationCounts { get; } = new();
+        public Action<object?>? OnObservedElement { get; set; }
         public int TotalMaterializations => this.MaterializationCounts.Values.Sum();
         public IReadOnlyList<object> AddedEntities => inner.AddedEntities;
         public IReadOnlyList<object> RemovedEntities => inner.RemovedEntities;
@@ -501,7 +502,8 @@ internal static class BrewActualResultWriterTestData
                 {
                     this.MaterializationCounts.TryGetValue(typeof(T), out var count);
                     this.MaterializationCounts[typeof(T)] = count + 1;
-                }
+                },
+                item => this.OnObservedElement?.Invoke(item)
             );
         }
 
@@ -535,15 +537,22 @@ internal static class BrewActualResultWriterTestData
         {
             private readonly IQueryable<T> innerQueryable;
             private readonly Action onMaterialize;
+            private readonly Action<object?> onObservedElement;
             private readonly CountingAsyncQueryProvider provider;
 
-            public CountingAsyncQueryable(IQueryable<T> innerQueryable, Action onMaterialize)
+            public CountingAsyncQueryable(
+                IQueryable<T> innerQueryable,
+                Action onMaterialize,
+                Action<object?> onObservedElement
+            )
             {
                 this.innerQueryable = innerQueryable;
                 this.onMaterialize = onMaterialize;
+                this.onObservedElement = onObservedElement;
                 this.provider = new CountingAsyncQueryProvider(
                     innerQueryable.Provider,
-                    onMaterialize
+                    onMaterialize,
+                    onObservedElement
                 );
             }
 
@@ -554,7 +563,10 @@ internal static class BrewActualResultWriterTestData
             public IEnumerator<T> GetEnumerator()
             {
                 this.onMaterialize();
-                return this.innerQueryable.GetEnumerator();
+                return new ObservingEnumerator<T>(
+                    this.innerQueryable.GetEnumerator(),
+                    this.onObservedElement
+                );
             }
 
             IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
@@ -564,15 +576,64 @@ internal static class BrewActualResultWriterTestData
             )
             {
                 this.onMaterialize();
-                return ((IAsyncEnumerable<T>)this.innerQueryable).GetAsyncEnumerator(
-                    cancellationToken
+                return new ObservingAsyncEnumerator<T>(
+                    ((IAsyncEnumerable<T>)this.innerQueryable).GetAsyncEnumerator(
+                        cancellationToken
+                    ),
+                    this.onObservedElement
                 );
             }
         }
 
+        private sealed class ObservingEnumerator<T>(
+            IEnumerator<T> inner,
+            Action<object?> onObservedElement
+        ) : IEnumerator<T>
+        {
+            public T Current => inner.Current;
+            object? IEnumerator.Current => inner.Current;
+
+            public bool MoveNext()
+            {
+                if (!inner.MoveNext())
+                {
+                    return false;
+                }
+
+                onObservedElement(inner.Current);
+                return true;
+            }
+
+            public void Reset() => inner.Reset();
+
+            public void Dispose() => inner.Dispose();
+        }
+
+        private sealed class ObservingAsyncEnumerator<T>(
+            IAsyncEnumerator<T> inner,
+            Action<object?> onObservedElement
+        ) : IAsyncEnumerator<T>
+        {
+            public T Current => inner.Current;
+
+            public async ValueTask<bool> MoveNextAsync()
+            {
+                if (!await inner.MoveNextAsync())
+                {
+                    return false;
+                }
+
+                onObservedElement(inner.Current);
+                return true;
+            }
+
+            public ValueTask DisposeAsync() => inner.DisposeAsync();
+        }
+
         private sealed class CountingAsyncQueryProvider(
             IQueryProvider innerProvider,
-            Action onMaterialize
+            Action onMaterialize,
+            Action<object?> onObservedElement
         ) : IAsyncQueryProvider
         {
             public IQueryable CreateQuery(Expression expression)
@@ -580,13 +641,15 @@ internal static class BrewActualResultWriterTestData
                 var q = innerProvider.CreateQuery(expression);
                 var elementType = q.ElementType;
                 var wrapperType = typeof(CountingAsyncQueryable<>).MakeGenericType(elementType);
-                return (IQueryable)Activator.CreateInstance(wrapperType, q, onMaterialize)!;
+                return (IQueryable)
+                    Activator.CreateInstance(wrapperType, q, onMaterialize, onObservedElement)!;
             }
 
             public IQueryable<TElement> CreateQuery<TElement>(Expression expression) =>
                 new CountingAsyncQueryable<TElement>(
                     innerProvider.CreateQuery<TElement>(expression),
-                    onMaterialize
+                    onMaterialize,
+                    onObservedElement
                 );
 
             public object? Execute(Expression expression)

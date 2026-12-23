@@ -315,6 +315,163 @@ public sealed class BrewActualResultWriterInputsTests
         Assert.Empty(uowBadActiveId.AddedEntities);
     }
 
+    [Fact]
+    public async Task Usage_event_projection_materializes_only_current_active_revisions_before_in_memory_filtering()
+    {
+        var innerUow = CreateBaseUnitOfWork(session: MakeSession(boilStepId: BoilStepId));
+        RegisterStandardGravityAndVolume(innerUow);
+
+        var opA = DeterministicGuid("hist-filter-op-a");
+        var opB = DeterministicGuid("hist-filter-op-b");
+        var u1Id = DeterministicGuid("hist-filter-u1");
+        var u2Id = DeterministicGuid("hist-filter-u2");
+
+        // Current non-void revisions: U1/opA (rev 2) and U2/opB (rev 2)
+        var hop1Current = MakeUsage(
+            "Magnum",
+            30m,
+            "g",
+            "WholeLeaf",
+            12m,
+            BoilStartUtc.AddMinutes(30),
+            usageId: u1Id,
+            revisionId: DeterministicGuid("hist-filter-u1-rev2"),
+            operationId: opA
+        );
+        hop1Current.Revision.RevisionNumber = 2;
+
+        var hop2Current = MakeUsage(
+            "DryHop",
+            30m,
+            "g",
+            "WholeLeaf",
+            12m,
+            BoilEndUtc.AddTicks(10),
+            usageId: u2Id,
+            revisionId: DeterministicGuid("hist-filter-u2-rev2"),
+            operationId: opB
+        );
+        hop2Current.Revision.RevisionNumber = 2;
+
+        // Historical revisions with swapped operations: U1/opB (rev 1) and U2/opA (rev 1)
+        var hop1OldRev = MakeUsage(
+            "MagnumOld",
+            30m,
+            "g",
+            "WholeLeaf",
+            10m,
+            BoilStartUtc.AddMinutes(15),
+            usageId: u1Id,
+            revisionId: DeterministicGuid("hist-filter-u1-rev1"),
+            operationId: opB
+        ).Revision;
+        hop1OldRev.RevisionNumber = 1;
+
+        var hop2OldRev = MakeUsage(
+            "DryHopOld",
+            30m,
+            "g",
+            "WholeLeaf",
+            10m,
+            BoilStartUtc.AddMinutes(20),
+            usageId: u2Id,
+            revisionId: DeterministicGuid("hist-filter-u2-rev1"),
+            operationId: opA
+        ).Revision;
+        hop2OldRev.RevisionNumber = 1;
+
+        var evtU1Current = MakeUsageEvent(
+            u1Id,
+            opA,
+            BoilStepId,
+            eventId: DeterministicGuid("hist-filter-evt-u1-cur")
+        );
+        var evtU2Current = MakeUsageEvent(
+            u2Id,
+            opB,
+            OtherStepId,
+            eventId: DeterministicGuid("hist-filter-evt-u2-cur")
+        );
+        var evtU1Old = MakeUsageEvent(
+            u1Id,
+            opB,
+            OtherStepId,
+            eventId: DeterministicGuid("hist-filter-evt-u1-old")
+        );
+        var evtU2Old = MakeUsageEvent(
+            u2Id,
+            opA,
+            BoilStepId,
+            eventId: DeterministicGuid("hist-filter-evt-u2-old")
+        );
+
+        var allRevisions = new[]
+        {
+            hop1Current.Revision,
+            hop2Current.Revision,
+            hop1OldRev,
+            hop2OldRev,
+        };
+        var allEvents = new[] { evtU1Current, evtU2Current, evtU1Old, evtU2Old };
+
+        innerUow.RegisterTable([hop1Current.Usage, hop2Current.Usage]);
+        innerUow.RegisterTable(allRevisions);
+        innerUow.RegisterTable(allEvents);
+
+        // Observe UsageEventProjection items directly from the writer's actual query enumeration
+        // BEFORE in-memory activePairs filtering, without executing any additional query.
+        var countingUow = new CountingUnitOfWork(innerUow);
+        var observedEventIds = new List<Guid>();
+        countingUow.OnObservedElement = item =>
+        {
+            if (item is BrewActualResultWriter.UsageEventProjection proj)
+            {
+                observedEventIds.Add(proj.Id);
+            }
+        };
+
+        var res = await new BrewActualResultWriter(countingUow, CreateRealCalculator()).StageAsync(
+            DefaultContext()
+        );
+
+        Assert.True(res.IsSuccess, $"Unexpected error: {res.Error}");
+        Assert.Equal(1, countingUow.MaterializationCounts[typeof(BrewEventRow)]);
+
+        // Exactly both current event IDs (preserving multiplicity), zero historical IDs
+        Assert.Equal(2, observedEventIds.Count);
+        Assert.Equal(
+            new[] { evtU1Current.Id, evtU2Current.Id }.OrderBy(x => x),
+            observedEventIds.OrderBy(x => x)
+        );
+        Assert.DoesNotContain(evtU1Old.Id, observedEventIds);
+        Assert.DoesNotContain(evtU2Old.Id, observedEventIds);
+
+        // Writer behavior remains intact
+        var calcRow = Assert.Single(countingUow.AddedEntities.OfType<BrewCalculationRow>());
+        Assert.Equal(41.52m, calcRow.Ibu);
+        var onlyUsage = Assert.Single(countingUow.AddedEntities.OfType<CalculationUsageInputRow>());
+        Assert.Equal(hop1Current.Revision.Id, onlyUsage.UsageRevisionId);
+
+        // Negative sensitivity control: passing all 4 revision IDs through real BuildUsageEventsBatchQueryable
+        // yields all 4 event IDs (proving the projection filter is what excludes historical rows)
+        var controlObservedIds = BrewActualResultWriter
+            .BuildUsageEventsBatchQueryable(
+                allEvents.AsQueryable(),
+                allRevisions.AsQueryable(),
+                OwnerId,
+                SessionId,
+                [hop1Current.Revision.Id, hop2Current.Revision.Id, hop1OldRev.Id, hop2OldRev.Id]
+            )
+            .Select(p => p.Id)
+            .ToList();
+
+        Assert.Equal(4, controlObservedIds.Count);
+        Assert.Equal(
+            new[] { evtU1Current.Id, evtU2Current.Id, evtU1Old.Id, evtU2Old.Id }.OrderBy(x => x),
+            controlObservedIds.OrderBy(x => x)
+        );
+    }
+
     private static void RegisterStandardGravityAndVolume(RepositoryTestUnitOfWork uow)
     {
         var og = MakeHydrometerMeasurement("OG", 1.050m, "PostBoil", "BeforeAlcohol");
