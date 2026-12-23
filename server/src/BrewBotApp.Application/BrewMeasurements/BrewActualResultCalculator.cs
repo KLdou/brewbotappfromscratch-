@@ -353,24 +353,6 @@ public sealed partial class BrewActualResultCalculator(
     private static bool HasSubMicrosecondPrecision(DateTimeOffset? value) =>
         value.HasValue && value.Value.UtcTicks % 10L != 0L;
 
-    internal static bool FitsNumeric18_6(decimal value)
-    {
-        var absText = Math.Abs(value).ToString(CultureInfo.InvariantCulture);
-        var dotIndex = absText.IndexOf('.', StringComparison.Ordinal);
-        string intPart;
-        string fracPart;
-        if (dotIndex < 0)
-        {
-            intPart = absText;
-            fracPart = string.Empty;
-        }
-        else
-        {
-            intPart = absText[..dotIndex];
-            fracPart = absText[(dotIndex + 1)..].TrimEnd('0');
-        }
-
-        intPart = intPart.TrimStart('0');
-        return fracPart.Length <= 6 && intPart.Length <= 12;
-    }
+    internal static bool FitsNumeric18_6(decimal value) =>
+        BrewMeasurementNumeric.FitsNumeric18_6(value);
 }
