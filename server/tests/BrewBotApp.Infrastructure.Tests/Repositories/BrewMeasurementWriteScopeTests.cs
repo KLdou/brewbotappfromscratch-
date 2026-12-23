@@ -10,6 +10,7 @@ using BrewBotApp.Infrastructure.Persistence.Models.Identity;
 using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
 using BrewBotApp.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 
 namespace BrewBotApp.Infrastructure.Tests.Repositories;
 
@@ -359,6 +360,128 @@ public sealed class BrewMeasurementWriteScopeTests
         var ok = await repo.RecordAsync(ownerId, recordCmd);
         Assert.True(ok.IsSuccess, $"Expected success after cleaning caller changes: {ok.Error}");
         Assert.Equal(1, session.CommitCount);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Dirty_attached_clr_mutation_runs_single_change_detection_pass_at_entry_for_auto_enabled_and_disabled(
+        bool autoDetectChangesEnabled
+    )
+    {
+        var locks = new List<long>();
+        var db = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(fixedNow, locks);
+        var session = CreateSeededSession(db);
+        var uow = new EfUnitOfWork(session, new FixedTimeProvider(fixedNow));
+        var repo = new BrewMeasurementWriteRepository(
+            uow,
+            db,
+            new UnavailableBrewMeasurementConfirmationContext(),
+            BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
+            new FixedTimeProvider(fixedNow)
+        );
+
+        var unrelatedEquip = new EquipmentRow
+        {
+            Id = Guid.NewGuid(),
+            UserId = otherOwnerId,
+            Kind = "Kettle",
+            Name = "Original Kettle",
+            OperationalStatus = "Serviceable",
+            CreatedAt = fixedNow,
+            UpdatedAt = fixedNow,
+            ConcurrencyVersion = 1L,
+        };
+
+        db.Attach(unrelatedEquip);
+        db.ChangeTracker.AutoDetectChangesEnabled = autoDetectChangesEnabled;
+        unrelatedEquip.Name = "Mutated Ordinary CLR Property";
+
+        var recordCmd = BrewMeasurementWriteRepositoryTests.PrepareRecord(
+            "dirty-detect-rec",
+            sessionId,
+            4,
+            new BrewObservationInput("Density", 1.048m, observedDate, "SG", "Hydrometer")
+        );
+        var reviseCmd = BrewMeasurementWriteRepositoryTests.PrepareRevise(
+            "dirty-detect-rev",
+            sessionId,
+            4,
+            meas1Id,
+            rev1Id,
+            new BrewObservationReplacement(
+                "Density",
+                1.051m,
+                observedDate,
+                "SG",
+                "Hydrometer",
+                null,
+                "UTC",
+                null,
+                "PostBoil",
+                null,
+                "BeforeAlcohol",
+                20m,
+                null
+            )
+        );
+        var selCmd = BrewMeasurementWriteSelectionTests.PrepareSelection(
+            "dirty-detect-sel",
+            sessionId,
+            4,
+            "OG",
+            "Set",
+            meas2Id,
+            rev2Id
+        );
+        var corrCmd = BrewMeasurementWriteCorrectionTests.PrepareCorrect(
+            "dirty-detect-corr",
+            sessionId,
+            4,
+            meas2Id,
+            rev2Id
+        );
+
+        async Task AssertSingleDetectionRejectsAsync(Func<Task> action)
+        {
+            var detectCount = 0;
+            EventHandler<DetectChangesEventArgs> onDetecting = (_, _) => detectCount++;
+
+            db.ChangeTracker.DetectingAllChanges += onDetecting;
+            try
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(action);
+            }
+            finally
+            {
+                db.ChangeTracker.DetectingAllChanges -= onDetecting;
+            }
+
+            Assert.Equal(1, detectCount);
+            Assert.Equal(autoDetectChangesEnabled, db.ChangeTracker.AutoDetectChangesEnabled);
+        }
+
+        await AssertSingleDetectionRejectsAsync(() => repo.RecordAsync(ownerId, recordCmd));
+        await AssertSingleDetectionRejectsAsync(() => repo.ReviseAsync(ownerId, reviseCmd));
+        await AssertSingleDetectionRejectsAsync(() => repo.ChangeSelectionAsync(ownerId, selCmd));
+        await AssertSingleDetectionRejectsAsync(() => repo.CorrectAsync(ownerId, corrCmd));
+
+        Assert.Equal(0, session.BeginCount);
+        Assert.Equal(0, session.FlushCount);
+        Assert.Equal(0, session.CommitCount);
+        Assert.Empty(locks);
+
+        var entry = db.Entry(unrelatedEquip);
+        Assert.Equal(EntityState.Modified, entry.State);
+        Assert.Equal("Mutated Ordinary CLR Property", unrelatedEquip.Name);
+
+        // Recovery after caller clears its own pending change
+        entry.State = EntityState.Detached;
+        var ok = await repo.RecordAsync(ownerId, recordCmd);
+        Assert.True(ok.IsSuccess, $"Expected success after cleaning caller changes: {ok.Error}");
+        Assert.Equal(1, session.CommitCount);
+        Assert.Equal(autoDetectChangesEnabled, db.ChangeTracker.AutoDetectChangesEnabled);
     }
 
     [Fact]

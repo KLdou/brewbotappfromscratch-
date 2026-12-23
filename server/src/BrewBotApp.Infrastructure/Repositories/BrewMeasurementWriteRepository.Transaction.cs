@@ -10,7 +10,11 @@ public sealed partial class BrewMeasurementWriteRepository
         CancellationToken cancellationToken
     )
     {
-        this.dbContext.ChangeTracker.DetectChanges();
+        if (!this.dbContext.ChangeTracker.AutoDetectChangesEnabled)
+        {
+            this.dbContext.ChangeTracker.DetectChanges();
+        }
+
         if (this.dbContext.ChangeTracker.HasChanges())
         {
             throw new InvalidOperationException(

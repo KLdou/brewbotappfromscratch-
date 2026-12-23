@@ -762,6 +762,21 @@ public sealed class BrewMeasurementSlice8BDatabaseTests(OwnedPersistenceFixture 
         Assert.True(commitB.IsSuccess, $"commitB failed: {commitB.Error}");
         Assert.Equal(6L, commitB.Value!.SessionConcurrencyVersion);
 
+        long persistedOgVersionAfterB;
+        await using (var verifyAfterB = this.fixture.CreateRuntimeContext())
+        {
+            var persistedOgAfterB = await verifyAfterB
+                .Set<BrewMeasurementSelectionRow>()
+                .AsNoTracking()
+                .Where(s =>
+                    s.UserId == ownerId && s.BrewSessionId == seeded.SessionId && s.Role == "OG"
+                )
+                .Select(s => new { s.MeasurementId, s.ConcurrencyVersion })
+                .SingleAsync();
+            Assert.Equal(rec2.Value.MeasurementId, persistedOgAfterB.MeasurementId);
+            persistedOgVersionAfterB = persistedOgAfterB.ConcurrencyVersion;
+        }
+
         // Without clearing scope A's ChangeTracker: stale version 5 -> Conflict
         var staleA = await selA.ChangeSelectionAsync(
             new ChangeBrewMeasurementSelectionCommand(
@@ -821,6 +836,26 @@ public sealed class BrewMeasurementSlice8BDatabaseTests(OwnedPersistenceFixture 
         Assert.True(commitA.IsSuccess, $"commitA failed: {commitA.Error}");
         Assert.True(commitA.Value!.Committed);
         Assert.Equal(7L, commitA.Value.SessionConcurrencyVersion);
+
+        await using var verifyAfterA = this.fixture.CreateRuntimeContext();
+        var persistedSessionVersion = await verifyAfterA
+            .Set<BrewSessionRow>()
+            .AsNoTracking()
+            .Where(s => s.UserId == ownerId && s.Id == seeded.SessionId)
+            .Select(s => s.ConcurrencyVersion)
+            .SingleAsync();
+        Assert.Equal(7L, persistedSessionVersion);
+
+        var persistedOgAfterA = await verifyAfterA
+            .Set<BrewMeasurementSelectionRow>()
+            .AsNoTracking()
+            .Where(s =>
+                s.UserId == ownerId && s.BrewSessionId == seeded.SessionId && s.Role == "OG"
+            )
+            .Select(s => new { s.MeasurementId, s.ConcurrencyVersion })
+            .SingleAsync();
+        Assert.Equal(rec3.Value.MeasurementId, persistedOgAfterA.MeasurementId);
+        Assert.Equal(persistedOgVersionAfterB + 1L, persistedOgAfterA.ConcurrencyVersion);
     }
 
     private sealed class FailOnSaveInterceptor
