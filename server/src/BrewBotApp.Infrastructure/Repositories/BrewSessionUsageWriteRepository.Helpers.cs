@@ -5,6 +5,7 @@ using BrewBotApp.Application.Common.Commands;
 using BrewBotApp.Application.Inventory.Balances;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
+using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
 using BrewBotApp.Infrastructure.Persistence.Models.Identity;
 using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
@@ -289,19 +290,24 @@ public sealed partial class BrewSessionUsageWriteRepository
                 cancellationToken
             );
 
-    private async Task<CommandError?> ValidateAssumedAvailablePolicyAsync(
+    private async Task<(
+        Guid? ResolvedCanonicalIngredientId,
+        CommandError? Error
+    )> ResolveAndValidateAssumedAvailableAsync(
         Guid ownerId,
         Guid brewPlanId,
         Guid planRevisionId,
-        Guid? canonicalIngredientId,
+        Guid? requestedCanonicalIngredientId,
         Guid? planIngredientId,
         CancellationToken cancellationToken
     )
     {
-        string? planIngStockMode = null;
+        Guid? resolvedCanonicalId = requestedCanonicalIngredientId;
+        var planLineAuthorizes = false;
+
         if (planIngredientId.HasValue)
         {
-            planIngStockMode = await this
+            var planLine = await this
                 .unitOfWork.GetTable<BrewPlanIngredientRow>()
                 .AsNoTracking()
                 .Where(pi =>
@@ -310,43 +316,92 @@ public sealed partial class BrewSessionUsageWriteRepository
                     && pi.PlanRevisionId == planRevisionId
                     && pi.Id == planIngredientId.Value
                 )
-                .Select(pi => pi.StockMode)
+                .Select(pi => new { pi.StockMode, pi.CanonicalIngredientId })
                 .SingleOrDefaultAsync(cancellationToken);
+
+            if (planLine is null)
+            {
+                return (null, new CommandError(CommandFailureKind.NotFound, "PlanIngredientId"));
+            }
+
+            if (planLine.CanonicalIngredientId.HasValue)
+            {
+                if (
+                    requestedCanonicalIngredientId.HasValue
+                    && requestedCanonicalIngredientId.Value != planLine.CanonicalIngredientId.Value
+                )
+                {
+                    return (
+                        null,
+                        new CommandError(CommandFailureKind.InvalidRequest, "CanonicalIngredientId")
+                    );
+                }
+
+                resolvedCanonicalId =
+                    requestedCanonicalIngredientId ?? planLine.CanonicalIngredientId;
+                planLineAuthorizes = string.Equals(
+                    planLine.StockMode,
+                    stockModeAssumed,
+                    StringComparison.Ordinal
+                );
+            }
+            else if (!requestedCanonicalIngredientId.HasValue)
+            {
+                resolvedCanonicalId = null;
+                planLineAuthorizes = string.Equals(
+                    planLine.StockMode,
+                    stockModeAssumed,
+                    StringComparison.Ordinal
+                );
+            }
         }
 
-        if (canonicalIngredientId.HasValue)
+        if (resolvedCanonicalId.HasValue)
         {
+            var canonicalExists = await this
+                .unitOfWork.GetTable<CanonicalIngredientRow>()
+                .AsNoTracking()
+                .AnyAsync(c => c.Id == resolvedCanonicalId.Value, cancellationToken);
+
+            if (!canonicalExists)
+            {
+                return (
+                    null,
+                    new CommandError(CommandFailureKind.NotFound, "CanonicalIngredientId")
+                );
+            }
+
             var policyMode = await this
                 .unitOfWork.GetTable<IngredientStockPolicyRow>()
                 .AsNoTracking()
                 .Where(p =>
-                    p.UserId == ownerId && p.CanonicalIngredientId == canonicalIngredientId.Value
+                    p.UserId == ownerId && p.CanonicalIngredientId == resolvedCanonicalId.Value
                 )
                 .Select(p => p.Mode)
                 .SingleOrDefaultAsync(cancellationToken);
 
             if (string.Equals(policyMode, stockModeTracked, StringComparison.Ordinal))
             {
-                return new CommandError(CommandFailureKind.Conflict, "StockMode");
+                return (null, new CommandError(CommandFailureKind.Conflict, "StockMode"));
             }
 
             if (
                 string.Equals(policyMode, stockModeAssumed, StringComparison.Ordinal)
-                || string.Equals(planIngStockMode, stockModeAssumed, StringComparison.Ordinal)
+                || planLineAuthorizes
             )
             {
-                return null;
+                return (resolvedCanonicalId, null);
             }
 
-            return new CommandError(CommandFailureKind.Conflict, "StockMode");
+            return (null, new CommandError(CommandFailureKind.Conflict, "StockMode"));
         }
 
-        if (string.Equals(planIngStockMode, stockModeAssumed, StringComparison.Ordinal))
+        if (planLineAuthorizes)
         {
-            return null;
+            return (null, null);
         }
 
-        return new CommandError(CommandFailureKind.Conflict, "StockMode");
+        return (null, new CommandError(CommandFailureKind.Conflict, "StockMode"));
     }
 
     private Task<Guid?> LoadLatestValuationIdAsync(

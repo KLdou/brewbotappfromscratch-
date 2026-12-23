@@ -99,24 +99,6 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
         }
 
         var session = sessionRow!;
-        if (
-            command.PlanIngredientId.HasValue
-            && !await this.PlanIngredientExistsAsync(
-                ownerId,
-                session.BrewPlanId,
-                session.PlanRevisionId,
-                command.PlanIngredientId.Value,
-                cancellationToken
-            )
-        )
-        {
-            return await RollbackCleanAndFailAsync(
-                transaction,
-                new CommandError(CommandFailureKind.NotFound, "PlanIngredientId"),
-                cancellationToken
-            );
-        }
-
         var now = InventoryAuditJson.TruncateToUtcMicroseconds(this.timeProvider.GetUtcNow());
         var isTracked = string.Equals(
             command.StockMode,
@@ -125,8 +107,27 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
         );
 
         InventoryItemRow? package = null;
+        Guid? resolvedAssumedCanonicalId = null;
         if (isTracked)
         {
+            if (
+                command.PlanIngredientId.HasValue
+                && !await this.PlanIngredientExistsAsync(
+                    ownerId,
+                    session.BrewPlanId,
+                    session.PlanRevisionId,
+                    command.PlanIngredientId.Value,
+                    cancellationToken
+                )
+            )
+            {
+                return await RollbackCleanAndFailAsync(
+                    transaction,
+                    new CommandError(CommandFailureKind.NotFound, "PlanIngredientId"),
+                    cancellationToken
+                );
+            }
+
             var (loadedPkg, pkgError) = await this.LoadOwnedPackageForUsageAsync(
                 ownerId,
                 command.InventoryItemId!.Value,
@@ -152,7 +153,7 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
         }
         else
         {
-            var policyError = await this.ValidateAssumedAvailablePolicyAsync(
+            var (resolvedId, policyError) = await this.ResolveAndValidateAssumedAvailableAsync(
                 ownerId,
                 session.BrewPlanId,
                 session.PlanRevisionId,
@@ -164,6 +165,8 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
             {
                 return await RollbackCleanAndFailAsync(transaction, policyError, cancellationToken);
             }
+
+            resolvedAssumedCanonicalId = resolvedId;
         }
 
         var warnings = BuildUsageWarnings(
@@ -263,7 +266,7 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
             : command.OriginalName!;
         var effectiveCanonicalId = isTracked
             ? package!.CanonicalIngredientId
-            : command.CanonicalIngredientId;
+            : resolvedAssumedCanonicalId;
         var effectiveKind = command.IngredientKind ?? package?.IngredientKind;
         var effectiveMfg = command.ManufacturerName ?? package?.ManufacturerName;
         var effectiveCountry = command.CountryOfOrigin ?? package?.CountryOfOrigin;

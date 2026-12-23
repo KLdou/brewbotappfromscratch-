@@ -10,6 +10,7 @@ using BrewBotApp.BrewingCalculations.Units;
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Communication;
+using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
 using BrewBotApp.Infrastructure.Persistence.Models.Identity;
 using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
@@ -19,7 +20,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace BrewBotApp.Infrastructure.Tests.Repositories;
 
-public sealed class BrewSessionUsageAutoRecalculationTests
+public sealed partial class BrewSessionUsageAutoRecalculationTests
 {
     private static readonly Guid ownerId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1");
     private static readonly Guid sessionId = Guid.Parse("88888888-8888-8888-8888-888888888801");
@@ -832,6 +833,17 @@ public sealed class BrewSessionUsageAutoRecalculationTests
                 Stage = "Boil",
             }
         );
+        session.CanonicalIngredients.Add(
+            new CanonicalIngredientRow
+            {
+                Id = canonicalHopId,
+                CanonicalKey = "cascade",
+                Kind = "Hop",
+                Name = "Cascade",
+                Aliases = [],
+                DefaultStockMode = "Tracked",
+            }
+        );
         session.Sessions.Add(
             new BrewSessionRow
             {
@@ -1079,6 +1091,7 @@ public sealed class BrewSessionUsageAutoRecalculationTests
         public List<OperationPlanImpactRow> PlanImpacts { get; } = [];
         public List<InventoryValuationRow> Valuations { get; } = [];
         public List<IngredientStockPolicyRow> StockPolicies { get; } = [];
+        public List<CanonicalIngredientRow> CanonicalIngredients { get; } = [];
         public List<BrewMeasurementSelectionRow> Selections { get; } = [];
         public List<BrewMeasurementRow> Measurements { get; } = [];
         public List<MeasurementRevisionRow> MeasurementRevisions { get; } = [];
@@ -1201,6 +1214,12 @@ public sealed class BrewSessionUsageAutoRecalculationTests
             {
                 return (IQueryable<T>)
                     new TestAsyncEnumerable<IngredientStockPolicyRow>(this.StockPolicies);
+            }
+
+            if (typeof(T) == typeof(CanonicalIngredientRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<CanonicalIngredientRow>(this.CanonicalIngredients);
             }
 
             if (typeof(T) == typeof(BrewMeasurementSelectionRow))

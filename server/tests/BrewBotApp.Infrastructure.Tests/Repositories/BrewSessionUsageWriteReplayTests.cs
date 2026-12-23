@@ -7,6 +7,7 @@ using BrewBotApp.Application.Common.Commands;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
+using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
 using BrewBotApp.Infrastructure.Persistence.Models.Identity;
 using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
@@ -589,6 +590,17 @@ public sealed class BrewSessionUsageWriteReplayTests
                 Stage = "Boil",
             }
         );
+        uow.CanonicalIngredients.Add(
+            new CanonicalIngredientRow
+            {
+                Id = canonicalHopId,
+                CanonicalKey = "magnum",
+                Kind = "Hop",
+                Name = "Magnum",
+                Aliases = [],
+                DefaultStockMode = "Tracked",
+            }
+        );
     }
 
     private static void SeedPackage(
@@ -641,6 +653,7 @@ public sealed class BrewSessionUsageWriteReplayTests
         public List<OperationPlanImpactRow> PlanImpacts { get; } = [];
         public List<InventoryValuationRow> Valuations { get; } = [];
         public List<IngredientStockPolicyRow> StockPolicies { get; } = [];
+        public List<CanonicalIngredientRow> CanonicalIngredients { get; } = [];
         public int SaveChangesCallCount { get; private set; }
         public CapturingTransaction? LastTransaction { get; private set; }
 
@@ -748,6 +761,12 @@ public sealed class BrewSessionUsageWriteReplayTests
             {
                 return (IQueryable<T>)
                     new TestAsyncEnumerable<IngredientStockPolicyRow>(this.StockPolicies);
+            }
+
+            if (typeof(T) == typeof(CanonicalIngredientRow))
+            {
+                return (IQueryable<T>)
+                    new TestAsyncEnumerable<CanonicalIngredientRow>(this.CanonicalIngredients);
             }
 
             throw new NotSupportedException($"Unexpected table {typeof(T).Name}");
