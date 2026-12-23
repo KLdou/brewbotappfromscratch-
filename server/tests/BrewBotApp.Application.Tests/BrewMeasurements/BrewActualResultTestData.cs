@@ -28,6 +28,36 @@ internal static class BrewActualResultTestData
         return new BrewActualResultCalculator(correctionService, measurementCalc, recipeCalc);
     }
 
+    public static (
+        BrewActualResultCalculator Calc,
+        RecordingRecipeCalculator Recorder
+    ) CreateRecordingCalculator()
+    {
+        var measCalc = new MeasurementCorrectionCalculator();
+        var corrSvc = new BrewMeasurementCorrectionService(
+            measCalc,
+            new UnitConversionCalculator()
+        );
+        var recorder = new RecordingRecipeCalculator(new BrewRecipeAndBatchCalculator());
+        return (new BrewActualResultCalculator(corrSvc, measCalc, recorder), recorder);
+    }
+
+    public static BrewActualResultFacts BaseFactsWithUsages(
+        params BrewActualResultUsage[] usages
+    ) =>
+        new(
+            UserId,
+            SessionId,
+            [
+                HydrometerSelection("OG", 1.050m, "PostBoil", "BeforeAlcohol"),
+                HydrometerSelection("FG", 1.010m, "Fermentation", "AlcoholPresent"),
+                HydrometerSelection("PreBoilGravity", 1.050m, "PreBoil", "BeforeAlcohol"),
+                VolumeSelection("PostBoilVolume", 20000m, "ml", "PostBoil"),
+            ],
+            CompletedBoilStep(),
+            usages
+        );
+
     public static BrewActualResultBoilStep CompletedBoilStep(
         DateTimeOffset? start = null,
         DateTimeOffset? end = null,

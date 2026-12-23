@@ -357,6 +357,20 @@ public sealed class BrewActualResultInputBoundaryTests
             conflictRes.Value.MissingInputCodes
         );
         Assert.Equal(2, conflictRes.Value.UsageInputs.Count);
+        var actualConflictPairs = conflictRes
+            .Value.UsageInputs.Select(u => (u.UsageId, u.UsageRevisionId))
+            .OrderBy(p => p.UsageId)
+            .ThenBy(p => p.UsageRevisionId)
+            .ToArray();
+        var expectedConflictPairs = new[]
+        {
+            (hop1.UsageId, UsageRevisionId: hop1.RevisionId),
+            (hopInsideOtherStep.UsageId, UsageRevisionId: hopInsideOtherStep.RevisionId),
+        }
+            .OrderBy(p => p.UsageId)
+            .ThenBy(p => p.UsageRevisionId)
+            .ToArray();
+        Assert.Equal(expectedConflictPairs, actualConflictPairs);
 
         // Known Hop outside interval (+1 us) without conflict -> excluded cleanly
         var hopOutsideNoConflict = HopUsage(
@@ -515,34 +529,4 @@ public sealed class BrewActualResultInputBoundaryTests
         Assert.Null(outNull.EffectiveAlphaAcidPercent);
         Assert.Equal("Unknown", outNull.EffectiveAlphaAcidPercentSource);
     }
-
-    private static (
-        BrewActualResultCalculator Calc,
-        RecordingRecipeCalculator Recorder
-    ) CreateRecordingCalculator()
-    {
-        var measCalc = new MeasurementCorrectionCalculator();
-        var corrSvc = new BrewMeasurementCorrectionService(
-            measCalc,
-            new UnitConversionCalculator()
-        );
-        var recorder = new RecordingRecipeCalculator(new BrewRecipeAndBatchCalculator());
-        return (new BrewActualResultCalculator(corrSvc, measCalc, recorder), recorder);
-    }
-
-    private static BrewActualResultFacts BaseFactsWithUsages(
-        params BrewActualResultUsage[] usages
-    ) =>
-        new(
-            UserId,
-            SessionId,
-            [
-                HydrometerSelection("OG", 1.050m, "PostBoil", "BeforeAlcohol"),
-                HydrometerSelection("FG", 1.010m, "Fermentation", "AlcoholPresent"),
-                HydrometerSelection("PreBoilGravity", 1.050m, "PreBoil", "BeforeAlcohol"),
-                VolumeSelection("PostBoilVolume", 20000m, "ml", "PostBoil"),
-            ],
-            CompletedBoilStep(),
-            usages
-        );
 }
