@@ -60,7 +60,7 @@
 | `InvalidRequest` | `command`, `IdempotencyKey`, `BrewSessionId`, `ExpectedSessionConcurrencyVersion`. |
 | `NotFound` | `BrewSessionId` (отсутствует или чужая варка). |
 | `Conflict` | `BrewSessionId` (`Cancelled` или архивная варка), `ExpectedSessionConcurrencyVersion` (несовпадение или `long.MaxValue`), `IdempotencyKey` (иное намерение, незавершённая операция или конкурентный дубликат ключа). |
-| `InvalidData` | `Status`, `BrewPlanId`, `SessionConcurrencyVersion`, ошибки целостности фактов в `StageAsync` (например `CurrentCalculationId`, `BoilStepId`, `Selections`, `Usages`), `IdempotencyKey` (повреждение аудита/неизменяемого графа при replay). |
+| `InvalidData` | `Status`, `BrewPlanId`, `SessionConcurrencyVersion`, ошибки целостности фактов и снимка в `StageAsync` (например `CurrentCalculationId`, `BoilStepId`, `Selections`, `Usages`, `CalculationSnapshot` — если `MissingInputCodes` равен `null`, содержит `null`, пустые или пробельные строки либо повторы по `Ordinal`. Проверка выполняется до записи; пустой список допустим, порядок и регистр сохраняются), `IdempotencyKey` (повреждение аудита/неизменяемого графа при replay). |
 
 ### Пример вызова
 

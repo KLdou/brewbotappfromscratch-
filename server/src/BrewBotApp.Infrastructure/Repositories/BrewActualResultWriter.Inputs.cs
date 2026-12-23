@@ -26,7 +26,7 @@ public sealed partial class BrewActualResultWriter
             || snapshot.ColorEbc.HasValue
             || snapshot.MeasurementInputs is null
             || snapshot.UsageInputs is null
-            || snapshot.MissingInputCodes is null
+            || !AreValidMissingInputCodes(snapshot.MissingInputCodes)
             || snapshot.MeasurementInputs.Count != loadedMeasurements.Selections.Count
         )
         {
@@ -284,6 +284,30 @@ public sealed partial class BrewActualResultWriter
                 UsageInputs: usageInputReceipts
             )
         );
+    }
+
+    private static bool AreValidMissingInputCodes(IReadOnlyList<string>? codes)
+    {
+        if (codes is null)
+        {
+            return false;
+        }
+
+        if (codes.Count == 0)
+        {
+            return true;
+        }
+
+        var seen = new HashSet<string>(codes.Count, StringComparer.Ordinal);
+        foreach (var code in codes)
+        {
+            if (string.IsNullOrWhiteSpace(code) || !seen.Add(code))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool MatchesLoadedBoilStep(
