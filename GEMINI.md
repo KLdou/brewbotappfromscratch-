@@ -5,7 +5,8 @@ for file mode, [the file protocol](docs/agent-file-protocol.md). These are the a
 development instructions for this new repository. Old BrewBotApp contracts are references only.
 
 - Follow [Context and shell output](AGENTS.md#context-and-shell-output) during discovery,
-  implementation and verification. Return one test summary line, up to three on failure.
+  implementation and verification. Verify each expected child run separately. Return one
+  summary line per test batch, up to three lines / 500 characters per failed batch.
 - Work only in the primary checkout `D:\Projects\brewbotappfromscratch` on the ordinary feature
   branch named by Codex. Do not create linked worktrees unless the user explicitly requests them.
   Never use the old migration mailbox or modify old application data.
@@ -25,8 +26,8 @@ development instructions for this new repository. Old BrewBotApp contracts are r
 - During RUNNING, Gemini alone writes task files. Complete all verification and reports and stop
   all task commands and writes before publishing RESULT.
   While you implement or correct the current task, Codex drafts the next plan separately
-  from committed sources. Leave its files alone. Only a new READY after the current handoff
-  authorizes work on a correction or the next task.
+  from committed sources. Leave its files alone. In file mode claim the next READY before
+  working; in manual mode wait for the forwarded assignment per the collaboration policy.
 - After publishing RESULT, follow [scripted wait](docs/agent-file-protocol.md#scripted-wait)
   with the shared PowerShell monitor. Repeat after TIMEOUT; on fresh READY independently
   validate and claim the assignment. Do not spawn a model solely for polling.

@@ -42,6 +42,8 @@
 - For tests, capture stdout and stderr before they reach chat. Save each runner's exit code
   before summarizing. Use current-run TRX or verified counters. Never pipe a live run to
   `Select-Object -First`. A failed runner, missing results or zero executed tests cannot pass.
+  Check each expected child run separately: require its exit 0 and current results with
+  `executed > 0` and no failures. Wrapper success or a positive total including skips is insufficient.
 - Return **one line per test batch** with scope, status, passed/failed/skipped counts, elapsed
   time and exit code. On failure add only the first failing test or setup error and a log path
   (three lines, 500 characters total). Use `?` for unavailable values. Apply the same limit
@@ -175,7 +177,8 @@
 - While the selected executor implements or corrects the current task, Codex starts drafting
   the next authorized task in the same workstream. Identify dependencies, paths, scenarios,
   exclusions and verification commands. Mark assumptions that depend on pending changes.
-  Keep the file monitor running. Reconcile the draft with the accepted commit and check
+  Keep the monitor running only in file mode; otherwise use the selected transport
+  per the collaboration policy. Reconcile the draft with the accepted commit and check
   ExternalReview before handing it off. Corrections to the current task take priority.
   Codex may also clarify scope and prepare tests for the next authorized task,
   optionally in a separate Codex preparation thread. Record exact nonoverlapping file ownership
