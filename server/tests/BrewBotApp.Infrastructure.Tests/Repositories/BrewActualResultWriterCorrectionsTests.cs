@@ -271,20 +271,30 @@ public sealed class BrewActualResultWriterCorrectionsTests
 
         var ogCorr = stagedCorrs.Single(c => c.MeasurementRevisionId == ogRevId);
         Assert.NotEqual(prevOgCorrId, ogCorr.Id);
+        Assert.Equal(OwnerId, ogCorr.UserId);
+        Assert.Equal(SessionId, ogCorr.BrewSessionId);
         Assert.Equal("Unavailable", ogCorr.State);
         Assert.Equal("refractometer_wcf", ogCorr.FormulaKey);
+        Assert.Equal("1.0.0", ogCorr.FormulaVersion);
         Assert.Equal("UnsupportedInstrumentOffsetUnit", ogCorr.UnavailableReason);
         Assert.Null(ogCorr.CorrectedValue);
+        Assert.Null(ogCorr.CorrectedUnit);
+        Assert.Null(ogCorr.OriginalExtractRevisionId);
+        Assert.Null(ogCorr.OriginalExtractBrix);
         Assert.Equal(OperationAtUtc, ogCorr.CreatedAt);
 
         var fgCorr = stagedCorrs.Single(c => c.MeasurementRevisionId == fgRevId);
         Assert.NotEqual(prevFgCorrId, fgCorr.Id);
+        Assert.Equal(OwnerId, fgCorr.UserId);
+        Assert.Equal(SessionId, fgCorr.BrewSessionId);
         Assert.Equal("Unavailable", fgCorr.State);
         Assert.Equal("refractometer_terrill_cubic", fgCorr.FormulaKey);
+        Assert.Equal("1.0.0", fgCorr.FormulaVersion);
         Assert.Equal("UnavailableOriginalGravity", fgCorr.UnavailableReason);
         Assert.Equal(ogRevId, fgCorr.OriginalExtractRevisionId);
         Assert.Null(fgCorr.OriginalExtractBrix);
         Assert.Null(fgCorr.CorrectedValue);
+        Assert.Null(fgCorr.CorrectedUnit);
         Assert.Equal(OperationAtUtc, fgCorr.CreatedAt);
 
         var stagedInputs = uow.AddedEntities.OfType<CalculationMeasurementInputRow>().ToList();
@@ -350,7 +360,17 @@ public sealed class BrewActualResultWriterCorrectionsTests
         var newFgCorr = uow
             .AddedEntities.OfType<MeasurementCorrectionRow>()
             .Single(c => c.MeasurementRevisionId == fgRev);
+        Assert.Equal(fgInput.CorrectionId, newFgCorr.Id);
+        Assert.Equal(OwnerId, newFgCorr.UserId);
+        Assert.Equal(SessionId, newFgCorr.BrewSessionId);
+        Assert.Equal("refractometer_terrill_cubic", newFgCorr.FormulaKey);
+        Assert.Equal("1.0.0", newFgCorr.FormulaVersion);
+        Assert.Equal("Calculated", newFgCorr.State);
+        Assert.Equal(1.01117m, newFgCorr.CorrectedValue);
+        Assert.Equal("SG", newFgCorr.CorrectedUnit);
         Assert.Equal(ogRev2, newFgCorr.OriginalExtractRevisionId);
         Assert.Equal(12.500m, newFgCorr.OriginalExtractBrix);
+        Assert.Null(newFgCorr.UnavailableReason);
+        Assert.Equal(OperationAtUtc, newFgCorr.CreatedAt);
     }
 }

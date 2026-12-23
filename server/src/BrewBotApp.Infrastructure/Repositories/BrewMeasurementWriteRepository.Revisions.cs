@@ -197,7 +197,7 @@ public sealed partial class BrewMeasurementWriteRepository
         }
 
         var currentSnapshot = BuildSnapshotFromRevision(measurement.Kind, currentRevision);
-        if (AreSnapshotsEqual(currentSnapshot, proposedSnapshot!))
+        if (currentSnapshot == proposedSnapshot!)
         {
             return await RollbackCleanAndFailAsync(
                 transaction,
@@ -747,23 +747,5 @@ public sealed partial class BrewMeasurementWriteRepository
         );
 
     private static bool AreSnapshotsEqual(BrewObservationSnapshot a, BrewObservationSnapshot b) =>
-        string.Equals(a.Kind, b.Kind, StringComparison.Ordinal)
-        && a.RawValue == b.RawValue
-        && string.Equals(a.RawUnit, b.RawUnit, StringComparison.Ordinal)
-        && string.Equals(a.Stage, b.Stage, StringComparison.Ordinal)
-        && a.StepId == b.StepId
-        && string.Equals(a.Method, b.Method, StringComparison.Ordinal)
-        && a.DeviceId == b.DeviceId
-        && string.Equals(a.DeviceNameSnapshot, b.DeviceNameSnapshot, StringComparison.Ordinal)
-        && a.TemperatureC == b.TemperatureC
-        && a.ObservedOn == b.ObservedOn
-        && a.ObservedAt == b.ObservedAt
-        && string.Equals(a.ObservedTimeZone, b.ObservedTimeZone, StringComparison.Ordinal)
-        && string.Equals(a.TimePrecision, b.TimePrecision, StringComparison.Ordinal)
-        && string.Equals(a.FermentationContext, b.FermentationContext, StringComparison.Ordinal)
-        && a.InstrumentOffset == b.InstrumentOffset
-        && string.Equals(a.InstrumentOffsetUnit, b.InstrumentOffsetUnit, StringComparison.Ordinal)
-        && a.CalibrationTemperatureC == b.CalibrationTemperatureC
-        && a.WortCorrectionFactor == b.WortCorrectionFactor
-        && string.Equals(a.Notes, b.Notes, StringComparison.Ordinal);
+        a == b;
 }

@@ -114,22 +114,13 @@ public sealed partial class BrewActualResultWriter
                 correctionWasCreated = true;
                 createdCorrectionIds.Add(resolvedCorrectionId);
                 newCorrectionRows.Add(
-                    new MeasurementCorrectionRow
-                    {
-                        Id = resolvedCorrectionId,
-                        UserId = context.OwnerId,
-                        BrewSessionId = context.BrewSessionId,
-                        MeasurementRevisionId = mi.MeasurementRevisionId,
-                        OriginalExtractRevisionId = outcome.OriginalExtractRevisionId,
-                        FormulaKey = outcome.FormulaKey,
-                        FormulaVersion = outcome.FormulaVersion,
-                        State = outcome.State,
-                        CorrectedValue = outcome.CorrectedValue,
-                        CorrectedUnit = outcome.CorrectedUnit,
-                        OriginalExtractBrix = outcome.OriginalExtractBrix,
-                        UnavailableReason = outcome.UnavailableReason,
-                        CreatedAt = context.OperationAtUtc,
-                    }
+                    MeasurementCorrectionRowFactory.Create(
+                        resolvedCorrectionId,
+                        context.OwnerId,
+                        context.BrewSessionId,
+                        outcome,
+                        context.OperationAtUtc
+                    )
                 );
             }
 

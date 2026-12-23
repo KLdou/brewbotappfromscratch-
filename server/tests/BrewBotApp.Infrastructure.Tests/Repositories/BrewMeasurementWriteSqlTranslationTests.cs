@@ -201,23 +201,7 @@ public sealed class BrewMeasurementWriteSqlTranslationTests
             $"Missing exact WHERE predicate in:\n{historySql}"
         );
         // Ensure raw confirmation evidence bytes / message GUID are never directly projected in SELECT
-        var selectEnd = historySql.IndexOf("FROM ", StringComparison.OrdinalIgnoreCase);
-        Assert.True(selectEnd > 0);
-        var selectList = historySql[..selectEnd];
-        Assert.DoesNotMatch(
-            new System.Text.RegularExpressions.Regex(
-                @"""?confirmation_callback_digest""?\s*(?:,|AS\b)",
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase
-            ),
-            selectList
-        );
-        Assert.DoesNotMatch(
-            new System.Text.RegularExpressions.Regex(
-                @"""?confirmation_source_message_id""?\s*(?:,|AS\b)",
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase
-            ),
-            selectList
-        );
+        AssertNoRawConfirmationEvidenceProjected(historySql);
         Assert.DoesNotContain(
             "current_revision_id",
             historySql,
@@ -309,23 +293,7 @@ public sealed class BrewMeasurementWriteSqlTranslationTests
             evidenceSql,
             StringComparison.OrdinalIgnoreCase
         );
-        var evSelectEnd = evidenceSql.IndexOf("FROM ", StringComparison.OrdinalIgnoreCase);
-        Assert.True(evSelectEnd > 0);
-        var evSelect = evidenceSql[..evSelectEnd];
-        Assert.DoesNotMatch(
-            new System.Text.RegularExpressions.Regex(
-                @"""?confirmation_callback_digest""?\s*(?:,|AS\b)",
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase
-            ),
-            evSelect
-        );
-        Assert.DoesNotMatch(
-            new System.Text.RegularExpressions.Regex(
-                @"""?confirmation_source_message_id""?\s*(?:,|AS\b)",
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase
-            ),
-            evSelect
-        );
+        AssertNoRawConfirmationEvidenceProjected(evidenceSql);
         Assert.DoesNotMatch(
             new System.Text.RegularExpressions.Regex(
                 "(?<!confirmation_)source_message_id",
@@ -469,6 +437,69 @@ public sealed class BrewMeasurementWriteSqlTranslationTests
             "unavailable_reason",
             calcInputCorrsSql,
             StringComparison.OrdinalIgnoreCase
+        );
+    }
+
+    [Fact]
+    public void Raw_confirmation_evidence_select_guard_catches_direct_projections_and_allows_derived_expressions()
+    {
+        var forbiddenSqls = new[]
+        {
+            "SELECT d.id, d.confirmation_callback_digest FROM brew.domain_operation AS d",
+            "SELECT d.id, d.\"confirmation_callback_digest\"\nFROM brew.domain_operation AS d",
+            "SELECT d.id, d.\"confirmation_callback_digest\"  \r\nFROM brew.domain_operation AS d",
+            "SELECT d.id, d.confirmation_source_message_id FROM brew.domain_operation AS d",
+            "SELECT d.id, d.\"confirmation_source_message_id\"\nFROM brew.domain_operation AS d",
+            "SELECT d.id, d.\"confirmation_source_message_id\"\r\nFROM brew.domain_operation AS d",
+            "SELECT d.confirmation_callback_digest, d.id FROM brew.domain_operation AS d",
+            "SELECT d.\"confirmation_source_message_id\", d.id FROM brew.domain_operation AS d",
+            "SELECT d.id, d.confirmation_callback_digest AS digest FROM brew.domain_operation AS d",
+            "SELECT d.id, d.\"confirmation_source_message_id\" AS \"msg_id\"\nFROM brew.domain_operation AS d",
+            "SELECT d.id, d.\"confirmation_callback_digest\"\nFROM\nbrew.domain_operation AS d",
+        };
+
+        foreach (var sql in forbiddenSqls)
+        {
+            Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+                AssertNoRawConfirmationEvidenceProjected(sql)
+            );
+        }
+
+        var allowedSqls = new[]
+        {
+            "SELECT d.id, length(d.\"confirmation_callback_digest\") = 32 AS has_digest FROM brew.domain_operation AS d",
+            "SELECT d.id, d.\"confirmation_callback_digest\" IS NOT NULL AS has_digest\nFROM brew.domain_operation AS d",
+            "SELECT d.id, d.\"confirmation_source_message_id\" IS NOT NULL AND d.\"confirmation_source_message_id\" <> '00000000-0000-0000-0000-000000000000' AS has_msg\nFROM brew.domain_operation AS d",
+        };
+
+        foreach (var sql in allowedSqls)
+        {
+            AssertNoRawConfirmationEvidenceProjected(sql);
+        }
+    }
+
+    private static void AssertNoRawConfirmationEvidenceProjected(string sql)
+    {
+        var fromMatch = System.Text.RegularExpressions.Regex.Match(
+            sql,
+            @"\bFROM\b",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase
+        );
+        Assert.True(fromMatch.Success && fromMatch.Index > 0);
+        var selectList = sql[..fromMatch.Index];
+        Assert.DoesNotMatch(
+            new System.Text.RegularExpressions.Regex(
+                @"""?confirmation_callback_digest""?\s*(?:,|AS\b|\z)",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase
+            ),
+            selectList
+        );
+        Assert.DoesNotMatch(
+            new System.Text.RegularExpressions.Regex(
+                @"""?confirmation_source_message_id""?\s*(?:,|AS\b|\z)",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase
+            ),
+            selectList
         );
     }
 }

@@ -372,22 +372,13 @@ public sealed partial class BrewMeasurementWriteRepository
     )
     {
         var id = Guid.NewGuid();
-        var row = new MeasurementCorrectionRow
-        {
-            Id = id,
-            UserId = ownerId,
-            MeasurementRevisionId = outcome.MeasurementRevisionId,
-            BrewSessionId = sessionId,
-            OriginalExtractRevisionId = outcome.OriginalExtractRevisionId,
-            FormulaKey = outcome.FormulaKey,
-            FormulaVersion = outcome.FormulaVersion,
-            CorrectedValue = outcome.CorrectedValue,
-            CorrectedUnit = outcome.CorrectedUnit,
-            OriginalExtractBrix = outcome.OriginalExtractBrix,
-            State = outcome.State,
-            UnavailableReason = outcome.UnavailableReason,
-            CreatedAt = createdAt,
-        };
+        var row = MeasurementCorrectionRowFactory.Create(
+            id,
+            ownerId,
+            sessionId,
+            outcome,
+            createdAt
+        );
         var dto = new BrewMeasurementCorrection(
             id,
             outcome.MeasurementRevisionId,
