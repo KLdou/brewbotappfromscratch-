@@ -155,9 +155,21 @@ public sealed partial class BrewSessionBoilStepWriteRepository(
             }
         }
 
+        var isSet = string.Equals(command.Command.Action, "Set", StringComparison.Ordinal);
         if (!stepsById.TryGetValue(command.Command.StepId, out var targetStep))
         {
             await transaction.RollbackCleanAsync(cancellationToken);
+            if (
+                !isSet
+                && session.BoilStepId.HasValue
+                && session.BoilStepId.Value == command.Command.StepId
+            )
+            {
+                return CommandResult<BrewSessionBoilStepResult>.Failure(
+                    new CommandError(CommandFailureKind.InvalidData, "BoilStepId")
+                );
+            }
+
             return CommandResult<BrewSessionBoilStepResult>.Failure(
                 new CommandError(CommandFailureKind.NotFound, "StepId")
             );
@@ -210,7 +222,6 @@ public sealed partial class BrewSessionBoilStepWriteRepository(
             );
         }
 
-        var isSet = string.Equals(command.Command.Action, "Set", StringComparison.Ordinal);
         if (isSet)
         {
             if (
@@ -538,6 +549,14 @@ public sealed partial class BrewSessionBoilStepWriteRepository(
                 null,
                 new CommandError(CommandFailureKind.Conflict, "ExpectedSessionConcurrencyVersion")
             );
+        }
+
+        if (
+            session.CurrentCalculationId.HasValue
+            && session.CurrentCalculationId.Value == Guid.Empty
+        )
+        {
+            return (null, new CommandError(CommandFailureKind.InvalidData, "CurrentCalculationId"));
         }
 
         return (session, null);

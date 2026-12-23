@@ -255,6 +255,7 @@ public sealed partial class BrewSessionBoilStepWriteRepository
             || ev.ConfirmedAt.Value.ToUniversalTime() < previewIssuedAtUtc!.Value
             || ev.ConfirmedAt.Value.ToUniversalTime() > committedUtc
             || ev.ConfirmedAt.Value.ToUniversalTime() >= previewExpiresAtUtc!.Value
+            || committedUtc >= previewExpiresAtUtc.Value
             || hasSourceMessage == hasCallbackDigest
             || (hasSourceMessage && ev.HasEmptyConfirmationSourceMessageId)
             || (hasCallbackDigest && !ev.HasValidConfirmationCallbackDigestLength)

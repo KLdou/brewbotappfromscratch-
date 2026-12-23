@@ -8,7 +8,29 @@ namespace BrewBotApp.Infrastructure.Tests.Repositories;
 
 internal sealed class BrewSessionBoilStepTestSession : IUnitOfWorkSession
 {
+    internal sealed record DurableSessionState(
+        Guid Id,
+        Guid? BoilStepId,
+        Guid? CurrentCalculationId,
+        long ConcurrencyVersion,
+        DateTimeOffset UpdatedAt
+    );
+
+    internal sealed record DurableStoreSnapshot(
+        IReadOnlyList<DurableSessionState> Sessions,
+        IReadOnlyList<DomainOperationRow> Operations,
+        IReadOnlyList<DomainAuditRow> Audits,
+        IReadOnlyList<BrewEventRow> Events,
+        IReadOnlyList<BrewCalculationRow> Calculations,
+        IReadOnlyList<CalculationMeasurementInputRow> CalculationMeasurementInputs,
+        IReadOnlyList<CalculationUsageInputRow> CalculationUsageInputs,
+        IReadOnlyList<MeasurementCorrectionRow> MeasurementCorrections,
+        IReadOnlyList<BrewMeasurementSelectionRow> Selections
+    );
+
     private int flushCalls;
+    private DurableStoreSnapshot? txBeginSnapshot;
+    private DurableStoreSnapshot? committedSnapshot;
 
     public List<DomainOperationRow> Operations { get; } = [];
     public List<DomainAuditRow> Audits { get; } = [];
@@ -79,14 +101,22 @@ internal sealed class BrewSessionBoilStepTestSession : IUnitOfWorkSession
     public bool HasPendingChanges { get; private set; }
     public int FlushFailureAt { get; set; }
     public Exception? FlushFailure { get; set; }
+    public Exception? CommitFailure { get; set; }
     public int FlushCount => this.flushCalls;
+    public int CommitAttemptCount { get; private set; }
     public int CommitCount { get; private set; }
     public int RollbackCount { get; private set; }
     public Action? OnMessageTableAccess { get; set; }
+    public Action<Type>? OnTableAccess { get; set; }
+    public DurableStoreSnapshot DurableState =>
+        this.committedSnapshot ?? this.CaptureCurrentState();
+
+    public void RecordInitialDurableState() => this.committedSnapshot = this.CaptureCurrentState();
 
     public IQueryable<T> GetTable<T>()
         where T : class
     {
+        this.OnTableAccess?.Invoke(typeof(T));
         if (typeof(T) == typeof(DomainOperationRow))
         {
             return (IQueryable<T>)new TestAsyncEnumerable<DomainOperationRow>(this.Operations);
@@ -235,6 +265,8 @@ internal sealed class BrewSessionBoilStepTestSession : IUnitOfWorkSession
     public Task BeginAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        this.txBeginSnapshot = this.CaptureCurrentState();
+        this.committedSnapshot ??= this.txBeginSnapshot;
         return Task.CompletedTask;
     }
 
@@ -254,7 +286,15 @@ internal sealed class BrewSessionBoilStepTestSession : IUnitOfWorkSession
     public Task CommitAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        this.CommitAttemptCount++;
+        if (this.CommitFailure is not null)
+        {
+            throw this.CommitFailure;
+        }
+
         this.CommitCount++;
+        this.committedSnapshot = this.CaptureCurrentState();
+        this.txBeginSnapshot = null;
         return Task.CompletedTask;
     }
 
@@ -262,10 +302,66 @@ internal sealed class BrewSessionBoilStepTestSession : IUnitOfWorkSession
     {
         this.RollbackCount++;
         this.HasPendingChanges = false;
+        if (this.txBeginSnapshot is not null)
+        {
+            this.RestoreSnapshot(this.txBeginSnapshot);
+            this.txBeginSnapshot = null;
+        }
+
         return Task.CompletedTask;
     }
 
     public Task DisposeTransactionAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    private DurableStoreSnapshot CaptureCurrentState() =>
+        new(
+            Sessions: this.Sessions.Select(s => new DurableSessionState(
+                    s.Id,
+                    s.BoilStepId,
+                    s.CurrentCalculationId,
+                    s.ConcurrencyVersion,
+                    s.UpdatedAt
+                ))
+                .ToArray(),
+            Operations: this.Operations.ToArray(),
+            Audits: this.Audits.ToArray(),
+            Events: this.Events.ToArray(),
+            Calculations: this.Calculations.ToArray(),
+            CalculationMeasurementInputs: this.CalculationMeasurementInputs.ToArray(),
+            CalculationUsageInputs: this.CalculationUsageInputs.ToArray(),
+            MeasurementCorrections: this.MeasurementCorrections.ToArray(),
+            Selections: this.Selections.ToArray()
+        );
+
+    private void RestoreSnapshot(DurableStoreSnapshot snapshot)
+    {
+        var byId = snapshot.Sessions.ToDictionary(s => s.Id);
+        foreach (var s in this.Sessions)
+        {
+            if (byId.TryGetValue(s.Id, out var saved))
+            {
+                s.BoilStepId = saved.BoilStepId;
+                s.CurrentCalculationId = saved.CurrentCalculationId;
+                s.ConcurrencyVersion = saved.ConcurrencyVersion;
+                s.UpdatedAt = saved.UpdatedAt;
+            }
+        }
+
+        ReplaceList(this.Operations, snapshot.Operations);
+        ReplaceList(this.Audits, snapshot.Audits);
+        ReplaceList(this.Events, snapshot.Events);
+        ReplaceList(this.Calculations, snapshot.Calculations);
+        ReplaceList(this.CalculationMeasurementInputs, snapshot.CalculationMeasurementInputs);
+        ReplaceList(this.CalculationUsageInputs, snapshot.CalculationUsageInputs);
+        ReplaceList(this.MeasurementCorrections, snapshot.MeasurementCorrections);
+        ReplaceList(this.Selections, snapshot.Selections);
+    }
+
+    private static void ReplaceList<T>(List<T> target, IReadOnlyList<T> source)
+    {
+        target.Clear();
+        target.AddRange(source);
+    }
 }
