@@ -15,6 +15,7 @@ if ([string]::IsNullOrWhiteSpace($Reason)) {
 }
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'TestRunEvidence.ps1')
 Set-Location -LiteralPath $repoRoot
 
 $runId = [Guid]::NewGuid().ToString('N')
@@ -34,11 +35,12 @@ if (-not [string]::IsNullOrWhiteSpace($EnvFile)) {
 $buildLog = Join-Path $artifactDirectory 'build.log'
 $buildExit = 0
 $projectResults = @()
-$expectedTestProjectCount = 0
+$expectedChildren = @()
 $cleanupExit = 0
 $workerProcessorCount = 'not recorded'
 $roundTripCoverageExit = 0
 $roundTripCoverageReport = 'not run'
+$verification = $null
 $supportDll = Join-Path $repoRoot "server/tests/BrewBotApp.TestSupport/bin/$Configuration/net10.0/BrewBotApp.TestSupport.dll"
 
 try {
@@ -53,7 +55,13 @@ try {
             @{ Name = 'postgres'; Path = 'server/tests/BrewBotApp.Postgres.IntegrationTests/BrewBotApp.Postgres.IntegrationTests.csproj'; MaxParallelThreads = $PostgresMaxParallelThreads },
             @{ Name = 'roundtrip'; Path = 'server/tests/BrewBotApp.RoundTrip.IntegrationTests/BrewBotApp.RoundTrip.IntegrationTests.csproj'; MaxParallelThreads = 0 }
         )
-        $expectedTestProjectCount = $projects.Count
+        $expectedChildren = @(foreach ($project in $projects) {
+            [pscustomobject]@{
+                Name             = $project.Name
+                ResultsDirectory = (Join-Path $artifactDirectory "$($project.Name)-results")
+                TrxFileName      = "$($project.Name).trx"
+            }
+        })
 
         $jobs = foreach ($project in $projects) {
             $projectName = $project.Name
@@ -80,11 +88,9 @@ try {
             foreach ($result in $received) { if ($result -is [pscustomobject] -and $result.PSObject.Properties.Name -contains 'ExitCode') { $projectResults += $result } }
             Remove-Job -Job $job
         }
-        $trx = Get-ChildItem -LiteralPath $artifactDirectory -Filter '*.trx' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($null -ne $trx) {
-            $match = [regex]::Match((Get-Content -LiteralPath $trx.FullName -Raw), 'DOTNET_WORKER_PROCESSOR_COUNT=(\d+)')
-            if ($match.Success) { $workerProcessorCount = $match.Groups[1].Value }
-        }
+
+        $verification = Test-ExpectedChildTestRuns -ExpectedChildren $expectedChildren -ActualResults $projectResults
+        $workerProcessorCount = $verification.WorkerProcessorCount
     }
 }
 finally {
@@ -115,48 +121,56 @@ Write-Output "Logical processors: $logicalProcessorCount"
 Write-Output "Test worker Environment.ProcessorCount: $workerProcessorCount"
 Write-Output "Concurrency: bare build -m; independent test projects in parallel; RunConfiguration.MaxCpuCount=0; unit/roundtrip xUnit.MaxParallelThreads=0; postgres xUnit.MaxParallelThreads=$PostgresMaxParallelThreads"
 Write-RedactedLog $buildLog
-foreach ($result in $projectResults) {
-    Write-Output "$($result.Name) test exit: $($result.ExitCode)"
-    Write-RedactedLog $result.Log
+if ($null -ne $verification) {
+    foreach ($globalError in $verification.GlobalErrors) {
+        Write-Output "Child verification error: $globalError"
+    }
+    foreach ($child in $verification.Children) {
+        $exitDisplay = if ($null -eq $child.ExitCode) { 'missing' } else { [string]$child.ExitCode }
+        Write-Output "$($child.Name) test exit: $exitDisplay; total: $($child.Total); executed: $($child.Executed); passed: $($child.PassedCount); failed: $($child.Failed); skipped: $($child.Skipped); outcome: $($child.Outcome)"
+        foreach ($reason in $child.FailureReasons) {
+            Write-Output "  $($child.Name) failure: $reason"
+        }
+        if (-not [string]::IsNullOrWhiteSpace([string]$child.Log)) {
+            Write-RedactedLog $child.Log
+        }
+    }
 }
-        $roundTripResultDirectory = Join-Path $artifactDirectory 'roundtrip-results'
-        $coveragePath = Join-Path $repoRoot 'server/tests/BrewBotApp.RoundTrip.IntegrationTests/persistence-coverage.json'
-        $roundTripCoverageReport = Join-Path $artifactDirectory 'roundtrip-coverage.json'
-        try {
-            $coverage = Get-Content -LiteralPath $coveragePath -Raw | ConvertFrom-Json
-            $passedNames = @()
-            foreach ($trxPath in (Get-ChildItem -LiteralPath $roundTripResultDirectory -Filter '*.trx' -Recurse -ErrorAction Stop)) {
-                [xml]$trxDocument = Get-Content -LiteralPath $trxPath.FullName -Raw
-                $passedNames += @($trxDocument.TestRun.Results.UnitTestResult | Where-Object outcome -eq 'Passed' | ForEach-Object { [string]$_.testName })
-            }
-            $missingProof = @($coverage.tables | Where-Object {
-                $expectedSuffix = "." + [string]$_.test
-                -not (@($passedNames | Where-Object { $_.EndsWith($expectedSuffix, [StringComparison]::Ordinal) }).Count -gt 0)
-            } | ForEach-Object { [string]$_.name })
-            $coverageResult = [pscustomobject]@{
-                expectedTableCount = @($coverage.tables).Count
-                passedRoundTripTestNames = @($passedNames | Sort-Object -Unique)
-                missingPassingProofTables = $missingProof
-                passed = (@($coverage.tables).Count -eq 74 -and $missingProof.Count -eq 0)
-            }
-            $coverageResult | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $roundTripCoverageReport
-            $roundTripCoverageExit = if ($coverageResult.passed) { 0 } else { 1 }
-        }
-        catch {
-            '{"passed":false,"reason":"Coverage manifest or TRX results could not be validated."}' | Set-Content -LiteralPath $roundTripCoverageReport
-            $roundTripCoverageExit = 1
-        }
-        Write-Output "Round-trip coverage validation exit: $roundTripCoverageExit"
-        Write-Output "Round-trip coverage evidence: $roundTripCoverageReport"
+$coveragePath = Join-Path $repoRoot 'server/tests/BrewBotApp.RoundTrip.IntegrationTests/persistence-coverage.json'
+$roundTripCoverageReport = Join-Path $artifactDirectory 'roundtrip-coverage.json'
+try {
+    $coverage = Get-Content -LiteralPath $coveragePath -Raw | ConvertFrom-Json
+    $roundTripChild = if ($null -ne $verification) { $verification.Children | Where-Object Name -eq 'roundtrip' | Select-Object -First 1 } else { $null }
+    if ($null -eq $roundTripChild -or -not $roundTripChild.Passed) {
+        throw 'Round-trip child run did not produce valid passing TRX evidence.'
+    }
+    $passedNames = @($roundTripChild.PassedTestNames)
+    $missingProof = @($coverage.tables | Where-Object {
+        $expectedSuffix = "." + [string]$_.test
+        -not (@($passedNames | Where-Object { $_.EndsWith($expectedSuffix, [StringComparison]::Ordinal) }).Count -gt 0)
+    } | ForEach-Object { [string]$_.name })
+    $coverageResult = [pscustomobject]@{
+        expectedTableCount        = @($coverage.tables).Count
+        passedRoundTripTestNames  = @($passedNames | Sort-Object -Unique)
+        missingPassingProofTables = $missingProof
+        passed                    = (@($coverage.tables).Count -eq 74 -and $missingProof.Count -eq 0)
+    }
+    $coverageResult | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $roundTripCoverageReport
+    $roundTripCoverageExit = if ($coverageResult.passed) { 0 } else { 1 }
+}
+catch {
+    '{"passed":false,"reason":"Coverage manifest or TRX results could not be validated."}' | Set-Content -LiteralPath $roundTripCoverageReport
+    $roundTripCoverageExit = 1
+}
+Write-Output "Round-trip coverage validation exit: $roundTripCoverageExit"
+Write-Output "Round-trip coverage evidence: $roundTripCoverageReport"
 Write-Output "Owned-resource cleanup exit: $cleanupExit"
 Write-RedactedLog (Join-Path $artifactDirectory 'cleanup.log')
 $stopwatch.Stop()
 Write-Output "Elapsed seconds: $([Math]::Round($stopwatch.Elapsed.TotalSeconds, 3))"
 Write-Output "Evidence directory: $artifactDirectory"
 
-$failedTests = @($projectResults | Where-Object { $_.ExitCode -ne 0 }).Count -gt 0
-$incompleteTestRun = $projectResults.Count -ne $expectedTestProjectCount
-if ($buildExit -ne 0 -or $failedTests -or $incompleteTestRun -or $cleanupExit -ne 0 -or $roundTripCoverageExit -ne 0) {
+if ($buildExit -ne 0 -or $null -eq $verification -or -not $verification.Passed -or $cleanupExit -ne 0 -or $roundTripCoverageExit -ne 0) {
     exit 1
 }
 

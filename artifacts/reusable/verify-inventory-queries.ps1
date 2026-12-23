@@ -11,6 +11,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+. (Join-Path $repoRoot 'scripts/TestRunEvidence.ps1')
 Set-Location -LiteralPath $repoRoot
 $runId = [Guid]::NewGuid().ToString('N')
 $stopwatch = [Diagnostics.Stopwatch]::StartNew()
@@ -131,25 +132,21 @@ function Write-RedactedLog([string]$Path) {
     }
 }
 
-$expectedProjectCount = $projects.Count
-$countsValid = $projectResults.Count -eq $expectedProjectCount
-$testRunSummaries = @()
-foreach ($project in $projects) {
-    $result = $projectResults | Where-Object Name -eq $project.Name | Select-Object -First 1
-    $trxFiles = @(Get-ChildItem -LiteralPath (Join-Path $artifactDirectory "$($project.Name)-results") -Filter '*.trx' -Recurse -ErrorAction SilentlyContinue)
-    $total = 0
-    foreach ($trxFile in $trxFiles) {
-        try {
-            [xml]$trx = Get-Content -LiteralPath $trxFile.FullName -Raw
-            $counter = $trx.TestRun.ResultSummary.Counters
-            if ($null -ne $counter) { $total += [int]$counter.total }
-            $workerMatch = [regex]::Match($trx.OuterXml, 'DOTNET_WORKER_PROCESSOR_COUNT=(\d+)')
-            if ($workerMatch.Success) { $workerProcessorCount = $workerMatch.Groups[1].Value }
-        }
-        catch { $countsValid = $false }
+$expectedChildren = @(foreach ($project in $projects) {
+    [pscustomobject]@{
+        Name             = $project.Name
+        ResultsDirectory = (Join-Path $artifactDirectory "$($project.Name)-results")
+        TrxFileName      = "$($project.Name).trx"
     }
-    if ($trxFiles.Count -eq 0 -or $total -le 0 -or $null -eq $result) { $countsValid = $false }
-    $testRunSummaries += [pscustomobject]@{ Name = $project.Name; ExitCode = if ($null -eq $result) { -1 } else { $result.ExitCode }; Tests = $total; TrxFiles = $trxFiles.Count }
+})
+$verification = if ($buildExit -eq 0) {
+    Test-ExpectedChildTestRuns -ExpectedChildren $expectedChildren -ActualResults $projectResults
+}
+else {
+    $null
+}
+if ($null -ne $verification) {
+    $workerProcessorCount = $verification.WorkerProcessorCount
 }
 
 $stopwatch.Stop()
@@ -158,10 +155,20 @@ Write-Output "Logical processors: $([Environment]::ProcessorCount)"
 Write-Output "Test worker Environment.ProcessorCount: $workerProcessorCount"
 Write-Output "Concurrency: bare solution build -m; independent test projects in parallel; VSTest MaxCpuCount=0; xUnit MaxParallelThreads=0"
 Write-RedactedLog $buildLog
-foreach ($summary in $testRunSummaries) {
-    Write-Output "$($summary.Name) test exit: $($summary.ExitCode); tests: $($summary.Tests); TRX files: $($summary.TrxFiles)"
-    $result = $projectResults | Where-Object Name -eq $summary.Name | Select-Object -First 1
-    if ($null -ne $result) { Write-RedactedLog $result.Log }
+if ($null -ne $verification) {
+    foreach ($globalError in $verification.GlobalErrors) {
+        Write-Output "Child verification error: $globalError"
+    }
+    foreach ($child in $verification.Children) {
+        $exitDisplay = if ($null -eq $child.ExitCode) { 'missing' } else { [string]$child.ExitCode }
+        Write-Output "$($child.Name) test exit: $exitDisplay; total: $($child.Total); executed: $($child.Executed); passed: $($child.PassedCount); failed: $($child.Failed); skipped: $($child.Skipped); outcome: $($child.Outcome)"
+        foreach ($reason in $child.FailureReasons) {
+            Write-Output "  $($child.Name) failure: $reason"
+        }
+        if (-not [string]::IsNullOrWhiteSpace([string]$child.Log)) {
+            Write-RedactedLog $child.Log
+        }
+    }
 }
 
 if ([string]::IsNullOrWhiteSpace($PersistenceReason)) {
@@ -184,6 +191,5 @@ else {
 Write-Output "Elapsed seconds: $([Math]::Round($stopwatch.Elapsed.TotalSeconds, 3))"
 Write-Output "Evidence directory: $artifactDirectory"
 
-$failedTests = @($testRunSummaries | Where-Object ExitCode -ne 0).Count -gt 0
-if ($buildExit -ne 0 -or $failedTests -or -not $countsValid -or $cleanupExit -ne 0 -or $getRunnerExit -ne 0) { exit 1 }
+if ($buildExit -ne 0 -or $null -eq $verification -or -not $verification.Passed -or $cleanupExit -ne 0 -or $getRunnerExit -ne 0) { exit 1 }
 exit 0

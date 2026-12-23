@@ -11,6 +11,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+. (Join-Path $repoRoot 'scripts/TestRunEvidence.ps1')
 Set-Location -LiteralPath $repoRoot
 
 $catalogPath = Join-Path $repoRoot 'artifacts/reusable/get-test-scenarios.json'
@@ -338,30 +339,14 @@ try {
     $testStopwatch.Stop()
     $testElapsed = [Math]::Round($testStopwatch.Elapsed.TotalSeconds, 3)
 
-    # 6. Inspect TRX identities and actual coverage per scenario
-    $trxFiles = @(Get-ChildItem -LiteralPath $resultsDirectory -Filter '*.trx' -ErrorAction SilentlyContinue)
-    $passedNames = @()
-    $totalExecuted = 0
-    $workerProcessorCount = 'not recorded'
-
-    if ($trxFiles.Count -gt 0) {
-        try {
-            [xml]$trx = Get-Content -LiteralPath $trxFiles[0].FullName -Raw
-            $workerMatch = [regex]::Match($trx.OuterXml, 'DOTNET_WORKER_PROCESSOR_COUNT=(\d+)')
-            if ($workerMatch.Success) {
-                $workerProcessorCount = $workerMatch.Groups[1].Value
-            }
-            $counter = $trx.TestRun.ResultSummary.Counters
-            if ($null -ne $counter) {
-                $totalExecuted = [int]$counter.total
-            }
-            $results = @($trx.TestRun.Results.UnitTestResult)
-            $passedNames = @($results | Where-Object outcome -eq 'Passed' | ForEach-Object { [string]$_.testName })
-        }
-        catch {
-            Write-Error "Failed to parse test results TRX: $_"
-        }
-    }
+    # 6. Inspect exact expected TRX identities and actual coverage per scenario
+    $verification = Test-ExpectedChildTestRuns `
+        -ExpectedChildren @([pscustomobject]@{ Name = 'get'; ResultsDirectory = $resultsDirectory; TrxFileName = 'get-tests.trx' }) `
+        -ActualResults @([pscustomobject]@{ Name = 'get'; ExitCode = $testExit; Log = $testLog })
+    $getChild = $verification.Children[0]
+    $passedNames = @($getChild.PassedTestNames)
+    $totalExecuted = $getChild.Executed
+    $workerProcessorCount = $verification.WorkerProcessorCount
 
     $missingCoverage = @()
     foreach ($s in $Scenarios) {
@@ -389,11 +374,16 @@ try {
         TestExit = $testExit
         TestSeconds = $testElapsed
         TotalSeconds = $totalElapsed
+        Total = $getChild.Total
         TotalExecuted = $totalExecuted
-        PassedCount = $passedNames.Count
+        PassedCount = $getChild.PassedCount
+        FailedCount = $getChild.Failed
+        SkippedCount = $getChild.Skipped
+        Outcome = $getChild.Outcome
+        EvidenceFailures = @($getChild.FailureReasons)
         WorkerProcessorCount = $workerProcessorCount
         MissingCoverage = $missingCoverage
-        Success = ($testExit -eq 0 -and $missingCoverage.Count -eq 0 -and $totalExecuted -gt 0)
+        Success = ($verification.Passed -and $missingCoverage.Count -eq 0)
     }
 
     $summary | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $summaryPath
@@ -407,11 +397,14 @@ try {
     Write-Output "  Total seconds: $totalElapsed"
     Write-Output "  Worker processor count: $workerProcessorCount"
     Write-Output "  Logical processors: $([Environment]::ProcessorCount)"
-    Write-Output "  Tests executed: $totalExecuted; Passed: $($passedNames.Count)"
+    Write-Output "  Tests total: $($getChild.Total); Executed: $totalExecuted; Passed: $($getChild.PassedCount); Failed: $($getChild.Failed); Skipped: $($getChild.Skipped); Outcome: $($getChild.Outcome)"
     Write-Output "  Evidence: $artifactDirectory"
 
-    if ($testExit -ne 0) {
-        Write-Output "Test execution failed (exit code $testExit)."
+    if (-not $verification.Passed) {
+        foreach ($reason in $getChild.FailureReasons) {
+            Write-Output "  Failure: $reason"
+        }
+        Write-Output "Test execution or TRX evidence verification failed (exit code $testExit)."
         Write-RedactedLog $testLog
         exit 1
     }
@@ -421,11 +414,6 @@ try {
         foreach ($m in $missingCoverage) {
             Write-Output "  Scenario '$($m.Scenario)' missing methods: $($m.MissingMethods -join ', ')"
         }
-        exit 1
-    }
-
-    if ($totalExecuted -eq 0) {
-        Write-Output "No tests were executed for filter: $filter."
         exit 1
     }
 
