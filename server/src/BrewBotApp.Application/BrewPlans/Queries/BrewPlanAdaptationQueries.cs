@@ -259,6 +259,8 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
         // Prepare scaled amounts
         decimal? volumeScaleFactor = null;
         decimal? efficiencyScaleFactor = null;
+        CalculationStatus? scalingStatus = null;
+        var hasScalingError = false;
         var adaptedAmounts = new decimal[source.Ingredients.Count];
         var ingredientFactors = new decimal[source.Ingredients.Count];
 
@@ -337,10 +339,29 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
                     )
                 );
 
+                scalingStatus = scalingResult.Status;
                 assumptions.AddRange(scalingResult.Assumptions);
-                diagnostics.AddRange(scalingResult.Warnings);
+                AddDiagnosticsDistinct(diagnostics, scalingResult.Warnings);
+                AddDiagnosticsDistinct(diagnostics, scalingResult.Errors);
+                AddDiagnosticsDistinct(diagnostics, scalingResult.MissingInputs);
+                foreach (var miss in scalingResult.MissingInputs)
+                {
+                    missingInputs.Add(miss.Code);
+                }
 
-                if (scalingResult.Data is not null)
+                if (
+                    scalingResult.Status == CalculationStatus.InvalidInput
+                    || scalingResult.Errors.Count > 0
+                )
+                {
+                    hasScalingError = true;
+                    for (var i = 0; i < source.Ingredients.Count; i++)
+                    {
+                        adaptedAmounts[i] = source.Ingredients[i].Amount;
+                        ingredientFactors[i] = 1m;
+                    }
+                }
+                else if (scalingResult.Data is not null)
                 {
                     volumeScaleFactor = scalingResult.Data.VolumeScaleFactor.Value;
                     efficiencyScaleFactor = scalingResult.Data.MashEfficiencyScaleFactor.Value;
@@ -416,7 +437,7 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
             );
         }
 
-        var calculatedTargets = ComputeSummaryTargets(
+        var (calculatedTargets, summaryStatus, hasSummaryError) = ComputeSummaryTargets(
             adaptedIngredients,
             source.Steps,
             targetVolumeMl,
@@ -427,6 +448,7 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
             normalized.PreBoilVolumeMl,
             normalized.YeastApparentAttenuationPercent,
             source,
+            hasScalingError,
             assumptions,
             diagnostics,
             missingInputs
@@ -535,7 +557,12 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
         }
 
         var overallStatus =
-            missingInputs.Count > 0 ? CalculationStatus.Partial : CalculationStatus.Success;
+            hasScalingError || hasSummaryError ? CalculationStatus.Unavailable
+            : missingInputs.Count > 0
+            || scalingStatus is CalculationStatus.Partial or CalculationStatus.Unavailable
+            || summaryStatus is CalculationStatus.Partial or CalculationStatus.Unavailable
+                ? CalculationStatus.Partial
+            : CalculationStatus.Success;
 
         return QueryResult<BrewPlanAdaptationPreview>.Success(
             new BrewPlanAdaptationPreview(
@@ -1585,7 +1612,11 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
         return scaled <= 0m ? 0.01m : scaled;
     }
 
-    private BrewPlanTargets ComputeSummaryTargets(
+    private (
+        BrewPlanTargets Targets,
+        CalculationStatus? SummaryStatus,
+        bool HasSummaryError
+    ) ComputeSummaryTargets(
         IReadOnlyList<BrewPlanAdaptedIngredientPreview> adaptedIngredients,
         IReadOnlyList<BrewPlanSourceRecipeStepRead> steps,
         decimal? targetVolumeMl,
@@ -1596,6 +1627,7 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
         decimal? preBoilVolumeMl,
         decimal? yeastAttenuation,
         BrewPlanSourceRecipeVersionRead source,
+        bool hasScalingError,
         List<CalculationAssumption> assumptions,
         List<CalculationDiagnostic> diagnostics,
         List<string> missingInputs
@@ -1603,16 +1635,20 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
     {
         if (!targetVolumeMl.HasValue || targetVolumeMl.Value <= 0m)
         {
-            return new BrewPlanTargets(
-                targetVolumeMl,
-                targetVolumeBasis,
-                source.TargetOgBrix,
-                source.TargetFgBrix,
-                source.TargetAbvPercent,
-                source.TargetIbu,
-                source.TargetColorEbc,
-                efficiencyPercent,
-                efficiencyBasis
+            return (
+                new BrewPlanTargets(
+                    targetVolumeMl,
+                    targetVolumeBasis,
+                    hasScalingError ? null : source.TargetOgBrix,
+                    hasScalingError ? null : source.TargetFgBrix,
+                    hasScalingError ? null : source.TargetAbvPercent,
+                    hasScalingError ? null : source.TargetIbu,
+                    hasScalingError ? null : source.TargetColorEbc,
+                    efficiencyPercent,
+                    efficiencyBasis
+                ),
+                null,
+                false
             );
         }
 
@@ -1723,16 +1759,20 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
 
         if (fermentables.Count == 0 && hops.Count == 0)
         {
-            return new BrewPlanTargets(
-                targetVolumeMl,
-                targetVolumeBasis,
-                source.TargetOgBrix,
-                source.TargetFgBrix,
-                source.TargetAbvPercent,
-                source.TargetIbu,
-                source.TargetColorEbc,
-                efficiencyPercent,
-                efficiencyBasis
+            return (
+                new BrewPlanTargets(
+                    targetVolumeMl,
+                    targetVolumeBasis,
+                    hasScalingError ? null : source.TargetOgBrix,
+                    hasScalingError ? null : source.TargetFgBrix,
+                    hasScalingError ? null : source.TargetAbvPercent,
+                    hasScalingError ? null : source.TargetIbu,
+                    hasScalingError ? null : source.TargetColorEbc,
+                    efficiencyPercent,
+                    efficiencyBasis
+                ),
+                null,
+                false
             );
         }
 
@@ -1758,10 +1798,33 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
         );
 
         assumptions.AddRange(summary.Assumptions);
-        diagnostics.AddRange(summary.Warnings);
+        AddDiagnosticsDistinct(diagnostics, summary.Warnings);
+        AddDiagnosticsDistinct(diagnostics, summary.Errors);
+        AddDiagnosticsDistinct(diagnostics, summary.MissingInputs);
         foreach (var miss in summary.MissingInputs)
         {
             missingInputs.Add(miss.Code);
+        }
+
+        var hasSummaryError =
+            summary.Status == CalculationStatus.InvalidInput || summary.Errors.Count > 0;
+        if (hasScalingError || hasSummaryError)
+        {
+            return (
+                new BrewPlanTargets(
+                    targetVolumeMl,
+                    targetVolumeBasis,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    efficiencyPercent,
+                    efficiencyBasis
+                ),
+                summary.Status,
+                hasSummaryError
+            );
         }
 
         var ogBrix = summary.Data?.OriginalGravity?.OriginalGravityBrix.Status
@@ -1794,16 +1857,20 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
             ? summary.Data.Color.Ebc.Value
             : source.TargetColorEbc;
 
-        return new BrewPlanTargets(
-            targetVolumeMl,
-            targetVolumeBasis,
-            ogBrix,
-            fgBrix,
-            abv,
-            ibu,
-            color,
-            efficiencyPercent,
-            efficiencyBasis
+        return (
+            new BrewPlanTargets(
+                targetVolumeMl,
+                targetVolumeBasis,
+                ogBrix,
+                fgBrix,
+                abv,
+                ibu,
+                color,
+                efficiencyPercent,
+                efficiencyBasis
+            ),
+            summary.Status,
+            false
         );
     }
 
@@ -1934,34 +2001,26 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
 
         foreach (var step in linkedSteps)
         {
-            int? duration = null;
-            if (step.DurationSeconds.HasValue)
-            {
-                duration = step.DurationSeconds.Value;
-            }
-            else if (
+            BrewPlanSourceRecipeStepRead? parent =
                 step.ParentStepId.HasValue
-                && parentById.TryGetValue(step.ParentStepId.Value, out var parent)
-                && parent.DurationSeconds.HasValue
-            )
-            {
-                duration = step.RelativeOffsetSeconds.HasValue
-                    ? Math.Max(0, parent.DurationSeconds.Value - step.RelativeOffsetSeconds.Value)
-                    : parent.DurationSeconds.Value;
-            }
+                && parentById.TryGetValue(step.ParentStepId.Value, out var resolvedParent)
+                    ? resolvedParent
+                    : null;
 
-            var temp = ResolveStepTemperature(step);
-            if (
-                !temp.HasValue
-                && step.ParentStepId.HasValue
-                && parentById.TryGetValue(step.ParentStepId.Value, out var parentForTemp)
-            )
-            {
-                temp = ResolveStepTemperature(parentForTemp);
-            }
+            var duration = Recipes.HopStepTiming.ResolveDurationSeconds(
+                step.DurationSeconds,
+                step.RelativeOffsetSeconds,
+                parent?.DurationSeconds
+            );
 
             if (duration.HasValue)
             {
+                var temp = Recipes.HopStepTiming.ResolveTemperatureC(
+                    step.TemperatureMinC,
+                    step.TemperatureMaxC,
+                    parent?.TemperatureMinC,
+                    parent?.TemperatureMaxC
+                );
                 return (duration, temp);
             }
         }
@@ -1969,14 +2028,24 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
         return (null, null);
     }
 
-    private static decimal? ResolveStepTemperature(BrewPlanSourceRecipeStepRead step)
+    private static void AddDiagnosticsDistinct(
+        List<CalculationDiagnostic> target,
+        IEnumerable<CalculationDiagnostic> items
+    )
     {
-        if (step.TemperatureMinC.HasValue && step.TemperatureMaxC.HasValue)
+        foreach (var item in items)
         {
-            return (step.TemperatureMinC.Value + step.TemperatureMaxC.Value) / 2m;
+            var exists = target.Any(existing =>
+                existing.Severity == item.Severity
+                && string.Equals(existing.Code, item.Code, StringComparison.Ordinal)
+                && string.Equals(existing.Field, item.Field, StringComparison.Ordinal)
+                && string.Equals(existing.Message, item.Message, StringComparison.Ordinal)
+            );
+            if (!exists)
+            {
+                target.Add(item);
+            }
         }
-
-        return step.TemperatureMinC ?? step.TemperatureMaxC;
     }
 
     private static void RecordDifferences(

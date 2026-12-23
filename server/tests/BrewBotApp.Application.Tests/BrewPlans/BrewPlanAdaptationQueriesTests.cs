@@ -201,7 +201,13 @@ public sealed class BrewPlanAdaptationQueriesTests
 
         Assert.True(result.IsSuccess, $"Unexpected error: {result.Error}");
         var preview = result.Value!;
-        Assert.Equal(CalculationStatus.Success, preview.Status);
+        // ScaleRecipe falls back to linear hop scaling without original boil gravity (Partial + warning),
+        // which must not be silently promoted to Success.
+        Assert.Equal(CalculationStatus.Partial, preview.Status);
+        Assert.Contains(
+            preview.Diagnostics,
+            d => d.Code == DiagnosticCodes.HopScalingLinearFallbackWarning
+        );
         Assert.Equal(20000m, preview.OriginalVolumeMl);
         Assert.Equal("IntoFermenter", preview.OriginalVolumeBasis);
         Assert.Equal(25000m, preview.TargetVolumeMl);
@@ -1132,6 +1138,687 @@ public sealed class BrewPlanAdaptationQueriesTests
         Assert.False(notFoundRes.IsSuccess);
         Assert.Null(notFoundRepo.LastExcludingBrewPlanId);
         Assert.Null(notFoundRepo.LastExcludingPlanIngredientId);
+    }
+
+    [Fact]
+    public async Task PreviewAdaptationAsync_reports_Unavailable_and_diagnostics_on_whirlpool_101C_without_stale_targets_or_silent_fallback()
+    {
+        var malt = CreateStandardRecipeVersion(20000m, 75m).Ingredients[0];
+        var wpHopId = Guid.Parse("10000000-0000-0000-0000-000000000091");
+        var wpHop = new BrewPlanSourceRecipeIngredientRead(
+            wpHopId,
+            magnumCanonicalId,
+            "Hop",
+            "Magnum",
+            "Hop",
+            "Magnum Whirlpool",
+            30m,
+            "g",
+            1,
+            "Whirlpool",
+            null,
+            null,
+            "Pellet",
+            2025,
+            12m,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+        );
+
+        BrewPlanSourceRecipeVersionRead BuildSource(decimal tempC, bool includeMalt) =>
+            CreateStandardRecipeVersion(20000m, 75m) with
+            {
+                TargetOgBrix = 12.3m,
+                TargetFgBrix = 3.1m,
+                TargetAbvPercent = 5.1m,
+                TargetIbu = 33.3m,
+                TargetColorEbc = 8.8m,
+                Ingredients = includeMalt ? [malt, wpHop] : [wpHop],
+                Steps =
+                [
+                    new(
+                        Guid.Parse("20000000-0000-0000-0000-000000000091"),
+                        null,
+                        wpHopId,
+                        "Timed",
+                        0,
+                        "Whirlpool 20m",
+                        null,
+                        1200,
+                        null,
+                        tempC,
+                        tempC,
+                        null,
+                        null,
+                        null
+                    ),
+                ],
+            };
+
+        var query = new BrewPlanAdaptationPreviewQuery(
+            recipeVersionId,
+            TargetVolumeMl: 25000m,
+            TargetVolumeBasis: "IntoFermenter",
+            TargetEfficiencyPercent: 80m,
+            TargetEfficiencyBasis: "IntoFermenter",
+            PreBoilVolumeMl: 28000m,
+            YeastApparentAttenuationPercent: 78m
+        );
+
+        // 1. 101°C on full recipe (ScaleRecipe + CalculateRecipeSummary both fail with OutOfRangeTemperature)
+        var res101 = await CreateQueries(
+                new AdaptationReadRepoFake
+                {
+                    SourceRecipeResult = QueryResult<BrewPlanSourceRecipeVersionRead>.Success(
+                        BuildSource(101m, includeMalt: true)
+                    ),
+                },
+                new StyleReadRepoFake(),
+                ownerId
+            )
+            .PreviewAdaptationAsync(query);
+
+        Assert.True(res101.IsSuccess, $"Unexpected error: {res101.Error}");
+        Assert.Equal(CalculationStatus.Unavailable, res101.Value!.Status);
+        var tempDiag = Assert.Single(
+            res101.Value.Diagnostics,
+            d => d.Code == DiagnosticCodes.OutOfRangeTemperature
+        );
+        Assert.Equal(DiagnosticSeverity.Error, tempDiag.Severity);
+        Assert.Contains("WhirlpoolTemperatureC", tempDiag.Field ?? "", StringComparison.Ordinal);
+        Assert.Contains("Magnum Whirlpool", tempDiag.Message, StringComparison.Ordinal);
+
+        // No silent linear fallback on ScaleRecipe error: original amounts preserved and scale factors null
+        Assert.Null(res101.Value.VolumeScaleFactor);
+        Assert.Null(res101.Value.EfficiencyScaleFactor);
+        Assert.Equal(malt.Amount, res101.Value.Ingredients[0].AdaptedAmount);
+        Assert.Equal(wpHop.Amount, res101.Value.Ingredients[1].AdaptedAmount);
+
+        // No stale marker targets and no fabricated zeros; independent fields preserved
+        Assert.Equal(25000m, res101.Value.CalculatedTargets.TargetVolumeMl);
+        Assert.Equal("IntoFermenter", res101.Value.CalculatedTargets.TargetVolumeBasis);
+        Assert.Equal(80m, res101.Value.CalculatedTargets.EfficiencyPercent);
+        Assert.Equal("IntoFermenter", res101.Value.CalculatedTargets.EfficiencyBasis);
+        Assert.Null(res101.Value.CalculatedTargets.TargetOgBrix);
+        Assert.Null(res101.Value.CalculatedTargets.TargetFgBrix);
+        Assert.Null(res101.Value.CalculatedTargets.TargetAbvPercent);
+        Assert.Null(res101.Value.CalculatedTargets.TargetIbu);
+        Assert.Null(res101.Value.CalculatedTargets.TargetColorEbc);
+
+        // 2. Summary-only error without ScaleRecipe error (no fermentables -> ScaleRecipe skipped, summary fails at 101°C)
+        var resSummaryOnly = await CreateQueries(
+                new AdaptationReadRepoFake
+                {
+                    SourceRecipeResult = QueryResult<BrewPlanSourceRecipeVersionRead>.Success(
+                        BuildSource(101m, includeMalt: false)
+                    ),
+                },
+                new StyleReadRepoFake(),
+                ownerId
+            )
+            .PreviewAdaptationAsync(query);
+
+        Assert.True(resSummaryOnly.IsSuccess);
+        Assert.Equal(CalculationStatus.Unavailable, resSummaryOnly.Value!.Status);
+        Assert.Single(
+            resSummaryOnly.Value.Diagnostics,
+            d => d.Code == DiagnosticCodes.OutOfRangeTemperature
+        );
+        Assert.Null(resSummaryOnly.Value.CalculatedTargets.TargetOgBrix);
+        Assert.Null(resSummaryOnly.Value.CalculatedTargets.TargetIbu);
+        Assert.Null(resSummaryOnly.Value.CalculatedTargets.TargetColorEbc);
+
+        // 3. Valid 100°C and 80°C succeed without OutOfRangeTemperature
+        foreach (var validTemp in new[] { 100m, 80m })
+        {
+            var resValid = await CreateQueries(
+                    new AdaptationReadRepoFake
+                    {
+                        SourceRecipeResult = QueryResult<BrewPlanSourceRecipeVersionRead>.Success(
+                            BuildSource(validTemp, includeMalt: true)
+                        ),
+                    },
+                    new StyleReadRepoFake(),
+                    ownerId
+                )
+                .PreviewAdaptationAsync(query);
+
+            Assert.True(resValid.IsSuccess);
+            // ScaleRecipe uses linear hop fallback without original boil gravity => Partial (not Unavailable)
+            Assert.Equal(CalculationStatus.Partial, resValid.Value!.Status);
+            Assert.DoesNotContain(
+                resValid.Value.Diagnostics,
+                d => d.Code == DiagnosticCodes.OutOfRangeTemperature
+            );
+            Assert.NotNull(resValid.Value.VolumeScaleFactor);
+            Assert.NotNull(resValid.Value.EfficiencyScaleFactor);
+            Assert.NotNull(resValid.Value.CalculatedTargets.TargetOgBrix);
+            Assert.NotNull(resValid.Value.CalculatedTargets.TargetIbu);
+            Assert.True(resValid.Value.CalculatedTargets.TargetIbu > 0m);
+        }
+    }
+
+    [Fact]
+    public async Task PreviewAdaptationAsync_resolves_whirlpool_step_offsets_skips_out_of_range_and_uses_next_valid_step()
+    {
+        var malt = CreateStandardRecipeVersion(20000m, 75m).Ingredients[0];
+        var wpHopId = Guid.Parse("10000000-0000-0000-0000-000000000092");
+        var parentId = Guid.Parse("20000000-0000-0000-0000-000000000092");
+        var parent2Id = Guid.Parse("20000000-0000-0000-0000-000000000093");
+        var wpHop = new BrewPlanSourceRecipeIngredientRead(
+            wpHopId,
+            magnumCanonicalId,
+            "Hop",
+            "Magnum",
+            "Hop",
+            "Magnum Whirlpool",
+            30m,
+            "g",
+            1,
+            "Whirlpool",
+            null,
+            null,
+            "Pellet",
+            2025,
+            12m,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+        );
+
+        async Task<BrewPlanAdaptationPreview> RunWithSteps(
+            IReadOnlyList<BrewPlanSourceRecipeStepRead> steps
+        )
+        {
+            var src = CreateStandardRecipeVersion(20000m, 75m) with
+            {
+                Ingredients = [malt, wpHop],
+                Steps = steps,
+            };
+            var res = await CreateQueries(
+                    new AdaptationReadRepoFake
+                    {
+                        SourceRecipeResult = QueryResult<BrewPlanSourceRecipeVersionRead>.Success(
+                            src
+                        ),
+                    },
+                    new StyleReadRepoFake(),
+                    ownerId
+                )
+                .PreviewAdaptationAsync(
+                    new BrewPlanAdaptationPreviewQuery(recipeVersionId, PreBoilVolumeMl: 24000m)
+                );
+            Assert.True(res.IsSuccess, $"Unexpected error: {res.Error}");
+            return res.Value!;
+        }
+
+        var parent600 = new BrewPlanSourceRecipeStepRead(
+            parentId,
+            null,
+            null,
+            "Timed",
+            0,
+            "Whirlpool 10m",
+            null,
+            600,
+            null,
+            80m,
+            80m,
+            null,
+            null,
+            null
+        );
+
+        // Offset 500 under parent 600 -> 100s -> matches explicit 100s @ 80C
+        var offset500 = await RunWithSteps([
+            parent600,
+            new(
+                Guid.NewGuid(),
+                parentId,
+                wpHopId,
+                "Action",
+                1,
+                "Add at 500s",
+                null,
+                null,
+                500,
+                null,
+                null,
+                null,
+                null,
+                null
+            ),
+        ]);
+        var direct100At80 = await RunWithSteps([
+            new(
+                Guid.NewGuid(),
+                null,
+                wpHopId,
+                "Timed",
+                0,
+                "Direct 100s @ 80C",
+                null,
+                100,
+                null,
+                80m,
+                80m,
+                null,
+                null,
+                null
+            ),
+        ]);
+        Assert.DoesNotContain("MissingHopWhirlpoolTime", offset500.MissingInputs);
+        Assert.True(offset500.CalculatedTargets.TargetIbu > 0m);
+        Assert.Equal(
+            direct100At80.CalculatedTargets.TargetIbu,
+            offset500.CalculatedTargets.TargetIbu
+        );
+
+        // Offset 600 under parent 600 -> known 0s (no MissingHopWhirlpoolTime, 0 IBU)
+        var offset600 = await RunWithSteps([
+            parent600,
+            new(
+                Guid.NewGuid(),
+                parentId,
+                wpHopId,
+                "Action",
+                1,
+                "Add at 600s",
+                null,
+                null,
+                600,
+                null,
+                null,
+                null,
+                null,
+                null
+            ),
+        ]);
+        Assert.DoesNotContain("MissingHopWhirlpoolTime", offset600.MissingInputs);
+        Assert.Equal(0m, offset600.CalculatedTargets.TargetIbu);
+
+        // Offset 700 under parent 600 -> invalid step skipped -> MissingHopWhirlpoolTime (NOT 0s)
+        var offset700 = await RunWithSteps([
+            parent600,
+            new(
+                Guid.NewGuid(),
+                parentId,
+                wpHopId,
+                "Action",
+                1,
+                "Add at 700s",
+                null,
+                null,
+                700,
+                null,
+                null,
+                null,
+                null,
+                null
+            ),
+        ]);
+        Assert.Contains("MissingHopWhirlpoolTime", offset700.MissingInputs);
+
+        // Invalid step (offset 700, 95°C) followed by valid step (parent2 600s, offset 300s -> 300s @ 80°C)
+        var parent2 = new BrewPlanSourceRecipeStepRead(
+            parent2Id,
+            null,
+            null,
+            "Timed",
+            2,
+            "Whirlpool 2",
+            null,
+            600,
+            null,
+            80m,
+            80m,
+            null,
+            null,
+            null
+        );
+        var fallbackToSecond = await RunWithSteps([
+            parent600 with
+            {
+                TemperatureMinC = 95m,
+                TemperatureMaxC = 95m,
+            },
+            new(
+                Guid.NewGuid(),
+                parentId,
+                wpHopId,
+                "Action",
+                1,
+                "Invalid offset 700",
+                null,
+                null,
+                700,
+                95m,
+                95m,
+                null,
+                null,
+                null
+            ),
+            parent2,
+            new(
+                Guid.NewGuid(),
+                parent2Id,
+                wpHopId,
+                "Action",
+                3,
+                "Valid offset 300",
+                null,
+                null,
+                300,
+                null,
+                null,
+                null,
+                null,
+                null
+            ),
+        ]);
+        var direct300At80 = await RunWithSteps([
+            new(
+                Guid.NewGuid(),
+                null,
+                wpHopId,
+                "Timed",
+                0,
+                "Direct 300s @ 80C",
+                null,
+                300,
+                null,
+                80m,
+                80m,
+                null,
+                null,
+                null
+            ),
+        ]);
+        Assert.DoesNotContain("MissingHopWhirlpoolTime", fallbackToSecond.MissingInputs);
+        Assert.Equal(
+            direct300At80.CalculatedTargets.TargetIbu,
+            fallbackToSecond.CalculatedTargets.TargetIbu
+        );
+
+        // Own duration has priority over parent+offset; missing offset inherits parent duration
+        var ownDuration = await RunWithSteps([
+            parent600,
+            new(
+                Guid.NewGuid(),
+                parentId,
+                wpHopId,
+                "Action",
+                1,
+                "Own 300s",
+                null,
+                300,
+                700,
+                null,
+                null,
+                null,
+                null,
+                null
+            ),
+        ]);
+        Assert.Equal(
+            direct300At80.CalculatedTargets.TargetIbu,
+            ownDuration.CalculatedTargets.TargetIbu
+        );
+
+        var inheritedParent = await RunWithSteps([
+            parent600,
+            new(
+                Guid.NewGuid(),
+                parentId,
+                wpHopId,
+                "Action",
+                1,
+                "Inherit 600s",
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+            ),
+        ]);
+        Assert.True(
+            inheritedParent.CalculatedTargets.TargetIbu > direct300At80.CalculatedTargets.TargetIbu
+        );
+
+        // Missing temperature with valid 300s duration: reports MissingWhirlpoolTemperature, NOT MissingHopWhirlpoolTime
+        var missingTemp = await RunWithSteps([
+            new(
+                Guid.NewGuid(),
+                null,
+                wpHopId,
+                "Timed",
+                0,
+                "Whirlpool 300s no temp",
+                null,
+                300,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+            ),
+        ]);
+        Assert.DoesNotContain("MissingHopWhirlpoolTime", missingTemp.MissingInputs);
+        Assert.Contains(DiagnosticCodes.MissingWhirlpoolTemperature, missingTemp.MissingInputs);
+    }
+
+    [Fact]
+    public async Task PreviewAdaptationAsync_propagates_non_error_partial_and_unavailable_statuses_and_missing_inputs_from_scaling_and_summary()
+    {
+        var realCalc = new BrewRecipeAndBatchCalculator();
+        var source = CreateStandardRecipeVersion(20000m, 75m);
+        var query = new BrewPlanAdaptationPreviewQuery(
+            recipeVersionId,
+            TargetVolumeMl: 25000m,
+            PreBoilVolumeMl: 28000m,
+            YeastApparentAttenuationPercent: 78m
+        );
+
+        BrewPlanAdaptationQueries BuildQueries(IBrewRecipeAndBatchCalculator calc) =>
+            new(
+                new AdaptationReadRepoFake
+                {
+                    SourceRecipeResult = QueryResult<BrewPlanSourceRecipeVersionRead>.Success(
+                        source
+                    ),
+                },
+                new StyleReadRepoFake(),
+                calc,
+                new BrewVolumeAndEquipmentCalculator(),
+                new QueryAccessService(new ActorFake(ownerId)),
+                new FixedTimeProvider(new DateTimeOffset(2026, 12, 9, 10, 0, 0, TimeSpan.Zero))
+            );
+
+        // 1. ScaleRecipe returns Unavailable (no errors) with MissingInputs while summary succeeds -> Partial + fallback linear scale + missing code preserved
+        var scalingUnavailableCalc = new ControlledRecipeCalculator(
+            realCalc,
+            scaleOverride: _ => new CalculationResult<RecipeScalingData>(
+                CalculationStatus.Unavailable,
+                null,
+                [],
+                [],
+                [],
+                [
+                    new CalculationDiagnostic(
+                        DiagnosticCodes.MissingEfficiency,
+                        DiagnosticSeverity.MissingInput,
+                        "OriginalEfficiencyPercent",
+                        "Missing efficiency for scaling."
+                    ),
+                ],
+                []
+            ),
+            summaryOverride: req =>
+            {
+                var r = realCalc.CalculateRecipeSummary(req);
+                return r with { Status = CalculationStatus.Success, MissingInputs = [] };
+            }
+        );
+        var resScaleUnavail = await BuildQueries(scalingUnavailableCalc)
+            .PreviewAdaptationAsync(query);
+        Assert.True(resScaleUnavail.IsSuccess);
+        Assert.Equal(CalculationStatus.Partial, resScaleUnavail.Value!.Status);
+        Assert.Equal(1.25m, resScaleUnavail.Value.VolumeScaleFactor);
+        Assert.Contains(DiagnosticCodes.MissingEfficiency, resScaleUnavail.Value.MissingInputs);
+        Assert.Single(
+            resScaleUnavail.Value.Diagnostics,
+            d => d.Code == DiagnosticCodes.MissingEfficiency
+        );
+
+        // 2. ScaleRecipe returns Partial (no errors) with MissingInputs while summary succeeds -> Partial + missing code preserved
+        var scalingPartialCalc = new ControlledRecipeCalculator(
+            realCalc,
+            scaleOverride: req =>
+            {
+                var r = realCalc.ScaleRecipe(req);
+                return r with
+                {
+                    Status = CalculationStatus.Partial,
+                    Errors = [],
+                    MissingInputs =
+                    [
+                        new CalculationDiagnostic(
+                            DiagnosticCodes.MissingHopAlphaAcid,
+                            DiagnosticSeverity.MissingInput,
+                            "HopAdditions[0].AlphaAcidPercent",
+                            "Missing hop alpha acid."
+                        ),
+                    ],
+                };
+            },
+            summaryOverride: req =>
+            {
+                var r = realCalc.CalculateRecipeSummary(req);
+                return r with { Status = CalculationStatus.Success, MissingInputs = [] };
+            }
+        );
+        var resScalePartial = await BuildQueries(scalingPartialCalc).PreviewAdaptationAsync(query);
+        Assert.True(resScalePartial.IsSuccess);
+        Assert.Equal(CalculationStatus.Partial, resScalePartial.Value!.Status);
+        Assert.Contains(DiagnosticCodes.MissingHopAlphaAcid, resScalePartial.Value.MissingInputs);
+        Assert.Single(
+            resScalePartial.Value.Diagnostics,
+            d => d.Code == DiagnosticCodes.MissingHopAlphaAcid
+        );
+
+        // 3. ScaleRecipe succeeds while summary returns Unavailable (no errors) -> Partial (never promoted to Success)
+        var summaryUnavailableCalc = new ControlledRecipeCalculator(
+            realCalc,
+            scaleOverride: req =>
+            {
+                var r = realCalc.ScaleRecipe(req);
+                return r with
+                {
+                    Status = CalculationStatus.Success,
+                    Errors = [],
+                    MissingInputs = [],
+                    Warnings = [],
+                };
+            },
+            summaryOverride: _ => new CalculationResult<RecipeSummaryData>(
+                CalculationStatus.Unavailable,
+                null,
+                [],
+                [],
+                [],
+                [],
+                []
+            )
+        );
+        var resSummaryUnavail = await BuildQueries(summaryUnavailableCalc)
+            .PreviewAdaptationAsync(query);
+        Assert.True(resSummaryUnavail.IsSuccess);
+        Assert.Equal(CalculationStatus.Partial, resSummaryUnavail.Value!.Status);
+
+        // 4. Both succeed with no missing inputs -> Success
+        var bothSuccessCalc = new ControlledRecipeCalculator(
+            realCalc,
+            scaleOverride: req =>
+            {
+                var r = realCalc.ScaleRecipe(req);
+                return r with
+                {
+                    Status = CalculationStatus.Success,
+                    Errors = [],
+                    MissingInputs = [],
+                    Warnings = [],
+                };
+            },
+            summaryOverride: req =>
+            {
+                var r = realCalc.CalculateRecipeSummary(req);
+                return r with { Status = CalculationStatus.Success, MissingInputs = [] };
+            }
+        );
+        var resBothSuccess = await BuildQueries(bothSuccessCalc).PreviewAdaptationAsync(query);
+        Assert.True(resBothSuccess.IsSuccess);
+        Assert.Equal(CalculationStatus.Success, resBothSuccess.Value!.Status);
+    }
+
+    private sealed class ControlledRecipeCalculator(
+        IBrewRecipeAndBatchCalculator inner,
+        Func<RecipeScalingRequest, CalculationResult<RecipeScalingData>>? scaleOverride = null,
+        Func<RecipeSummaryRequest, CalculationResult<RecipeSummaryData>>? summaryOverride = null
+    ) : IBrewRecipeAndBatchCalculator
+    {
+        public CalculationResult<OriginalGravityData> CalculateOriginalGravity(
+            OriginalGravityRequest request
+        ) => inner.CalculateOriginalGravity(request);
+
+        public CalculationResult<BitternessData> CalculateBitterness(BitternessRequest request) =>
+            inner.CalculateBitterness(request);
+
+        public CalculationResult<ColorData> CalculateColor(ColorRequest request) =>
+            inner.CalculateColor(request);
+
+        public CalculationResult<FermentationAndAlcoholData> CalculateFermentationAndAlcohol(
+            FermentationAndAlcoholRequest request
+        ) => inner.CalculateFermentationAndAlcohol(request);
+
+        public CalculationResult<FermentableSubstitutionData> SubstituteFermentable(
+            FermentableSubstitutionRequest request
+        ) => inner.SubstituteFermentable(request);
+
+        public CalculationResult<HopSubstitutionData> SubstituteHop(
+            HopSubstitutionRequest request
+        ) => inner.SubstituteHop(request);
+
+        public CalculationResult<RecipeScalingData> ScaleRecipe(RecipeScalingRequest request) =>
+            scaleOverride is not null ? scaleOverride(request) : inner.ScaleRecipe(request);
+
+        public CalculationResult<RecipeSummaryData> CalculateRecipeSummary(
+            RecipeSummaryRequest request
+        ) =>
+            summaryOverride is not null
+                ? summaryOverride(request)
+                : inner.CalculateRecipeSummary(request);
+
+        public CalculationResult<BatchRecalculationData> RecalculateBatchForGrainBillChange(
+            BatchRecalculationRequest request
+        ) => inner.RecalculateBatchForGrainBillChange(request);
+
+        public CalculationResult<HopAgingData> CalculateAgedHopAlphaAcid(HopAgingRequest request) =>
+            inner.CalculateAgedHopAlphaAcid(request);
     }
 
     private static BrewPlanAdaptationQueries CreateQueries(

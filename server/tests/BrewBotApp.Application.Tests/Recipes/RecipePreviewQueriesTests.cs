@@ -617,6 +617,223 @@ public sealed class RecipePreviewQueriesTests
         Assert.Equal("Ingredients[0].Amount", overflowResult.Error.Field);
     }
 
+    [Fact]
+    public async Task PreviewAndCalculateAsync_resolves_whirlpool_step_offsets_skips_out_of_range_and_uses_next_valid_step()
+    {
+        var queries = CreateQueries(new PreviewRepoFake(), new StyleRepoFake());
+        var malt = new RecipeIngredientInput(
+            "Pilsner Malt",
+            4000m,
+            "g",
+            0,
+            "Mash",
+            ClientKey: "malt-1",
+            IngredientKind: "Malt",
+            ExtractPercent: 80m,
+            ExtractBasis: "DryBasis",
+            MoisturePercent: 4m,
+            ColorEbc: 3.5m
+        );
+        var wpHop = new RecipeIngredientInput(
+            "Magnum Whirlpool",
+            30m,
+            "g",
+            1,
+            "Whirlpool",
+            ClientKey: "wp-hop",
+            IngredientKind: "Hop",
+            Form: "Pellet",
+            AlphaAcidPercent: 12m
+        );
+
+        async Task<RecipePreviewResult> RunWithSteps(IReadOnlyList<RecipeStepInput> steps)
+        {
+            var res = await queries.PreviewAndCalculateAsync(
+                new RecipePreviewQuery(
+                    Name: "Whirlpool Timing",
+                    Targets: new RecipeTargetsInput(
+                        20000m,
+                        "IntoFermenter",
+                        EfficiencyPercent: 75m,
+                        EfficiencyBasis: "IntoFermenter"
+                    ),
+                    Ingredients: [malt, wpHop],
+                    Steps: steps,
+                    PreBoilVolumeMl: 24000m
+                )
+            );
+            Assert.True(res.IsSuccess, $"Unexpected error: {res.Error}");
+            return res.Value!;
+        }
+
+        var parent600 = new RecipeStepInput(
+            "Timed",
+            0,
+            "Whirlpool 10m",
+            ClientKey: "wp-parent",
+            DurationSeconds: 600,
+            TemperatureMinC: 80m,
+            TemperatureMaxC: 80m
+        );
+
+        var offset500 = await RunWithSteps([
+            parent600,
+            new(
+                "Action",
+                1,
+                "Add at 500s",
+                ParentStepClientKey: "wp-parent",
+                IngredientClientKey: "wp-hop",
+                RelativeOffsetSeconds: 500
+            ),
+        ]);
+        var direct100At80 = await RunWithSteps([
+            new(
+                "Timed",
+                0,
+                "Direct 100s @ 80C",
+                IngredientClientKey: "wp-hop",
+                DurationSeconds: 100,
+                TemperatureMinC: 80m,
+                TemperatureMaxC: 80m
+            ),
+        ]);
+        Assert.DoesNotContain(offset500.MissingInputs, m => m.Code == "MissingHopWhirlpoolTime");
+        Assert.True(offset500.Summary!.Bitterness!.TotalIbu.Value > 0m);
+        Assert.Equal(
+            direct100At80.Summary!.Bitterness!.TotalIbu.Value,
+            offset500.Summary!.Bitterness!.TotalIbu.Value
+        );
+
+        var offset600 = await RunWithSteps([
+            parent600,
+            new(
+                "Action",
+                1,
+                "Add at 600s",
+                ParentStepClientKey: "wp-parent",
+                IngredientClientKey: "wp-hop",
+                RelativeOffsetSeconds: 600
+            ),
+        ]);
+        Assert.DoesNotContain(offset600.MissingInputs, m => m.Code == "MissingHopWhirlpoolTime");
+        Assert.Equal(0m, offset600.Summary!.Bitterness!.TotalIbu.Value);
+
+        var offset700 = await RunWithSteps([
+            parent600,
+            new(
+                "Action",
+                1,
+                "Add at 700s",
+                ParentStepClientKey: "wp-parent",
+                IngredientClientKey: "wp-hop",
+                RelativeOffsetSeconds: 700
+            ),
+        ]);
+        Assert.Contains(offset700.MissingInputs, m => m.Code == "MissingHopWhirlpoolTime");
+
+        var fallbackToSecond = await RunWithSteps([
+            parent600 with
+            {
+                TemperatureMinC = 95m,
+                TemperatureMaxC = 95m,
+            },
+            new(
+                "Action",
+                1,
+                "Invalid offset 700",
+                ParentStepClientKey: "wp-parent",
+                IngredientClientKey: "wp-hop",
+                RelativeOffsetSeconds: 700,
+                TemperatureMinC: 95m,
+                TemperatureMaxC: 95m
+            ),
+            new(
+                "Timed",
+                2,
+                "Whirlpool 2",
+                ClientKey: "wp-parent-2",
+                DurationSeconds: 600,
+                TemperatureMinC: 80m,
+                TemperatureMaxC: 80m
+            ),
+            new(
+                "Action",
+                3,
+                "Valid offset 300",
+                ParentStepClientKey: "wp-parent-2",
+                IngredientClientKey: "wp-hop",
+                RelativeOffsetSeconds: 300
+            ),
+        ]);
+        var direct300At80 = await RunWithSteps([
+            new(
+                "Timed",
+                0,
+                "Direct 300s @ 80C",
+                IngredientClientKey: "wp-hop",
+                DurationSeconds: 300,
+                TemperatureMinC: 80m,
+                TemperatureMaxC: 80m
+            ),
+        ]);
+        Assert.DoesNotContain(
+            fallbackToSecond.MissingInputs,
+            m => m.Code == "MissingHopWhirlpoolTime"
+        );
+        Assert.Equal(
+            direct300At80.Summary!.Bitterness!.TotalIbu.Value,
+            fallbackToSecond.Summary!.Bitterness!.TotalIbu.Value
+        );
+
+        var ownDuration = await RunWithSteps([
+            parent600,
+            new(
+                "Action",
+                1,
+                "Own 300s",
+                ParentStepClientKey: "wp-parent",
+                IngredientClientKey: "wp-hop",
+                DurationSeconds: 300,
+                RelativeOffsetSeconds: 700
+            ),
+        ]);
+        Assert.Equal(
+            direct300At80.Summary.Bitterness.TotalIbu.Value,
+            ownDuration.Summary!.Bitterness!.TotalIbu.Value
+        );
+
+        var inheritedParent = await RunWithSteps([
+            parent600,
+            new(
+                "Action",
+                1,
+                "Inherit 600s",
+                ParentStepClientKey: "wp-parent",
+                IngredientClientKey: "wp-hop"
+            ),
+        ]);
+        Assert.True(
+            inheritedParent.Summary!.Bitterness!.TotalIbu.Value
+                > direct300At80.Summary.Bitterness.TotalIbu.Value
+        );
+
+        var missingTemp = await RunWithSteps([
+            new(
+                "Timed",
+                0,
+                "Whirlpool 300s no temp",
+                IngredientClientKey: "wp-hop",
+                DurationSeconds: 300
+            ),
+        ]);
+        Assert.DoesNotContain(missingTemp.MissingInputs, m => m.Code == "MissingHopWhirlpoolTime");
+        Assert.Contains(
+            missingTemp.MissingInputs,
+            m => m.Code == DiagnosticCodes.MissingWhirlpoolTemperature
+        );
+    }
+
     private static RecipePreviewQueries CreateQueries(
         PreviewRepoFake readRepo,
         StyleRepoFake styleRepo

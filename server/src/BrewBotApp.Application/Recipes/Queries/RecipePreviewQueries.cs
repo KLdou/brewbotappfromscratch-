@@ -809,60 +809,32 @@ public sealed class RecipePreviewQueries : IRecipePreviewQueries
 
         foreach (var step in linkedSteps)
         {
-            int? duration = null;
-            if (step.DurationSeconds.HasValue)
-            {
-                duration = step.DurationSeconds.Value;
-            }
-            else if (
+            PreparedRecipeStep? parent =
                 step.ParentStepIndex.HasValue
                 && step.ParentStepIndex.Value >= 0
                 && step.ParentStepIndex.Value < allSteps.Count
-            )
-            {
-                var parent = allSteps[step.ParentStepIndex.Value];
-                if (
-                    parent.DurationSeconds.HasValue
-                    && step.RelativeOffsetSeconds.HasValue
-                    && parent.DurationSeconds.Value >= step.RelativeOffsetSeconds.Value
-                )
-                {
-                    duration = parent.DurationSeconds.Value - step.RelativeOffsetSeconds.Value;
-                }
-                else if (parent.DurationSeconds.HasValue && !step.RelativeOffsetSeconds.HasValue)
-                {
-                    duration = parent.DurationSeconds.Value;
-                }
-            }
+                    ? allSteps[step.ParentStepIndex.Value]
+                    : null;
 
-            var temp = ResolveStepTemperature(step);
-            if (
-                !temp.HasValue
-                && step.ParentStepIndex.HasValue
-                && step.ParentStepIndex.Value >= 0
-                && step.ParentStepIndex.Value < allSteps.Count
-            )
-            {
-                temp = ResolveStepTemperature(allSteps[step.ParentStepIndex.Value]);
-            }
+            var duration = HopStepTiming.ResolveDurationSeconds(
+                step.DurationSeconds,
+                step.RelativeOffsetSeconds,
+                parent?.DurationSeconds
+            );
 
             if (duration.HasValue)
             {
+                var temp = HopStepTiming.ResolveTemperatureC(
+                    step.TemperatureMinC,
+                    step.TemperatureMaxC,
+                    parent?.TemperatureMinC,
+                    parent?.TemperatureMaxC
+                );
                 return (duration, temp);
             }
         }
 
         return (null, null);
-    }
-
-    private static decimal? ResolveStepTemperature(PreparedRecipeStep step)
-    {
-        if (step.TemperatureMinC.HasValue && step.TemperatureMaxC.HasValue)
-        {
-            return (step.TemperatureMinC.Value + step.TemperatureMaxC.Value) / 2m;
-        }
-
-        return step.TemperatureMinC ?? step.TemperatureMaxC;
     }
 
     private static HopForm? MapHopForm(string? form)
