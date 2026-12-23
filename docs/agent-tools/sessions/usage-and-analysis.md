@@ -95,6 +95,10 @@
 - `planIngredientId` (`string?` UUID), `notes` (`string?`, до `4000` символов)
 - `confirmAssociation` (`bool`, при `false` возвращает `ConfirmationRequired` с `AssociationPreview` и нулём записей)
 - `confirmTerminalSessionMutation` (`bool`)
+- **Ошибки и повтор (replay):**
+  - Идемпотентный повтор зафиксированной операции привязки (`schemaVersion = 2`) возвращает исходный `AssociationPreview` со всеми 9 полями (включая исходные `alreadyAllocatedAmount` и `remainingAllocatableAmount`) и исходный `Usage` без записи в БД, изменения остатков или пересчёта `ActualResult` (для всех прочих v2-действий `associationPreview` явно сохраняется как `null`).
+  - **Ограничение совместимости v1:** устаревшие аудиты `schemaVersion = 1` не содержат `associationPreview` и воспроизводятся с `AssociationPreview = null` без синтеза из текущего состояния БД.
+  - Повреждённый аудит, не-объект, неподдерживаемая версия схемы, не-строковый/числовой/неизвестный/не-`Committed` статус, отсутствующий/неверный по типу или несогласованный `associationPreview` в v2 (проверка совпадения `inventoryItemId`/`unit` с результатом и `usage`, непустых идентификаторов, `totalOutgoingAmount > 0`, `0 <= alreadyAllocatedAmount <= totalOutgoingAmount`, `remainingAllocatableAmount == totalOutgoingAmount - alreadyAllocatedAmount`, наличие `usage` с `0 < amount <= remainingAllocatableAmount`) завершаются ошибкой `InvalidData` (`Field = "IdempotencyKey"`) без исключений и без записи.
 - При `Committed` на не-`Cancelled` сессиях атомарно создаётся новый `ActualResult`; на `Cancelled` сбрасывается `CurrentCalculationId = null` без создания нового расчёта. Ошибки целостности автопересчёта (`InvalidData`) откатывают транзакцию целиком; идемпотентный повтор выполняется без записи в БД.
 
 ---

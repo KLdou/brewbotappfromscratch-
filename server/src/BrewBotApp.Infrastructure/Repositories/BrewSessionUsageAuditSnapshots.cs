@@ -6,7 +6,8 @@ namespace BrewBotApp.Infrastructure.Repositories;
 
 internal static class BrewSessionUsageAuditSnapshots
 {
-    private const int currentSchemaVersion = 1;
+    private const int legacySchemaVersion = 1;
+    private const int currentSchemaVersion = 2;
 
     public static JsonDocument CreateOperationAudit(BrewIngredientUsageOperationResult result)
     {
@@ -91,6 +92,16 @@ internal static class BrewSessionUsageAuditSnapshots
 
             writer.WriteEndArray();
 
+            if (result.AssociationPreview is not null)
+            {
+                writer.WritePropertyName("associationPreview");
+                WriteAssociationPreview(writer, result.AssociationPreview);
+            }
+            else
+            {
+                writer.WriteNull("associationPreview");
+            }
+
             writer.WriteStartArray("warnings");
             foreach (var w in result.Warnings)
             {
@@ -112,6 +123,7 @@ internal static class BrewSessionUsageAuditSnapshots
         JsonDocument? document,
         Guid operationId,
         DateTimeOffset committedAt,
+        bool requireAssociationPreview,
         out BrewIngredientUsageOperationResult? result
     )
     {
@@ -122,13 +134,26 @@ internal static class BrewSessionUsageAuditSnapshots
         }
 
         var root = document.RootElement;
+        int schemaVersion;
+        if (InventoryAuditJson.TryReadSchemaVersion(root, currentSchemaVersion))
+        {
+            schemaVersion = currentSchemaVersion;
+        }
+        else if (InventoryAuditJson.TryReadSchemaVersion(root, legacySchemaVersion))
+        {
+            schemaVersion = legacySchemaVersion;
+        }
+        else
+        {
+            return false;
+        }
+
         if (
-            !InventoryAuditJson.TryReadSchemaVersion(root, currentSchemaVersion)
-            || !root.TryGetProperty("status", out var statusEl)
-            || !Enum.TryParse<BrewIngredientUsageOperationStatus>(
-                statusEl.GetString(),
-                ignoreCase: false,
-                out var status
+            !TryReadRequiredString(root, "status", out var statusRaw)
+            || !string.Equals(
+                statusRaw,
+                nameof(BrewIngredientUsageOperationStatus.Committed),
+                StringComparison.Ordinal
             )
             || !TryReadRequiredGuid(root, "brewSessionId", out var sessionId)
             || !TryReadRequiredString(root, "sessionStatus", out var sessionStatus)
@@ -152,6 +177,15 @@ internal static class BrewSessionUsageAuditSnapshots
             || !TryReadRequiredBool(root, "requiresTargetPlanClarification", out var reqClarify)
             || !TryReadOptionalGuid(root, "proposedAffectedPlanId", out var proposedPlanId)
             || !TryReadAffectedPlans(root, "affectedPlans", out var affectedPlans)
+            || !TryReadAssociationPreview(
+                root,
+                schemaVersion,
+                requireAssociationPreview,
+                inventoryItemId,
+                unit,
+                usage,
+                out var associationPreview
+            )
             || !TryReadWarnings(root, "warnings", out var warnings)
         )
         {
@@ -159,7 +193,7 @@ internal static class BrewSessionUsageAuditSnapshots
         }
 
         result = new BrewIngredientUsageOperationResult(
-            status,
+            BrewIngredientUsageOperationStatus.Committed,
             operationId,
             sessionId,
             sessionStatus,
@@ -179,10 +213,128 @@ internal static class BrewSessionUsageAuditSnapshots
             reqClarify,
             proposedPlanId,
             affectedPlans,
-            null,
+            associationPreview,
             warnings,
             committedAt,
             WasReplayed: true
+        );
+        return true;
+    }
+
+    private static void WriteAssociationPreview(
+        Utf8JsonWriter writer,
+        StandaloneTransactionAssociationPreview preview
+    )
+    {
+        writer.WriteStartObject();
+        writer.WriteString("inventoryTransactionId", preview.InventoryTransactionId.ToString("D"));
+        writer.WriteString("inventoryItemId", preview.InventoryItemId.ToString("D"));
+        writer.WriteString("packageOriginalName", preview.PackageOriginalName);
+        writer.WriteString("transactionKind", preview.TransactionKind);
+        writer.WriteString(
+            "totalOutgoingAmount",
+            preview.TotalOutgoingAmount.ToString(CultureInfo.InvariantCulture)
+        );
+        writer.WriteString(
+            "alreadyAllocatedAmount",
+            preview.AlreadyAllocatedAmount.ToString(CultureInfo.InvariantCulture)
+        );
+        writer.WriteString(
+            "remainingAllocatableAmount",
+            preview.RemainingAllocatableAmount.ToString(CultureInfo.InvariantCulture)
+        );
+        writer.WriteString("unit", preview.Unit);
+        WriteNullableDateTimeOffset(writer, "occurredAt", preview.OccurredAt);
+        writer.WriteEndObject();
+    }
+
+    private static bool TryReadAssociationPreview(
+        JsonElement root,
+        int schemaVersion,
+        bool requireAssociationPreview,
+        Guid? outerInventoryItemId,
+        string? outerUnit,
+        BrewSessionActualIngredient? usage,
+        out StandaloneTransactionAssociationPreview? preview
+    )
+    {
+        preview = null;
+        var hasProperty = root.TryGetProperty("associationPreview", out var el);
+
+        if (schemaVersion == legacySchemaVersion)
+        {
+            return !hasProperty || el.ValueKind == JsonValueKind.Null;
+        }
+
+        if (!hasProperty)
+        {
+            return false;
+        }
+
+        if (!requireAssociationPreview)
+        {
+            return el.ValueKind == JsonValueKind.Null;
+        }
+
+        if (el.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        if (
+            !InventoryAuditJson.TryReadRequiredGuid(el, "inventoryTransactionId", out var txId)
+            || !InventoryAuditJson.TryReadRequiredGuid(el, "inventoryItemId", out var itemId)
+            || !InventoryAuditJson.TryReadRequiredNonWhitespaceString(
+                el,
+                "packageOriginalName",
+                out var pkgName
+            )
+            || !InventoryAuditJson.TryReadRequiredNonWhitespaceString(
+                el,
+                "transactionKind",
+                out var txKind
+            )
+            || !TryReadRequiredDecimal(el, "totalOutgoingAmount", out var totalOutgoing)
+            || !TryReadRequiredDecimal(el, "alreadyAllocatedAmount", out var alreadyAllocated)
+            || !TryReadRequiredDecimal(
+                el,
+                "remainingAllocatableAmount",
+                out var remainingAllocatable
+            )
+            || !InventoryAuditJson.TryReadRequiredNonWhitespaceString(el, "unit", out var unit)
+            || !TryReadOptionalDateTimeOffset(el, "occurredAt", out var occurredAt)
+        )
+        {
+            return false;
+        }
+
+        if (
+            totalOutgoing <= 0m
+            || alreadyAllocated < 0m
+            || alreadyAllocated > totalOutgoing
+            || remainingAllocatable != totalOutgoing - alreadyAllocated
+            || outerInventoryItemId != itemId
+            || !string.Equals(outerUnit, unit, StringComparison.Ordinal)
+            || usage is null
+            || usage.Amount <= 0m
+            || usage.Amount > remainingAllocatable
+            || usage.InventoryItemId != itemId
+            || !string.Equals(usage.Unit, unit, StringComparison.Ordinal)
+        )
+        {
+            return false;
+        }
+
+        preview = new StandaloneTransactionAssociationPreview(
+            txId,
+            itemId,
+            pkgName,
+            txKind,
+            totalOutgoing,
+            alreadyAllocated,
+            remainingAllocatable,
+            unit,
+            occurredAt
         );
         return true;
     }

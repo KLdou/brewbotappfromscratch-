@@ -166,6 +166,11 @@ public sealed partial class BrewSessionUsageWriteRepository
         }
 
         var singleDoc = audits[0];
+        var requireAssociationPreview = string.Equals(
+            action,
+            associateTxAuditAction,
+            StringComparison.Ordinal
+        );
         try
         {
             if (
@@ -173,6 +178,7 @@ public sealed partial class BrewSessionUsageWriteRepository
                     singleDoc,
                     operationId,
                     committedAt,
+                    requireAssociationPreview,
                     out var parsed
                 ) || parsed is null
             )

@@ -476,6 +476,300 @@ public sealed class BrewSessionUsageWriteReplayTests
         Assert.Equal(-60m, reverseAlloc.ConsumedDelta);
     }
 
+    [Fact]
+    public async Task AssociateStandaloneTransactionAsync_replay_preserves_original_full_preview_after_subsequent_allocation()
+    {
+        var uow = new UsageCapturingUnitOfWork();
+        SeedSessionAndPlan(uow, "Brewing");
+        SeedPackage(uow, packageId, "Dextrose", null, 500m, "g", "Adjunct");
+
+        var txOccurredAt = fixedNow.AddHours(-1);
+        var standaloneTxId = Guid.NewGuid();
+        uow.Transactions.Add(
+            new InventoryTransactionRow
+            {
+                Id = standaloneTxId,
+                UserId = ownerId,
+                InventoryItemId = packageId,
+                OperationId = Guid.NewGuid(),
+                LineNumber = 0,
+                Kind = "Waste",
+                AmountDelta = -100m,
+                Reason = "Used earlier",
+                OccurredAt = txOccurredAt,
+                CreatedAt = txOccurredAt,
+            }
+        );
+
+        var recalc = new NoOpAutoRecalculator();
+        var db = CreateDummyDbContext(fixedNow);
+        var repo = new BrewSessionUsageWriteRepository(
+            uow,
+            db,
+            recalc,
+            new FixedTimeProvider(fixedNow)
+        );
+
+        var firstCmd = new PreparedAssociateBrewUsageTransaction(
+            "assoc-bre06-1",
+            validHash,
+            sessionId,
+            1L,
+            standaloneTxId,
+            60m,
+            null,
+            "First 60g",
+            ConfirmAssociation: true,
+            ConfirmTerminalSessionMutation: false
+        );
+        var first = await repo.AssociateStandaloneTransactionAsync(ownerId, firstCmd);
+        Assert.True(first.IsSuccess, $"First associate failed: {first.Error}");
+        Assert.Equal(BrewIngredientUsageOperationStatus.Committed, first.Value!.Status);
+        var origPreview = first.Value.AssociationPreview!;
+        Assert.Equal(standaloneTxId, origPreview.InventoryTransactionId);
+        Assert.Equal(packageId, origPreview.InventoryItemId);
+        Assert.Equal("Dextrose", origPreview.PackageOriginalName);
+        Assert.Equal("Waste", origPreview.TransactionKind);
+        Assert.Equal(100m, origPreview.TotalOutgoingAmount);
+        Assert.Equal(0m, origPreview.AlreadyAllocatedAmount);
+        Assert.Equal(100m, origPreview.RemainingAllocatableAmount);
+        Assert.Equal("g", origPreview.Unit);
+        Assert.Equal(txOccurredAt, origPreview.OccurredAt);
+
+        // Second allocation under a different key moves live alreadyAllocated to 60 and remaining to 40
+        var secondCmd = new PreparedAssociateBrewUsageTransaction(
+            "assoc-bre06-2",
+            validHash,
+            sessionId,
+            2L,
+            standaloneTxId,
+            20m,
+            null,
+            "Second 20g",
+            ConfirmAssociation: true,
+            ConfirmTerminalSessionMutation: false
+        );
+        var second = await repo.AssociateStandaloneTransactionAsync(ownerId, secondCmd);
+        Assert.True(second.IsSuccess, $"Second associate failed: {second.Error}");
+        Assert.Equal(60m, second.Value!.AssociationPreview!.AlreadyAllocatedAmount);
+        Assert.Equal(40m, second.Value.AssociationPreview.RemainingAllocatableAmount);
+
+        var saveCountBeforeReplay = uow.SaveChangesCallCount;
+        var recalcCountBeforeReplay = recalc.CallCount;
+        var usageCountBeforeReplay = uow.Usages.Count;
+        var revCountBeforeReplay = uow.UsageRevisions.Count;
+        var allocCountBeforeReplay = uow.Allocations.Count;
+        var txCountBeforeReplay = uow.Transactions.Count;
+        var auditCountBeforeReplay = uow.Audits.Count;
+        var eventCountBeforeReplay = uow.Events.Count;
+
+        // Verify persisted audit uses schemaVersion 2 with all 9 preview fields
+        var firstAuditId = uow.Audits.Single(a => a.OperationId == first.Value.OperationId).Id;
+        using (var storedDoc = JsonDocument.Parse(uow.GetCapturedAuditJson(firstAuditId)))
+        {
+            Assert.Equal(2, storedDoc.RootElement.GetProperty("schemaVersion").GetInt32());
+            Assert.True(storedDoc.RootElement.TryGetProperty("associationPreview", out var pEl));
+            Assert.Equal(JsonValueKind.Object, pEl.ValueKind);
+            Assert.Equal("0", pEl.GetProperty("alreadyAllocatedAmount").GetString());
+            Assert.Equal("100", pEl.GetProperty("remainingAllocatableAmount").GetString());
+        }
+
+        // Replay first command with original session version -> exact original preview & usage, zero writes/recalcs
+        var replay = await repo.AssociateStandaloneTransactionAsync(ownerId, firstCmd);
+        Assert.True(replay.IsSuccess, $"Replay failed: {replay.Error}");
+        Assert.True(replay.Value!.WasReplayed);
+        Assert.Equal(first.Value.OperationId, replay.Value.OperationId);
+        Assert.Equal(first.Value.Usage, replay.Value.Usage);
+        Assert.Equal(origPreview, replay.Value.AssociationPreview);
+        Assert.Equal(saveCountBeforeReplay, uow.SaveChangesCallCount);
+        Assert.Equal(recalcCountBeforeReplay, recalc.CallCount);
+        Assert.Equal(usageCountBeforeReplay, uow.Usages.Count);
+        Assert.Equal(revCountBeforeReplay, uow.UsageRevisions.Count);
+        Assert.Equal(allocCountBeforeReplay, uow.Allocations.Count);
+        Assert.Equal(txCountBeforeReplay, uow.Transactions.Count);
+        Assert.Equal(auditCountBeforeReplay, uow.Audits.Count);
+        Assert.Equal(eventCountBeforeReplay, uow.Events.Count);
+        Assert.Equal(500m, uow.Packages.Single().CurrentAmount);
+        Assert.True(uow.LastTransaction!.RolledBackCleanly);
+    }
+
+    [Fact]
+    public async Task Replay_fails_closed_as_InvalidData_without_exception_or_writes_on_malformed_or_non_committed_audits()
+    {
+        var uow = new UsageCapturingUnitOfWork();
+        SeedSessionAndPlan(uow, "Brewing");
+        SeedPackage(uow, packageId, "Magnum", canonicalHopId, 100m, "g", "Hop", alphaAcid: 10m);
+
+        var recalc = new NoOpAutoRecalculator();
+        var db = CreateDummyDbContext(fixedNow);
+        var repo = new BrewSessionUsageWriteRepository(
+            uow,
+            db,
+            recalc,
+            new FixedTimeProvider(fixedNow)
+        );
+
+        var cmd = CreateRecordCmd("rec-bad-audit", 10m);
+        var committed = await repo.RecordIngredientUsageAsync(ownerId, cmd);
+        Assert.True(committed.IsSuccess);
+        var auditId = uow.Audits.Single(a => a.OperationId == committed.Value!.OperationId).Id;
+        var originalJson = uow.GetCapturedAuditJson(auditId);
+
+        var corruptMutations = new Func<string, string>[]
+        {
+            _ => "[]",
+            json => ReplaceRootProperty(json, "schemaVersion", "3"),
+            json => ReplaceRootProperty(json, "status", "0"),
+            json => ReplaceRootProperty(json, "status", "\"0\""),
+            json => ReplaceRootProperty(json, "status", "\"ConfirmationRequired\""),
+            json => ReplaceRootProperty(json, "associationPreview", "{}"),
+            RemoveAssociationPreview,
+        };
+
+        foreach (var mutate in corruptMutations)
+        {
+            uow.SetCapturedAuditJson(auditId, mutate(originalJson));
+            var saveBefore = uow.SaveChangesCallCount;
+            var recalcBefore = recalc.CallCount;
+
+            var replay = await repo.RecordIngredientUsageAsync(ownerId, cmd);
+            Assert.False(replay.IsSuccess);
+            Assert.Equal(CommandFailureKind.InvalidData, replay.Error!.Kind);
+            Assert.Equal("IdempotencyKey", replay.Error.Field);
+            Assert.Equal(saveBefore, uow.SaveChangesCallCount);
+            Assert.Equal(recalcBefore, recalc.CallCount);
+            Assert.True(uow.LastTransaction!.RolledBackCleanly);
+        }
+
+        // Legacy v1 fixture (no associationPreview property) remains replayable
+        uow.SetCapturedAuditJson(
+            auditId,
+            RemoveAssociationPreview(ReplaceRootProperty(originalJson, "schemaVersion", "1"))
+        );
+        var legacyReplay = await repo.RecordIngredientUsageAsync(ownerId, cmd);
+        Assert.True(legacyReplay.IsSuccess, $"Legacy v1 replay failed: {legacyReplay.Error}");
+        Assert.True(legacyReplay.Value!.WasReplayed);
+        Assert.Null(legacyReplay.Value.AssociationPreview);
+        Assert.Equal(committed.Value!.Usage, legacyReplay.Value.Usage);
+    }
+
+    [Fact]
+    public async Task Legacy_v1_associate_replay_returns_null_preview_without_synthesizing_from_live_state()
+    {
+        var uow = new UsageCapturingUnitOfWork();
+        SeedSessionAndPlan(uow, "Brewing");
+        SeedPackage(uow, packageId, "Dextrose", null, 500m, "g", "Adjunct");
+
+        var standaloneTxId = Guid.NewGuid();
+        uow.Transactions.Add(
+            new InventoryTransactionRow
+            {
+                Id = standaloneTxId,
+                UserId = ownerId,
+                InventoryItemId = packageId,
+                OperationId = Guid.NewGuid(),
+                LineNumber = 0,
+                Kind = "Waste",
+                AmountDelta = -100m,
+                Reason = "Used earlier",
+                OccurredAt = fixedNow.AddHours(-1),
+                CreatedAt = fixedNow.AddHours(-1),
+            }
+        );
+
+        var db = CreateDummyDbContext(fixedNow);
+        var repo = new BrewSessionUsageWriteRepository(
+            uow,
+            db,
+            new NoOpAutoRecalculator(),
+            new FixedTimeProvider(fixedNow)
+        );
+
+        var cmd = new PreparedAssociateBrewUsageTransaction(
+            "assoc-v1-legacy",
+            validHash,
+            sessionId,
+            1L,
+            standaloneTxId,
+            40m,
+            null,
+            "Legacy associate",
+            ConfirmAssociation: true,
+            ConfirmTerminalSessionMutation: false
+        );
+        var committed = await repo.AssociateStandaloneTransactionAsync(ownerId, cmd);
+        Assert.True(committed.IsSuccess);
+        var auditId = uow.Audits.Single(a => a.OperationId == committed.Value!.OperationId).Id;
+        var v1Json = RemoveAssociationPreview(
+            ReplaceRootProperty(uow.GetCapturedAuditJson(auditId), "schemaVersion", "1")
+        );
+        uow.SetCapturedAuditJson(auditId, v1Json);
+
+        var replay = await repo.AssociateStandaloneTransactionAsync(ownerId, cmd);
+        Assert.True(replay.IsSuccess, $"Legacy v1 associate replay failed: {replay.Error}");
+        Assert.True(replay.Value!.WasReplayed);
+        Assert.Null(replay.Value.AssociationPreview);
+        Assert.Equal(committed.Value!.Usage, replay.Value.Usage);
+        Assert.True(uow.LastTransaction!.RolledBackCleanly);
+    }
+
+    private static string ReplaceRootProperty(string json, string propertyName, string rawJsonValue)
+    {
+        using var doc = JsonDocument.Parse(json);
+        using var ms = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(ms))
+        {
+            writer.WriteStartObject();
+            var replaced = false;
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (prop.Name == propertyName)
+                {
+                    writer.WritePropertyName(propertyName);
+                    using var valDoc = JsonDocument.Parse(rawJsonValue);
+                    valDoc.RootElement.WriteTo(writer);
+                    replaced = true;
+                }
+                else
+                {
+                    prop.WriteTo(writer);
+                }
+            }
+
+            if (!replaced)
+            {
+                writer.WritePropertyName(propertyName);
+                using var valDoc = JsonDocument.Parse(rawJsonValue);
+                valDoc.RootElement.WriteTo(writer);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        return System.Text.Encoding.UTF8.GetString(ms.ToArray());
+    }
+
+    private static string RemoveAssociationPreview(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        using var ms = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(ms))
+        {
+            writer.WriteStartObject();
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (prop.Name != "associationPreview")
+                {
+                    prop.WriteTo(writer);
+                }
+            }
+
+            writer.WriteEndObject();
+        }
+
+        return System.Text.Encoding.UTF8.GetString(ms.ToArray());
+    }
+
     private static PreparedRecordBrewIngredientUsage CreateRecordCmd(
         string key,
         decimal amount,
@@ -656,6 +950,11 @@ public sealed class BrewSessionUsageWriteReplayTests
         public List<CanonicalIngredientRow> CanonicalIngredients { get; } = [];
         public int SaveChangesCallCount { get; private set; }
         public CapturingTransaction? LastTransaction { get; private set; }
+
+        public string GetCapturedAuditJson(Guid auditId) => this.capturedAuditJson[auditId];
+
+        public void SetCapturedAuditJson(Guid auditId, string json) =>
+            this.capturedAuditJson[auditId] = json;
 
         public IQueryable<T> GetTable<T>()
             where T : class
@@ -1047,17 +1346,22 @@ public sealed class BrewSessionUsageWriteReplayTests
 
     private sealed class NoOpAutoRecalculator : IBrewActualResultAutoRecalculator
     {
+        public int CallCount { get; private set; }
+
         public Task<
             CommandResult<BrewActualResultAutoRecalculationResult>
         > ApplyAfterDomainFlushAsync(
             BrewSessionRow session,
             BrewActualResultWriteContext context,
             CancellationToken cancellationToken = default
-        ) =>
-            Task.FromResult(
+        )
+        {
+            this.CallCount++;
+            return Task.FromResult(
                 CommandResult<BrewActualResultAutoRecalculationResult>.Success(
                     new BrewActualResultAutoRecalculationResult(null)
                 )
             );
+        }
     }
 }
