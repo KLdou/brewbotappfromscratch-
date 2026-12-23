@@ -709,8 +709,10 @@ public sealed class InventoryMatchingQueriesTests
     }
 
     [Fact]
-    public async Task Over_reserved_package_does_not_reduce_sibling_free_stock_in_same_or_substitute_pool()
+    public async Task Over_reserved_package_reduces_unified_canonical_pool_to_50g_in_same_and_substitute_pools()
     {
+        // Per user decision (2026-12-23), unified canonical pool rule replaces per-package deficit isolation:
+        // 50g in A with 100g pinned + 100g free in B => max(0, 150 - 100) = 50g free in the pool.
         var sameOverPkg = Guid.NewGuid();
         var sameFreePkg = Guid.NewGuid();
         var subOverPkg = Guid.NewGuid();
@@ -758,37 +760,158 @@ public sealed class InventoryMatchingQueriesTests
             new CanonicalHierarchyNode(siblingId, parentId, "Malt", "Vienna"),
         ]);
 
-        var result = await CreateSut(repo, ownerA, hierarchy)
+        // Boundary 50g: covered freely without reservation impact, auto-substitutes not triggered when IncludeSubstitutes is null.
+        var atBoundary = await CreateSut(repo, ownerA, hierarchy)
             .MatchPackagesAsync(
                 new InventoryPackageMatchQuery(
                     targetId,
-                    100m,
+                    50m,
                     "g",
                     AsOfDate: defaultDate,
-                    IncludeSubstitutes: true
+                    IncludeSubstitutes: null
                 )
             );
+        Assert.True(atBoundary.IsSuccess, $"Unexpected error: {atBoundary.Error}");
+        Assert.Equal(50m, atBoundary.Value!.SameCanonicalFreeUsableAmount);
+        Assert.Equal(sameFreePkg, atBoundary.Value.RecommendedPackageId);
+        Assert.False(atBoundary.Value.RequiresReservationConfirmation);
+        Assert.False(atBoundary.Value.SubstitutesEvaluated);
 
-        Assert.True(result.IsSuccess, $"Unexpected error: {result.Error}");
-        Assert.Equal(100m, result.Value!.SameCanonicalFreeUsableAmount);
-        Assert.Equal(sameFreePkg, result.Value.RecommendedPackageId);
-        Assert.False(result.Value.RequiresReservationConfirmation);
+        // Boundary 51g: exceeds 50g free pool -> requires reservation confirmation and auto-triggers substitutes.
+        var overBoundary = await CreateSut(repo, ownerA, hierarchy)
+            .MatchPackagesAsync(
+                new InventoryPackageMatchQuery(
+                    targetId,
+                    51m,
+                    "g",
+                    AsOfDate: defaultDate,
+                    IncludeSubstitutes: null
+                )
+            );
+        Assert.True(overBoundary.IsSuccess, $"Unexpected error: {overBoundary.Error}");
+        Assert.Equal(50m, overBoundary.Value!.SameCanonicalFreeUsableAmount);
+        Assert.Equal(sameFreePkg, overBoundary.Value.RecommendedPackageId);
+        Assert.True(overBoundary.Value.RequiresReservationConfirmation);
+        Assert.True(overBoundary.Value.SubstitutesEvaluated);
         var freeCandidate = Assert.Single(
-            result.Value.SameCanonicalPackages,
+            overBoundary.Value.SameCanonicalPackages,
             c => c.Package.Package.Id == sameFreePkg
         );
-        Assert.Equal(100m, freeCandidate.AvailableWithoutReservationImpact);
-        Assert.False(freeCandidate.WouldAffectOtherReservations);
+        Assert.Equal(50m, freeCandidate.AvailableWithoutReservationImpact);
+        Assert.True(freeCandidate.WouldAffectOtherReservations);
+        Assert.True(freeCandidate.CoversRequiredPhysically);
 
-        var subGroup = Assert.Single(result.Value.Substitutes);
-        Assert.Equal(100m, subGroup.FreeUsableAmount);
-        Assert.True(subGroup.CoversRequiredFreely);
+        var subGroup = Assert.Single(overBoundary.Value.Substitutes);
+        Assert.Equal(50m, subGroup.FreeUsableAmount);
+        Assert.False(subGroup.CoversRequiredFreely);
         var freeSubCandidate = Assert.Single(
             subGroup.Packages,
             c => c.Package.Package.Id == subFreePkg
         );
-        Assert.Equal(100m, freeSubCandidate.AvailableWithoutReservationImpact);
-        Assert.False(freeSubCandidate.WouldAffectOtherReservations);
+        Assert.Equal(50m, freeSubCandidate.AvailableWithoutReservationImpact);
+        Assert.True(freeSubCandidate.WouldAffectOtherReservations);
+    }
+
+    [Fact]
+    public async Task Unified_pool_accounts_for_unbound_zero_stock_pinned_and_excess_reservations_without_double_counting()
+    {
+        var pkgA = Guid.NewGuid();
+        var pkgB = Guid.NewGuid();
+        var zeroStockPkg = Guid.NewGuid();
+        var repo = new MatchingRepositoryFake
+        {
+            TargetCanonical = new InventoryMatchingCanonicalInfo(
+                targetId,
+                parentId,
+                "Malt",
+                "Pilsner",
+                true
+            ),
+            SameCanonicalPackages =
+            [
+                CreatePkg(pkgA, targetId, "Malt", "Pilsner", 50m, "g", "Sealed"),
+                CreatePkg(pkgB, targetId, "Malt", "Pilsner", 100m, "g", "Open"),
+            ],
+            Reservations =
+            [
+                // 100g pinned on A (with both InventoryItemId & CanonicalIngredientId set -> must NOT double-count)
+                new InventoryMatchingReservationRecord(Guid.NewGuid(), pkgA, targetId, 100m, "g"),
+                // 30g unbound on target canonical -> 150 - 100 - 30 = 20g free
+                new InventoryMatchingReservationRecord(Guid.NewGuid(), null, targetId, 30m, "g"),
+            ],
+        };
+
+        var withUnbound = await CreateSut(repo, ownerA)
+            .MatchPackagesAsync(
+                new InventoryPackageMatchQuery(
+                    targetId,
+                    20m,
+                    "g",
+                    AsOfDate: defaultDate,
+                    IncludeSubstitutes: false
+                )
+            );
+        Assert.True(withUnbound.IsSuccess, $"Unexpected error: {withUnbound.Error}");
+        Assert.Equal(150m, withUnbound.Value!.SameCanonicalUsablePhysicalAmount);
+        Assert.Equal(130m, withUnbound.Value.SameCanonicalReservedAmount);
+        Assert.Equal(20m, withUnbound.Value.SameCanonicalFreeUsableAmount);
+        Assert.False(withUnbound.Value.RequiresReservationConfirmation);
+        var candB = Assert.Single(
+            withUnbound.Value.SameCanonicalPackages,
+            c => c.Package.Package.Id == pkgB
+        );
+        Assert.Equal(20m, candB.AvailableWithoutReservationImpact);
+
+        // Add 15g pinned on a zero-stock non-archived package (not in SameCanonicalPackages) -> 5g free, zero-stock pkg not listed.
+        repo.Reservations =
+        [
+            .. repo.Reservations,
+            new InventoryMatchingReservationRecord(
+                Guid.NewGuid(),
+                zeroStockPkg,
+                targetId,
+                15m,
+                "g"
+            ),
+        ];
+        var withZeroStockPinned = await CreateSut(repo, ownerA)
+            .MatchPackagesAsync(
+                new InventoryPackageMatchQuery(
+                    targetId,
+                    10m,
+                    "g",
+                    AsOfDate: defaultDate,
+                    IncludeSubstitutes: false
+                )
+            );
+        Assert.True(withZeroStockPinned.IsSuccess);
+        Assert.Equal(145m, withZeroStockPinned.Value!.SameCanonicalReservedAmount);
+        Assert.Equal(5m, withZeroStockPinned.Value.SameCanonicalFreeUsableAmount);
+        Assert.DoesNotContain(
+            withZeroStockPinned.Value.SameCanonicalPackages,
+            c => c.Package.Package.Id == zeroStockPkg
+        );
+        Assert.True(withZeroStockPinned.Value.RequiresReservationConfirmation);
+
+        // Excess reservations over entire pool clamp free to 0.
+        repo.Reservations =
+        [
+            .. repo.Reservations,
+            new InventoryMatchingReservationRecord(Guid.NewGuid(), null, targetId, 50m, "g"),
+        ];
+        var overPool = await CreateSut(repo, ownerA)
+            .MatchPackagesAsync(
+                new InventoryPackageMatchQuery(
+                    targetId,
+                    10m,
+                    "g",
+                    AsOfDate: defaultDate,
+                    IncludeSubstitutes: false
+                )
+            );
+        Assert.True(overPool.IsSuccess);
+        Assert.Equal(195m, overPool.Value!.SameCanonicalReservedAmount);
+        Assert.Equal(0m, overPool.Value.SameCanonicalFreeUsableAmount);
     }
 
     [Fact]
@@ -960,6 +1083,7 @@ public sealed class InventoryMatchingQueriesTests
             IReadOnlyCollection<Guid> canonicalIds,
             IReadOnlyCollection<Guid> packageIds,
             string unit,
+            DateOnly asOfDate,
             CancellationToken cancellationToken = default
         ) => Task.FromResult(this.Reservations);
 

@@ -58,7 +58,7 @@
 - `CalculatedTargets` (`BrewPlanTargets`), `BeerStyle` (`BrewPlanBeerStyle?`), `StyleComparison` (`BrewPlanStyleComparison?`)
 - `Ingredients` (`BrewPlanAdaptedIngredientPreview[]`), `Steps` (`BrewPlanAdaptedStepPreview[]`)
 - `EquipmentWarnings` (`BrewPlanEquipmentWarning[]` — неблокирующие предупреждения по статусу, активной занятости `EquipmentOccupied` с `RelatedSessionId`/`RelatedSessionName` и лимитам объёма)
-- `Availability` (`BrewPlanIngredientAvailabilityPreview[]` — сравнение каждой строки с каноническим пулом склада в тех же единицах `TotalPhysicalAmount`, `ReservedByOtherPlansAmount`, `FreeAmount`, `ShortfallAmount`, `AvailabilityStatus`, `RequiresCanonicalMapping`)
+- `Availability` (`BrewPlanIngredientAvailabilityPreview[]` — сравнение каждой строки с каноническим пулом склада в тех же единицах `TotalPhysicalAmount`, `ReservedByOtherPlansAmount`, `FreeAmount`, `ShortfallAmount`, `AvailabilityStatus`, `RequiresCanonicalMapping`; по единому правилу пула от 2026-12-23 закреплённые активные резервы относятся строго к фактической неархивной упаковке владельца с совпадающей единицей `InitialUnit == RequiredUnit` и текущим `CanonicalIngredientId`, включая неархивные нулевые упаковки, исключая архивные упаковки и несовпадающие единицы; незакреплённые активные резервы учитываются по `CanonicalIngredientId`)
 - `Assumptions` (`CalculationAssumption[]`), `Diagnostics` (`CalculationDiagnostic[]`), `MissingInputs` (`string[]`)
 
 ---
@@ -235,7 +235,7 @@
 - `Status` (`Success`, `Partial`, `Unavailable`, `InvalidInput`), `BrewPlanId`, `RevisionId`, `PlanIngredientId`, `OriginalName`, `OriginalAmount`, `OriginalUnit`, `IngredientKind`
 - `ReplacementName`, `ReplacementPackageId`, `ReplacementCanonicalIngredientId`, `ReplacementReferenceId`, `ReplacementPropertyBasis` (`Package`, `Reference`, `Explicit`, `Unknown`)
 - `RecommendedAmount` (`decimal?`, округление калькулятора до 2 знаков; `null` при невозможности эквивалентного расчёта: неуказанный AA%/экстракт, не-граммовая единица `GramQuantityRequired`, неподдерживаемый вид `EquivalenceNotApplicableForKind`), `RecommendedUnit`, `MassRatio`
-- `PackageAvailability` (`BrewPlanSubstitutionPackageAvailability?`: `PackageId`, `OriginalName`, `CurrentAmount`, `ReservedByOtherPlansAmount` с учётом `RequiredUnit == InitialUnit` и канонических резервов `INV-13` без утечки избыточного резерва соседних упаковок, `FreeAmount`, `Unit`, `IsOpened`, `BestBeforeDate`, `IsExpired`)
+- `PackageAvailability` (`BrewPlanSubstitutionPackageAvailability?`: `PackageId`, `OriginalName`, `CurrentAmount`, `ReservedByOtherPlansAmount` — влияние на упаковку только **других** планов в той же единице `RequiredUnit == InitialUnit` по единому правилу канонического пула с сохранением фактического `pinned` других планов или прямых резервов для unmapped-упаковки; собственные резервы текущего плана никогда не включаются в `ReservedByOtherPlansAmount`, `FreeAmount` — `min(свободно на упаковке, свободно в пуле)` с учётом других планов и остальных строк того же плана, освобождая при расчёте только резерв целевой строки `(BrewPlanId, PlanIngredientId)`, `Unit`, `IsOpened`, `BestBeforeDate`, `IsExpired`)
 - `KnownDifferences` (`BrewPlanSubstitutionDifference[]`), `Assumptions`, `Diagnostics`, `MissingInputs` (`string[]`, включая коды калькулятора)
 
 ---

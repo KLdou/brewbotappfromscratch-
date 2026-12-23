@@ -46,6 +46,8 @@ public interface IBrewPlanAdaptationReadRepository
     Task<BrewPlanReplacementPackageRead?> GetReplacementPackageAsync(
         Guid ownerId,
         Guid packageId,
+        Guid? excludingBrewPlanId = null,
+        Guid? excludingPlanIngredientId = null,
         CancellationToken cancellationToken = default
     );
 

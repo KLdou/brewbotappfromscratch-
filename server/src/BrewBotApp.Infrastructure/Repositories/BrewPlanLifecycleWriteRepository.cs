@@ -430,12 +430,6 @@ public sealed class BrewPlanLifecycleWriteRepository : IBrewPlanLifecycleWriteRe
                     ))
                     .ToListAsync(cancellationToken);
 
-        var allRelevantPackageIds = poolPackages
-            .Select(p => p.PackageId)
-            .Concat(unmappedPackageIds)
-            .Distinct()
-            .ToArray();
-
         // Also load canonical IDs of any unmapped packages that were later mapped via INV-13
         var extraCanonicalIds = poolPackages
             .Where(p => p.CanonicalIngredientId.HasValue)
@@ -473,12 +467,9 @@ public sealed class BrewPlanLifecycleWriteRepository : IBrewPlanLifecycleWriteRe
             }
 
             canonicalIds = [.. canonicalIds, .. extraCanonicalIds];
-            allRelevantPackageIds = poolPackages
-                .Select(p => p.PackageId)
-                .Concat(unmappedPackageIds)
-                .Distinct()
-                .ToArray();
         }
+
+        var allRelevantPackageIds = poolPackages.Select(p => p.PackageId).Distinct().ToArray();
 
         var activeReservations =
             canonicalIds.Length == 0 && allRelevantPackageIds.Length == 0
@@ -492,7 +483,8 @@ public sealed class BrewPlanLifecycleWriteRepository : IBrewPlanLifecycleWriteRe
                         && r.ReservedAmount > 0m
                         && (
                             (
-                                r.CanonicalIngredientId != null
+                                r.InventoryItemId == null
+                                && r.CanonicalIngredientId != null
                                 && canonicalIds.Contains(r.CanonicalIngredientId.Value)
                             )
                             || (
@@ -510,9 +502,6 @@ public sealed class BrewPlanLifecycleWriteRepository : IBrewPlanLifecycleWriteRe
                     .ToListAsync(cancellationToken);
 
         var packageById = poolPackages.ToDictionary(p => p.PackageId);
-        var canonicalPackageLookup = poolPackages
-            .Where(p => p.CanonicalIngredientId.HasValue)
-            .ToDictionary(p => p.PackageId, p => p.CanonicalIngredientId!.Value);
 
         var canonicalPhysicalTotals = poolPackages
             .Where(p => p.CanonicalIngredientId.HasValue)
@@ -526,24 +515,30 @@ public sealed class BrewPlanLifecycleWriteRepository : IBrewPlanLifecycleWriteRe
         {
             if (res.InventoryItemId.HasValue)
             {
+                if (!packageById.TryGetValue(res.InventoryItemId.Value, out var pkg))
+                {
+                    continue;
+                }
+
+                if (!string.Equals(pkg.Unit, res.RequiredUnit, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
                 var pkgKey = (res.InventoryItemId.Value, res.RequiredUnit);
                 otherReservedByPackage[pkgKey] =
                     otherReservedByPackage.GetValueOrDefault(pkgKey) + res.ReservedAmount;
-            }
 
-            Guid? poolCanonical = res.CanonicalIngredientId;
-            if (
-                !poolCanonical.HasValue
-                && res.InventoryItemId.HasValue
-                && canonicalPackageLookup.TryGetValue(res.InventoryItemId.Value, out var mappedId)
-            )
-            {
-                poolCanonical = mappedId;
+                if (pkg.CanonicalIngredientId.HasValue)
+                {
+                    var canKey = (pkg.CanonicalIngredientId.Value, res.RequiredUnit);
+                    otherReservedByCanonical[canKey] =
+                        otherReservedByCanonical.GetValueOrDefault(canKey) + res.ReservedAmount;
+                }
             }
-
-            if (poolCanonical.HasValue)
+            else if (res.CanonicalIngredientId.HasValue)
             {
-                var canKey = (poolCanonical.Value, res.RequiredUnit);
+                var canKey = (res.CanonicalIngredientId.Value, res.RequiredUnit);
                 otherReservedByCanonical[canKey] =
                     otherReservedByCanonical.GetValueOrDefault(canKey) + res.ReservedAmount;
             }

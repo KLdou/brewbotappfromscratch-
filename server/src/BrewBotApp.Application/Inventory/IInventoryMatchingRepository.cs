@@ -37,6 +37,7 @@ public interface IInventoryMatchingRepository
         IReadOnlyCollection<Guid> canonicalIds,
         IReadOnlyCollection<Guid> packageIds,
         string unit,
+        DateOnly asOfDate,
         CancellationToken cancellationToken = default
     );
 

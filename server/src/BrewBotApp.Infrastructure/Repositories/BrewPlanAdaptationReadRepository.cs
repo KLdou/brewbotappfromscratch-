@@ -272,10 +272,7 @@ public sealed class BrewPlanAdaptationReadRepository : IBrewPlanAdaptationReadRe
             )
             .ToListAsync(cancellationToken);
 
-        var packageToCanonical = packages.ToDictionary(
-            p => p.PackageId,
-            p => p.CanonicalIngredientId
-        );
+        var packageById = packages.ToDictionary(p => p.PackageId);
         var packageIds = packages.Select(p => p.PackageId).ToArray();
 
         var reservations = await BuildActiveReservationsForCanonicalsQueryable(
@@ -297,14 +294,22 @@ public sealed class BrewPlanAdaptationReadRepository : IBrewPlanAdaptationReadRe
         var reservedTotals = new Dictionary<(Guid CanonicalId, string Unit), decimal>();
         foreach (var res in reservations)
         {
-            Guid? resolvedCanonicalId = res.CanonicalIngredientId;
-            if (
-                !resolvedCanonicalId.HasValue
-                && res.InventoryItemId.HasValue
-                && packageToCanonical.TryGetValue(res.InventoryItemId.Value, out var pkgCanonical)
-            )
+            Guid? resolvedCanonicalId;
+            if (res.InventoryItemId.HasValue)
             {
-                resolvedCanonicalId = pkgCanonical;
+                if (
+                    !packageById.TryGetValue(res.InventoryItemId.Value, out var pkg)
+                    || !string.Equals(pkg.Unit, res.RequiredUnit, StringComparison.Ordinal)
+                )
+                {
+                    continue;
+                }
+
+                resolvedCanonicalId = pkg.CanonicalIngredientId;
+            }
+            else
+            {
+                resolvedCanonicalId = res.CanonicalIngredientId;
             }
 
             if (!resolvedCanonicalId.HasValue)
@@ -470,6 +475,8 @@ public sealed class BrewPlanAdaptationReadRepository : IBrewPlanAdaptationReadRe
     public async Task<BrewPlanReplacementPackageRead?> GetReplacementPackageAsync(
         Guid ownerId,
         Guid packageId,
+        Guid? excludingBrewPlanId = null,
+        Guid? excludingPlanIngredientId = null,
         CancellationToken cancellationToken = default
     )
     {
@@ -478,6 +485,22 @@ public sealed class BrewPlanAdaptationReadRepository : IBrewPlanAdaptationReadRe
         if (packageId == Guid.Empty)
         {
             throw new ArgumentException("Package id must not be empty.", nameof(packageId));
+        }
+
+        if (excludingBrewPlanId == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "Excluding brew plan id must not be empty.",
+                nameof(excludingBrewPlanId)
+            );
+        }
+
+        if (excludingPlanIngredientId == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "Excluding plan ingredient id must not be empty.",
+                nameof(excludingPlanIngredientId)
+            );
         }
 
         var pkg = await BuildReplacementPackageQueryable(
@@ -492,7 +515,8 @@ public sealed class BrewPlanAdaptationReadRepository : IBrewPlanAdaptationReadRe
             return null;
         }
 
-        decimal reserved;
+        decimal reservedByOtherPlans;
+        decimal freeAmount;
         if (pkg.CanonicalIngredientId.HasValue)
         {
             var canonicalId = pkg.CanonicalIngredientId.Value;
@@ -505,6 +529,7 @@ public sealed class BrewPlanAdaptationReadRepository : IBrewPlanAdaptationReadRe
                 .ToListAsync(cancellationToken);
 
             var canonicalPackageIds = canonicalPackages.Select(p => p.PackageId).ToArray();
+            var canonicalPackageIdSet = canonicalPackageIds.ToHashSet();
             var activeReservations = await BuildActiveReservationsForCanonicalsQueryable(
                     this.unitOfWork.GetTable<InventoryReservationRow>(),
                     ownerId,
@@ -514,42 +539,106 @@ public sealed class BrewPlanAdaptationReadRepository : IBrewPlanAdaptationReadRe
                 .Where(r => r.RequiredUnit == pkg.InitialUnit)
                 .ToListAsync(cancellationToken);
 
-            var pinnedByPkg = new Dictionary<Guid, decimal>();
-            decimal canonicalUnboundReserved = 0m;
+            decimal otherTotalPoolReserved = 0m;
+            decimal otherPkgPinned = 0m;
+            decimal competingTotalPoolReserved = 0m;
+            decimal competingPkgPinned = 0m;
+
             foreach (var res in activeReservations)
             {
+                var isTargetLine =
+                    excludingBrewPlanId.HasValue
+                    && excludingPlanIngredientId.HasValue
+                    && res.BrewPlanId == excludingBrewPlanId.Value
+                    && res.PlanIngredientId == excludingPlanIngredientId.Value;
+                var isOtherPlan =
+                    !excludingBrewPlanId.HasValue || res.BrewPlanId != excludingBrewPlanId.Value;
+                var isCompeting = !isTargetLine;
+
                 if (res.InventoryItemId.HasValue)
                 {
-                    var id = res.InventoryItemId.Value;
-                    pinnedByPkg[id] = pinnedByPkg.GetValueOrDefault(id) + res.ReservedAmount;
+                    var pid = res.InventoryItemId.Value;
+                    if (!canonicalPackageIdSet.Contains(pid))
+                    {
+                        continue;
+                    }
+
+                    if (isOtherPlan)
+                    {
+                        otherTotalPoolReserved += res.ReservedAmount;
+                        if (pid == packageId)
+                        {
+                            otherPkgPinned += res.ReservedAmount;
+                        }
+                    }
+
+                    if (isCompeting)
+                    {
+                        competingTotalPoolReserved += res.ReservedAmount;
+                        if (pid == packageId)
+                        {
+                            competingPkgPinned += res.ReservedAmount;
+                        }
+                    }
                 }
                 else if (res.CanonicalIngredientId == canonicalId)
                 {
-                    canonicalUnboundReserved += res.ReservedAmount;
+                    if (isOtherPlan)
+                    {
+                        otherTotalPoolReserved += res.ReservedAmount;
+                    }
+
+                    if (isCompeting)
+                    {
+                        competingTotalPoolReserved += res.ReservedAmount;
+                    }
                 }
             }
 
-            var pkgPinned = pinnedByPkg.GetValueOrDefault(packageId);
-            var pkgUnpinned = Math.Max(0m, pkg.CurrentAmount - pkgPinned);
-            decimal sumCanonicalUnpinned = 0m;
-            foreach (var canonPkg in canonicalPackages)
-            {
-                var pPinned = pinnedByPkg.GetValueOrDefault(canonPkg.PackageId);
-                sumCanonicalUnpinned += Math.Max(0m, canonPkg.CurrentAmount - pPinned);
-            }
+            var totalPoolPhysical = canonicalPackages.Sum(p => p.CurrentAmount);
+            var otherPkgUnpinned = Math.Max(0m, pkg.CurrentAmount - otherPkgPinned);
+            var otherPoolFree = Math.Max(0m, totalPoolPhysical - otherTotalPoolReserved);
+            reservedByOtherPlans = otherPkgPinned + Math.Max(0m, otherPkgUnpinned - otherPoolFree);
 
-            var canonPoolFree = Math.Max(0m, sumCanonicalUnpinned - canonicalUnboundReserved);
-            reserved = pkgPinned + Math.Max(0m, pkgUnpinned - canonPoolFree);
+            var competingPkgFree = Math.Max(0m, pkg.CurrentAmount - competingPkgPinned);
+            var competingPoolFree = Math.Max(0m, totalPoolPhysical - competingTotalPoolReserved);
+            freeAmount = Math.Min(competingPkgFree, competingPoolFree);
         }
         else
         {
-            reserved = await BuildPackageReservedAmountQueryable(
+            var directReservations = await BuildPackageDirectReservationsQueryable(
                     this.unitOfWork.GetTable<InventoryReservationRow>(),
                     ownerId,
                     packageId,
                     pkg.InitialUnit
                 )
-                .SumAsync(cancellationToken);
+                .ToListAsync(cancellationToken);
+
+            decimal otherDirect = 0m;
+            decimal competingDirect = 0m;
+            foreach (var res in directReservations)
+            {
+                var isTargetLine =
+                    excludingBrewPlanId.HasValue
+                    && excludingPlanIngredientId.HasValue
+                    && res.BrewPlanId == excludingBrewPlanId.Value
+                    && res.PlanIngredientId == excludingPlanIngredientId.Value;
+                var isOtherPlan =
+                    !excludingBrewPlanId.HasValue || res.BrewPlanId != excludingBrewPlanId.Value;
+
+                if (isOtherPlan)
+                {
+                    otherDirect += res.ReservedAmount;
+                }
+
+                if (!isTargetLine)
+                {
+                    competingDirect += res.ReservedAmount;
+                }
+            }
+
+            reservedByOtherPlans = otherDirect;
+            freeAmount = Math.Max(0m, pkg.CurrentAmount - competingDirect);
         }
 
         return new BrewPlanReplacementPackageRead(
@@ -559,7 +648,8 @@ public sealed class BrewPlanAdaptationReadRepository : IBrewPlanAdaptationReadRe
             pkg.CanonicalName,
             pkg.OriginalName,
             pkg.CurrentAmount,
-            reserved,
+            reservedByOtherPlans,
+            freeAmount,
             pkg.InitialUnit,
             string.Equals(pkg.PackageState, "Open", StringComparison.Ordinal),
             pkg.BestBeforeDate,
@@ -850,13 +940,16 @@ public sealed class BrewPlanAdaptationReadRepository : IBrewPlanAdaptationReadRe
                 && r.ReservedAmount > 0m
                 && (
                     (
-                        r.CanonicalIngredientId != null
+                        r.InventoryItemId == null
+                        && r.CanonicalIngredientId != null
                         && canonicalIds.Contains(r.CanonicalIngredientId.Value)
                     ) || (r.InventoryItemId != null && packageIds.Contains(r.InventoryItemId.Value))
                 )
             )
             .Select(r => new ActiveReservationProjection
             {
+                BrewPlanId = r.BrewPlanId,
+                PlanIngredientId = r.PlanIngredientId,
                 CanonicalIngredientId = r.CanonicalIngredientId,
                 InventoryItemId = r.InventoryItemId,
                 RequiredUnit = r.RequiredUnit,
@@ -1004,7 +1097,7 @@ public sealed class BrewPlanAdaptationReadRepository : IBrewPlanAdaptationReadRe
                 GrainState = item.GrainState,
             });
 
-    internal static IQueryable<decimal> BuildPackageReservedAmountQueryable(
+    internal static IQueryable<DirectPackageReservationProjection> BuildPackageDirectReservationsQueryable(
         IQueryable<InventoryReservationRow> source,
         Guid ownerId,
         Guid packageId,
@@ -1019,7 +1112,12 @@ public sealed class BrewPlanAdaptationReadRepository : IBrewPlanAdaptationReadRe
                 && r.RequiredUnit == unit
                 && r.ReservedAmount > 0m
             )
-            .Select(r => r.ReservedAmount);
+            .Select(r => new DirectPackageReservationProjection
+            {
+                BrewPlanId = r.BrewPlanId,
+                PlanIngredientId = r.PlanIngredientId,
+                ReservedAmount = r.ReservedAmount,
+            });
 
     internal static IQueryable<CanonicalBasicProjection> BuildCanonicalQueryable(
         IQueryable<CanonicalIngredientRow> source,
@@ -1150,9 +1248,18 @@ public sealed class BrewPlanAdaptationReadRepository : IBrewPlanAdaptationReadRe
 
     internal sealed class ActiveReservationProjection
     {
+        public Guid BrewPlanId { get; init; }
+        public Guid PlanIngredientId { get; init; }
         public Guid? CanonicalIngredientId { get; init; }
         public Guid? InventoryItemId { get; init; }
         public string RequiredUnit { get; init; } = null!;
+        public decimal ReservedAmount { get; init; }
+    }
+
+    internal sealed class DirectPackageReservationProjection
+    {
+        public Guid BrewPlanId { get; init; }
+        public Guid PlanIngredientId { get; init; }
         public decimal ReservedAmount { get; init; }
     }
 

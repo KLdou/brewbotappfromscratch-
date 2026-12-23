@@ -709,6 +709,8 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
             pkg = await this.adaptationRepository.GetReplacementPackageAsync(
                 access.UserId,
                 query.ReplacementPackageId.Value,
+                target.BrewPlanId,
+                target.Ingredient.IngredientId,
                 cancellationToken
             );
             if (pkg is null)
@@ -761,7 +763,7 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
         BrewPlanSubstitutionPackageAvailability? packageAvailability = null;
         if (pkg is not null)
         {
-            var free = Math.Max(0m, pkg.CurrentAmount - pkg.ReservedByOtherPlansAmount);
+            var free = pkg.FreeAmount;
             var today = DateOnly.FromDateTime(this.timeProvider.GetUtcNow().UtcDateTime);
             var isExpired = pkg.BestBeforeDate.HasValue && pkg.BestBeforeDate.Value < today;
             packageAvailability = new BrewPlanSubstitutionPackageAvailability(

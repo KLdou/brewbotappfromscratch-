@@ -157,6 +157,28 @@
         "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Invalid_auth_and_cancelled_calls_execute_no_sql"
       ]
     },
+    "plans.coverage": {
+      "traitValue": "plans.coverage",
+      "description": "Owned read-only brew plan stock coverage for Draft and Planned revisions",
+      "methods": [
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanReservationReadTests.GetPlanCoverageAsync_reads_planned_and_draft_coverage_from_live_postgresql"
+      ]
+    },
+    "plans.adaptation": {
+      "traitValue": "plans.adaptation",
+      "description": "Owned read-only brew plan adaptation preview, scaling, stock pool check and cross-owner isolation",
+      "methods": [
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanAdaptationReadTests.PreviewAdaptationAsync_scales_recipe_and_checks_stock_with_zero_mutations",
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanAdaptationReadTests.PreviewAdaptationAsync_rejects_cross_owner_recipe_and_equipment_without_leaking_data"
+      ]
+    },
+    "plans.substitution": {
+      "traitValue": "plans.substitution",
+      "description": "Owned read-only brew plan ingredient substitution calculation and replacement package availability",
+      "methods": [
+        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanAdaptationReadTests.CalculateIngredientSubstitutionAsync_scales_aa_against_owned_package_and_enforces_ownership"
+      ]
+    },
     "sessions.list": {
       "traitValue": "sessions.list",
       "description": "Owned actual brew sessions, archive and status filters, stable pagination, and frozen plan references",

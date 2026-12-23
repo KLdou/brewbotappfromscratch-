@@ -1,3 +1,8 @@
+using BrewBotApp.Application.Canonical;
+using BrewBotApp.Application.Common.Identity;
+using BrewBotApp.Application.Inventory.Matching;
+using BrewBotApp.Application.Inventory.Models.Queries;
+using BrewBotApp.BrewingCalculations.Recipes;
 using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
 using BrewBotApp.Infrastructure.Persistence.Models.Identity;
 using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
@@ -57,7 +62,8 @@ public sealed class InventoryMatchingRepositoryTests
                 Guid.Empty,
                 [canonicalId],
                 [],
-                "g"
+                "g",
+                asOf
             )
         );
         await Assert.ThrowsAsync<OperationCanceledException>(() =>
@@ -281,7 +287,8 @@ public sealed class InventoryMatchingRepositoryTests
             this.ownerA,
             [target.Id, activeSub.Id],
             [targetPkg.Id, subActivePkg.Id],
-            "g"
+            "g",
+            asOf
         );
         Assert.Equal(2, reservations.Count);
 
@@ -289,7 +296,8 @@ public sealed class InventoryMatchingRepositoryTests
             this.ownerA,
             [],
             [],
-            "g"
+            "g",
+            asOf
         );
         Assert.Empty(emptyReservations);
 
@@ -297,6 +305,416 @@ public sealed class InventoryMatchingRepositoryTests
         Assert.Equal(2, tags.Count);
         Assert.All(tags, t => Assert.Equal("base_malt", t.TagKey));
         Assert.Empty(await this.repository.ListCanonicalTagsAsync([]));
+    }
+
+    [Fact]
+    public async Task ListActiveReservationsForCanonicalsAsync_includes_pinned_on_zero_stock_non_archived_packages_and_excludes_archived_and_foreign()
+    {
+        var now = new DateTimeOffset(2026, 12, 23, 0, 0, 0, TimeSpan.Zero);
+        var canonical = CreateCanonical(Guid.NewGuid(), null, "Hop", "Cascade", true, now);
+        var positivePkgId = Guid.NewGuid();
+        var zeroStockPkgId = Guid.NewGuid();
+        var archivedPkgId = Guid.NewGuid();
+        var foreignZeroPkgId = Guid.NewGuid();
+
+        this.uow.RegisterTable([
+            CreateItem(positivePkgId, this.ownerA, canonical, 100m, "g"),
+            CreateItem(zeroStockPkgId, this.ownerA, canonical, 0m, "g"),
+            CreateItem(archivedPkgId, this.ownerA, canonical, 0m, "g", archivedAt: now),
+            CreateItem(foreignZeroPkgId, this.ownerB, canonical, 0m, "g"),
+        ]);
+
+        this.uow.RegisterTable([
+            new InventoryReservationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = this.ownerA,
+                BrewPlanId = Guid.NewGuid(),
+                PlanIngredientId = Guid.NewGuid(),
+                InventoryItemId = zeroStockPkgId,
+                CanonicalIngredientId = canonical.Id,
+                RequiredAmount = 40m,
+                ReservedAmount = 40m,
+                RequiredUnit = "g",
+                Status = "Active",
+                CreatedAt = now,
+                UpdatedAt = now,
+            },
+            new InventoryReservationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = this.ownerA,
+                BrewPlanId = Guid.NewGuid(),
+                PlanIngredientId = Guid.NewGuid(),
+                InventoryItemId = zeroStockPkgId,
+                CanonicalIngredientId = null,
+                RequiredAmount = 15m,
+                ReservedAmount = 15m,
+                RequiredUnit = "g",
+                Status = "Active",
+                CreatedAt = now,
+                UpdatedAt = now,
+            },
+            new InventoryReservationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = this.ownerA,
+                BrewPlanId = Guid.NewGuid(),
+                PlanIngredientId = Guid.NewGuid(),
+                InventoryItemId = archivedPkgId,
+                CanonicalIngredientId = canonical.Id,
+                RequiredAmount = 99m,
+                ReservedAmount = 99m,
+                RequiredUnit = "g",
+                Status = "Active",
+                CreatedAt = now,
+                UpdatedAt = now,
+            },
+            new InventoryReservationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = this.ownerB,
+                BrewPlanId = Guid.NewGuid(),
+                PlanIngredientId = Guid.NewGuid(),
+                InventoryItemId = foreignZeroPkgId,
+                CanonicalIngredientId = canonical.Id,
+                RequiredAmount = 77m,
+                ReservedAmount = 77m,
+                RequiredUnit = "g",
+                Status = "Active",
+                CreatedAt = now,
+                UpdatedAt = now,
+            },
+        ]);
+
+        var candidates = await this.repository.ListCanonicalPackagesAsync(
+            this.ownerA,
+            canonical.Id,
+            "g"
+        );
+        Assert.Equal([positivePkgId], candidates.Select(c => c.Details.Package.Id).ToArray());
+
+        var reservations = await this.repository.ListActiveReservationsForCanonicalsAsync(
+            this.ownerA,
+            [canonical.Id],
+            [positivePkgId],
+            "g",
+            new DateOnly(2026, 12, 23)
+        );
+        Assert.Equal(2, reservations.Count);
+        Assert.All(reservations, r => Assert.Equal(zeroStockPkgId, r.InventoryItemId));
+        Assert.All(reservations, r => Assert.Equal(canonical.Id, r.CanonicalIngredientId));
+        Assert.Equal(55m, reservations.Sum(r => r.ReservedAmount));
+    }
+
+    [Theory]
+    [InlineData(50, true)]
+    [InlineData(50, false)]
+    [InlineData(0, true)]
+    [InlineData(0, false)]
+    public async Task MatchPackagesAsync_excludes_expired_pinned_reservations_from_usable_pool_for_same_and_substitute_groups(
+        decimal expiredAmount,
+        bool includeCanonicalIdOnReservation
+    )
+    {
+        var now = new DateTimeOffset(2026, 12, 10, 12, 0, 0, TimeSpan.Zero);
+        // Deliberately different from TimeProvider UTC date to prove asOfDate governs expiry.
+        var asOfDate = new DateOnly(2026, 12, 23);
+        var yesterday = asOfDate.AddDays(-1);
+
+        var parent = CreateCanonical(Guid.NewGuid(), null, "Hop", "Citrus Hops", true, now);
+        var target = CreateCanonical(Guid.NewGuid(), parent.Id, "Hop", "Cascade", true, now);
+        var sub = CreateCanonical(Guid.NewGuid(), parent.Id, "Hop", "Centennial", true, now);
+
+        var targetUsableB = Guid.NewGuid();
+        var targetExpiredA = Guid.NewGuid();
+        var subUsableB = Guid.NewGuid();
+        var subExpiredA = Guid.NewGuid();
+
+        this.uow.RegisterTable([parent, target, sub]);
+        this.uow.RegisterTable([
+            CreateItem(targetUsableB, this.ownerA, target, 100m, "g", bestBefore: asOfDate),
+            CreateItem(
+                targetExpiredA,
+                this.ownerA,
+                target,
+                expiredAmount,
+                "g",
+                bestBefore: yesterday
+            ),
+            CreateItem(subUsableB, this.ownerA, sub, 100m, "g", bestBefore: asOfDate),
+            CreateItem(subExpiredA, this.ownerA, sub, expiredAmount, "g", bestBefore: yesterday),
+        ]);
+        this.uow.RegisterTable([
+            new InventoryReservationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = this.ownerA,
+                BrewPlanId = Guid.NewGuid(),
+                PlanIngredientId = Guid.NewGuid(),
+                InventoryItemId = targetExpiredA,
+                CanonicalIngredientId = includeCanonicalIdOnReservation ? target.Id : null,
+                RequiredAmount = 60m,
+                ReservedAmount = 60m,
+                RequiredUnit = "g",
+                Status = "Active",
+                CreatedAt = now,
+                UpdatedAt = now,
+            },
+            new InventoryReservationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = this.ownerA,
+                BrewPlanId = Guid.NewGuid(),
+                PlanIngredientId = Guid.NewGuid(),
+                InventoryItemId = subExpiredA,
+                CanonicalIngredientId = includeCanonicalIdOnReservation ? sub.Id : null,
+                RequiredAmount = 60m,
+                ReservedAmount = 60m,
+                RequiredUnit = "g",
+                Status = "Active",
+                CreatedAt = now,
+                UpdatedAt = now,
+            },
+        ]);
+        this.uow.RegisterTable<CanonicalIngredientTagRow>([]);
+        this.uow.RegisterTable<IngredientTagRow>([]);
+
+        var queries = new InventoryMatchingQueries(
+            this.repository,
+            new StubCanonicalHierarchyRepository([
+                new CanonicalHierarchyNode(parent.Id, null, "Hop", parent.Name),
+                new CanonicalHierarchyNode(target.Id, parent.Id, "Hop", target.Name),
+                new CanonicalHierarchyNode(sub.Id, parent.Id, "Hop", sub.Name),
+            ]),
+            new BrewRecipeAndBatchCalculator(),
+            new QueryAccessService(new StubActorContext(this.ownerA)),
+            new StubTimeProvider(now)
+        );
+
+        var result = await queries.MatchPackagesAsync(
+            new InventoryPackageMatchQuery(
+                target.Id,
+                50m,
+                "g",
+                AsOfDate: asOfDate,
+                IncludeSubstitutes: true
+            )
+        );
+
+        Assert.True(result.IsSuccess, $"Unexpected error: {result.Error}");
+        Assert.Equal(100m, result.Value!.SameCanonicalUsablePhysicalAmount);
+        Assert.Equal(0m, result.Value.SameCanonicalReservedAmount);
+        Assert.Equal(100m, result.Value.SameCanonicalFreeUsableAmount);
+        Assert.Equal(
+            [targetUsableB],
+            result.Value.SameCanonicalPackages.Select(c => c.Package.Package.Id).ToArray()
+        );
+
+        var subGroup = Assert.Single(result.Value.Substitutes);
+        Assert.Equal(sub.Id, subGroup.CanonicalIngredientId);
+        Assert.Equal(100m, subGroup.TotalUsablePhysicalAmount);
+        Assert.Equal(0m, subGroup.TotalReservedAmount);
+        Assert.Equal(100m, subGroup.FreeUsableAmount);
+        Assert.Equal([subUsableB], subGroup.Packages.Select(c => c.Package.Package.Id).ToArray());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MatchPackagesAsync_includes_pinned_on_zero_stock_package_expiring_today_without_listing_as_candidate(
+        bool includeCanonicalIdOnReservation
+    )
+    {
+        var now = new DateTimeOffset(2026, 12, 10, 12, 0, 0, TimeSpan.Zero);
+        var asOfDate = new DateOnly(2026, 12, 23);
+
+        var parent = CreateCanonical(Guid.NewGuid(), null, "Hop", "Citrus Hops", true, now);
+        var target = CreateCanonical(Guid.NewGuid(), parent.Id, "Hop", "Cascade", true, now);
+        var sub = CreateCanonical(Guid.NewGuid(), parent.Id, "Hop", "Centennial", true, now);
+
+        var targetUsableB = Guid.NewGuid();
+        var targetZeroTodayA = Guid.NewGuid();
+        var subUsableB = Guid.NewGuid();
+        var subZeroTodayA = Guid.NewGuid();
+
+        this.uow.RegisterTable([parent, target, sub]);
+        this.uow.RegisterTable([
+            CreateItem(targetUsableB, this.ownerA, target, 100m, "g"),
+            CreateItem(targetZeroTodayA, this.ownerA, target, 0m, "g", bestBefore: asOfDate),
+            CreateItem(subUsableB, this.ownerA, sub, 100m, "g"),
+            CreateItem(subZeroTodayA, this.ownerA, sub, 0m, "g", bestBefore: asOfDate),
+        ]);
+        this.uow.RegisterTable([
+            new InventoryReservationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = this.ownerA,
+                BrewPlanId = Guid.NewGuid(),
+                PlanIngredientId = Guid.NewGuid(),
+                InventoryItemId = targetZeroTodayA,
+                CanonicalIngredientId = includeCanonicalIdOnReservation ? target.Id : null,
+                RequiredAmount = 60m,
+                ReservedAmount = 60m,
+                RequiredUnit = "g",
+                Status = "Active",
+                CreatedAt = now,
+                UpdatedAt = now,
+            },
+            new InventoryReservationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = this.ownerA,
+                BrewPlanId = Guid.NewGuid(),
+                PlanIngredientId = Guid.NewGuid(),
+                InventoryItemId = subZeroTodayA,
+                CanonicalIngredientId = includeCanonicalIdOnReservation ? sub.Id : null,
+                RequiredAmount = 60m,
+                ReservedAmount = 60m,
+                RequiredUnit = "g",
+                Status = "Active",
+                CreatedAt = now,
+                UpdatedAt = now,
+            },
+        ]);
+        this.uow.RegisterTable<CanonicalIngredientTagRow>([]);
+        this.uow.RegisterTable<IngredientTagRow>([]);
+
+        var queries = new InventoryMatchingQueries(
+            this.repository,
+            new StubCanonicalHierarchyRepository([
+                new CanonicalHierarchyNode(parent.Id, null, "Hop", parent.Name),
+                new CanonicalHierarchyNode(target.Id, parent.Id, "Hop", target.Name),
+                new CanonicalHierarchyNode(sub.Id, parent.Id, "Hop", sub.Name),
+            ]),
+            new BrewRecipeAndBatchCalculator(),
+            new QueryAccessService(new StubActorContext(this.ownerA)),
+            new StubTimeProvider(now)
+        );
+
+        var result = await queries.MatchPackagesAsync(
+            new InventoryPackageMatchQuery(
+                target.Id,
+                50m,
+                "g",
+                AsOfDate: asOfDate,
+                IncludeSubstitutes: true
+            )
+        );
+
+        Assert.True(result.IsSuccess, $"Unexpected error: {result.Error}");
+        Assert.Equal(60m, result.Value!.SameCanonicalReservedAmount);
+        Assert.Equal(40m, result.Value.SameCanonicalFreeUsableAmount);
+        Assert.Equal(
+            [targetUsableB],
+            result.Value.SameCanonicalPackages.Select(c => c.Package.Package.Id).ToArray()
+        );
+
+        var subGroup = Assert.Single(result.Value.Substitutes);
+        Assert.Equal(60m, subGroup.TotalReservedAmount);
+        Assert.Equal(40m, subGroup.FreeUsableAmount);
+        Assert.Equal([subUsableB], subGroup.Packages.Select(c => c.Package.Package.Id).ToArray());
+    }
+
+    [Fact]
+    public async Task MatchPackagesAsync_attributes_pinned_reservation_exclusively_to_actual_package_canonical_without_cross_group_or_leak()
+    {
+        var now = new DateTimeOffset(2026, 12, 23, 0, 0, 0, TimeSpan.Zero);
+        var asOfDate = new DateOnly(2026, 12, 23);
+
+        var parent = CreateCanonical(Guid.NewGuid(), null, "Hop", "Citrus Hops", true, now);
+        var target = CreateCanonical(Guid.NewGuid(), parent.Id, "Hop", "Cascade", true, now);
+        var sub1 = CreateCanonical(Guid.NewGuid(), parent.Id, "Hop", "Centennial", true, now);
+        var sub2 = CreateCanonical(Guid.NewGuid(), parent.Id, "Hop", "Chinook", true, now);
+
+        var sub1Pkg = Guid.NewGuid();
+        var sub2Pkg = Guid.NewGuid();
+
+        this.uow.RegisterTable([parent, target, sub1, sub2]);
+        this.uow.RegisterTable([
+            CreateItem(sub1Pkg, this.ownerA, sub1, 100m, "g"),
+            CreateItem(sub2Pkg, this.ownerA, sub2, 100m, "g"),
+        ]);
+        this.uow.RegisterTable([
+            // Pinned to sub1Pkg (actual canonical = sub1) with mismatched CanonicalIngredientId = sub2.Id:
+            // must be counted ONLY in sub1's pool, never duplicated into sub2 via OR.
+            new InventoryReservationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = this.ownerA,
+                BrewPlanId = Guid.NewGuid(),
+                PlanIngredientId = Guid.NewGuid(),
+                InventoryItemId = sub1Pkg,
+                CanonicalIngredientId = sub2.Id,
+                RequiredAmount = 60m,
+                ReservedAmount = 60m,
+                RequiredUnit = "g",
+                Status = "Active",
+                CreatedAt = now,
+                UpdatedAt = now,
+            },
+        ]);
+        this.uow.RegisterTable<CanonicalIngredientTagRow>([]);
+        this.uow.RegisterTable<IngredientTagRow>([]);
+
+        var queries = new InventoryMatchingQueries(
+            this.repository,
+            new StubCanonicalHierarchyRepository([
+                new CanonicalHierarchyNode(parent.Id, null, "Hop", parent.Name),
+                new CanonicalHierarchyNode(target.Id, parent.Id, "Hop", target.Name),
+                new CanonicalHierarchyNode(sub1.Id, parent.Id, "Hop", sub1.Name),
+                new CanonicalHierarchyNode(sub2.Id, parent.Id, "Hop", sub2.Name),
+            ]),
+            new BrewRecipeAndBatchCalculator(),
+            new QueryAccessService(new StubActorContext(this.ownerA)),
+            new StubTimeProvider(now)
+        );
+
+        var result = await queries.MatchPackagesAsync(
+            new InventoryPackageMatchQuery(
+                target.Id,
+                50m,
+                "g",
+                AsOfDate: asOfDate,
+                IncludeSubstitutes: true
+            )
+        );
+
+        Assert.True(result.IsSuccess, $"Unexpected error: {result.Error}");
+        var group1 = Assert.Single(
+            result.Value!.Substitutes,
+            g => g.CanonicalIngredientId == sub1.Id
+        );
+        var group2 = Assert.Single(
+            result.Value.Substitutes,
+            g => g.CanonicalIngredientId == sub2.Id
+        );
+        Assert.Equal(60m, group1.TotalReservedAmount);
+        Assert.Equal(40m, group1.FreeUsableAmount);
+        Assert.Equal(0m, group2.TotalReservedAmount);
+        Assert.Equal(100m, group2.FreeUsableAmount);
+    }
+
+    private sealed class StubActorContext(Guid userId) : IApplicationActorContext
+    {
+        public Guid UserId => userId;
+
+        public bool CanMutateDomain => false;
+    }
+
+    private sealed class StubTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => utcNow;
+    }
+
+    private sealed class StubCanonicalHierarchyRepository(
+        IReadOnlyList<CanonicalHierarchyNode> nodes
+    ) : ICanonicalHierarchyRepository
+    {
+        public Task<IReadOnlyList<CanonicalHierarchyNode>> ListNodesAsync(
+            IReadOnlyCollection<string> kinds,
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult(nodes);
     }
 
     private static CanonicalIngredientRow CreateCanonical(

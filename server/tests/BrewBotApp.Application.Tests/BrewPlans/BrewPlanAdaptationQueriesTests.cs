@@ -361,6 +361,7 @@ public sealed class BrewPlanAdaptationQueriesTests
                 "Magnum Pellet 2025",
                 CurrentAmount: 100m,
                 ReservedByOtherPlansAmount: 30m,
+                FreeAmount: 70m,
                 InitialUnit: "g",
                 IsOpened: true,
                 BestBeforeDate: new DateOnly(2026, 11, 1), // Expired relative to 2026-12-09
@@ -672,6 +673,7 @@ public sealed class BrewPlanAdaptationQueriesTests
                 OriginalName: "Unmapped Farm Malt",
                 CurrentAmount: 6000m,
                 ReservedByOtherPlansAmount: 0m,
+                FreeAmount: 6000m,
                 InitialUnit: "g",
                 IsOpened: false,
                 BestBeforeDate: null,
@@ -1057,6 +1059,81 @@ public sealed class BrewPlanAdaptationQueriesTests
         Assert.Contains(missingRes.Value.Diagnostics, d => d.Code == "MissingHopWhirlpoolTime");
     }
 
+    [Fact]
+    public async Task CalculateIngredientSubstitutionAsync_passes_verified_plan_and_line_ids_and_preserves_independent_free_amount()
+    {
+        var replacementPkgId = Guid.NewGuid();
+        var repo = new AdaptationReadRepoFake
+        {
+            SubstitutionTargetResult = QueryResult<BrewPlanSubstitutionTargetRead>.Success(
+                CreateHopTarget(12m, 3600)
+            ),
+            ReplacementPackage = new BrewPlanReplacementPackageRead(
+                replacementPkgId,
+                magnumCanonicalId,
+                "Hop",
+                "Magnum",
+                "Magnum 100g",
+                CurrentAmount: 100m,
+                ReservedByOtherPlansAmount: 15m,
+                FreeAmount: 65m,
+                InitialUnit: "g",
+                IsOpened: true,
+                BestBeforeDate: new DateOnly(2027, 6, 1),
+                ManufacturerName: null,
+                CountryOfOrigin: null,
+                Form: "Pellet",
+                CropYear: 2025,
+                AlphaAcidPercent: 12m,
+                ColorEbc: null,
+                ExtractPercent: null,
+                ExtractBasis: null,
+                MoisturePercent: null,
+                ConcentrationPercent: null,
+                ConcentrationBasis: null,
+                DensityGPerMl: null,
+                GrainState: null
+            ),
+        };
+
+        var result = await CreateQueries(repo, new StyleReadRepoFake(), ownerId)
+            .CalculateIngredientSubstitutionAsync(
+                new BrewPlanSubstitutionQuery(
+                    planId,
+                    planHopIngredientId,
+                    ReplacementPackageId: replacementPkgId
+                )
+            );
+
+        Assert.True(result.IsSuccess, $"Unexpected error: {result.Error}");
+        Assert.Equal(planId, repo.LastExcludingBrewPlanId);
+        Assert.Equal(planHopIngredientId, repo.LastExcludingPlanIngredientId);
+        Assert.NotNull(result.Value!.PackageAvailability);
+        Assert.Equal(100m, result.Value.PackageAvailability!.CurrentAmount);
+        Assert.Equal(15m, result.Value.PackageAvailability.ReservedByOtherPlansAmount);
+        Assert.Equal(65m, result.Value.PackageAvailability.FreeAmount);
+
+        // When target lookup fails (e.g., foreign/missing plan), replacement package read must not be called.
+        var notFoundRepo = new AdaptationReadRepoFake
+        {
+            SubstitutionTargetResult = QueryResult<BrewPlanSubstitutionTargetRead>.Failure(
+                new QueryError(QueryFailureKind.NotFound, "BrewPlanId")
+            ),
+        };
+        var notFoundRes = await CreateQueries(notFoundRepo, new StyleReadRepoFake(), ownerId)
+            .CalculateIngredientSubstitutionAsync(
+                new BrewPlanSubstitutionQuery(
+                    planId,
+                    planHopIngredientId,
+                    ReplacementPackageId: replacementPkgId
+                )
+            );
+
+        Assert.False(notFoundRes.IsSuccess);
+        Assert.Null(notFoundRepo.LastExcludingBrewPlanId);
+        Assert.Null(notFoundRepo.LastExcludingPlanIngredientId);
+    }
+
     private static BrewPlanAdaptationQueries CreateQueries(
         AdaptationReadRepoFake repo,
         StyleReadRepoFake styleRepo,
@@ -1415,11 +1492,21 @@ public sealed class BrewPlanAdaptationQueriesTests
             CancellationToken cancellationToken = default
         ) => Task.FromResult(this.SubstitutionTargetResult);
 
+        public Guid? LastExcludingBrewPlanId { get; private set; }
+        public Guid? LastExcludingPlanIngredientId { get; private set; }
+
         public Task<BrewPlanReplacementPackageRead?> GetReplacementPackageAsync(
             Guid ownerId,
             Guid packageId,
+            Guid? excludingBrewPlanId = null,
+            Guid? excludingPlanIngredientId = null,
             CancellationToken cancellationToken = default
-        ) => Task.FromResult(this.ReplacementPackage);
+        )
+        {
+            this.LastExcludingBrewPlanId = excludingBrewPlanId;
+            this.LastExcludingPlanIngredientId = excludingPlanIngredientId;
+            return Task.FromResult(this.ReplacementPackage);
+        }
 
         public Task<BrewPlanCanonicalReferenceRead?> GetCanonicalWithLatestReferenceAsync(
             Guid canonicalIngredientId,

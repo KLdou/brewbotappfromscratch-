@@ -204,11 +204,7 @@ public sealed class BrewPlanReservationReadRepository : IBrewPlanReservationRead
             canonicalIds = [.. canonicalIds, .. extraCanonicalIds];
         }
 
-        var allRelevantPackageIds = poolPackages
-            .Select(p => p.PackageId)
-            .Concat(unmappedPackageIds)
-            .Distinct()
-            .ToArray();
+        var allRelevantPackageIds = poolPackages.Select(p => p.PackageId).Distinct().ToArray();
 
         var poolActiveReservations =
             canonicalIds.Length == 0 && allRelevantPackageIds.Length == 0
@@ -229,10 +225,8 @@ public sealed class BrewPlanReservationReadRepository : IBrewPlanReservationRead
         var packageById = poolPackages.ToDictionary(p => p.PackageId);
 
         // Compute active reservations per canonical pool and package in one pass.
-        var canonicalPackageLookup = poolPackages
-            .Where(p => p.CanonicalIngredientId.HasValue)
-            .ToDictionary(p => p.PackageId, p => p.CanonicalIngredientId!.Value);
-
+        // Pinned reservations are attributed strictly to their actual non-archived package
+        // (matching unit and current canonical), while unbound reservations apply by canonical.
         var otherReservedByCanonical = new Dictionary<(Guid CanonicalId, string Unit), decimal>();
         var otherReservedByPackage = new Dictionary<(Guid PackageId, string Unit), decimal>();
         var thisPlanReservedByCanonical =
@@ -245,6 +239,16 @@ public sealed class BrewPlanReservationReadRepository : IBrewPlanReservationRead
 
             if (res.InventoryItemId.HasValue)
             {
+                if (!packageById.TryGetValue(res.InventoryItemId.Value, out var pkg))
+                {
+                    continue;
+                }
+
+                if (!string.Equals(pkg.Unit, res.RequiredUnit, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
                 var pkgKey = (res.InventoryItemId.Value, res.RequiredUnit);
                 if (isThisPlan)
                 {
@@ -256,21 +260,26 @@ public sealed class BrewPlanReservationReadRepository : IBrewPlanReservationRead
                     otherReservedByPackage[pkgKey] =
                         otherReservedByPackage.GetValueOrDefault(pkgKey) + res.ReservedAmount;
                 }
-            }
 
-            Guid? poolCanonical = res.CanonicalIngredientId;
-            if (
-                !poolCanonical.HasValue
-                && res.InventoryItemId.HasValue
-                && canonicalPackageLookup.TryGetValue(res.InventoryItemId.Value, out var mappedId)
-            )
-            {
-                poolCanonical = mappedId;
+                if (pkg.CanonicalIngredientId.HasValue)
+                {
+                    var canKey = (pkg.CanonicalIngredientId.Value, res.RequiredUnit);
+                    if (isThisPlan)
+                    {
+                        thisPlanReservedByCanonical[canKey] =
+                            thisPlanReservedByCanonical.GetValueOrDefault(canKey)
+                            + res.ReservedAmount;
+                    }
+                    else
+                    {
+                        otherReservedByCanonical[canKey] =
+                            otherReservedByCanonical.GetValueOrDefault(canKey) + res.ReservedAmount;
+                    }
+                }
             }
-
-            if (poolCanonical.HasValue)
+            else if (res.CanonicalIngredientId.HasValue)
             {
-                var canKey = (poolCanonical.Value, res.RequiredUnit);
+                var canKey = (res.CanonicalIngredientId.Value, res.RequiredUnit);
                 if (isThisPlan)
                 {
                     thisPlanReservedByCanonical[canKey] =
@@ -912,7 +921,8 @@ public sealed class BrewPlanReservationReadRepository : IBrewPlanReservationRead
                 && r.ReservedAmount > 0m
                 && (
                     (
-                        r.CanonicalIngredientId != null
+                        r.InventoryItemId == null
+                        && r.CanonicalIngredientId != null
                         && canonicalIds.Contains(r.CanonicalIngredientId.Value)
                     ) || (r.InventoryItemId != null && packageIds.Contains(r.InventoryItemId.Value))
                 )

@@ -144,6 +144,7 @@ public sealed record BrewPlanReplacementPackageRead(
     string OriginalName,
     decimal CurrentAmount,
     decimal ReservedByOtherPlansAmount,
+    decimal FreeAmount,
     string InitialUnit,
     bool IsOpened,
     DateOnly? BestBeforeDate,

@@ -138,6 +138,7 @@ public sealed class InventoryMatchingQueries : IInventoryMatchingQueries
                 [target.Id],
                 samePackageIds,
                 normalizedQuery.Unit,
+                asOfDate,
                 cancellationToken
             );
 
@@ -204,6 +205,7 @@ public sealed class InventoryMatchingQueries : IInventoryMatchingQueries
                         otherCanonicalIds,
                         otherPackageIds,
                         normalizedQuery.Unit,
+                        asOfDate,
                         cancellationToken
                     );
 

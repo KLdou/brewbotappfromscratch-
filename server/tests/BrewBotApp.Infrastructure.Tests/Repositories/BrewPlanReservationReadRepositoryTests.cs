@@ -1262,4 +1262,280 @@ public sealed class BrewPlanReservationReadRepositoryTests
             ).IsSuccess
         );
     }
+
+    [Fact]
+    public async Task Coverage_follows_unified_50g_pool_and_20g_with_unbound_for_draft_plan()
+    {
+        var ownerId = Guid.NewGuid();
+        var planId = Guid.NewGuid();
+        var otherPlanId = Guid.NewGuid();
+        var revId = Guid.NewGuid();
+        var canonicalId = Guid.NewGuid();
+        var otherCanonicalId = Guid.NewGuid();
+        var pkgA = Guid.NewGuid();
+        var pkgB = Guid.NewGuid();
+        var archivedPkgC = Guid.NewGuid();
+        var remappedPkgD = Guid.NewGuid();
+        var zeroNonArchivedPkg = Guid.NewGuid();
+        var now = new DateTimeOffset(2026, 12, 23, 12, 0, 0, TimeSpan.Zero);
+
+        var uow = new RepositoryTestUnitOfWork();
+        uow.RegisterTable([
+            new BrewPlanRow
+            {
+                Id = planId,
+                UserId = ownerId,
+                Name = "Draft Plan",
+                Status = "Draft",
+                SourceRecipeVersionId = Guid.NewGuid(),
+                CurrentRevisionId = revId,
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+        ]);
+        uow.RegisterTable([
+            new BrewPlanRevisionRow
+            {
+                Id = revId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                RevisionNumber = 1,
+                CreatedAt = now,
+            },
+        ]);
+        uow.RegisterTable([
+            new BrewPlanIngredientRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                SourceRecipeVersionId = Guid.NewGuid(),
+                CanonicalIngredientId = canonicalId,
+                IngredientKind = "Hop",
+                OriginalName = "Cascade 1",
+                Amount = 40m,
+                Unit = "g",
+                Position = 0,
+                Stage = "Boil",
+                PropertyBasis = "Unknown",
+                StockMode = "Tracked",
+                CreatedAt = now,
+            },
+            new BrewPlanIngredientRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                SourceRecipeVersionId = Guid.NewGuid(),
+                CanonicalIngredientId = canonicalId,
+                IngredientKind = "Hop",
+                OriginalName = "Cascade 2",
+                Amount = 40m,
+                Unit = "g",
+                Position = 1,
+                Stage = "Boil",
+                PropertyBasis = "Unknown",
+                StockMode = "Tracked",
+                CreatedAt = now,
+            },
+        ]);
+        uow.RegisterTable([
+            new InventoryItemRow
+            {
+                Id = pkgA,
+                UserId = ownerId,
+                CanonicalIngredientId = canonicalId,
+                OriginalName = "Cascade A",
+                InitialAmount = 100m,
+                CurrentAmount = 50m,
+                InitialUnit = "g",
+                PackageState = "Open",
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+            new InventoryItemRow
+            {
+                Id = pkgB,
+                UserId = ownerId,
+                CanonicalIngredientId = canonicalId,
+                OriginalName = "Cascade B",
+                InitialAmount = 100m,
+                CurrentAmount = 100m,
+                InitialUnit = "g",
+                PackageState = "Sealed",
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+            new InventoryItemRow
+            {
+                Id = archivedPkgC,
+                UserId = ownerId,
+                CanonicalIngredientId = canonicalId,
+                OriginalName = "Cascade Archived C",
+                InitialAmount = 100m,
+                CurrentAmount = 0m,
+                InitialUnit = "g",
+                PackageState = "Empty",
+                ArchivedAt = now,
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+            new InventoryItemRow
+            {
+                Id = remappedPkgD,
+                UserId = ownerId,
+                CanonicalIngredientId = otherCanonicalId,
+                OriginalName = "Remapped Other Hop",
+                InitialAmount = 100m,
+                CurrentAmount = 100m,
+                InitialUnit = "g",
+                PackageState = "Sealed",
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+            new InventoryItemRow
+            {
+                Id = zeroNonArchivedPkg,
+                UserId = ownerId,
+                CanonicalIngredientId = canonicalId,
+                OriginalName = "Cascade Zero Non-Archived",
+                InitialAmount = 50m,
+                CurrentAmount = 0m,
+                InitialUnit = "g",
+                PackageState = "Empty",
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+        ]);
+        var reservations = new List<InventoryReservationRow>
+        {
+            new()
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewPlanId = otherPlanId,
+                PlanRevisionId = Guid.NewGuid(),
+                PlanIngredientId = Guid.NewGuid(),
+                InventoryItemId = pkgA,
+                CanonicalIngredientId = canonicalId,
+                RequiredAmount = 100m,
+                ReservedAmount = 100m,
+                RequiredUnit = "g",
+                Status = "Active",
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+            // Archived package C with BOTH IDs set -> must NOT reduce canonical pool
+            new()
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewPlanId = otherPlanId,
+                PlanRevisionId = Guid.NewGuid(),
+                PlanIngredientId = Guid.NewGuid(),
+                InventoryItemId = archivedPkgC,
+                CanonicalIngredientId = canonicalId,
+                RequiredAmount = 75m,
+                ReservedAmount = 75m,
+                RequiredUnit = "g",
+                Status = "Active",
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+            // Pinned to remappedPkgD (actual canonical = otherCanonicalId) with stale CanonicalIngredientId = canonicalId -> must NOT reduce canonicalId pool
+            new()
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewPlanId = otherPlanId,
+                PlanRevisionId = Guid.NewGuid(),
+                PlanIngredientId = Guid.NewGuid(),
+                InventoryItemId = remappedPkgD,
+                CanonicalIngredientId = canonicalId,
+                RequiredAmount = 25m,
+                ReservedAmount = 25m,
+                RequiredUnit = "g",
+                Status = "Active",
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+        };
+        uow.RegisterTable(reservations);
+
+        var repo = new BrewPlanReservationReadRepository(uow);
+        var res50 = await repo.GetPlanCoverageAsync(ownerId, new BrewPlanCoverageQuery(planId));
+        Assert.True(res50.IsSuccess, $"Unexpected error: {res50.Error}");
+        Assert.Equal(2, res50.Value!.Lines.Count);
+        Assert.Equal(50m, res50.Value.Lines[0].FreeStockAmount);
+        Assert.Equal(0m, res50.Value.Lines[0].ShortfallAmount);
+        Assert.Equal(50m, res50.Value.Lines[1].FreeStockAmount);
+        Assert.Equal(30m, res50.Value.Lines[1].ShortfallAmount);
+
+        // Add 30g unbound reservation -> 20g free pool => shortfalls 20 / 40.
+        reservations.Add(
+            new InventoryReservationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewPlanId = otherPlanId,
+                PlanRevisionId = Guid.NewGuid(),
+                PlanIngredientId = Guid.NewGuid(),
+                InventoryItemId = null,
+                CanonicalIngredientId = canonicalId,
+                RequiredAmount = 30m,
+                ReservedAmount = 30m,
+                RequiredUnit = "g",
+                Status = "Active",
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            }
+        );
+        uow.RegisterTable(reservations);
+        var res20 = await repo.GetPlanCoverageAsync(ownerId, new BrewPlanCoverageQuery(planId));
+        Assert.True(res20.IsSuccess);
+        Assert.Equal(20m, res20.Value!.Lines[0].FreeStockAmount);
+        Assert.Equal(20m, res20.Value.Lines[0].ShortfallAmount);
+        Assert.Equal(20m, res20.Value.Lines[1].FreeStockAmount);
+        Assert.Equal(40m, res20.Value.Lines[1].ShortfallAmount);
+
+        // Zero-stock non-archived package with active pinned reservation (package ID only) MUST still reduce pool: 20 - 10 = 10g free -> shortfalls 30 / 40.
+        reservations.Add(
+            new InventoryReservationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewPlanId = otherPlanId,
+                PlanRevisionId = Guid.NewGuid(),
+                PlanIngredientId = Guid.NewGuid(),
+                InventoryItemId = zeroNonArchivedPkg,
+                CanonicalIngredientId = null,
+                RequiredAmount = 10m,
+                ReservedAmount = 10m,
+                RequiredUnit = "g",
+                Status = "Active",
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            }
+        );
+        uow.RegisterTable(reservations);
+        var res10 = await repo.GetPlanCoverageAsync(ownerId, new BrewPlanCoverageQuery(planId));
+        Assert.True(res10.IsSuccess);
+        Assert.Equal(10m, res10.Value!.Lines[0].FreeStockAmount);
+        Assert.Equal(30m, res10.Value.Lines[0].ShortfallAmount);
+        Assert.Equal(10m, res10.Value.Lines[1].FreeStockAmount);
+        Assert.Equal(40m, res10.Value.Lines[1].ShortfallAmount);
+    }
 }

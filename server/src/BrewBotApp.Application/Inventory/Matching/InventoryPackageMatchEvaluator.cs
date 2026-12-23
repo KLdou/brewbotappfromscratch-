@@ -53,19 +53,20 @@ internal static class InventoryPackageMatchEvaluator
             .ThenBy(x => x.Details.Package.Id)
             .ToList();
 
+        var usablePackageIds = orderedUsable.Select(x => x.Details.Package.Id).ToHashSet();
+        var expiredPackageIds = orderedExpired.Select(x => x.Details.Package.Id).ToHashSet();
         var totalUsablePhysical = orderedUsable.Sum(x => x.Details.Package.CurrentAmount);
-        var usablePinnedTotal = orderedUsable.Sum(x =>
-            pinnedByPackage.GetValueOrDefault(x.Details.Package.Id)
-        );
-        var sumUnpinnedUsable = orderedUsable.Sum(x =>
-            Math.Max(
-                0m,
-                x.Details.Package.CurrentAmount
-                    - pinnedByPackage.GetValueOrDefault(x.Details.Package.Id)
+        // Unified canonical pool rule (2026-12-23): include active pinned reservations on usable
+        // packages and on zero-stock non-archived packages of the same canonical (excluding expired).
+        var usablePinnedTotal = reservations
+            .Where(r =>
+                r.InventoryItemId is Guid pkgId
+                && !expiredPackageIds.Contains(pkgId)
+                && (usablePackageIds.Contains(pkgId) || r.CanonicalIngredientId == target.Id)
             )
-        );
+            .Sum(r => r.ReservedAmount);
         var totalReservedOnUsable = usablePinnedTotal + unboundReserved;
-        var freeUsablePool = Math.Max(0m, sumUnpinnedUsable - unboundReserved);
+        var freeUsablePool = Math.Max(0m, totalUsablePhysical - totalReservedOnUsable);
         var cutoff = InventoryOwnerDateResolver.AddDaysClamped(asOfDate, expiringSoonWindowDays);
 
         var usableCandidates = orderedUsable
@@ -198,6 +199,10 @@ internal static class InventoryPackageMatchEvaluator
             : new HashSet<string>(StringComparer.Ordinal);
 
         var hierarchyParentById = hierarchyNodes.ToDictionary(n => n.Id, n => n.ParentId);
+        var packageToCanonical = otherPackages.ToDictionary(
+            p => p.Details.Package.Id,
+            p => p.CanonicalIngredientId
+        );
         var pinnedByPackage = BuildPinnedReservationMap(reservations);
         var unboundByCanonical = reservations
             .Where(r => r.InventoryItemId is null && r.CanonicalIngredientId.HasValue)
@@ -249,19 +254,19 @@ internal static class InventoryPackageMatchEvaluator
             }
 
             var totalPhysical = candidatePackages.Sum(p => p.Details.Package.CurrentAmount);
-            var pinnedTotal = candidatePackages.Sum(p =>
-                pinnedByPackage.GetValueOrDefault(p.Details.Package.Id)
-            );
-            var sumUnpinned = candidatePackages.Sum(p =>
-                Math.Max(
-                    0m,
-                    p.Details.Package.CurrentAmount
-                        - pinnedByPackage.GetValueOrDefault(p.Details.Package.Id)
+            var pinnedTotal = reservations
+                .Where(r =>
+                    r.InventoryItemId is Guid pkgId
+                    && (
+                        packageToCanonical.TryGetValue(pkgId, out var pkgCanonicalId)
+                            ? pkgCanonicalId == candidateCanonicalId
+                            : r.CanonicalIngredientId == candidateCanonicalId
+                    )
                 )
-            );
+                .Sum(r => r.ReservedAmount);
             var unbound = unboundByCanonical.GetValueOrDefault(candidateCanonicalId);
             var totalReserved = pinnedTotal + unbound;
-            var freeUsable = Math.Max(0m, sumUnpinned - unbound);
+            var freeUsable = Math.Max(0m, totalPhysical - totalReserved);
 
             var candidates = candidatePackages
                 .Select(record =>

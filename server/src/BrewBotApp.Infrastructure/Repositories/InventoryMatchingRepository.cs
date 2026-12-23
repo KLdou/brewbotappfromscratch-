@@ -160,6 +160,7 @@ public sealed class InventoryMatchingRepository : IInventoryMatchingRepository
         IReadOnlyCollection<Guid> canonicalIds,
         IReadOnlyCollection<Guid> packageIds,
         string unit,
+        DateOnly asOfDate,
         CancellationToken cancellationToken = default
     )
     {
@@ -191,39 +192,55 @@ public sealed class InventoryMatchingRepository : IInventoryMatchingRepository
                 && r.ReservedAmount > 0m
             );
 
-        IQueryable<InventoryReservationRow> filtered = (
-            canonicalIdArray.Length > 0,
-            packageIdArray.Length > 0
-        ) switch
-        {
-            (true, true) => baseQuery.Where(r =>
-                (r.InventoryItemId != null && packageIdArray.Contains(r.InventoryItemId.Value))
+        var itemsTable = this.unitOfWork.GetTable<InventoryItemRow>().AsNoTracking();
+        var hasCanonicals = canonicalIdArray.Length > 0;
+        var hasPackages = packageIdArray.Length > 0;
+
+        var query =
+            from r in baseQuery
+            join item in itemsTable
+                on new { r.UserId, Id = r.InventoryItemId } equals new
+                {
+                    item.UserId,
+                    Id = (Guid?)item.Id,
+                }
+                into itemJoin
+            from item in itemJoin.DefaultIfEmpty()
+            where
+                (
+                    hasPackages
+                    && r.InventoryItemId != null
+                    && item != null
+                    && item.ArchivedAt == null
+                    && packageIdArray.Contains(r.InventoryItemId.Value)
+                )
                 || (
-                    r.InventoryItemId == null
+                    hasCanonicals
+                    && r.InventoryItemId != null
+                    && item != null
+                    && item.ArchivedAt == null
+                    && item.InitialUnit == unit
+                    && (item.BestBefore == null || item.BestBefore >= asOfDate)
+                    && item.CanonicalIngredientId != null
+                    && canonicalIdArray.Contains(item.CanonicalIngredientId.Value)
+                )
+                || (
+                    hasCanonicals
+                    && r.InventoryItemId == null
                     && r.CanonicalIngredientId != null
                     && canonicalIdArray.Contains(r.CanonicalIngredientId.Value)
                 )
-            ),
-            (false, true) => baseQuery.Where(r =>
-                r.InventoryItemId != null && packageIdArray.Contains(r.InventoryItemId.Value)
-            ),
-            (true, false) => baseQuery.Where(r =>
-                r.InventoryItemId == null
-                && r.CanonicalIngredientId != null
-                && canonicalIdArray.Contains(r.CanonicalIngredientId.Value)
-            ),
-            _ => throw new InvalidOperationException(),
-        };
-
-        return await filtered
-            .Select(r => new InventoryMatchingReservationRecord(
+            select new InventoryMatchingReservationRecord(
                 r.BrewPlanId,
                 r.InventoryItemId,
-                r.CanonicalIngredientId,
+                r.InventoryItemId != null
+                    ? (item != null ? item.CanonicalIngredientId : null)
+                    : r.CanonicalIngredientId,
                 r.ReservedAmount,
                 r.RequiredUnit
-            ))
-            .ToListAsync(cancellationToken);
+            );
+
+        return await query.ToListAsync(cancellationToken);
     }
 
     public async Task<IReadOnlyList<InventoryCanonicalTagLink>> ListCanonicalTagsAsync(

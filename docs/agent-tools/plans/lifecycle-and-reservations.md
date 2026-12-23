@@ -48,7 +48,7 @@
 - Сводные счётчики: `SufficientLineCount`, `ShortfallLineCount`, `AssumedAvailableLineCount`, `UnmappedLineCount`
 - `Lines`: список [`BrewPlanIngredientCoverageLine`](../../../server/src/BrewBotApp.Application/BrewPlans/Models/Results/BrewPlanIngredientCoverageLine.cs) с полями:
   - `PlanIngredientId`, `Position`, `OriginalName`, `Identity` (`IngredientKind`, `CanonicalIngredientId`), `CanonicalName`, `UnmappedPackageId`, `Stage`, `StockMode`
-  - `RequiredAmount`, `Unit`, `TotalPhysicalAmount`, `ReservedByThisPlanAmount`, `FulfilledByThisPlanAmount`, `ReservedByOtherPlansAmount`, `FreeStockAmount`
+  - `RequiredAmount`, `Unit`, `TotalPhysicalAmount`, `ReservedByThisPlanAmount`, `FulfilledByThisPlanAmount`, `ReservedByOtherPlansAmount`, `FreeStockAmount` (по единому правилу канонического пула от 2026-12-23: закреплённые активные резервы относятся строго к фактической неархивной упаковке владельца с совпадающей единицей и текущим `CanonicalIngredientId`, включая неархивные упаковки с нулевым остатком; привязки к архивным упаковкам и устаревшие канонические ID не уменьшают пул; незакреплённые активные резервы учитываются по `CanonicalIngredientId`)
   - `ShortfallAmount` (для `Draft` вычисляется последовательно по `Position` с учётом `INV-13` без двойного учёта одного остатка; для активной брони = `max(0, RequiredAmount - FulfilledByThisPlanAmount - ReservedByThisPlanAmount)`; для `Fulfilled` = `0`)
   - `PhysicalBackingShortfallAmount` (ненулевое значение, рассчитывается накопительно по строкам плана, если физический остаток упал ниже уже выделенных активных резервов)
   - `ReservationId`, `ReservationStatus`, `ReservationInventoryItemId`, `CoverageStatus` (`AssumedAvailable`, `Fulfilled`, `Sufficient`, `PackageMissingOrArchived`, `PartialShortfall`, `OutOfStock`).
@@ -156,7 +156,7 @@
 **Правила и побочные эффекты:**
 - Переводит статус `Draft -> Planned` (`FrozenRevisionId` остаётся `null`, физические остатки `InventoryItem.CurrentAmount` не уменьшаются).
 - Для каждой строки `Tracked` создаёт `InventoryReservation` (`Status = "Active"`, `ExpiresAt = null`, `ConcurrencyVersion = 1`) и `ReservationEvent`:
-  - Канонические строки получают не привязанную к упаковке бронь (`InventoryItemId = null`) из свободного пула `(CanonicalIngredientId, Unit)`.
+  - Канонические строки получают не привязанную к упаковке бронь (`InventoryItemId = null`) из свободного пула `(CanonicalIngredientId, Unit)`, где свободный остаток вычисляется по единому правилу пула (2026-12-23): `max(0, сумма физического неархивного остатка − сумма активных закреплённых резервов по фактическим неархивным упаковкам владельца с совпадающей единицей и текущим CanonicalIngredientId, включая нулевой остаток − сумма активных незакреплённых резервов по CanonicalIngredientId)` (закреплённые резервы на архивных упаковках и устаревших канонических группах не уменьшают пул).
   - Несопоставленные строки получают бронь с привязкой к `UnmappedPackageId` (с учётом канонического пула, если упаковка позже была сопоставлена через `INV-13`).
   - Для единицы `"each"` выделяемое количество усекается до целого (`Math.Truncate`).
   - Недостаток свободного остатка **не блокирует** переход в `Planned`: выделяется доступная часть (включая `0`), а дефицит виден в `Coverage` и `DeficitAmount`.

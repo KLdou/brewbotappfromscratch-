@@ -200,6 +200,285 @@ public sealed class BrewPlanLifecycleWriteReplayTests
     }
 
     [Fact]
+    public async Task ConfirmPlanAsync_follows_unified_50g_and_20g_pool_rule_sequentially_for_two_40g_lines()
+    {
+        var now = fixedNow;
+        var firstLineId = Guid.NewGuid();
+        var secondLineId = Guid.NewGuid();
+        var pkgA = Guid.NewGuid();
+        var pkgB = Guid.NewGuid();
+        var archivedPkgC = Guid.NewGuid();
+        var remappedPkgD = Guid.NewGuid();
+        var zeroNonArchivedPkg = Guid.NewGuid();
+        var otherCanonicalId = Guid.NewGuid();
+        var otherPlanId = Guid.NewGuid();
+
+        foreach (
+            var (unboundAmount, zeroPkgPinned, expCov1, expShort1, expCov2, expShort2) in new[]
+            {
+                (0m, 0m, 40m, 0m, 10m, 30m),
+                (30m, 0m, 20m, 20m, 0m, 40m),
+                (0m, 10m, 40m, 0m, 0m, 40m),
+            }
+        )
+        {
+            var uow = new CapturingUnitOfWork();
+            SeedBasicPlan(uow, "Draft");
+            uow.RegisterTable([
+                new CanonicalIngredientRow
+                {
+                    Id = hopCanonicalId,
+                    Kind = "Hop",
+                    Name = "Cascade",
+                    IsActive = true,
+                },
+            ]);
+            uow.RegisterTable([
+                new BrewPlanIngredientRow
+                {
+                    Id = firstLineId,
+                    UserId = ownerId,
+                    BrewPlanId = planId,
+                    PlanRevisionId = revision1Id,
+                    SourceRecipeVersionId = sourceRecipeVersionId,
+                    CanonicalIngredientId = hopCanonicalId,
+                    IngredientKind = "Hop",
+                    OriginalName = "Cascade 1",
+                    Amount = 40m,
+                    Unit = "g",
+                    Position = 0,
+                    Stage = "Boil",
+                    PropertyBasis = "Unknown",
+                    StockMode = "Tracked",
+                    CreatedAt = now,
+                },
+                new BrewPlanIngredientRow
+                {
+                    Id = secondLineId,
+                    UserId = ownerId,
+                    BrewPlanId = planId,
+                    PlanRevisionId = revision1Id,
+                    SourceRecipeVersionId = sourceRecipeVersionId,
+                    CanonicalIngredientId = hopCanonicalId,
+                    IngredientKind = "Hop",
+                    OriginalName = "Cascade 2",
+                    Amount = 40m,
+                    Unit = "g",
+                    Position = 1,
+                    Stage = "Boil",
+                    PropertyBasis = "Unknown",
+                    StockMode = "Tracked",
+                    CreatedAt = now,
+                },
+            ]);
+            uow.RegisterTable([
+                new InventoryItemRow
+                {
+                    Id = pkgA,
+                    UserId = ownerId,
+                    CanonicalIngredientId = hopCanonicalId,
+                    OriginalName = "Cascade A",
+                    InitialAmount = 100m,
+                    CurrentAmount = 50m,
+                    InitialUnit = "g",
+                    PackageState = "Open",
+                    CreatedAt = now,
+                    UpdatedAt = now,
+                    ConcurrencyVersion = 1L,
+                },
+                new InventoryItemRow
+                {
+                    Id = pkgB,
+                    UserId = ownerId,
+                    CanonicalIngredientId = hopCanonicalId,
+                    OriginalName = "Cascade B",
+                    InitialAmount = 100m,
+                    CurrentAmount = 100m,
+                    InitialUnit = "g",
+                    PackageState = "Sealed",
+                    CreatedAt = now,
+                    UpdatedAt = now,
+                    ConcurrencyVersion = 1L,
+                },
+                new InventoryItemRow
+                {
+                    Id = archivedPkgC,
+                    UserId = ownerId,
+                    CanonicalIngredientId = hopCanonicalId,
+                    OriginalName = "Cascade Archived C",
+                    InitialAmount = 100m,
+                    CurrentAmount = 0m,
+                    InitialUnit = "g",
+                    PackageState = "Empty",
+                    ArchivedAt = now,
+                    CreatedAt = now,
+                    UpdatedAt = now,
+                    ConcurrencyVersion = 1L,
+                },
+                new InventoryItemRow
+                {
+                    Id = remappedPkgD,
+                    UserId = ownerId,
+                    CanonicalIngredientId = otherCanonicalId,
+                    OriginalName = "Remapped Other Hop",
+                    InitialAmount = 100m,
+                    CurrentAmount = 100m,
+                    InitialUnit = "g",
+                    PackageState = "Sealed",
+                    CreatedAt = now,
+                    UpdatedAt = now,
+                    ConcurrencyVersion = 1L,
+                },
+                new InventoryItemRow
+                {
+                    Id = zeroNonArchivedPkg,
+                    UserId = ownerId,
+                    CanonicalIngredientId = hopCanonicalId,
+                    OriginalName = "Cascade Zero Non-Archived",
+                    InitialAmount = 50m,
+                    CurrentAmount = 0m,
+                    InitialUnit = "g",
+                    PackageState = "Empty",
+                    CreatedAt = now,
+                    UpdatedAt = now,
+                    ConcurrencyVersion = 1L,
+                },
+            ]);
+            var existingReservations = new List<InventoryReservationRow>
+            {
+                new()
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = ownerId,
+                    BrewPlanId = otherPlanId,
+                    PlanRevisionId = Guid.NewGuid(),
+                    PlanIngredientId = Guid.NewGuid(),
+                    InventoryItemId = pkgA,
+                    CanonicalIngredientId = hopCanonicalId,
+                    RequiredAmount = 100m,
+                    ReservedAmount = 100m,
+                    RequiredUnit = "g",
+                    Status = "Active",
+                    CreatedAt = now,
+                    UpdatedAt = now,
+                    ConcurrencyVersion = 1L,
+                },
+                // Archived package C with BOTH IDs set -> must NOT reduce canonical pool
+                new()
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = ownerId,
+                    BrewPlanId = otherPlanId,
+                    PlanRevisionId = Guid.NewGuid(),
+                    PlanIngredientId = Guid.NewGuid(),
+                    InventoryItemId = archivedPkgC,
+                    CanonicalIngredientId = hopCanonicalId,
+                    RequiredAmount = 75m,
+                    ReservedAmount = 75m,
+                    RequiredUnit = "g",
+                    Status = "Active",
+                    CreatedAt = now,
+                    UpdatedAt = now,
+                    ConcurrencyVersion = 1L,
+                },
+                // Pinned to remappedPkgD (actual canonical = otherCanonicalId) with stale CanonicalIngredientId = hopCanonicalId -> must NOT reduce hopCanonicalId pool
+                new()
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = ownerId,
+                    BrewPlanId = otherPlanId,
+                    PlanRevisionId = Guid.NewGuid(),
+                    PlanIngredientId = Guid.NewGuid(),
+                    InventoryItemId = remappedPkgD,
+                    CanonicalIngredientId = hopCanonicalId,
+                    RequiredAmount = 25m,
+                    ReservedAmount = 25m,
+                    RequiredUnit = "g",
+                    Status = "Active",
+                    CreatedAt = now,
+                    UpdatedAt = now,
+                    ConcurrencyVersion = 1L,
+                },
+            };
+            if (unboundAmount > 0m)
+            {
+                existingReservations.Add(
+                    new InventoryReservationRow
+                    {
+                        Id = Guid.NewGuid(),
+                        UserId = ownerId,
+                        BrewPlanId = otherPlanId,
+                        PlanRevisionId = Guid.NewGuid(),
+                        PlanIngredientId = Guid.NewGuid(),
+                        InventoryItemId = null,
+                        CanonicalIngredientId = hopCanonicalId,
+                        RequiredAmount = unboundAmount,
+                        ReservedAmount = unboundAmount,
+                        RequiredUnit = "g",
+                        Status = "Active",
+                        CreatedAt = now,
+                        UpdatedAt = now,
+                        ConcurrencyVersion = 1L,
+                    }
+                );
+            }
+
+            if (zeroPkgPinned > 0m)
+            {
+                existingReservations.Add(
+                    new InventoryReservationRow
+                    {
+                        Id = Guid.NewGuid(),
+                        UserId = ownerId,
+                        BrewPlanId = otherPlanId,
+                        PlanRevisionId = Guid.NewGuid(),
+                        PlanIngredientId = Guid.NewGuid(),
+                        InventoryItemId = zeroNonArchivedPkg,
+                        CanonicalIngredientId = null,
+                        RequiredAmount = zeroPkgPinned,
+                        ReservedAmount = zeroPkgPinned,
+                        RequiredUnit = "g",
+                        Status = "Active",
+                        CreatedAt = now,
+                        UpdatedAt = now,
+                        ConcurrencyVersion = 1L,
+                    }
+                );
+            }
+
+            uow.RegisterTable(existingReservations);
+            var repo = new BrewPlanLifecycleWriteRepository(
+                uow,
+                CreateDummyDbContext(fixedNow),
+                new BrewBotApp.BrewingCalculations.Volumes.BrewVolumeAndEquipmentCalculator(),
+                new FixedTimeProvider(fixedNow)
+            );
+            var res = await repo.ConfirmPlanAsync(
+                ownerId,
+                new PreparedConfirmBrewPlan(
+                    $"k-confirm-{unboundAmount}-{zeroPkgPinned}",
+                    validHash,
+                    planId,
+                    1L
+                )
+            );
+            Assert.True(res.IsSuccess, $"Unexpected error: {res.Error}");
+            var createdRes = uow.AddedEntities.OfType<InventoryReservationRow>().ToList();
+            Assert.Equal(2, createdRes.Count);
+            Assert.Equal(
+                expCov1,
+                Assert.Single(createdRes, r => r.PlanIngredientId == firstLineId).ReservedAmount
+            );
+            Assert.Equal(
+                expCov2,
+                Assert.Single(createdRes, r => r.PlanIngredientId == secondLineId).ReservedAmount
+            );
+            Assert.Equal(expShort1, res.Value!.Coverage.Lines[0].ShortfallAmount);
+            Assert.Equal(expShort2, res.Value.Coverage.Lines[1].ShortfallAmount);
+        }
+    }
+
+    [Fact]
     public async Task ConfirmPlanAsync_allocates_canonical_unmapped_each_handles_shortfalls_and_skips_assumed()
     {
         var uow = new CapturingUnitOfWork();
