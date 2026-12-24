@@ -80,14 +80,18 @@ public sealed class BrewSessionAnalysisQueries : IBrewSessionAnalysisQueries
             );
         }
 
-        if (
-            query.EfficiencyBasisOverride is not null
-            && !allowedEfficiencyBases.Contains(query.EfficiencyBasisOverride.Trim())
-        )
+        string? normalizedEfficiencyBasis = null;
+        if (query.EfficiencyBasisOverride is not null)
         {
-            return QueryResult<BrewSessionActualForecast>.Failure(
-                new QueryError(QueryFailureKind.InvalidRequest, "EfficiencyBasisOverride")
-            );
+            var trimmedBasis = query.EfficiencyBasisOverride.Trim();
+            if (!allowedEfficiencyBases.Contains(trimmedBasis))
+            {
+                return QueryResult<BrewSessionActualForecast>.Failure(
+                    new QueryError(QueryFailureKind.InvalidRequest, "EfficiencyBasisOverride")
+                );
+            }
+
+            normalizedEfficiencyBasis = trimmedBasis;
         }
 
         if (query.KettleLossMlOverride is < 0m)
@@ -97,17 +101,30 @@ public sealed class BrewSessionAnalysisQueries : IBrewSessionAnalysisQueries
             );
         }
 
-        if (query.IbuMethod is not null && !allowedIbuMethods.Contains(query.IbuMethod.Trim()))
+        string? normalizedIbuMethod = null;
+        if (query.IbuMethod is not null)
         {
-            return QueryResult<BrewSessionActualForecast>.Failure(
-                new QueryError(QueryFailureKind.InvalidRequest, "IbuMethod")
-            );
+            var trimmedIbuMethod = query.IbuMethod.Trim();
+            if (!allowedIbuMethods.Contains(trimmedIbuMethod))
+            {
+                return QueryResult<BrewSessionActualForecast>.Failure(
+                    new QueryError(QueryFailureKind.InvalidRequest, "IbuMethod")
+                );
+            }
+
+            normalizedIbuMethod = trimmedIbuMethod;
         }
+
+        var normalizedQuery = query with
+        {
+            EfficiencyBasisOverride = normalizedEfficiencyBasis,
+            IbuMethod = normalizedIbuMethod,
+        };
 
         var sourceResult = await this.readRepository.LoadForecastSourceAsync(
             userId,
-            query.BrewSessionId,
-            query.IncludeArchived,
+            normalizedQuery.BrewSessionId,
+            normalizedQuery.IncludeArchived,
             cancellationToken
         );
         if (!sourceResult.IsSuccess)
@@ -117,7 +134,7 @@ public sealed class BrewSessionAnalysisQueries : IBrewSessionAnalysisQueries
 
         var forecast = BrewSessionActualForecastCalculator.Compute(
             sourceResult.Value!,
-            query,
+            normalizedQuery,
             this.recipeCalculator
         );
         return QueryResult<BrewSessionActualForecast>.Success(forecast);

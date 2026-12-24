@@ -144,8 +144,8 @@
 
 **Ключевые аргументы:**
 - `brewSessionId` (`string` UUID, обязательный)
-- `efficiencyPercentOverride` (`decimal?`, `(0, 100]`), `efficiencyBasisOverride` (`"IntoFermenter" | "MashExtraction"`)
-- `kettleLossMlOverride` (`decimal?`, `>= 0`), `ibuMethod` (`"Tinseth" | "Rager"`), `includeArchived` (`bool`)
+- `efficiencyPercentOverride` (`decimal?`, `(0, 100]`), `efficiencyBasisOverride` (`"IntoFermenter" | "MashExtraction"`; ведущие/хвостовые пробелы и табуляции обрезаются один раз в query-слое с сохранением чувствительности к регистру `Ordinal` и семантики `null`, без мутации входного запроса; нормализованные значения передаются в расчёт и канонические поля ответа; пустые, состоящие только из пробелов, с неверным регистром и неподдерживаемые значения отклоняются до обращения к репозиторию)
+- `kettleLossMlOverride` (`decimal?`, `>= 0`), `ibuMethod` (`"Tinseth" | "Rager"`; та же однократная `Trim()`-нормализация и `Ordinal`-проверка до обращения к репозиторию), `includeArchived` (`bool`)
 
 ---
 
