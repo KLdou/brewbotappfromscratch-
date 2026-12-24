@@ -1490,6 +1490,15 @@ public sealed partial class BrewSessionUsageWriteRepository
         }
 
         var session = sessionRow!;
+        if (!await this.VerifySessionNotStaleAsync(ownerId, session, cancellationToken))
+        {
+            return await RollbackCleanAndFailAsync(
+                transaction,
+                new CommandError(CommandFailureKind.Conflict, "ExpectedSessionConcurrencyVersion"),
+                cancellationToken
+            );
+        }
+
         if (command.OutsidePlan && command.PlanIngredientId.HasValue)
         {
             return await RollbackCleanAndFailAsync(
@@ -1546,10 +1555,8 @@ public sealed partial class BrewSessionUsageWriteRepository
             );
         }
 
-        if (
-            string.Equals(package.InitialUnit, "each", StringComparison.Ordinal)
-            && decimal.Truncate(command.Amount) != command.Amount
-        )
+        var isEachUnit = string.Equals(package.InitialUnit, "each", StringComparison.Ordinal);
+        if (isEachUnit && decimal.Truncate(command.Amount) != command.Amount)
         {
             return await RollbackCleanAndFailAsync(
                 transaction,
@@ -1558,17 +1565,20 @@ public sealed partial class BrewSessionUsageWriteRepository
             );
         }
 
-        var existingAllocSum =
-            await this
-                .unitOfWork.GetTable<UsageLedgerAllocationRow>()
-                .AsNoTracking()
-                .Where(a => a.UserId == ownerId && a.TransactionId == txRow.Id)
-                .Select(a => (decimal?)a.ConsumedDelta)
-                .SumAsync(cancellationToken)
-            ?? 0m;
+        var (capacity, capacityError) = await this.LoadAndValidateSourceTransactionAllocationAsync(
+            ownerId,
+            txRow,
+            isEachUnit,
+            cancellationToken
+        );
+        if (capacityError is not null)
+        {
+            return await RollbackCleanAndFailAsync(transaction, capacityError, cancellationToken);
+        }
 
-        var totalOutgoing = Math.Abs(txRow.AmountDelta);
-        var remainingAllocatable = Math.Max(0m, totalOutgoing - existingAllocSum);
+        var totalOutgoing = capacity!.TotalOutgoing;
+        var existingAllocSum = capacity.AlreadyAllocated;
+        var remainingAllocatable = capacity.RemainingAllocatable;
         if (command.Amount > remainingAllocatable)
         {
             return await RollbackCleanAndFailAsync(
@@ -1637,6 +1647,58 @@ public sealed partial class BrewSessionUsageWriteRepository
             );
         }
 
+        var projRequest = new BrewUsageProjectionRequest(
+            ownerId,
+            session.Id,
+            session.BrewPlanId,
+            session.PlanRevisionId,
+            SessionIsActive: !isTerminal,
+            Unit: package.InitialUnit,
+            OperationKind: BrewUsageProjectionOperationKind.Associate,
+            ExistingUsageId: null,
+            ProposedPlanIngredientId: resolvedPlanIngredientId,
+            ProposedAmount: command.Amount,
+            PackageDeltas: [new(package.Id, 0m)],
+            ExplicitAffectedPlanChoices: []
+        );
+
+        var projResult = await this.BuildUsageProjectionAsync(projRequest, cancellationToken);
+        if (!projResult.IsSuccess)
+        {
+            return await RollbackCleanAndFailAsync(
+                transaction,
+                projResult.Error!,
+                cancellationToken
+            );
+        }
+
+        var projectionEvidence = projResult.Value!;
+        if (
+            projectionEvidence.Result.Status
+            != BrewSessionUsageProjection.UsageProjectionStatus.Valid
+        )
+        {
+            return await RollbackCleanAndFailAsync(
+                transaction,
+                new CommandError(CommandFailureKind.InvalidData, "ProjectionResult"),
+                cancellationToken
+            );
+        }
+
+        if (
+            projectionEvidence.Result.OtherPlanChanges.Count > 0
+            || projectionEvidence.Result.SiblingChanges.Count > 0
+            || projectionEvidence.Result.RequiresOtherPlanConfirmation
+            || projectionEvidence.Result.RequiresSiblingConfirmation
+        )
+        {
+            return await RollbackCleanAndFailAsync(
+                transaction,
+                new CommandError(CommandFailureKind.Conflict, "InventoryReservation"),
+                cancellationToken
+            );
+        }
+
         var now = InventoryAuditJson.TruncateToUtcMicroseconds(this.timeProvider.GetUtcNow());
         var operationId = Guid.NewGuid();
         var usageId = Guid.NewGuid();
@@ -1646,6 +1708,22 @@ public sealed partial class BrewSessionUsageWriteRepository
             package.Id,
             cancellationToken
         );
+
+        var applyResult = await this.ApplyProjectedReservationEffectsAsync(
+            ownerId,
+            operationId,
+            projectionEvidence,
+            now,
+            cancellationToken
+        );
+        if (!applyResult.IsSuccess)
+        {
+            return await RollbackCleanAndFailAsync(
+                transaction,
+                applyResult.Error!,
+                cancellationToken
+            );
+        }
 
         this.unitOfWork.Add(
             CreateCommittedOperationRow(
@@ -1727,19 +1805,6 @@ public sealed partial class BrewSessionUsageWriteRepository
                 ReversesId = null,
                 CreatedAt = now,
             }
-        );
-
-        await this.FulfillOwnPlanReservationOnAssociationAsync(
-            ownerId,
-            session.BrewPlanId,
-            session.PlanRevisionId,
-            isTerminal,
-            resolvedPlanIngredientId,
-            package,
-            command.Amount,
-            operationId,
-            now,
-            cancellationToken
         );
 
         session.UpdatedAt = now;
