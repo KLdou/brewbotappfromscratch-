@@ -452,6 +452,211 @@ public sealed class BrewSessionUsageCommandsTests
         Assert.NotEqual(assocFalseHash, repo.LastAssociate.RequestHash);
     }
 
+    [Fact]
+    public async Task Record_validates_scoped_choices_preview_hash_defensive_copy_and_v3_hashes()
+    {
+        var repo = new FakeUsageWriteRepo();
+        var sut = CreateSut(ownerId, repo);
+        var poolId = Guid.NewGuid();
+        var planA = Guid.NewGuid();
+        var planB = Guid.NewGuid();
+        var pool = new BrewSessionUsageProjection.ReservationPoolKey(
+            BrewSessionUsageProjection.UsageReservationPoolScope.CanonicalPool,
+            poolId,
+            "g"
+        );
+        var validHash = new string('a', 64);
+
+        var badChoices = new IReadOnlyList<BrewSessionUsageProjection.ScopedPlanChoice>[]
+        {
+            [null!],
+            [new(null!, planA)],
+            [
+                new(
+                    new((BrewSessionUsageProjection.UsageReservationPoolScope)99, poolId, "g"),
+                    planA
+                ),
+            ],
+            [
+                new(
+                    new(
+                        BrewSessionUsageProjection.UsageReservationPoolScope.CanonicalPool,
+                        Guid.Empty,
+                        "g"
+                    ),
+                    planA
+                ),
+            ],
+            [new(pool, Guid.Empty)],
+            [
+                new(
+                    new(
+                        BrewSessionUsageProjection.UsageReservationPoolScope.CanonicalPool,
+                        poolId,
+                        "kg"
+                    ),
+                    planA
+                ),
+            ],
+            [new(pool, planA), new(pool, planA)],
+        };
+
+        foreach (var choices in badChoices)
+        {
+            var r = await sut.RecordIngredientUsageAsync(
+                new RecordBrewIngredientUsageCommand(
+                    "k-bad-choice",
+                    sessionId,
+                    1L,
+                    "Tracked",
+                    packageId,
+                    10m,
+                    "g",
+                    ExplicitAffectedPlanChoices: choices
+                )
+            );
+            Assert.False(r.IsSuccess);
+            Assert.Equal(CommandFailureKind.InvalidRequest, r.Error!.Kind);
+            Assert.Equal("ExplicitAffectedPlanChoices", r.Error.Field);
+        }
+
+        // Mixed legacy TargetAffectedPlanId + ExplicitAffectedPlanChoices rejected
+        var mixed = await sut.RecordIngredientUsageAsync(
+            new RecordBrewIngredientUsageCommand(
+                "k-mixed",
+                sessionId,
+                1L,
+                "Tracked",
+                packageId,
+                10m,
+                "g",
+                TargetAffectedPlanId: planA,
+                ExplicitAffectedPlanChoices: [new(pool, planA)]
+            )
+        );
+        Assert.False(mixed.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidRequest, mixed.Error!.Kind);
+        Assert.Equal("ExplicitAffectedPlanChoices", mixed.Error.Field);
+
+        // Invalid ConfirmedPreviewHash values rejected
+        foreach (
+            var badHash in new[]
+            {
+                "",
+                "   ",
+                "abc",
+                new string('A', 64),
+                new string('a', 63) + "\0",
+            }
+        )
+        {
+            var rh = await sut.RecordIngredientUsageAsync(
+                new RecordBrewIngredientUsageCommand(
+                    "k-bad-hash",
+                    sessionId,
+                    1L,
+                    "Tracked",
+                    packageId,
+                    10m,
+                    "g",
+                    ConfirmedPreviewHash: badHash
+                )
+            );
+            Assert.False(rh.IsSuccess);
+            Assert.Equal(CommandFailureKind.InvalidRequest, rh.Error!.Kind);
+            Assert.Equal("ConfirmedPreviewHash", rh.Error.Field);
+        }
+
+        Assert.Equal(0, repo.CallCount);
+
+        // Proof is NOT identity: default v1 hash unchanged when ConfirmedPreviewHash supplied
+        var baseOk = await sut.RecordIngredientUsageAsync(
+            new RecordBrewIngredientUsageCommand(
+                "k-v1",
+                sessionId,
+                1L,
+                "Tracked",
+                packageId,
+                10m,
+                "g"
+            )
+        );
+        Assert.True(baseOk.IsSuccess);
+        var baseHash = repo.LastRecord!.RequestHash;
+
+        var withHashOk = await sut.RecordIngredientUsageAsync(
+            new RecordBrewIngredientUsageCommand(
+                "k-v1",
+                sessionId,
+                1L,
+                "Tracked",
+                packageId,
+                10m,
+                "g",
+                ConfirmedPreviewHash: "  " + validHash + "  "
+            )
+        );
+        Assert.True(withHashOk.IsSuccess);
+        Assert.Equal(baseHash, repo.LastRecord!.RequestHash);
+        Assert.Equal(validHash, repo.LastRecord.ConfirmedPreviewHash);
+
+        // v3 hash triggered by sibling flag or explicit choices; sensitive to choice order; defensive copy
+        var siblingOk = await sut.RecordIngredientUsageAsync(
+            new RecordBrewIngredientUsageCommand(
+                "k-v3-sib",
+                sessionId,
+                1L,
+                "Tracked",
+                packageId,
+                10m,
+                "g",
+                ConfirmSiblingReservationImpact: true
+            )
+        );
+        Assert.True(siblingOk.IsSuccess);
+        Assert.NotEqual(baseHash, repo.LastRecord!.RequestHash);
+
+        var mutableList = new List<BrewSessionUsageProjection.ScopedPlanChoice>
+        {
+            new(pool, planA),
+            new(pool, planB),
+        };
+        var abOk = await sut.RecordIngredientUsageAsync(
+            new RecordBrewIngredientUsageCommand(
+                "k-v3-ab",
+                sessionId,
+                1L,
+                "Tracked",
+                packageId,
+                10m,
+                "g",
+                ExplicitAffectedPlanChoices: mutableList
+            )
+        );
+        Assert.True(abOk.IsSuccess);
+        var abHash = repo.LastRecord!.RequestHash;
+        var captured = repo.LastRecord.ExplicitAffectedPlanChoices!;
+        mutableList.Clear();
+        Assert.Equal(2, captured.Count);
+        Assert.Equal(planA, captured[0].BrewPlanId);
+
+        var baOk = await sut.RecordIngredientUsageAsync(
+            new RecordBrewIngredientUsageCommand(
+                "k-v3-ba",
+                sessionId,
+                1L,
+                "Tracked",
+                packageId,
+                10m,
+                "g",
+                ExplicitAffectedPlanChoices: [new(pool, planB), new(pool, planA)]
+            )
+        );
+        Assert.True(baOk.IsSuccess);
+        Assert.NotEqual(abHash, repo.LastRecord!.RequestHash);
+        Assert.NotEqual(baseHash, abHash);
+    }
+
     private static string ComputeExpectedRecordV1Hash(
         Guid brewSessionId,
         long version,

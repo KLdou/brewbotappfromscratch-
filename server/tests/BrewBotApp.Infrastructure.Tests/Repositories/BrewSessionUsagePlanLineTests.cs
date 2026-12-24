@@ -531,7 +531,8 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                 Stage = "Boil",
             }
         );
-        var terminalRes = new InventoryReservationRow
+        // Contradictory active positive own reservation on terminal session fails closed with zero writes
+        var activeContradiction = new InventoryReservationRow
         {
             Id = Guid.NewGuid(),
             UserId = ownerId,
@@ -546,12 +547,56 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
             Status = "Active",
             ConcurrencyVersion = 1L,
         };
-        session.Reservations.Add(terminalRes);
+        session.Reservations.Add(activeContradiction);
 
         using var db = CreateDummyDbContext(baseNow);
         var repo = CreateRealRepo(session, dbOverride: db);
 
-        // Terminal session resolves unique linePos1Id on usage, but NEVER fulfills terminalRes
+        var contradictory = await repo.RecordIngredientUsageAsync(
+            ownerId,
+            CreateRecordCmd(
+                "pl-term-contradiction",
+                expectedSessionVersion: 1L,
+                stockMode: "Tracked",
+                inventoryItemId: package1Id,
+                originalName: null,
+                amount: 10m
+            ) with
+            {
+                PlanIngredientId = null,
+                ConfirmTerminalSessionMutation = true,
+            }
+        );
+        Assert.False(contradictory.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, contradictory.Error!.Kind);
+        Assert.Equal(0m, activeContradiction.FulfilledAmount);
+        Assert.Equal(20m, activeContradiction.ReservedAmount);
+        Assert.Empty(session.Usages);
+        Assert.Empty(session.Transactions);
+        Assert.Empty(session.Operations);
+        Assert.Empty(session.ReservationEvents);
+        Assert.Empty(session.PlanImpacts);
+        Assert.Equal(1L, session.Sessions[0].ConcurrencyVersion);
+
+        // Terminal session with released historical reservation resolves unique linePos1Id, never fulfills
+        session.Reservations.Clear();
+        var terminalRes = new InventoryReservationRow
+        {
+            Id = Guid.NewGuid(),
+            UserId = ownerId,
+            BrewPlanId = planId,
+            PlanRevisionId = planRevisionId,
+            PlanIngredientId = linePos1Id,
+            CanonicalIngredientId = canonicalHopId,
+            RequiredAmount = 20m,
+            FulfilledAmount = 0m,
+            ReservedAmount = 0m,
+            RequiredUnit = "g",
+            Status = "Released",
+            ConcurrencyVersion = 1L,
+        };
+        session.Reservations.Add(terminalRes);
+
         var term = await repo.RecordIngredientUsageAsync(
             ownerId,
             CreateRecordCmd(

@@ -32,5 +32,8 @@ public sealed record PreparedRecordBrewIngredientUsage(
     bool ConfirmCrossPlanReservationImpact,
     Guid? TargetAffectedPlanId,
     bool ConfirmTerminalSessionMutation,
-    bool OutsidePlan = false
+    bool OutsidePlan = false,
+    bool ConfirmSiblingReservationImpact = false,
+    IReadOnlyList<BrewSessionUsageProjection.ScopedPlanChoice>? ExplicitAffectedPlanChoices = null,
+    string? ConfirmedPreviewHash = null
 );

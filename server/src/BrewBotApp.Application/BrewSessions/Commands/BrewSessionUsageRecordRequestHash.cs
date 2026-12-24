@@ -1,8 +1,9 @@
 using BrewBotApp.Application.BrewSessions.Models.Commands;
+using BrewBotApp.Application.BrewSessions.Models.Results;
 
 namespace BrewBotApp.Application.BrewSessions.Commands;
 
-internal static class BrewSessionUsageRecordRequestHash
+public static class BrewSessionUsageRecordRequestHash
 {
     public static string Compute(
         Guid brewSessionId,
@@ -34,13 +35,20 @@ internal static class BrewSessionUsageRecordRequestHash
         bool confirmCrossPlanReservationImpact,
         Guid? targetAffectedPlanId,
         bool confirmTerminalSessionMutation,
-        bool outsidePlan = false
+        bool outsidePlan = false,
+        bool confirmSiblingReservationImpact = false,
+        IReadOnlyList<BrewSessionUsageProjection.ScopedPlanChoice>? explicitAffectedPlanChoices =
+            null
     )
     {
+        var hasChoices = explicitAffectedPlanChoices is { Count: > 0 };
+        var useV3 = confirmSiblingReservationImpact || hasChoices;
+        var versionTag = useV3
+            ? "RecordBrewIngredientUsage:v3"
+            : (outsidePlan ? "RecordBrewIngredientUsage:v2" : "RecordBrewIngredientUsage:v1");
+
         var writer = new BrewSessionRequestHashWriter();
-        writer.WriteString(
-            outsidePlan ? "RecordBrewIngredientUsage:v2" : "RecordBrewIngredientUsage:v1"
-        );
+        writer.WriteString(versionTag);
         writer.WriteGuid(brewSessionId);
         writer.WriteInt64(expectedSessionConcurrencyVersion);
         writer.WriteString(stockMode);
@@ -70,11 +78,173 @@ internal static class BrewSessionUsageRecordRequestHash
         writer.WriteBool(confirmCrossPlanReservationImpact);
         writer.WriteNullableString(targetAffectedPlanId?.ToString("D"));
         writer.WriteBool(confirmTerminalSessionMutation);
-        if (outsidePlan)
+        if (useV3)
+        {
+            writer.WriteBool(outsidePlan);
+            writer.WriteBool(confirmSiblingReservationImpact);
+            WriteScopedChoices(writer, explicitAffectedPlanChoices);
+        }
+        else if (outsidePlan)
         {
             writer.WriteBool(true);
         }
 
         return writer.ComputeHexHash();
+    }
+
+    public static string ComputeImpactPreviewIntentHash(
+        PreparedRecordBrewIngredientUsage command,
+        Guid? resolvedPlanIngredientId
+    )
+    {
+        ArgumentNullException.ThrowIfNull(command);
+
+        var writer = new BrewSessionRequestHashWriter();
+        writer.WriteString("RecordBrewIngredientUsageIntent:v1");
+        writer.WriteGuid(command.BrewSessionId);
+        writer.WriteInt64(command.ExpectedSessionConcurrencyVersion);
+        writer.WriteString(command.StockMode);
+        writer.WriteNullableString(command.InventoryItemId?.ToString("D"));
+        writer.WriteNullableInt64(command.ExpectedPackageConcurrencyVersion);
+        writer.WriteNullableString(command.CanonicalIngredientId?.ToString("D"));
+        writer.WriteNullableString(command.OriginalName);
+        writer.WriteNullableString(resolvedPlanIngredientId?.ToString("D"));
+        writer.WriteBool(command.OutsidePlan);
+        writer.WriteNullableDecimal(command.Amount);
+        writer.WriteString(command.Unit);
+        writer.WriteNullableString(command.IngredientKind);
+        writer.WriteNullableString(command.ManufacturerName);
+        writer.WriteNullableString(command.CountryOfOrigin);
+        writer.WriteNullableString(command.Form);
+        writer.WriteNullableInt64(command.CropYear);
+        writer.WriteNullableDecimal(command.AlphaAcidPercent);
+        writer.WriteNullableDecimal(command.ColorEbc);
+        writer.WriteNullableDecimal(command.ExtractPercent);
+        writer.WriteNullableString(command.ExtractBasis);
+        writer.WriteNullableDecimal(command.MoisturePercent);
+        writer.WriteNullableDecimal(command.ConcentrationPercent);
+        writer.WriteNullableString(command.ConcentrationBasis);
+        writer.WriteNullableDecimal(command.DensityGPerMl);
+        writer.WriteNullableString(command.GrainState);
+        writer.WriteNullableUtcDateTimeOffset(command.OccurredAt);
+        writer.WriteNullableString(command.Notes);
+        // Consent flags (ConfirmCrossPlanReservationImpact, ConfirmSiblingReservationImpact,
+        // ConfirmTerminalSessionMutation, ConfirmedPreviewHash) are intentionally neutralized.
+        writer.WriteNullableString(command.TargetAffectedPlanId?.ToString("D"));
+        WriteScopedChoices(writer, command.ExplicitAffectedPlanChoices);
+        return writer.ComputeHexHash();
+    }
+
+    public static string ComputeImpactPreviewHash(
+        Guid ownerId,
+        string idempotencyKey,
+        string operationKind,
+        string previewIntentHash,
+        Guid brewSessionId,
+        string sessionStatus,
+        long sessionConcurrencyVersion,
+        Guid brewPlanId,
+        Guid planRevisionId,
+        Guid? resolvedPlanIngredientId,
+        bool outsidePlan,
+        bool requiresOtherPlanConfirmation,
+        bool requiresSiblingConfirmation,
+        IReadOnlyList<BrewSessionUsageProjection.ScopedPlanChoice> resolvedChoices,
+        IReadOnlyList<BrewUsageAffectedPackagePreview> packages,
+        IReadOnlyList<BrewUsageReservationPreviewLine> changes,
+        DateTimeOffset issuedAtUtc,
+        DateTimeOffset expiresAtUtc
+    )
+    {
+        ArgumentNullException.ThrowIfNull(resolvedChoices);
+        ArgumentNullException.ThrowIfNull(packages);
+        ArgumentNullException.ThrowIfNull(changes);
+
+        var writer = new BrewSessionRequestHashWriter();
+        writer.WriteString("brew-session-usage-impact-preview:v1");
+        writer.WriteGuid(ownerId);
+        writer.WriteString(idempotencyKey);
+        writer.WriteString(operationKind);
+        writer.WriteString(previewIntentHash);
+        writer.WriteGuid(brewSessionId);
+        writer.WriteString(sessionStatus);
+        writer.WriteInt64(sessionConcurrencyVersion);
+        writer.WriteGuid(brewPlanId);
+        writer.WriteGuid(planRevisionId);
+        writer.WriteNullableString(resolvedPlanIngredientId?.ToString("D"));
+        writer.WriteBool(outsidePlan);
+        writer.WriteBool(requiresOtherPlanConfirmation);
+        writer.WriteBool(requiresSiblingConfirmation);
+        WriteScopedChoices(writer, resolvedChoices);
+
+        writer.WriteInt32(packages.Count);
+        foreach (var pkg in packages)
+        {
+            writer.WriteGuid(pkg.PackageId);
+            writer.WriteNullableString(pkg.CanonicalIngredientId?.ToString("D"));
+            writer.WriteString(pkg.Unit);
+            writer.WriteNullableDecimal(pkg.AmountBefore);
+            writer.WriteNullableDecimal(pkg.AmountAfter);
+            writer.WriteInt64(pkg.PackageConcurrencyVersion);
+        }
+
+        writer.WriteInt32(changes.Count);
+        foreach (var c in changes)
+        {
+            writer.WriteGuid(c.ReservationId);
+            writer.WriteGuid(c.BrewPlanId);
+            writer.WriteGuid(c.PlanRevisionId);
+            writer.WriteGuid(c.PlanIngredientId);
+            writer.WriteNullableString(c.PlanName);
+            writer.WriteNullableUtcDateTimeOffset(c.ScheduledAt);
+            writer.WriteNullableString(
+                c.ScheduledOn?.ToString(
+                    "yyyy-MM-dd",
+                    System.Globalization.CultureInfo.InvariantCulture
+                )
+            );
+            writer.WriteInt32((int)c.Kind);
+            writer.WriteBool(c.Scope.HasValue);
+            if (c.Scope.HasValue)
+            {
+                writer.WriteInt32((int)c.Scope.Value);
+            }
+
+            writer.WriteString(c.Unit);
+            writer.WriteNullableDecimal(c.OldFulfilledAmount);
+            writer.WriteNullableDecimal(c.NewFulfilledAmount);
+            writer.WriteNullableDecimal(c.OldReservedAmount);
+            writer.WriteNullableDecimal(c.NewReservedAmount);
+            writer.WriteNullableDecimal(c.ProposedReductionAmount);
+            writer.WriteNullableDecimal(c.ResultingDeficitAmount);
+            writer.WriteString(c.OldStatus);
+            writer.WriteString(c.NewStatus);
+            writer.WriteInt64(c.ReservationConcurrencyVersion);
+        }
+
+        writer.WriteInt64(BrewSessionValidation.NormalizeUtcToMicroseconds(issuedAtUtc).Ticks);
+        writer.WriteInt64(BrewSessionValidation.NormalizeUtcToMicroseconds(expiresAtUtc).Ticks);
+        return writer.ComputeHexHash();
+    }
+
+    private static void WriteScopedChoices(
+        BrewSessionRequestHashWriter writer,
+        IReadOnlyList<BrewSessionUsageProjection.ScopedPlanChoice>? choices
+    )
+    {
+        if (choices is null || choices.Count == 0)
+        {
+            writer.WriteInt32(0);
+            return;
+        }
+
+        writer.WriteInt32(choices.Count);
+        foreach (var choice in choices)
+        {
+            writer.WriteInt32((int)choice.PoolKey.Scope);
+            writer.WriteGuid(choice.PoolKey.TargetId);
+            writer.WriteString(choice.PoolKey.Unit);
+            writer.WriteGuid(choice.BrewPlanId);
+        }
     }
 }

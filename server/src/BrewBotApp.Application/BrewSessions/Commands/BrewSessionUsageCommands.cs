@@ -127,6 +127,99 @@ public sealed class BrewSessionUsageCommands : IBrewSessionUsageCommands
         }
 
         if (
+            command.TargetAffectedPlanId.HasValue
+            && command.ExplicitAffectedPlanChoices is { Count: > 0 }
+        )
+        {
+            return Fail("ExplicitAffectedPlanChoices");
+        }
+
+        IReadOnlyList<BrewSessionUsageProjection.ScopedPlanChoice>? normalizedChoices = null;
+        if (command.ExplicitAffectedPlanChoices is not null)
+        {
+            var copy = new BrewSessionUsageProjection.ScopedPlanChoice[
+                command.ExplicitAffectedPlanChoices.Count
+            ];
+            var seenChoices =
+                new HashSet<(
+                    BrewSessionUsageProjection.UsageReservationPoolScope Scope,
+                    Guid TargetId,
+                    string Unit,
+                    Guid BrewPlanId
+                )>();
+            for (var i = 0; i < command.ExplicitAffectedPlanChoices.Count; i++)
+            {
+                var choice = command.ExplicitAffectedPlanChoices[i];
+                if (
+                    choice is null
+                    || choice.PoolKey is null
+                    || !Enum.IsDefined(choice.PoolKey.Scope)
+                    || choice.PoolKey.TargetId == Guid.Empty
+                    || choice.BrewPlanId == Guid.Empty
+                )
+                {
+                    return Fail("ExplicitAffectedPlanChoices");
+                }
+
+                if (
+                    !BrewSessionUsageValidation.TryValidateUnit(
+                        choice.PoolKey.Unit,
+                        out var choiceUnit,
+                        out _
+                    )
+                )
+                {
+                    return Fail("ExplicitAffectedPlanChoices");
+                }
+
+                if (
+                    !seenChoices.Add(
+                        (
+                            choice.PoolKey.Scope,
+                            choice.PoolKey.TargetId,
+                            choiceUnit,
+                            choice.BrewPlanId
+                        )
+                    )
+                )
+                {
+                    return Fail("ExplicitAffectedPlanChoices");
+                }
+
+                copy[i] = new BrewSessionUsageProjection.ScopedPlanChoice(
+                    new BrewSessionUsageProjection.ReservationPoolKey(
+                        choice.PoolKey.Scope,
+                        choice.PoolKey.TargetId,
+                        choiceUnit
+                    ),
+                    choice.BrewPlanId
+                );
+            }
+
+            normalizedChoices = Array.AsReadOnly(copy);
+        }
+
+        string? normalizedPreviewHash = null;
+        if (command.ConfirmedPreviewHash is not null)
+        {
+            if (
+                string.IsNullOrWhiteSpace(command.ConfirmedPreviewHash)
+                || command.ConfirmedPreviewHash.Contains('\0', StringComparison.Ordinal)
+            )
+            {
+                return Fail("ConfirmedPreviewHash");
+            }
+
+            var trimmedHash = command.ConfirmedPreviewHash.Trim();
+            if (!BrewSessionBoilStepValidation.IsLowerHex64(trimmedHash))
+            {
+                return Fail("ConfirmedPreviewHash");
+            }
+
+            normalizedPreviewHash = trimmedHash;
+        }
+
+        if (
             !BrewSessionUsageValidation.TryNormalizeShortText(
                 command.OriginalName,
                 "OriginalName",
@@ -238,7 +331,9 @@ public sealed class BrewSessionUsageCommands : IBrewSessionUsageCommands
             command.ConfirmCrossPlanReservationImpact,
             command.TargetAffectedPlanId,
             command.ConfirmTerminalSessionMutation,
-            command.OutsidePlan
+            command.OutsidePlan,
+            command.ConfirmSiblingReservationImpact,
+            normalizedChoices
         );
 
         var prepared = new PreparedRecordBrewIngredientUsage(
@@ -273,7 +368,10 @@ public sealed class BrewSessionUsageCommands : IBrewSessionUsageCommands
             command.ConfirmCrossPlanReservationImpact,
             command.TargetAffectedPlanId,
             command.ConfirmTerminalSessionMutation,
-            command.OutsidePlan
+            command.OutsidePlan,
+            command.ConfirmSiblingReservationImpact,
+            normalizedChoices,
+            normalizedPreviewHash
         );
 
         return this.writeRepository.RecordIngredientUsageAsync(

@@ -832,7 +832,8 @@ public sealed partial class BrewSessionUsageWriteRepository
         BrewIngredientUsageRow newUsageRow,
         Guid newRevisionId,
         bool advanceUsageVersion,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        DateTimeOffset? confirmationExpiresAtUtc = null
     )
     {
         await this.unitOfWork.SaveChangesAsync(cancellationToken);
@@ -862,6 +863,18 @@ public sealed partial class BrewSessionUsageWriteRepository
         {
             return recalcResult.Error
                 ?? new CommandError(CommandFailureKind.InvalidData, "Calculation");
+        }
+
+        if (confirmationExpiresAtUtc is DateTimeOffset expiresAt)
+        {
+            var commitNow = BrewSessionBoilStepValidation.NormalizeUtcToMicroseconds(
+                this.timeProvider.GetUtcNow()
+            );
+            if (commitNow >= expiresAt)
+            {
+                await transaction.DisposeAsync();
+                return new CommandError(CommandFailureKind.Conflict, "ConfirmedPreviewHash");
+            }
         }
 
         await transaction.CommitAsync(cancellationToken);
@@ -1017,7 +1030,10 @@ public sealed partial class BrewSessionUsageWriteRepository
         Guid? proposedAffectedPlanId = null,
         IReadOnlyList<AffectedBrewPlanImpact>? affectedPlans = null,
         StandaloneTransactionAssociationPreview? associationPreview = null,
-        IReadOnlyList<BrewSessionUsageWarning>? warnings = null
+        IReadOnlyList<BrewSessionUsageWarning>? warnings = null,
+        bool requiresSiblingConfirmation = false,
+        BrewUsageReservationPreview? reservationImpactPreview = null,
+        BrewUsageTargetPlanClarification? targetPlanClarification = null
     ) =>
         new(
             status,
@@ -1043,7 +1059,11 @@ public sealed partial class BrewSessionUsageWriteRepository
             AssociationPreview: associationPreview,
             Warnings: warnings ?? [],
             CommittedAt: null,
-            WasReplayed: false
+            WasReplayed: false,
+            PlanIngredientChoices: null,
+            RequiresSiblingConfirmation: requiresSiblingConfirmation,
+            ReservationImpactPreview: reservationImpactPreview,
+            TargetPlanClarification: targetPlanClarification
         );
 
     private static BrewSessionActualIngredient MapActualIngredient(
@@ -1125,6 +1145,86 @@ public sealed partial class BrewSessionUsageWriteRepository
             Details = details,
             CreatedAt = createdAt,
         };
+
+    private async Task<bool> VerifySessionNotStaleAsync(
+        Guid ownerId,
+        BrewSessionRow session,
+        CancellationToken cancellationToken
+    )
+    {
+        var entry = this.dbContext.Entry(session);
+        if (entry.State == EntityState.Detached)
+        {
+            return true;
+        }
+
+        if (entry.State != EntityState.Unchanged)
+        {
+            return false;
+        }
+
+        var fresh = await this
+            .unitOfWork.GetTable<BrewSessionRow>()
+            .AsNoTracking()
+            .Where(s => s.UserId == ownerId && s.Id == session.Id)
+            .Select(s => new
+            {
+                s.BrewPlanId,
+                s.PlanRevisionId,
+                s.Status,
+                s.ArchivedAt,
+                s.ConcurrencyVersion,
+            })
+            .SingleOrDefaultAsync(cancellationToken);
+
+        return fresh is not null
+            && !fresh.ArchivedAt.HasValue
+            && fresh.BrewPlanId == session.BrewPlanId
+            && fresh.PlanRevisionId == session.PlanRevisionId
+            && string.Equals(fresh.Status, session.Status, StringComparison.Ordinal)
+            && fresh.ConcurrencyVersion == session.ConcurrencyVersion
+            && fresh.ConcurrencyVersion < long.MaxValue;
+    }
+
+    private async Task<bool> VerifyPackageNotStaleAsync(
+        Guid ownerId,
+        InventoryItemRow package,
+        CancellationToken cancellationToken
+    )
+    {
+        var entry = this.dbContext.Entry(package);
+        if (entry.State == EntityState.Detached)
+        {
+            return true;
+        }
+
+        if (entry.State != EntityState.Unchanged)
+        {
+            return false;
+        }
+
+        var fresh = await this
+            .unitOfWork.GetTable<InventoryItemRow>()
+            .AsNoTracking()
+            .Where(i => i.UserId == ownerId && i.Id == package.Id)
+            .Select(i => new
+            {
+                i.CanonicalIngredientId,
+                i.InitialUnit,
+                i.CurrentAmount,
+                i.ArchivedAt,
+                i.ConcurrencyVersion,
+            })
+            .SingleOrDefaultAsync(cancellationToken);
+
+        return fresh is not null
+            && !fresh.ArchivedAt.HasValue
+            && fresh.CanonicalIngredientId == package.CanonicalIngredientId
+            && string.Equals(fresh.InitialUnit, package.InitialUnit, StringComparison.Ordinal)
+            && fresh.CurrentAmount == package.CurrentAmount
+            && fresh.ConcurrencyVersion == package.ConcurrencyVersion
+            && fresh.ConcurrencyVersion < long.MaxValue;
+    }
 
     private void MarkUpdatedAtModified(object entity)
     {

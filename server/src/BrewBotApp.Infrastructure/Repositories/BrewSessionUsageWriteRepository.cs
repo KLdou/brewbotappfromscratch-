@@ -29,12 +29,14 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
     private readonly BrewBotDbContext dbContext;
     private readonly IBrewActualResultAutoRecalculator actualResultAutoRecalculator;
     private readonly TimeProvider timeProvider;
+    private readonly IBrewSessionUsageConfirmationContext confirmationContext;
 
     public BrewSessionUsageWriteRepository(
         IUnitOfWork unitOfWork,
         BrewBotDbContext dbContext,
         IBrewActualResultAutoRecalculator actualResultAutoRecalculator,
-        TimeProvider timeProvider
+        TimeProvider timeProvider,
+        IBrewSessionUsageConfirmationContext? confirmationContext = null
     )
     {
         this.unitOfWork = unitOfWork ?? throw new ArgumentNullException(nameof(unitOfWork));
@@ -43,6 +45,8 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
             actualResultAutoRecalculator
             ?? throw new ArgumentNullException(nameof(actualResultAutoRecalculator));
         this.timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+        this.confirmationContext =
+            confirmationContext ?? new UnavailableBrewSessionUsageConfirmationContext();
     }
 
     public async Task<CommandResult<BrewIngredientUsageOperationResult>> RecordIngredientUsageAsync(
@@ -99,7 +103,18 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
         }
 
         var session = sessionRow!;
-        var now = InventoryAuditJson.TruncateToUtcMicroseconds(this.timeProvider.GetUtcNow());
+        if (!await this.VerifySessionNotStaleAsync(ownerId, session, cancellationToken))
+        {
+            return await RollbackCleanAndFailAsync(
+                transaction,
+                new CommandError(CommandFailureKind.Conflict, "ExpectedSessionConcurrencyVersion"),
+                cancellationToken
+            );
+        }
+
+        var now = BrewSessionBoilStepValidation.NormalizeUtcToMicroseconds(
+            this.timeProvider.GetUtcNow()
+        );
         var isTracked = string.Equals(
             command.StockMode,
             stockModeTracked,
@@ -115,6 +130,18 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
             return await RollbackCleanAndFailAsync(
                 transaction,
                 new CommandError(CommandFailureKind.InvalidRequest, "OutsidePlan"),
+                cancellationToken
+            );
+        }
+
+        if (
+            command.TargetAffectedPlanId.HasValue
+            && command.ExplicitAffectedPlanChoices is { Count: > 0 }
+        )
+        {
+            return await RollbackCleanAndFailAsync(
+                transaction,
+                new CommandError(CommandFailureKind.InvalidRequest, "ExplicitAffectedPlanChoices"),
                 cancellationToken
             );
         }
@@ -135,6 +162,18 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
             }
 
             package = loadedPkg!;
+            if (!await this.VerifyPackageNotStaleAsync(ownerId, package, cancellationToken))
+            {
+                return await RollbackCleanAndFailAsync(
+                    transaction,
+                    new CommandError(
+                        CommandFailureKind.Conflict,
+                        "ExpectedPackageConcurrencyVersion"
+                    ),
+                    cancellationToken
+                );
+            }
+
             if (!string.Equals(package.InitialUnit, command.Unit, StringComparison.Ordinal))
             {
                 return await RollbackCleanAndFailAsync(
@@ -220,7 +259,10 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
             );
         }
 
-        BrewSessionReservationImpactCalculator.ReservationImpactPlan? impactPlan = null;
+        BrewUsageProjectionEvidence? projectionEvidence = null;
+        IReadOnlyList<AffectedBrewPlanImpact> affectedPlans = [];
+        Guid? proposedAffectedPlanId = null;
+        VerifiedUsageConfirmation? verifiedConfirmation = null;
         Guid? valuationId = null;
 
         if (isTracked)
@@ -234,25 +276,101 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
                 );
             }
 
-            var resultingAmount = pkg.CurrentAmount - command.Amount;
-            impactPlan = await this.ComputeDeductionImpactPlanAsync(
+            var effectiveChoices = command.ExplicitAffectedPlanChoices ?? [];
+            var projRequest = new BrewUsageProjectionRequest(
                 ownerId,
+                session.Id,
                 session.BrewPlanId,
                 session.PlanRevisionId,
-                IsTerminalSessionStatus(session.Status),
-                resolvedPlanIngredientId,
-                pkg,
-                pkg.CurrentAmount,
-                resultingAmount,
-                command.TargetAffectedPlanId,
-                cancellationToken
+                SessionIsActive: !IsTerminalSessionStatus(session.Status),
+                Unit: pkg.InitialUnit,
+                OperationKind: BrewUsageProjectionOperationKind.Record,
+                ExistingUsageId: null,
+                ProposedPlanIngredientId: resolvedPlanIngredientId,
+                ProposedAmount: command.Amount,
+                PackageDeltas: [new(pkg.Id, -command.Amount)],
+                ExplicitAffectedPlanChoices: effectiveChoices
             );
 
+            var projResult = await this.BuildUsageProjectionAsync(projRequest, cancellationToken);
+            if (!projResult.IsSuccess)
+            {
+                return await RollbackCleanAndFailAsync(
+                    transaction,
+                    projResult.Error!,
+                    cancellationToken
+                );
+            }
+
+            var evidence = projResult.Value!;
+
+            if (command.TargetAffectedPlanId is Guid legacyTarget)
+            {
+                if (
+                    evidence.Result.Status
+                    == BrewSessionUsageProjection.UsageProjectionStatus.NeedsTargetPlanClarification
+                )
+                {
+                    var clar = evidence.Result.Clarification!;
+                    if (!clar.CandidatePlanIds.Contains(legacyTarget))
+                    {
+                        return await RollbackCleanAndFailAsync(
+                            transaction,
+                            new CommandError(
+                                CommandFailureKind.InvalidRequest,
+                                "TargetAffectedPlanId"
+                            ),
+                            cancellationToken
+                        );
+                    }
+
+                    effectiveChoices = [new(clar.PoolKey, legacyTarget)];
+                    projResult = await this.BuildUsageProjectionAsync(
+                        projRequest with
+                        {
+                            ExplicitAffectedPlanChoices = effectiveChoices,
+                        },
+                        cancellationToken
+                    );
+                    if (!projResult.IsSuccess)
+                    {
+                        return await RollbackCleanAndFailAsync(
+                            transaction,
+                            projResult.Error!,
+                            cancellationToken
+                        );
+                    }
+
+                    evidence = projResult.Value!;
+                }
+                else if (
+                    evidence.Result.Status == BrewSessionUsageProjection.UsageProjectionStatus.Valid
+                )
+                {
+                    var distinctOtherIds = evidence
+                        .Result.OtherPlanChanges.Select(c => c.BrewPlanId)
+                        .Distinct()
+                        .ToList();
+                    if (distinctOtherIds.Count != 1 || distinctOtherIds[0] != legacyTarget)
+                    {
+                        return await RollbackCleanAndFailAsync(
+                            transaction,
+                            new CommandError(
+                                CommandFailureKind.InvalidRequest,
+                                "TargetAffectedPlanId"
+                            ),
+                            cancellationToken
+                        );
+                    }
+                }
+            }
+
             if (
-                impactPlan.RequiresCrossPlanConfirmation
-                && !command.ConfirmCrossPlanReservationImpact
+                evidence.Result.Status
+                == BrewSessionUsageProjection.UsageProjectionStatus.NeedsTargetPlanClarification
             )
             {
+                var clar = evidence.Result.Clarification!;
                 await transaction.RollbackCleanAsync(cancellationToken);
                 return CommandResult<BrewIngredientUsageOperationResult>.Success(
                     CreateGateResult(
@@ -260,21 +378,148 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
                         session,
                         pkg,
                         pkg.InitialUnit,
-                        requiresCrossPlanConfirmation: true,
-                        requiresTargetPlanClarification: impactPlan.RequiresTargetPlanClarification,
-                        proposedAffectedPlanId: impactPlan.ProposedAffectedPlanId,
-                        affectedPlans: impactPlan.AffectedPlans,
-                        warnings: warnings
+                        requiresCrossPlanConfirmation: false,
+                        requiresTargetPlanClarification: true,
+                        proposedAffectedPlanId: null,
+                        affectedPlans: [],
+                        warnings: warnings,
+                        requiresSiblingConfirmation: false,
+                        reservationImpactPreview: null,
+                        targetPlanClarification: MapTargetPlanClarification(clar)
                     )
                 );
             }
 
-            if (
-                command.TargetAffectedPlanId.HasValue
-                && impactPlan.OtherPlanReductions.All(r =>
-                    r.BrewPlanId != command.TargetAffectedPlanId.Value
+            if (evidence.Result.Status != BrewSessionUsageProjection.UsageProjectionStatus.Valid)
+            {
+                return await RollbackCleanAndFailAsync(
+                    transaction,
+                    new CommandError(CommandFailureKind.InvalidData, "ProjectionResult"),
+                    cancellationToken
+                );
+            }
+
+            projectionEvidence = evidence;
+            affectedPlans = GroupAffectedPlans(evidence.Result);
+            proposedAffectedPlanId = ResolveSingleProposedOtherPlanId(evidence.Result);
+
+            var hasPoolCuts =
+                evidence.Result.OtherPlanChanges.Count > 0
+                || evidence.Result.SiblingChanges.Count > 0;
+
+            if (!hasPoolCuts)
+            {
+                if (command.ConfirmedPreviewHash is not null)
+                {
+                    return await RollbackCleanAndFailAsync(
+                        transaction,
+                        new CommandError(CommandFailureKind.Conflict, "ConfirmedPreviewHash"),
+                        cancellationToken
+                    );
+                }
+            }
+            else
+            {
+                var needsOther = evidence.Result.RequiresOtherPlanConfirmation;
+                var needsSibling = evidence.Result.RequiresSiblingConfirmation;
+                if (
+                    (needsOther && !command.ConfirmCrossPlanReservationImpact)
+                    || (needsSibling && !command.ConfirmSiblingReservationImpact)
+                    || command.ConfirmedPreviewHash is null
                 )
-            )
+                {
+                    var previewNow = BrewSessionBoilStepValidation.NormalizeUtcToMicroseconds(
+                        this.timeProvider.GetUtcNow()
+                    );
+                    var preview = BuildReservationImpactPreview(
+                        ownerId,
+                        command,
+                        session.Status,
+                        session.ConcurrencyVersion,
+                        resolvedPlanIngredientId,
+                        evidence,
+                        effectiveChoices,
+                        previewNow,
+                        previewNow + impactConfirmationLifetime
+                    );
+                    await transaction.RollbackCleanAsync(cancellationToken);
+                    return CommandResult<BrewIngredientUsageOperationResult>.Success(
+                        CreateGateResult(
+                            BrewIngredientUsageOperationStatus.ConfirmationRequired,
+                            session,
+                            pkg,
+                            pkg.InitialUnit,
+                            requiresCrossPlanConfirmation: needsOther,
+                            requiresTargetPlanClarification: false,
+                            proposedAffectedPlanId: proposedAffectedPlanId,
+                            affectedPlans: affectedPlans,
+                            warnings: warnings,
+                            requiresSiblingConfirmation: needsSibling,
+                            reservationImpactPreview: preview,
+                            targetPlanClarification: null
+                        )
+                    );
+                }
+
+                var (verified, refreshedPreview, confirmationError) =
+                    await this.ValidateTrustedUsageConfirmationAsync(
+                        ownerId,
+                        command,
+                        session.Status,
+                        session.ConcurrencyVersion,
+                        resolvedPlanIngredientId,
+                        evidence,
+                        effectiveChoices,
+                        cancellationToken
+                    );
+                if (confirmationError is not null)
+                {
+                    return await RollbackCleanAndFailAsync(
+                        transaction,
+                        confirmationError,
+                        cancellationToken
+                    );
+                }
+
+                if (refreshedPreview is not null)
+                {
+                    await transaction.RollbackCleanAsync(cancellationToken);
+                    return CommandResult<BrewIngredientUsageOperationResult>.Success(
+                        CreateGateResult(
+                            BrewIngredientUsageOperationStatus.ConfirmationRequired,
+                            session,
+                            pkg,
+                            pkg.InitialUnit,
+                            requiresCrossPlanConfirmation: needsOther,
+                            requiresTargetPlanClarification: false,
+                            proposedAffectedPlanId: proposedAffectedPlanId,
+                            affectedPlans: affectedPlans,
+                            warnings: warnings,
+                            requiresSiblingConfirmation: needsSibling,
+                            reservationImpactPreview: refreshedPreview,
+                            targetPlanClarification: null
+                        )
+                    );
+                }
+
+                verifiedConfirmation = verified!;
+                now = verifiedConfirmation.VerifiedAtUtc;
+            }
+
+            valuationId = await this.LoadLatestValuationIdAsync(ownerId, pkg.Id, cancellationToken);
+        }
+        else
+        {
+            if (command.ConfirmedPreviewHash is not null)
+            {
+                return await RollbackCleanAndFailAsync(
+                    transaction,
+                    new CommandError(CommandFailureKind.Conflict, "ConfirmedPreviewHash"),
+                    cancellationToken
+                );
+            }
+
+            if (command.TargetAffectedPlanId.HasValue)
             {
                 return await RollbackCleanAndFailAsync(
                     transaction,
@@ -283,7 +528,17 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
                 );
             }
 
-            valuationId = await this.LoadLatestValuationIdAsync(ownerId, pkg.Id, cancellationToken);
+            if (command.ExplicitAffectedPlanChoices is { Count: > 0 })
+            {
+                return await RollbackCleanAndFailAsync(
+                    transaction,
+                    new CommandError(
+                        CommandFailureKind.InvalidRequest,
+                        "ExplicitAffectedPlanChoices"
+                    ),
+                    cancellationToken
+                );
+            }
         }
 
         var operationId = Guid.NewGuid();
@@ -326,18 +581,44 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
             return await RollbackCleanAndFailAsync(transaction, mergedError, cancellationToken);
         }
 
-        this.unitOfWork.Add(
-            CreateCommittedOperationRow(
-                operationId,
+        if (isTracked && projectionEvidence is not null)
+        {
+            var applyResult = await this.ApplyProjectedReservationEffectsAsync(
                 ownerId,
-                recordUsageOperationKind,
-                command.IdempotencyKey,
-                command.RequestHash,
+                operationId,
+                projectionEvidence,
                 now,
-                session.BrewPlanId,
-                session.Id
-            )
+                cancellationToken
+            );
+            if (!applyResult.IsSuccess)
+            {
+                return await RollbackCleanAndFailAsync(
+                    transaction,
+                    applyResult.Error!,
+                    cancellationToken
+                );
+            }
+        }
+
+        var operationRow = CreateCommittedOperationRow(
+            operationId,
+            ownerId,
+            recordUsageOperationKind,
+            command.IdempotencyKey,
+            command.RequestHash,
+            now,
+            session.BrewPlanId,
+            session.Id
         );
+        if (verifiedConfirmation is not null)
+        {
+            operationRow.ConfirmedAt = verifiedConfirmation.ConfirmedAtUtc;
+            operationRow.ConfirmedPreviewHash = verifiedConfirmation.PreviewHash;
+            operationRow.ConfirmationSourceMessageId = verifiedConfirmation.SourceMessageId;
+            operationRow.ConfirmationCallbackDigest = verifiedConfirmation.CallbackDigestCopy;
+        }
+
+        this.unitOfWork.Add(operationRow);
 
         var usageRow = new BrewIngredientUsageRow
         {
@@ -439,17 +720,6 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
                     CreatedAt = now,
                 }
             );
-
-            if (impactPlan is not null)
-            {
-                await this.ApplyReservationImpactPlanAsync(
-                    ownerId,
-                    operationId,
-                    impactPlan,
-                    now,
-                    cancellationToken
-                );
-            }
         }
 
         session.UpdatedAt = now;
@@ -497,8 +767,8 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
             RequiresCrossPlanConfirmation: false,
             RequiresAssociationConfirmation: false,
             RequiresTargetPlanClarification: false,
-            ProposedAffectedPlanId: impactPlan?.ProposedAffectedPlanId,
-            AffectedPlans: impactPlan?.AffectedPlans ?? [],
+            ProposedAffectedPlanId: proposedAffectedPlanId,
+            AffectedPlans: affectedPlans,
             AssociationPreview: null,
             Warnings: warnings,
             CommittedAt: now,
@@ -526,7 +796,8 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
             usageRow,
             revisionRow.Id,
             advanceUsageVersion: false,
-            cancellationToken
+            cancellationToken,
+            verifiedConfirmation?.ExpiresAtUtc
         );
         if (saveError is not null)
         {

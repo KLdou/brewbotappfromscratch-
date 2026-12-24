@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
+using BrewBotApp.Application.BrewSessions;
 using BrewBotApp.Application.BrewSessions.Models.Commands;
 using BrewBotApp.Application.BrewSessions.Models.Results;
 using BrewBotApp.Application.Common.Commands;
@@ -211,11 +212,13 @@ public sealed class BrewSessionUsageWriteReplayTests
         uow.Reservations.Add(otherRes);
 
         var db = CreateDummyDbContext(fixedNow);
+        var confirmationCtx = new MutableUsageConfirmationContext();
         var repo = new BrewSessionUsageWriteRepository(
             uow,
             db,
             new NoOpAutoRecalculator(),
-            new FixedTimeProvider(fixedNow)
+            new FixedTimeProvider(fixedNow),
+            confirmationCtx
         );
 
         // 1. Physical shortage (150 > 100) -> InsufficientPhysicalStock + RollbackCleanAsync
@@ -246,14 +249,31 @@ public sealed class BrewSessionUsageWriteReplayTests
         var impactDto = Assert.Single(unconfirmed.Value.AffectedPlans);
         Assert.Equal(30m, impactDto.ProposedReductionAmount);
         Assert.Equal(30m, impactDto.ResultingDeficitAmount);
+        Assert.NotNull(unconfirmed.Value.ReservationImpactPreview);
         Assert.True(uow.LastTransaction.RolledBackCleanly);
 
-        // 3. Confirmed -> commits, keeps otherRes Active with Reserved=50, adds OperationPlanImpactRow
+        // 3. Confirmed with trusted proof -> commits, keeps otherRes Active with Reserved=50, adds OperationPlanImpactRow
+        var preview = unconfirmed.Value.ReservationImpactPreview!;
+        confirmationCtx.Current = new BrewSessionUsageConfirmation(
+            ownerId,
+            "RecordBrewIngredientUsage",
+            "cross-1",
+            sessionId,
+            preview.PreviewHash,
+            preview.IssuedAtUtc,
+            preview.ExpiresAtUtc,
+            fixedNow,
+            SourceMessageId: null,
+            CallbackDigest: Enumerable.Repeat((byte)0x42, 32).ToArray()
+        );
         var confirmed = await repo.RecordIngredientUsageAsync(
             ownerId,
-            CreateRecordCmd("cross-2", 50m, confirmCrossPlan: true)
+            CreateRecordCmd("cross-1", 50m, confirmCrossPlan: true) with
+            {
+                ConfirmedPreviewHash = preview.PreviewHash,
+            }
         );
-        Assert.True(confirmed.IsSuccess);
+        Assert.True(confirmed.IsSuccess, $"Confirmed record failed: {confirmed.Error}");
         Assert.Equal(BrewIngredientUsageOperationStatus.Committed, confirmed.Value!.Status);
         Assert.Equal("Active", otherRes.Status);
         Assert.Equal(50m, otherRes.ReservedAmount);
@@ -1343,6 +1363,11 @@ public sealed class BrewSessionUsageWriteReplayTests
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => utcNow;
+    }
+
+    private sealed class MutableUsageConfirmationContext : IBrewSessionUsageConfirmationContext
+    {
+        public BrewSessionUsageConfirmation? Current { get; set; }
     }
 
     private sealed class NoOpAutoRecalculator : IBrewActualResultAutoRecalculator

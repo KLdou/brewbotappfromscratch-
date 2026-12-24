@@ -25,5 +25,8 @@ public sealed record BrewIngredientUsageOperationResult(
     IReadOnlyList<BrewSessionUsageWarning> Warnings,
     DateTimeOffset? CommittedAt,
     bool WasReplayed,
-    IReadOnlyList<BrewUsagePlanLineChoice>? PlanIngredientChoices = null
+    IReadOnlyList<BrewUsagePlanLineChoice>? PlanIngredientChoices = null,
+    bool RequiresSiblingConfirmation = false,
+    BrewUsageReservationPreview? ReservationImpactPreview = null,
+    BrewUsageTargetPlanClarification? TargetPlanClarification = null
 );
