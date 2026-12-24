@@ -1,0 +1,477 @@
+using System.Globalization;
+using System.Text.Json;
+using BrewBotApp.Application.BrewSessions;
+using BrewBotApp.Application.BrewSessions.Models.Commands;
+using BrewBotApp.Application.BrewSessions.Models.Results;
+using BrewBotApp.Application.Common.Commands;
+using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
+using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
+using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
+using BrewBotApp.Infrastructure.Repositories;
+
+namespace BrewBotApp.Infrastructure.Tests.Repositories;
+
+public sealed partial class BrewSessionUsageAutoRecalculationTests
+{
+    [Fact]
+    public async Task Correction_event_metadata_records_AA_only_change_without_misleading_amount_description_or_extra_stock()
+    {
+        var session = CreateStandardSession("Brewing", concurrencyVersion: 1L);
+        using var db = CreateDummyDbContext(baseNow);
+        var repo = CreateRecordImpactRepo(
+            session,
+            db,
+            new TestUsageConfirmationContext(),
+            new MutableTimeProvider(baseNow)
+        );
+
+        var rec = await repo.RecordIngredientUsageAsync(
+            ownerId,
+            CreateRecordCmd(
+                "evt-aa-init",
+                1L,
+                "Tracked",
+                package1Id,
+                amount: 20m,
+                alphaAcid: 12m,
+                occurredAt: boilStart
+            )
+        );
+        Assert.True(rec.IsSuccess);
+        var usageId = rec.Value!.Usage!.UsageId;
+        var initRevId = rec.Value.Usage.RevisionId;
+        var txCountBefore = session.Transactions.Count;
+        var allocCountBefore = session.Allocations.Count;
+
+        var aaCmd = CreateCorrectCmd("evt-aa-corr", usageId, 2L) with
+        {
+            AlphaAcidPercent = BrewSessionFieldPatch<decimal?>.Of(14m),
+            Reason = "bag label check",
+        };
+        var corr = await repo.CorrectIngredientUsageAsync(ownerId, aaCmd);
+        Assert.True(corr.IsSuccess, $"corr failed: {corr.Error}");
+        Assert.Equal(txCountBefore, session.Transactions.Count);
+        Assert.Equal(allocCountBefore, session.Allocations.Count);
+
+        var ev = Assert.Single(session.Events, e => e.OperationId == corr.Value!.OperationId);
+        Assert.Equal("IngredientUsageCorrected", ev.Kind);
+        Assert.Equal(usageId, ev.UsageId);
+        Assert.Equal(sessionId, ev.BrewSessionId);
+        Assert.DoesNotContain("to 20 g", ev.Description, StringComparison.OrdinalIgnoreCase);
+
+        var rawJson = session.EventMetadataJsonById[ev.Id];
+        Assert.NotNull(rawJson);
+        using var doc = JsonDocument.Parse(rawJson!);
+        var root = doc.RootElement;
+        Assert.Equal(1, root.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal("Correct", root.GetProperty("action").GetString());
+        Assert.Equal("bag label check", root.GetProperty("reason").GetString());
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("voidRevisionId").ValueKind);
+
+        var before = root.GetProperty("before");
+        Assert.Equal(usageId.ToString("D"), before.GetProperty("usageId").GetString());
+        Assert.Equal(initRevId.ToString("D"), before.GetProperty("revisionId").GetString());
+        Assert.Equal(package1Id.ToString("D"), before.GetProperty("inventoryItemId").GetString());
+        Assert.Equal(planIngId.ToString("D"), before.GetProperty("planIngredientId").GetString());
+
+        var after = root.GetProperty("after");
+        Assert.Equal(usageId.ToString("D"), after.GetProperty("usageId").GetString());
+        Assert.Equal(
+            corr.Value!.Usage!.RevisionId.ToString("D"),
+            after.GetProperty("revisionId").GetString()
+        );
+        Assert.Equal(package1Id.ToString("D"), after.GetProperty("inventoryItemId").GetString());
+        Assert.Equal(planIngId.ToString("D"), after.GetProperty("planIngredientId").GetString());
+
+        var changes = root.GetProperty("changes");
+        var changeNames = changes.EnumerateObject().Select(p => p.Name).ToArray();
+        Assert.Equal(["alphaAcidPercent"], changeNames);
+        Assert.Equal(12m, changes.GetProperty("alphaAcidPercent").GetProperty("old").GetDecimal());
+        Assert.Equal(14m, changes.GetProperty("alphaAcidPercent").GetProperty("new").GetDecimal());
+
+        // Replay does not duplicate or alter the event
+        var eventCountBeforeReplay = session.Events.Count;
+        var replay = await repo.CorrectIngredientUsageAsync(ownerId, aaCmd);
+        Assert.True(replay.IsSuccess && replay.Value!.WasReplayed);
+        Assert.Equal(eventCountBeforeReplay, session.Events.Count);
+        Assert.Equal(rawJson, session.EventMetadataJsonById[ev.Id]);
+    }
+
+    [Fact]
+    public async Task Correction_event_metadata_handles_multi_field_clear_notes_marker_null_reason_detach_culture_swap_void_and_rollback()
+    {
+        var previousCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = new CultureInfo("ru-RU");
+
+            var session = CreateStandardSession("Brewing", concurrencyVersion: 1L);
+            session.Packages.Single(p => p.Id == package2Id).AlphaAcidPercent = null;
+            session.Packages.Single(p => p.Id == package2Id).ManufacturerName = "Other Maltster";
+
+            using var db = CreateDummyDbContext(baseNow);
+            var repo = CreateRecordImpactRepo(
+                session,
+                db,
+                new TestUsageConfirmationContext(),
+                new MutableTimeProvider(baseNow)
+            );
+
+            var rec = await repo.RecordIngredientUsageAsync(
+                ownerId,
+                CreateRecordCmd(
+                    "evt-full-init",
+                    1L,
+                    "Tracked",
+                    package1Id,
+                    amount: 20m,
+                    alphaAcid: 12m,
+                    form: "WholeLeaf",
+                    occurredAt: boilStart
+                )
+            );
+            Assert.True(rec.IsSuccess);
+            var usageId = rec.Value!.Usage!.UsageId;
+
+            // 1. Multiple changes: same form (no diff!), clear AA to null, set notes (marker only, no free text!),
+            //    null reason (must NOT infer from notes!), explicit detach, fractional decimal under ru-RU!
+            var newOccurredAt = boilStart.AddMinutes(5);
+            var corr1 = await repo.CorrectIngredientUsageAsync(
+                ownerId,
+                CreateCorrectCmd("evt-multi", usageId, 2L, newAmount: 18.5m) with
+                {
+                    Form = BrewSessionFieldPatch<string?>.Of("WholeLeaf"), // same value -> NOT in changes!
+                    AlphaAcidPercent = BrewSessionFieldPatch<decimal?>.Of(null),
+                    ManufacturerName = BrewSessionFieldPatch<string?>.Of("Yakima Chief"),
+                    CountryOfOrigin = BrewSessionFieldPatch<string?>.Of("US"),
+                    CropYear = BrewSessionFieldPatch<int?>.Of(2025),
+                    OccurredAt = BrewSessionFieldPatch<DateTimeOffset?>.Of(newOccurredAt),
+                    Notes = BrewSessionFieldPatch<string?>.Of("SECRET_NOTE_TEXT_DO_NOT_COPY"),
+                    PlanIngredientId = BrewSessionFieldPatch<Guid?>.Of(null),
+                    Reason = null,
+                }
+            );
+            Assert.True(corr1.IsSuccess, $"corr1 failed: {corr1.Error}");
+            var ev1 = Assert.Single(session.Events, e => e.OperationId == corr1.Value!.OperationId);
+            var json1 = session.EventMetadataJsonById[ev1.Id]!;
+            Assert.DoesNotContain("SECRET_NOTE_TEXT_DO_NOT_COPY", json1, StringComparison.Ordinal);
+            Assert.DoesNotContain("18,5", json1, StringComparison.Ordinal);
+            using (var doc1 = JsonDocument.Parse(json1))
+            {
+                var r1 = doc1.RootElement;
+                Assert.Equal(JsonValueKind.Null, r1.GetProperty("reason").ValueKind);
+                Assert.True(r1.GetProperty("explicitPlanLineDetach").GetBoolean());
+                Assert.Equal(
+                    planIngId.ToString("D"),
+                    r1.GetProperty("before").GetProperty("planIngredientId").GetString()
+                );
+                Assert.Equal(
+                    JsonValueKind.Null,
+                    r1.GetProperty("after").GetProperty("planIngredientId").ValueKind
+                );
+                var c1 = r1.GetProperty("changes");
+                Assert.False(c1.TryGetProperty("form", out _));
+                Assert.Equal(18.5m, c1.GetProperty("amount").GetProperty("new").GetDecimal());
+                Assert.Equal(
+                    JsonValueKind.Number,
+                    c1.GetProperty("amount").GetProperty("new").ValueKind
+                );
+                Assert.Equal(
+                    JsonValueKind.Null,
+                    c1.GetProperty("alphaAcidPercent").GetProperty("new").ValueKind
+                );
+                Assert.Equal(
+                    12m,
+                    c1.GetProperty("alphaAcidPercent").GetProperty("old").GetDecimal()
+                );
+                Assert.Equal(
+                    "Yakima Chief",
+                    c1.GetProperty("manufacturerName").GetProperty("new").GetString()
+                );
+                Assert.Equal(
+                    "US",
+                    c1.GetProperty("countryOfOrigin").GetProperty("new").GetString()
+                );
+                Assert.Equal(2025, c1.GetProperty("cropYear").GetProperty("new").GetInt32());
+                Assert.Equal(
+                    newOccurredAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+                    c1.GetProperty("occurredAt").GetProperty("new").GetString()
+                );
+                Assert.True(c1.GetProperty("notes").GetProperty("changed").GetBoolean());
+                Assert.Equal(
+                    JsonValueKind.Null,
+                    c1.GetProperty("planIngredientId").GetProperty("new").ValueKind
+                );
+            }
+
+            // 2. PackageSwap: old/new usage IDs, voidRevisionId, unknown AA on replacement recorded as null
+            var swap = await repo.CorrectIngredientUsageAsync(
+                ownerId,
+                CreateCorrectCmd(
+                    "evt-swap",
+                    usageId,
+                    3L,
+                    newAmount: 18.5m,
+                    replacementPackageId: package2Id
+                ) with
+                {
+                    Reason = "switched bag",
+                }
+            );
+            Assert.True(swap.IsSuccess, $"swap failed: {swap.Error}");
+            var newUsageId = swap.Value!.Usage!.UsageId;
+            var voidRevOnOld = session
+                .UsageRevisions.Single(r => r.UsageId == usageId && r.IsVoid)
+                .Id;
+            var evSwap = Assert.Single(
+                session.Events,
+                e => e.OperationId == swap.Value.OperationId
+            );
+            Assert.Equal("IngredientUsagePackageReplaced", evSwap.Kind);
+            Assert.Equal(newUsageId, evSwap.UsageId);
+            using (var docSwap = JsonDocument.Parse(session.EventMetadataJsonById[evSwap.Id]!))
+            {
+                var rs = docSwap.RootElement;
+                Assert.Equal("PackageSwap", rs.GetProperty("action").GetString());
+                Assert.Equal("switched bag", rs.GetProperty("reason").GetString());
+                Assert.Equal(
+                    voidRevOnOld.ToString("D"),
+                    rs.GetProperty("voidRevisionId").GetString()
+                );
+                Assert.Equal(
+                    usageId.ToString("D"),
+                    rs.GetProperty("before").GetProperty("usageId").GetString()
+                );
+                Assert.Equal(
+                    newUsageId.ToString("D"),
+                    rs.GetProperty("after").GetProperty("usageId").GetString()
+                );
+                Assert.Equal(
+                    package1Id.ToString("D"),
+                    rs.GetProperty("before").GetProperty("inventoryItemId").GetString()
+                );
+                Assert.Equal(
+                    package2Id.ToString("D"),
+                    rs.GetProperty("after").GetProperty("inventoryItemId").GetString()
+                );
+                var cs = rs.GetProperty("changes");
+                Assert.Equal(
+                    "Other Maltster",
+                    cs.GetProperty("manufacturerName").GetProperty("new").GetString()
+                );
+                Assert.Equal(
+                    JsonValueKind.Null,
+                    cs.GetProperty("countryOfOrigin").GetProperty("new").ValueKind
+                );
+            }
+
+            // 3. Void: lifecycle transition -> after = null, voidRevisionId set, changes = {}
+            var voided = await repo.CorrectIngredientUsageAsync(
+                ownerId,
+                CreateCorrectCmd("evt-void", newUsageId, 4L, voidUsage: true) with
+                {
+                    Reason = "duplicate entry",
+                }
+            );
+            Assert.True(voided.IsSuccess, $"voided failed: {voided.Error}");
+            var voidRevOnNew = session
+                .UsageRevisions.Single(r => r.UsageId == newUsageId && r.IsVoid)
+                .Id;
+            var evVoid = Assert.Single(
+                session.Events,
+                e => e.OperationId == voided.Value!.OperationId
+            );
+            Assert.Equal("IngredientUsageVoided", evVoid.Kind);
+            Assert.Equal(newUsageId, evVoid.UsageId);
+            using (var docVoid = JsonDocument.Parse(session.EventMetadataJsonById[evVoid.Id]!))
+            {
+                var rv = docVoid.RootElement;
+                Assert.Equal("Void", rv.GetProperty("action").GetString());
+                Assert.Equal("duplicate entry", rv.GetProperty("reason").GetString());
+                Assert.Equal(JsonValueKind.Null, rv.GetProperty("after").ValueKind);
+                Assert.Equal(
+                    voidRevOnNew.ToString("D"),
+                    rv.GetProperty("voidRevisionId").GetString()
+                );
+                Assert.Empty(rv.GetProperty("changes").EnumerateObject());
+            }
+
+            // 4. Failed gate (insufficient stock) leaves no persisted event
+            var eventsBeforeFail = session.Events.Count;
+            var legSession = CreateStandardSession("Brewing", concurrencyVersion: 1L);
+            legSession.Packages.Single(p => p.Id == package1Id).CurrentAmount = 5m;
+            var legRec = await CreateRecordImpactRepo(
+                    legSession,
+                    CreateDummyDbContext(baseNow),
+                    new TestUsageConfirmationContext(),
+                    new MutableTimeProvider(baseNow)
+                )
+                .RecordIngredientUsageAsync(
+                    ownerId,
+                    CreateRecordCmd(
+                        "evt-short-init",
+                        1L,
+                        "Tracked",
+                        package1Id,
+                        amount: 5m,
+                        alphaAcid: 12m,
+                        occurredAt: boilStart
+                    )
+                );
+            Assert.True(legRec.IsSuccess);
+            var legEventsBefore = legSession.Events.Count;
+            var shortCorr = await CreateRecordImpactRepo(
+                    legSession,
+                    CreateDummyDbContext(baseNow),
+                    new TestUsageConfirmationContext(),
+                    new MutableTimeProvider(baseNow)
+                )
+                .CorrectIngredientUsageAsync(
+                    ownerId,
+                    CreateCorrectCmd(
+                        "evt-short-corr",
+                        legRec.Value!.Usage!.UsageId,
+                        2L,
+                        newAmount: 50m
+                    )
+                );
+            Assert.Equal(
+                BrewIngredientUsageOperationStatus.InsufficientPhysicalStock,
+                shortCorr.Value!.Status
+            );
+            Assert.Equal(legEventsBefore, legSession.Events.Count);
+            Assert.Equal(eventsBeforeFail, session.Events.Count);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previousCulture;
+        }
+    }
+
+    [Fact]
+    public async Task Correction_event_metadata_preserves_legacy_rev1_recovered_line_as_before_and_after_when_omitted()
+    {
+        var session = CreateStandardSession("Brewing", concurrencyVersion: 1L);
+        var resA = new InventoryReservationRow
+        {
+            Id = Guid.NewGuid(),
+            UserId = ownerId,
+            BrewPlanId = planId,
+            PlanRevisionId = planRevisionId,
+            PlanIngredientId = planIngId,
+            CanonicalIngredientId = canonicalHopId,
+            RequiredAmount = 20m,
+            FulfilledAmount = 20m,
+            ReservedAmount = 0m,
+            RequiredUnit = "g",
+            Status = "Fulfilled",
+            ConcurrencyVersion = 1L,
+            UpdatedAt = baseNow,
+        };
+        session.Reservations.Add(resA);
+        var usageId = Guid.NewGuid();
+        var rev1Id = Guid.NewGuid();
+        var op1Id = Guid.NewGuid();
+        session.Usages.Add(
+            new BrewIngredientUsageRow
+            {
+                Id = usageId,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                BrewPlanId = planId,
+                PlanRevisionId = planRevisionId,
+                PlanIngredientId = null, // legacy null
+                InventoryItemId = package1Id,
+                CanonicalIngredientId = canonicalHopId,
+                StockMode = "Tracked",
+                CurrentRevisionId = rev1Id,
+                ConcurrencyVersion = 1L,
+                CreatedAt = baseNow,
+                UpdatedAt = baseNow,
+            }
+        );
+        session.UsageRevisions.Add(
+            new BrewUsageRevisionRow
+            {
+                Id = rev1Id,
+                UserId = ownerId,
+                UsageId = usageId,
+                BrewSessionId = sessionId,
+                RevisionNumber = 1,
+                OperationId = op1Id,
+                OriginalName = "Cascade A",
+                CanonicalAtUseId = canonicalHopId,
+                Amount = 20m,
+                Unit = "g",
+                IngredientKind = "Hop",
+                AlphaAcidPercent = 12m,
+                IsVoid = false,
+                CreatedAt = baseNow,
+            }
+        );
+        session.Allocations.Add(
+            new UsageLedgerAllocationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                UsageId = usageId,
+                InventoryItemId = package1Id,
+                TransactionId = Guid.NewGuid(),
+                OperationId = op1Id,
+                LineNumber = 0,
+                ConsumedDelta = 20m,
+                Kind = "StockEffect",
+                CreatedAt = baseNow,
+            }
+        );
+        session.ReservationEvents.Add(
+            new ReservationEventRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                ReservationId = resA.Id,
+                OperationId = op1Id,
+                ReservedDelta = -20m,
+                FulfilledDelta = 20m,
+                Reason = "SessionUsageFulfillment",
+                CreatedAt = baseNow,
+            }
+        );
+
+        using var db = CreateDummyDbContext(baseNow);
+        var repo = CreateRecordImpactRepo(
+            session,
+            db,
+            new TestUsageConfirmationContext(),
+            new MutableTimeProvider(baseNow)
+        );
+        var corr = await repo.CorrectIngredientUsageAsync(
+            ownerId,
+            CreateCorrectCmd("evt-leg-omit", usageId, 1L) with
+            {
+                AlphaAcidPercent = BrewSessionFieldPatch<decimal?>.Of(13m),
+            }
+        );
+        Assert.True(corr.IsSuccess, $"corr failed: {corr.Error}");
+        var ev = Assert.Single(session.Events, e => e.OperationId == corr.Value!.OperationId);
+        using var doc = JsonDocument.Parse(session.EventMetadataJsonById[ev.Id]!);
+        var root = doc.RootElement;
+        Assert.False(root.GetProperty("explicitPlanLineDetach").GetBoolean());
+        Assert.Equal(
+            planIngId.ToString("D"),
+            root.GetProperty("before").GetProperty("planIngredientId").GetString()
+        );
+        Assert.Equal(
+            planIngId.ToString("D"),
+            root.GetProperty("after").GetProperty("planIngredientId").GetString()
+        );
+        Assert.False(root.GetProperty("changes").TryGetProperty("planIngredientId", out _));
+        Assert.Equal(
+            13m,
+            root.GetProperty("changes")
+                .GetProperty("alphaAcidPercent")
+                .GetProperty("new")
+                .GetDecimal()
+        );
+    }
+}

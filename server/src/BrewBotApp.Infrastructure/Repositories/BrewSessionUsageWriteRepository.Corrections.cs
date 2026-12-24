@@ -1,3 +1,4 @@
+using System.Globalization;
 using BrewBotApp.Application.BrewSessions;
 using BrewBotApp.Application.BrewSessions.Models.Commands;
 using BrewBotApp.Application.BrewSessions.Models.Results;
@@ -868,6 +869,22 @@ public sealed partial class BrewSessionUsageWriteRepository
                     command.ExpectedSessionConcurrencyVersion
                 );
 
+                var (voidEventMetadataDoc, _) = BuildCorrectionEventMetadata(
+                    action: "Void",
+                    normalizedReason: command.Reason,
+                    explicitPlanLineDetach: false,
+                    oldUsageId: usage.Id,
+                    oldRevision: currentRev,
+                    oldInventoryItemId: usage.InventoryItemId,
+                    oldEffectivePlanIngredientId: oldEffectivePlanIngredientId,
+                    newUsageId: null,
+                    newActiveRevision: null,
+                    newInventoryItemId: null,
+                    newEffectivePlanIngredientId: null,
+                    voidRevisionId: voidRevId
+                );
+                using var voidEventMetadata = voidEventMetadataDoc;
+
                 this.unitOfWork.Add(
                     new BrewEventRow
                     {
@@ -881,7 +898,7 @@ public sealed partial class BrewSessionUsageWriteRepository
                         StepId = null,
                         UsageId = usage.Id,
                         MeasurementId = null,
-                        Metadata = null,
+                        Metadata = voidEventMetadata,
                         CreatedAt = now,
                     }
                 );
@@ -1074,6 +1091,23 @@ public sealed partial class BrewSessionUsageWriteRepository
                 command.ExpectedSessionConcurrencyVersion
             );
 
+            var (swapEventMetadataDoc, _) = BuildCorrectionEventMetadata(
+                action: "PackageSwap",
+                normalizedReason: command.Reason,
+                explicitPlanLineDetach: command.PlanIngredientId.IsSpecified
+                    && !command.PlanIngredientId.Value.HasValue,
+                oldUsageId: usage.Id,
+                oldRevision: currentRev,
+                oldInventoryItemId: usage.InventoryItemId,
+                oldEffectivePlanIngredientId: oldEffectivePlanIngredientId,
+                newUsageId: newUsageId,
+                newActiveRevision: newRevRow,
+                newInventoryItemId: repPkg.Id,
+                newEffectivePlanIngredientId: mergedPlanIngredientId,
+                voidRevisionId: voidRevId
+            );
+            using var swapEventMetadata = swapEventMetadataDoc;
+
             this.unitOfWork.Add(
                 new BrewEventRow
                 {
@@ -1084,11 +1118,11 @@ public sealed partial class BrewSessionUsageWriteRepository
                     Kind = "IngredientUsagePackageReplaced",
                     OccurredAt = mergedOccurredAt,
                     Description =
-                        $"Replaced package for '{mergedOriginalName}' ({targetAmount} {repPkg.InitialUnit}).",
+                        $"Replaced package for '{mergedOriginalName}' ({targetAmount.ToString(CultureInfo.InvariantCulture)} {repPkg.InitialUnit}).",
                     StepId = null,
                     UsageId = newUsageId,
                     MeasurementId = null,
-                    Metadata = null,
+                    Metadata = swapEventMetadata,
                     CreatedAt = now,
                 }
             );
@@ -1338,6 +1372,23 @@ public sealed partial class BrewSessionUsageWriteRepository
             command.ExpectedSessionConcurrencyVersion
         );
 
+        var (corrEventMetadataDoc, corrChangedFields) = BuildCorrectionEventMetadata(
+            action: "Correct",
+            normalizedReason: command.Reason,
+            explicitPlanLineDetach: command.PlanIngredientId.IsSpecified
+                && !command.PlanIngredientId.Value.HasValue,
+            oldUsageId: usage.Id,
+            oldRevision: currentRev,
+            oldInventoryItemId: usage.InventoryItemId,
+            oldEffectivePlanIngredientId: oldEffectivePlanIngredientId,
+            newUsageId: usage.Id,
+            newActiveRevision: nextRevRow,
+            newInventoryItemId: usage.InventoryItemId,
+            newEffectivePlanIngredientId: mergedPlanIngredientId,
+            voidRevisionId: null
+        );
+        using var corrEventMetadata = corrEventMetadataDoc;
+
         this.unitOfWork.Add(
             new BrewEventRow
             {
@@ -1347,12 +1398,17 @@ public sealed partial class BrewSessionUsageWriteRepository
                 OperationId = operationId,
                 Kind = "IngredientUsageCorrected",
                 OccurredAt = mergedOccurredAt,
-                Description =
-                    $"Corrected usage of '{mergedOriginalName}' to {targetAmount} {currentRev.Unit}.",
+                Description = BuildCorrectionEventDescription(
+                    mergedOriginalName,
+                    currentRev.Amount,
+                    targetAmount,
+                    currentRev.Unit,
+                    corrChangedFields
+                ),
                 StepId = null,
                 UsageId = usage.Id,
                 MeasurementId = null,
-                Metadata = null,
+                Metadata = corrEventMetadata,
                 CreatedAt = now,
             }
         );

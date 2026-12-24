@@ -1097,6 +1097,7 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         public List<MeasurementRevisionRow> MeasurementRevisions { get; } = [];
         public List<MeasurementCorrectionRow> MeasurementCorrections { get; } = [];
         public List<BrewEventRow> Events { get; } = [];
+        public Dictionary<Guid, string?> EventMetadataJsonById { get; } = [];
         public List<BrewCalculationRow> Calculations { get; } = [];
         public List<CalculationMeasurementInputRow> CalculationMeasurementInputs { get; } = [];
         public List<CalculationUsageInputRow> CalculationUsageInputs { get; } = [];
@@ -1311,6 +1312,7 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                     break;
                 case BrewEventRow ev:
                     this.Events.Add(ev);
+                    this.EventMetadataJsonById[ev.Id] = ev.Metadata?.RootElement.GetRawText();
                     break;
                 case MeasurementCorrectionRow corr:
                     this.MeasurementCorrections.Add(corr);
