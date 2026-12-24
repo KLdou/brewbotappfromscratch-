@@ -62,6 +62,27 @@ public sealed partial class BrewSessionUsageWriteRepository
         }
 
         var session = sessionRow!;
+        if (!await this.VerifySessionNotStaleAsync(ownerId, session, cancellationToken))
+        {
+            return await RollbackCleanAndFailAsync(
+                transaction,
+                new CommandError(CommandFailureKind.Conflict, "ExpectedSessionConcurrencyVersion"),
+                cancellationToken
+            );
+        }
+
+        if (
+            command.TargetAffectedPlanId.HasValue
+            && command.ExplicitAffectedPlanChoices is { Count: > 0 }
+        )
+        {
+            return await RollbackCleanAndFailAsync(
+                transaction,
+                new CommandError(CommandFailureKind.InvalidRequest, "ExplicitAffectedPlanChoices"),
+                cancellationToken
+            );
+        }
+
         var usage = await this
             .unitOfWork.GetTable<BrewIngredientUsageRow>()
             .SingleOrDefaultAsync(
@@ -94,6 +115,27 @@ public sealed partial class BrewSessionUsageWriteRepository
         }
 
         if (usage.ConcurrencyVersion == long.MaxValue)
+        {
+            return await RollbackCleanAndFailAsync(
+                transaction,
+                new CommandError(CommandFailureKind.Conflict, "ExpectedUsageConcurrencyVersion"),
+                cancellationToken
+            );
+        }
+
+        if (
+            usage.BrewPlanId != session.BrewPlanId
+            || usage.PlanRevisionId != session.PlanRevisionId
+        )
+        {
+            return await RollbackCleanAndFailAsync(
+                transaction,
+                new CommandError(CommandFailureKind.InvalidData, "PlanRevisionId"),
+                cancellationToken
+            );
+        }
+
+        if (!await this.VerifyUsageNotStaleAsync(ownerId, usage, cancellationToken))
         {
             return await RollbackCleanAndFailAsync(
                 transaction,
@@ -192,6 +234,34 @@ public sealed partial class BrewSessionUsageWriteRepository
             }
 
             oldPackage = loadedPkg!;
+            if (!await this.VerifyPackageNotStaleAsync(ownerId, oldPackage, cancellationToken))
+            {
+                return await RollbackCleanAndFailAsync(
+                    transaction,
+                    new CommandError(
+                        CommandFailureKind.Conflict,
+                        "ExpectedPackageConcurrencyVersion"
+                    ),
+                    cancellationToken
+                );
+            }
+
+            if (!string.Equals(oldPackage.InitialUnit, currentRev.Unit, StringComparison.Ordinal))
+            {
+                return await RollbackCleanAndFailAsync(
+                    transaction,
+                    new CommandError(CommandFailureKind.InvalidData, "Unit"),
+                    cancellationToken
+                );
+            }
+        }
+        else if (isTracked)
+        {
+            return await RollbackCleanAndFailAsync(
+                transaction,
+                new CommandError(CommandFailureKind.InvalidData, "InventoryItemId"),
+                cancellationToken
+            );
         }
         else if (command.ExpectedPackageConcurrencyVersion.HasValue)
         {
@@ -235,6 +305,24 @@ public sealed partial class BrewSessionUsageWriteRepository
 
             replacementPackage = loadedRep!;
             if (
+                !await this.VerifyPackageNotStaleAsync(
+                    ownerId,
+                    replacementPackage,
+                    cancellationToken
+                )
+            )
+            {
+                return await RollbackCleanAndFailAsync(
+                    transaction,
+                    new CommandError(
+                        CommandFailureKind.Conflict,
+                        "ExpectedReplacementPackageConcurrencyVersion"
+                    ),
+                    cancellationToken
+                );
+            }
+
+            if (
                 !string.Equals(
                     replacementPackage.InitialUnit,
                     currentRev.Unit,
@@ -268,129 +356,7 @@ public sealed partial class BrewSessionUsageWriteRepository
             );
         }
 
-        var allocations = await this
-            .unitOfWork.GetTable<UsageLedgerAllocationRow>()
-            .AsNoTracking()
-            .Where(a => a.UserId == ownerId && a.UsageId == usage.Id)
-            .OrderBy(a => a.CreatedAt)
-            .ThenBy(a => a.Id)
-            .ToListAsync(cancellationToken);
-
-        // Compute net StockEffect and net Associate per allocation
-        var netStockEffect = allocations
-            .Where(a => string.Equals(a.Kind, "StockEffect", StringComparison.Ordinal))
-            .Sum(a => a.ConsumedDelta);
-        var lastStockEffectTxId = allocations
-            .Where(a => string.Equals(a.Kind, "StockEffect", StringComparison.Ordinal))
-            .Select(a => (Guid?)a.TransactionId)
-            .LastOrDefault();
-
-        var associateNetById = BuildNetAssociateMap(allocations);
-
-        // Check physical stock & cross-plan impact BEFORE any writes
-        BrewSessionReservationImpactCalculator.ReservationImpactPlan? increaseImpactPlan = null;
-        if (replacementPackage is not null)
-        {
-            if (replacementPackage.CurrentAmount < targetAmount)
-            {
-                await transaction.RollbackCleanAsync(cancellationToken);
-                return CommandResult<BrewIngredientUsageOperationResult>.Success(
-                    CreateShortageResult(
-                        session,
-                        replacementPackage,
-                        targetAmount,
-                        replacementPackage.CurrentAmount,
-                        []
-                    )
-                );
-            }
-
-            var repResultingAmount = replacementPackage.CurrentAmount - targetAmount;
-            increaseImpactPlan = await this.ComputeDeductionImpactPlanAsync(
-                ownerId,
-                session.BrewPlanId,
-                session.PlanRevisionId,
-                IsTerminalSessionStatus(session.Status),
-                command.PlanIngredientId.IsSpecified
-                    ? command.PlanIngredientId.Value
-                    : usage.PlanIngredientId,
-                replacementPackage,
-                replacementPackage.CurrentAmount,
-                repResultingAmount,
-                command.TargetAffectedPlanId,
-                cancellationToken
-            );
-
-            if (
-                increaseImpactPlan.RequiresCrossPlanConfirmation
-                && !command.ConfirmCrossPlanReservationImpact
-            )
-            {
-                await transaction.RollbackCleanAsync(cancellationToken);
-                return CommandResult<BrewIngredientUsageOperationResult>.Success(
-                    CreateGateResult(
-                        BrewIngredientUsageOperationStatus.ConfirmationRequired,
-                        session,
-                        replacementPackage,
-                        replacementPackage.InitialUnit,
-                        requiresCrossPlanConfirmation: true,
-                        requiresTargetPlanClarification: increaseImpactPlan.RequiresTargetPlanClarification,
-                        proposedAffectedPlanId: increaseImpactPlan.ProposedAffectedPlanId,
-                        affectedPlans: increaseImpactPlan.AffectedPlans
-                    )
-                );
-            }
-        }
-        else if (!command.VoidUsage && targetAmount > currentRev.Amount && isTracked)
-        {
-            var pkg = oldPackage!;
-            var addDelta = targetAmount - currentRev.Amount;
-            if (pkg.CurrentAmount < addDelta)
-            {
-                await transaction.RollbackCleanAsync(cancellationToken);
-                return CommandResult<BrewIngredientUsageOperationResult>.Success(
-                    CreateShortageResult(session, pkg, addDelta, pkg.CurrentAmount, [])
-                );
-            }
-
-            var pkgResulting = pkg.CurrentAmount - addDelta;
-            increaseImpactPlan = await this.ComputeDeductionImpactPlanAsync(
-                ownerId,
-                session.BrewPlanId,
-                session.PlanRevisionId,
-                IsTerminalSessionStatus(session.Status),
-                command.PlanIngredientId.IsSpecified
-                    ? command.PlanIngredientId.Value
-                    : usage.PlanIngredientId,
-                pkg,
-                pkg.CurrentAmount,
-                pkgResulting,
-                command.TargetAffectedPlanId,
-                cancellationToken
-            );
-
-            if (
-                increaseImpactPlan.RequiresCrossPlanConfirmation
-                && !command.ConfirmCrossPlanReservationImpact
-            )
-            {
-                await transaction.RollbackCleanAsync(cancellationToken);
-                return CommandResult<BrewIngredientUsageOperationResult>.Success(
-                    CreateGateResult(
-                        BrewIngredientUsageOperationStatus.ConfirmationRequired,
-                        session,
-                        pkg,
-                        pkg.InitialUnit,
-                        requiresCrossPlanConfirmation: true,
-                        requiresTargetPlanClarification: increaseImpactPlan.RequiresTargetPlanClarification,
-                        proposedAffectedPlanId: increaseImpactPlan.ProposedAffectedPlanId,
-                        affectedPlans: increaseImpactPlan.AffectedPlans
-                    )
-                );
-            }
-        }
-
-        // Merge revision fields and check DB constraints
+        // Merge revision fields and validate DB constraints BEFORE projection/confirmation/writes
         var isReplacement = replacementPackage is not null;
         var mergedOriginalName = command.OriginalName.IsSpecified
             ? command.OriginalName.Value!
@@ -449,9 +415,6 @@ public sealed partial class BrewSessionUsageWriteRepository
             ? command.OccurredAt.Value
             : currentRev.OccurredAt;
         var mergedNotes = command.Notes.IsSpecified ? command.Notes.Value : currentRev.Notes;
-        var mergedPlanIngredientId = command.PlanIngredientId.IsSpecified
-            ? command.PlanIngredientId.Value
-            : usage.PlanIngredientId;
 
         if (!command.VoidUsage)
         {
@@ -467,19 +430,321 @@ public sealed partial class BrewSessionUsageWriteRepository
             }
         }
 
-        var operationId = Guid.NewGuid();
-        this.unitOfWork.Add(
-            CreateCommittedOperationRow(
-                operationId,
+        // Physical stock check BEFORE allocation/projection/confirmation
+        if (replacementPackage is not null)
+        {
+            if (replacementPackage.CurrentAmount < targetAmount)
+            {
+                await transaction.RollbackCleanAsync(cancellationToken);
+                return CommandResult<BrewIngredientUsageOperationResult>.Success(
+                    CreateShortageResult(
+                        session,
+                        replacementPackage,
+                        targetAmount,
+                        replacementPackage.CurrentAmount,
+                        []
+                    )
+                );
+            }
+        }
+        else if (!command.VoidUsage && targetAmount > currentRev.Amount && isTracked)
+        {
+            var pkg = oldPackage!;
+            var addDelta = targetAmount - currentRev.Amount;
+            if (pkg.CurrentAmount < addDelta)
+            {
+                await transaction.RollbackCleanAsync(cancellationToken);
+                return CommandResult<BrewIngredientUsageOperationResult>.Success(
+                    CreateShortageResult(session, pkg, addDelta, pkg.CurrentAmount, [])
+                );
+            }
+        }
+
+        var allocations = await this
+            .unitOfWork.GetTable<UsageLedgerAllocationRow>()
+            .AsNoTracking()
+            .Where(a => a.UserId == ownerId && a.UsageId == usage.Id)
+            .OrderBy(a => a.CreatedAt)
+            .ThenBy(a => a.Id)
+            .ToListAsync(cancellationToken);
+
+        var (validatedAllocations, allocError) = ValidateAndComputeAllocationBalances(
+            usage,
+            isTracked,
+            currentRev.Amount,
+            allocations
+        );
+        if (allocError is not null)
+        {
+            return await RollbackCleanAndFailAsync(transaction, allocError, cancellationToken);
+        }
+
+        var allocBalances = validatedAllocations!;
+        var (computedDeltaPlan, deltaError) = ComputeCorrectionDeltaPlan(
+            command.VoidUsage,
+            isTracked,
+            oldPackage,
+            replacementPackage,
+            currentRev.Amount,
+            targetAmount,
+            allocBalances
+        );
+        if (deltaError is not null)
+        {
+            return await RollbackCleanAndFailAsync(transaction, deltaError, cancellationToken);
+        }
+
+        var deltaPlan = computedDeltaPlan!;
+        var lastStockEffectTxId = allocBalances.LastStockEffectTxId;
+
+        Guid? oldEffectivePlanIngredientId = usage.PlanIngredientId;
+        var oldRecoveredFromLegacyEvent = false;
+        EffectiveTrackedUsageLoadResult? preloadedHistory = null;
+
+        if (isTracked)
+        {
+            var historyLoad = await this.LoadEffectiveOwnTrackedUsagesAsync(
+                ownerId,
+                session.Id,
+                session.BrewPlanId,
+                session.PlanRevisionId,
+                currentRev.Unit,
+                cancellationToken
+            );
+            if (!historyLoad.IsSuccess)
+            {
+                return await RollbackCleanAndFailAsync(
+                    transaction,
+                    historyLoad.Error!,
+                    cancellationToken
+                );
+            }
+
+            preloadedHistory = historyLoad.Value!;
+            var existingFact = preloadedHistory.Facts.SingleOrDefault(f => f.UsageId == usage.Id);
+            if (existingFact is null)
+            {
+                return await RollbackCleanAndFailAsync(
+                    transaction,
+                    new CommandError(CommandFailureKind.InvalidData, "UsageId"),
+                    cancellationToken
+                );
+            }
+
+            oldEffectivePlanIngredientId = existingFact.PlanIngredientId;
+            oldRecoveredFromLegacyEvent = existingFact.RecoveredFromLegacyEvent;
+        }
+
+        var mergedPlanIngredientId = command.VoidUsage
+            ? null
+            : (
+                command.PlanIngredientId.IsSpecified
+                    ? command.PlanIngredientId.Value
+                    : oldEffectivePlanIngredientId
+            );
+
+        BrewUsageProjectionEvidence? projectionEvidence = null;
+        IReadOnlyList<AffectedBrewPlanImpact> affectedPlans = [];
+        Guid? proposedAffectedPlanId = null;
+        VerifiedUsageConfirmation? verifiedConfirmation = null;
+
+        var needsProjection = isTracked || replacementPackage is not null;
+        if (needsProjection)
+        {
+            var displayPkg = replacementPackage ?? oldPackage!;
+            var gateWarnings = BuildUsageWarnings(
+                displayPkg,
+                mergedKind,
+                mergedAa,
+                DateOnly.FromDateTime(now.UtcDateTime)
+            );
+            var correctionKind = command.VoidUsage
+                ? "Void"
+                : (replacementPackage is not null ? "PackageSwap" : "Correct");
+
+            BrewUsageProjectionRequest projRequest;
+            if (!isTracked && replacementPackage is not null)
+            {
+                projRequest = new BrewUsageProjectionRequest(
+                    ownerId,
+                    session.Id,
+                    session.BrewPlanId,
+                    session.PlanRevisionId,
+                    SessionIsActive: !IsTerminalSessionStatus(session.Status),
+                    Unit: currentRev.Unit,
+                    OperationKind: BrewUsageProjectionOperationKind.Record,
+                    ExistingUsageId: null,
+                    ProposedPlanIngredientId: mergedPlanIngredientId,
+                    ProposedAmount: targetAmount,
+                    PackageDeltas: deltaPlan.PackageDeltas,
+                    ExplicitAffectedPlanChoices: command.ExplicitAffectedPlanChoices ?? []
+                );
+            }
+            else
+            {
+                var projOp = command.VoidUsage
+                    ? BrewUsageProjectionOperationKind.Void
+                    : (
+                        replacementPackage is not null
+                            ? BrewUsageProjectionOperationKind.PackageSwap
+                            : BrewUsageProjectionOperationKind.Correct
+                    );
+                projRequest = new BrewUsageProjectionRequest(
+                    ownerId,
+                    session.Id,
+                    session.BrewPlanId,
+                    session.PlanRevisionId,
+                    SessionIsActive: !IsTerminalSessionStatus(session.Status),
+                    Unit: currentRev.Unit,
+                    OperationKind: projOp,
+                    ExistingUsageId: usage.Id,
+                    ProposedPlanIngredientId: mergedPlanIngredientId,
+                    ProposedAmount: command.VoidUsage ? 0m : targetAmount,
+                    PackageDeltas: deltaPlan.PackageDeltas,
+                    ExplicitAffectedPlanChoices: command.ExplicitAffectedPlanChoices ?? []
+                );
+            }
+
+            var intentHash = BuildCorrectionIntentHash(
+                command,
+                correctionKind,
+                usage,
+                currentRev,
+                oldEffectivePlanIngredientId,
+                oldRecoveredFromLegacyEvent,
+                oldPackage,
+                replacementPackage,
+                mergedPlanIngredientId,
+                command.VoidUsage ? 0m : targetAmount,
+                command.VoidUsage,
+                deltaPlan,
+                lastStockEffectTxId
+            );
+
+            var gateRequest = new UsageImpactGateRequest(
                 ownerId,
                 correctUsageOperationKind,
                 command.IdempotencyKey,
-                command.RequestHash,
+                command.BrewSessionId,
+                session.Status,
+                session.ConcurrencyVersion,
+                mergedPlanIngredientId,
+                OutsidePlan: !mergedPlanIngredientId.HasValue,
+                intentHash,
+                command.ConfirmCrossPlanReservationImpact,
+                command.ConfirmSiblingReservationImpact,
+                command.TargetAffectedPlanId,
+                command.ExplicitAffectedPlanChoices,
+                command.ConfirmedPreviewHash
+            );
+
+            var gateOutcome = await this.EvaluateProjectionGateAsync(
+                gateRequest,
+                session,
+                displayPkg,
+                projRequest,
+                gateWarnings,
+                cancellationToken,
+                preloadedHistory: isTracked ? preloadedHistory : null
+            );
+            if (gateOutcome.Error is not null)
+            {
+                return await RollbackCleanAndFailAsync(
+                    transaction,
+                    gateOutcome.Error,
+                    cancellationToken
+                );
+            }
+
+            if (gateOutcome.GateResult is not null)
+            {
+                await transaction.RollbackCleanAsync(cancellationToken);
+                return CommandResult<BrewIngredientUsageOperationResult>.Success(
+                    gateOutcome.GateResult
+                );
+            }
+
+            projectionEvidence = gateOutcome.ProjectionEvidence;
+            affectedPlans = gateOutcome.AffectedPlans;
+            proposedAffectedPlanId = gateOutcome.ProposedAffectedPlanId;
+            verifiedConfirmation = gateOutcome.VerifiedConfirmation;
+            if (verifiedConfirmation is not null)
+            {
+                now = verifiedConfirmation.VerifiedAtUtc;
+            }
+        }
+        else
+        {
+            if (command.ConfirmedPreviewHash is not null)
+            {
+                return await RollbackCleanAndFailAsync(
+                    transaction,
+                    new CommandError(CommandFailureKind.Conflict, "ConfirmedPreviewHash"),
+                    cancellationToken
+                );
+            }
+
+            if (command.TargetAffectedPlanId.HasValue)
+            {
+                return await RollbackCleanAndFailAsync(
+                    transaction,
+                    new CommandError(CommandFailureKind.InvalidRequest, "TargetAffectedPlanId"),
+                    cancellationToken
+                );
+            }
+
+            if (command.ExplicitAffectedPlanChoices is { Count: > 0 })
+            {
+                return await RollbackCleanAndFailAsync(
+                    transaction,
+                    new CommandError(
+                        CommandFailureKind.InvalidRequest,
+                        "ExplicitAffectedPlanChoices"
+                    ),
+                    cancellationToken
+                );
+            }
+        }
+
+        var operationId = Guid.NewGuid();
+        if (projectionEvidence is not null)
+        {
+            var applyResult = await this.ApplyProjectedReservationEffectsAsync(
+                ownerId,
+                operationId,
+                projectionEvidence,
                 now,
-                session.BrewPlanId,
-                session.Id
-            )
+                cancellationToken
+            );
+            if (!applyResult.IsSuccess)
+            {
+                return await RollbackCleanAndFailAsync(
+                    transaction,
+                    applyResult.Error!,
+                    cancellationToken
+                );
+            }
+        }
+
+        var operationRow = CreateCommittedOperationRow(
+            operationId,
+            ownerId,
+            correctUsageOperationKind,
+            command.IdempotencyKey,
+            command.RequestHash,
+            now,
+            session.BrewPlanId,
+            session.Id
         );
+        if (verifiedConfirmation is not null)
+        {
+            operationRow.ConfirmedAt = verifiedConfirmation.ConfirmedAtUtc;
+            operationRow.ConfirmedPreviewHash = verifiedConfirmation.PreviewHash;
+            operationRow.ConfirmationSourceMessageId = verifiedConfirmation.SourceMessageId;
+            operationRow.ConfirmationCallbackDigest = verifiedConfirmation.CallbackDigestCopy;
+        }
+
+        this.unitOfWork.Add(operationRow);
 
         var txLine = 0;
         var allocLine = 0;
@@ -527,16 +792,16 @@ public sealed partial class BrewSessionUsageWriteRepository
                 }
             );
 
-            if (netStockEffect > 0m && oldPackage is not null)
+            if (deltaPlan.StockReturnAmount > 0m && oldPackage is not null)
             {
                 var returnTxId = Guid.NewGuid();
-                oldPackage.CurrentAmount += netStockEffect;
+                oldPackage.CurrentAmount += deltaPlan.StockReturnAmount;
                 oldPackage.UpdatedAt = now;
                 this.MarkUpdatedAtModified(oldPackage);
                 primaryPkgId = oldPackage.Id;
                 primaryPkgNextVersion = oldPackage.ConcurrencyVersion + 1L;
                 primaryPkgRemaining = oldPackage.CurrentAmount;
-                stockDeltaOnPrimaryPkg = netStockEffect;
+                stockDeltaOnPrimaryPkg = deltaPlan.StockReturnAmount;
 
                 this.unitOfWork.Add(
                     new InventoryTransactionRow
@@ -547,7 +812,7 @@ public sealed partial class BrewSessionUsageWriteRepository
                         OperationId = operationId,
                         LineNumber = txLine++,
                         Kind = "Correction",
-                        AmountDelta = netStockEffect,
+                        AmountDelta = deltaPlan.StockReturnAmount,
                         CorrectionOfId = lastStockEffectTxId,
                         OccurredAt = mergedOccurredAt,
                         Reason =
@@ -567,44 +832,29 @@ public sealed partial class BrewSessionUsageWriteRepository
                         TransactionId = returnTxId,
                         OperationId = operationId,
                         LineNumber = allocLine++,
-                        ConsumedDelta = -netStockEffect,
+                        ConsumedDelta = -deltaPlan.StockReturnAmount,
                         Kind = "StockEffect",
                         ReversesId = null,
                         CreatedAt = now,
                     }
                 );
-
-                await this.ReverseOwnPlanReservationIfActiveAsync(
-                    ownerId,
-                    session,
-                    usage.PlanIngredientId,
-                    netStockEffect,
-                    operationId,
-                    now,
-                    cancellationToken
-                );
             }
 
-            foreach (var (assocAllocId, assocTxId, assocItemId, remainingAssoc) in associateNetById)
+            foreach (var rev in deltaPlan.AssociateReversals)
             {
-                if (remainingAssoc <= 0m)
-                {
-                    continue;
-                }
-
                 this.unitOfWork.Add(
                     new UsageLedgerAllocationRow
                     {
                         Id = Guid.NewGuid(),
                         UserId = ownerId,
                         UsageId = usage.Id,
-                        InventoryItemId = assocItemId,
-                        TransactionId = assocTxId,
+                        InventoryItemId = rev.InventoryItemId,
+                        TransactionId = rev.TransactionId,
                         OperationId = operationId,
                         LineNumber = allocLine++,
-                        ConsumedDelta = -remainingAssoc,
+                        ConsumedDelta = -rev.Amount,
                         Kind = "ReverseAssociation",
-                        ReversesId = assocAllocId,
+                        ReversesId = rev.ReversesAllocationId,
                         CreatedAt = now,
                     }
                 );
@@ -655,8 +905,8 @@ public sealed partial class BrewSessionUsageWriteRepository
                     RequiresCrossPlanConfirmation: false,
                     RequiresAssociationConfirmation: false,
                     RequiresTargetPlanClarification: false,
-                    ProposedAffectedPlanId: null,
-                    AffectedPlans: [],
+                    ProposedAffectedPlanId: proposedAffectedPlanId,
+                    AffectedPlans: affectedPlans,
                     AssociationPreview: null,
                     Warnings: [],
                     CommittedAt: now,
@@ -702,7 +952,18 @@ public sealed partial class BrewSessionUsageWriteRepository
                     );
                 }
 
-                await transaction.CommitAsync(cancellationToken);
+                var voidCommitError = await this.CommitWithConfirmationExpiryGuardAsync(
+                    transaction,
+                    verifiedConfirmation?.ExpiresAtUtc,
+                    cancellationToken
+                );
+                if (voidCommitError is not null)
+                {
+                    return CommandResult<BrewIngredientUsageOperationResult>.Failure(
+                        voidCommitError
+                    );
+                }
+
                 return CommandResult<BrewIngredientUsageOperationResult>.Success(voidResult);
             }
 
@@ -807,17 +1068,6 @@ public sealed partial class BrewSessionUsageWriteRepository
                 }
             );
 
-            if (increaseImpactPlan is not null)
-            {
-                await this.ApplyReservationImpactPlanAsync(
-                    ownerId,
-                    operationId,
-                    increaseImpactPlan,
-                    now,
-                    cancellationToken
-                );
-            }
-
             session.UpdatedAt = now;
             var swapSessionNextVersion = this.AdvanceSessionRowVersion(
                 session,
@@ -868,8 +1118,8 @@ public sealed partial class BrewSessionUsageWriteRepository
                 RequiresCrossPlanConfirmation: false,
                 RequiresAssociationConfirmation: false,
                 RequiresTargetPlanClarification: false,
-                ProposedAffectedPlanId: increaseImpactPlan?.ProposedAffectedPlanId,
-                AffectedPlans: increaseImpactPlan?.AffectedPlans ?? [],
+                ProposedAffectedPlanId: proposedAffectedPlanId,
+                AffectedPlans: affectedPlans,
                 AssociationPreview: null,
                 Warnings: swapWarnings,
                 CommittedAt: now,
@@ -919,23 +1169,31 @@ public sealed partial class BrewSessionUsageWriteRepository
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            var swapCommitError = await this.CommitWithConfirmationExpiryGuardAsync(
+                transaction,
+                verifiedConfirmation?.ExpiresAtUtc,
+                cancellationToken
+            );
+            if (swapCommitError is not null)
+            {
+                return CommandResult<BrewIngredientUsageOperationResult>.Failure(swapCommitError);
+            }
+
             return CommandResult<BrewIngredientUsageOperationResult>.Success(swapResult);
         }
 
         // Standard amount / metadata revision on existing usage
-        var deltaAmount = targetAmount - currentRev.Amount;
-        if (deltaAmount > 0m && isTracked)
+        if (deltaPlan.StockIncreaseAmount > 0m && isTracked)
         {
             var pkg = oldPackage!;
             var txId = Guid.NewGuid();
-            pkg.CurrentAmount -= deltaAmount;
+            pkg.CurrentAmount -= deltaPlan.StockIncreaseAmount;
             pkg.UpdatedAt = now;
             this.MarkUpdatedAtModified(pkg);
             primaryPkgId = pkg.Id;
             primaryPkgNextVersion = pkg.ConcurrencyVersion + 1L;
             primaryPkgRemaining = pkg.CurrentAmount;
-            stockDeltaOnPrimaryPkg = -deltaAmount;
+            stockDeltaOnPrimaryPkg = -deltaPlan.StockIncreaseAmount;
 
             this.unitOfWork.Add(
                 new InventoryTransactionRow
@@ -946,7 +1204,7 @@ public sealed partial class BrewSessionUsageWriteRepository
                     OperationId = operationId,
                     LineNumber = txLine++,
                     Kind = "Correction",
-                    AmountDelta = -deltaAmount,
+                    AmountDelta = -deltaPlan.StockIncreaseAmount,
                     CorrectionOfId = lastStockEffectTxId,
                     OccurredAt = mergedOccurredAt,
                     Reason =
@@ -965,124 +1223,78 @@ public sealed partial class BrewSessionUsageWriteRepository
                     TransactionId = txId,
                     OperationId = operationId,
                     LineNumber = allocLine++,
-                    ConsumedDelta = deltaAmount,
+                    ConsumedDelta = deltaPlan.StockIncreaseAmount,
                     Kind = "StockEffect",
                     ReversesId = null,
                     CreatedAt = now,
                 }
             );
-
-            if (increaseImpactPlan is not null)
-            {
-                await this.ApplyReservationImpactPlanAsync(
-                    ownerId,
-                    operationId,
-                    increaseImpactPlan,
-                    now,
-                    cancellationToken
-                );
-            }
         }
-        else if (deltaAmount < 0m && oldPackage is not null)
+        else if (deltaPlan.StockReturnAmount > 0m && oldPackage is not null)
         {
-            var returnRemaining = -deltaAmount;
-            var stockReturn = Math.Min(netStockEffect, returnRemaining);
-            if (stockReturn > 0m)
-            {
-                var pkg = oldPackage;
-                var txId = Guid.NewGuid();
-                pkg.CurrentAmount += stockReturn;
-                pkg.UpdatedAt = now;
-                this.MarkUpdatedAtModified(pkg);
-                primaryPkgId = pkg.Id;
-                primaryPkgNextVersion = pkg.ConcurrencyVersion + 1L;
-                primaryPkgRemaining = pkg.CurrentAmount;
-                stockDeltaOnPrimaryPkg = stockReturn;
+            var pkg = oldPackage;
+            var txId = Guid.NewGuid();
+            pkg.CurrentAmount += deltaPlan.StockReturnAmount;
+            pkg.UpdatedAt = now;
+            this.MarkUpdatedAtModified(pkg);
+            primaryPkgId = pkg.Id;
+            primaryPkgNextVersion = pkg.ConcurrencyVersion + 1L;
+            primaryPkgRemaining = pkg.CurrentAmount;
+            stockDeltaOnPrimaryPkg = deltaPlan.StockReturnAmount;
 
-                this.unitOfWork.Add(
-                    new InventoryTransactionRow
-                    {
-                        Id = txId,
-                        UserId = ownerId,
-                        InventoryItemId = pkg.Id,
-                        OperationId = operationId,
-                        LineNumber = txLine++,
-                        Kind = "Correction",
-                        AmountDelta = stockReturn,
-                        CorrectionOfId = lastStockEffectTxId,
-                        OccurredAt = mergedOccurredAt,
-                        Reason =
-                            command.Reason ?? $"Reduced brew session usage: {mergedOriginalName}",
-                        CreatedAt = now,
-                    }
-                );
-
-                this.unitOfWork.Add(
-                    new UsageLedgerAllocationRow
-                    {
-                        Id = Guid.NewGuid(),
-                        UserId = ownerId,
-                        UsageId = usage.Id,
-                        InventoryItemId = pkg.Id,
-                        TransactionId = txId,
-                        OperationId = operationId,
-                        LineNumber = allocLine++,
-                        ConsumedDelta = -stockReturn,
-                        Kind = "StockEffect",
-                        ReversesId = null,
-                        CreatedAt = now,
-                    }
-                );
-
-                await this.ReverseOwnPlanReservationIfActiveAsync(
-                    ownerId,
-                    session,
-                    mergedPlanIngredientId,
-                    stockReturn,
-                    operationId,
-                    now,
-                    cancellationToken
-                );
-
-                returnRemaining -= stockReturn;
-            }
-
-            if (returnRemaining > 0m)
-            {
-                foreach (
-                    var (assocAllocId, assocTxId, assocItemId, remainingAssoc) in associateNetById
-                )
+            this.unitOfWork.Add(
+                new InventoryTransactionRow
                 {
-                    if (returnRemaining <= 0m)
-                    {
-                        break;
-                    }
-
-                    if (remainingAssoc <= 0m)
-                    {
-                        continue;
-                    }
-
-                    var reverseAmt = Math.Min(remainingAssoc, returnRemaining);
-                    this.unitOfWork.Add(
-                        new UsageLedgerAllocationRow
-                        {
-                            Id = Guid.NewGuid(),
-                            UserId = ownerId,
-                            UsageId = usage.Id,
-                            InventoryItemId = assocItemId,
-                            TransactionId = assocTxId,
-                            OperationId = operationId,
-                            LineNumber = allocLine++,
-                            ConsumedDelta = -reverseAmt,
-                            Kind = "ReverseAssociation",
-                            ReversesId = assocAllocId,
-                            CreatedAt = now,
-                        }
-                    );
-                    returnRemaining -= reverseAmt;
+                    Id = txId,
+                    UserId = ownerId,
+                    InventoryItemId = pkg.Id,
+                    OperationId = operationId,
+                    LineNumber = txLine++,
+                    Kind = "Correction",
+                    AmountDelta = deltaPlan.StockReturnAmount,
+                    CorrectionOfId = lastStockEffectTxId,
+                    OccurredAt = mergedOccurredAt,
+                    Reason = command.Reason ?? $"Reduced brew session usage: {mergedOriginalName}",
+                    CreatedAt = now,
                 }
-            }
+            );
+
+            this.unitOfWork.Add(
+                new UsageLedgerAllocationRow
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = ownerId,
+                    UsageId = usage.Id,
+                    InventoryItemId = pkg.Id,
+                    TransactionId = txId,
+                    OperationId = operationId,
+                    LineNumber = allocLine++,
+                    ConsumedDelta = -deltaPlan.StockReturnAmount,
+                    Kind = "StockEffect",
+                    ReversesId = null,
+                    CreatedAt = now,
+                }
+            );
+        }
+
+        foreach (var rev in deltaPlan.AssociateReversals)
+        {
+            this.unitOfWork.Add(
+                new UsageLedgerAllocationRow
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = ownerId,
+                    UsageId = usage.Id,
+                    InventoryItemId = rev.InventoryItemId,
+                    TransactionId = rev.TransactionId,
+                    OperationId = operationId,
+                    LineNumber = allocLine++,
+                    ConsumedDelta = -rev.Amount,
+                    Kind = "ReverseAssociation",
+                    ReversesId = rev.ReversesAllocationId,
+                    CreatedAt = now,
+                }
+            );
         }
 
         var nextRevId = Guid.NewGuid();
@@ -1157,7 +1369,10 @@ public sealed partial class BrewSessionUsageWriteRepository
             session.Id,
             session.Status,
             corrSessionNextVersion,
-            Usage: MapActualIngredient(usage, nextRevRow),
+            Usage: MapActualIngredient(usage, nextRevRow) with
+            {
+                PlanIngredientId = mergedPlanIngredientId,
+            },
             VoidedUsageId: null,
             InventoryItemId: primaryPkgId ?? usage.InventoryItemId,
             PackageConcurrencyVersion: primaryPkgNextVersion,
@@ -1170,8 +1385,8 @@ public sealed partial class BrewSessionUsageWriteRepository
             RequiresCrossPlanConfirmation: false,
             RequiresAssociationConfirmation: false,
             RequiresTargetPlanClarification: false,
-            ProposedAffectedPlanId: increaseImpactPlan?.ProposedAffectedPlanId,
-            AffectedPlans: increaseImpactPlan?.AffectedPlans ?? [],
+            ProposedAffectedPlanId: proposedAffectedPlanId,
+            AffectedPlans: affectedPlans,
             AssociationPreview: null,
             Warnings: corrWarnings,
             CommittedAt: now,
@@ -1210,7 +1425,16 @@ public sealed partial class BrewSessionUsageWriteRepository
             );
         }
 
-        await transaction.CommitAsync(cancellationToken);
+        var corrCommitError = await this.CommitWithConfirmationExpiryGuardAsync(
+            transaction,
+            verifiedConfirmation?.ExpiresAtUtc,
+            cancellationToken
+        );
+        if (corrCommitError is not null)
+        {
+            return CommandResult<BrewIngredientUsageOperationResult>.Failure(corrCommitError);
+        }
+
         return CommandResult<BrewIngredientUsageOperationResult>.Success(corrResult);
     }
 

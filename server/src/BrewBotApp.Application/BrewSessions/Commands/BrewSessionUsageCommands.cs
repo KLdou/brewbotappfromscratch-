@@ -127,96 +127,24 @@ public sealed class BrewSessionUsageCommands : IBrewSessionUsageCommands
         }
 
         if (
-            command.TargetAffectedPlanId.HasValue
-            && command.ExplicitAffectedPlanChoices is { Count: > 0 }
+            !TryNormalizeExplicitAffectedPlanChoices(
+                command.TargetAffectedPlanId,
+                command.ExplicitAffectedPlanChoices,
+                out var normalizedChoices
+            )
         )
         {
             return Fail("ExplicitAffectedPlanChoices");
         }
 
-        IReadOnlyList<BrewSessionUsageProjection.ScopedPlanChoice>? normalizedChoices = null;
-        if (command.ExplicitAffectedPlanChoices is not null)
-        {
-            var copy = new BrewSessionUsageProjection.ScopedPlanChoice[
-                command.ExplicitAffectedPlanChoices.Count
-            ];
-            var seenChoices =
-                new HashSet<(
-                    BrewSessionUsageProjection.UsageReservationPoolScope Scope,
-                    Guid TargetId,
-                    string Unit,
-                    Guid BrewPlanId
-                )>();
-            for (var i = 0; i < command.ExplicitAffectedPlanChoices.Count; i++)
-            {
-                var choice = command.ExplicitAffectedPlanChoices[i];
-                if (
-                    choice is null
-                    || choice.PoolKey is null
-                    || !Enum.IsDefined(choice.PoolKey.Scope)
-                    || choice.PoolKey.TargetId == Guid.Empty
-                    || choice.BrewPlanId == Guid.Empty
-                )
-                {
-                    return Fail("ExplicitAffectedPlanChoices");
-                }
-
-                if (
-                    !BrewSessionUsageValidation.TryValidateUnit(
-                        choice.PoolKey.Unit,
-                        out var choiceUnit,
-                        out _
-                    )
-                )
-                {
-                    return Fail("ExplicitAffectedPlanChoices");
-                }
-
-                if (
-                    !seenChoices.Add(
-                        (
-                            choice.PoolKey.Scope,
-                            choice.PoolKey.TargetId,
-                            choiceUnit,
-                            choice.BrewPlanId
-                        )
-                    )
-                )
-                {
-                    return Fail("ExplicitAffectedPlanChoices");
-                }
-
-                copy[i] = new BrewSessionUsageProjection.ScopedPlanChoice(
-                    new BrewSessionUsageProjection.ReservationPoolKey(
-                        choice.PoolKey.Scope,
-                        choice.PoolKey.TargetId,
-                        choiceUnit
-                    ),
-                    choice.BrewPlanId
-                );
-            }
-
-            normalizedChoices = Array.AsReadOnly(copy);
-        }
-
-        string? normalizedPreviewHash = null;
-        if (command.ConfirmedPreviewHash is not null)
-        {
-            if (
-                string.IsNullOrWhiteSpace(command.ConfirmedPreviewHash)
-                || command.ConfirmedPreviewHash.Contains('\0', StringComparison.Ordinal)
+        if (
+            !TryNormalizeConfirmedPreviewHash(
+                command.ConfirmedPreviewHash,
+                out var normalizedPreviewHash
             )
-            {
-                return Fail("ConfirmedPreviewHash");
-            }
-
-            var trimmedHash = command.ConfirmedPreviewHash.Trim();
-            if (!BrewSessionBoilStepValidation.IsLowerHex64(trimmedHash))
-            {
-                return Fail("ConfirmedPreviewHash");
-            }
-
-            normalizedPreviewHash = trimmedHash;
+        )
+        {
+            return Fail("ConfirmedPreviewHash");
         }
 
         if (
@@ -451,6 +379,27 @@ public sealed class BrewSessionUsageCommands : IBrewSessionUsageCommands
             return Fail("TargetAffectedPlanId");
         }
 
+        if (
+            !TryNormalizeExplicitAffectedPlanChoices(
+                command.TargetAffectedPlanId,
+                command.ExplicitAffectedPlanChoices,
+                out var normalizedChoices
+            )
+        )
+        {
+            return Fail("ExplicitAffectedPlanChoices");
+        }
+
+        if (
+            !TryNormalizeConfirmedPreviewHash(
+                command.ConfirmedPreviewHash,
+                out var normalizedPreviewHash
+            )
+        )
+        {
+            return Fail("ConfirmedPreviewHash");
+        }
+
         if (!BrewSessionUsageValidation.HasAnyCorrectionPatch(command))
         {
             return Fail("command");
@@ -630,7 +579,10 @@ public sealed class BrewSessionUsageCommands : IBrewSessionUsageCommands
             normalizedReason,
             command.ConfirmCrossPlanReservationImpact,
             command.TargetAffectedPlanId,
-            command.ConfirmTerminalSessionMutation
+            command.ConfirmTerminalSessionMutation,
+            command.ConfirmSiblingReservationImpact,
+            normalizedChoices,
+            normalizedPreviewHash
         );
 
         prepared = prepared with
@@ -771,6 +723,105 @@ public sealed class BrewSessionUsageCommands : IBrewSessionUsageCommands
 
         ownerId = userId;
         error = null;
+        return true;
+    }
+
+    private static bool TryNormalizeExplicitAffectedPlanChoices(
+        Guid? targetAffectedPlanId,
+        IReadOnlyList<BrewSessionUsageProjection.ScopedPlanChoice>? rawChoices,
+        out IReadOnlyList<BrewSessionUsageProjection.ScopedPlanChoice>? normalizedChoices
+    )
+    {
+        normalizedChoices = null;
+        if (targetAffectedPlanId.HasValue && rawChoices is { Count: > 0 })
+        {
+            return false;
+        }
+
+        if (rawChoices is null)
+        {
+            return true;
+        }
+
+        var copy = new BrewSessionUsageProjection.ScopedPlanChoice[rawChoices.Count];
+        var seenChoices =
+            new HashSet<(
+                BrewSessionUsageProjection.UsageReservationPoolScope Scope,
+                Guid TargetId,
+                string Unit,
+                Guid BrewPlanId
+            )>();
+        for (var i = 0; i < rawChoices.Count; i++)
+        {
+            var choice = rawChoices[i];
+            if (
+                choice is null
+                || choice.PoolKey is null
+                || !Enum.IsDefined(choice.PoolKey.Scope)
+                || choice.PoolKey.TargetId == Guid.Empty
+                || choice.BrewPlanId == Guid.Empty
+            )
+            {
+                return false;
+            }
+
+            if (
+                !BrewSessionUsageValidation.TryValidateUnit(
+                    choice.PoolKey.Unit,
+                    out var choiceUnit,
+                    out _
+                )
+            )
+            {
+                return false;
+            }
+
+            if (
+                !seenChoices.Add(
+                    (choice.PoolKey.Scope, choice.PoolKey.TargetId, choiceUnit, choice.BrewPlanId)
+                )
+            )
+            {
+                return false;
+            }
+
+            copy[i] = new BrewSessionUsageProjection.ScopedPlanChoice(
+                new BrewSessionUsageProjection.ReservationPoolKey(
+                    choice.PoolKey.Scope,
+                    choice.PoolKey.TargetId,
+                    choiceUnit
+                ),
+                choice.BrewPlanId
+            );
+        }
+
+        normalizedChoices = Array.AsReadOnly(copy);
+        return true;
+    }
+
+    private static bool TryNormalizeConfirmedPreviewHash(
+        string? rawHash,
+        out string? normalizedPreviewHash
+    )
+    {
+        normalizedPreviewHash = null;
+        if (rawHash is null)
+        {
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(rawHash) || rawHash.Contains('\0', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var trimmedHash = rawHash.Trim();
+        if (!BrewSessionBoilStepValidation.IsLowerHex64(trimmedHash))
+        {
+            return false;
+        }
+
+        normalizedPreviewHash = trimmedHash;
         return true;
     }
 

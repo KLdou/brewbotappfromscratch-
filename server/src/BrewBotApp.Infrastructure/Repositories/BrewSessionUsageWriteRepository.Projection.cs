@@ -98,7 +98,8 @@ public sealed partial class BrewSessionUsageWriteRepository
 
     internal async Task<CommandResult<BrewUsageProjectionEvidence>> BuildUsageProjectionAsync(
         BrewUsageProjectionRequest request,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default,
+        EffectiveTrackedUsageLoadResult? preloadedHistory = null
     )
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -145,14 +146,16 @@ public sealed partial class BrewSessionUsageWriteRepository
         }
 
         // 2. Load effective current non-void tracked usages (with unambiguous rev1 legacy recovery)
-        var historyResult = await this.LoadEffectiveOwnTrackedUsagesAsync(
-            request.OwnerId,
-            request.BrewSessionId,
-            request.BrewPlanId,
-            request.PlanRevisionId,
-            request.Unit,
-            cancellationToken
-        );
+        var historyResult = preloadedHistory is not null
+            ? CommandResult<EffectiveTrackedUsageLoadResult>.Success(preloadedHistory)
+            : await this.LoadEffectiveOwnTrackedUsagesAsync(
+                request.OwnerId,
+                request.BrewSessionId,
+                request.BrewPlanId,
+                request.PlanRevisionId,
+                request.Unit,
+                cancellationToken
+            );
         if (!historyResult.IsSuccess)
         {
             return CommandResult<BrewUsageProjectionEvidence>.Failure(historyResult.Error!);

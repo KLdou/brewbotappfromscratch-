@@ -227,7 +227,7 @@ public static class BrewSessionUsageRecordRequestHash
         return writer.ComputeHexHash();
     }
 
-    private static void WriteScopedChoices(
+    internal static void WriteScopedChoices(
         BrewSessionRequestHashWriter writer,
         IReadOnlyList<BrewSessionUsageProjection.ScopedPlanChoice>? choices
     )

@@ -1,6 +1,4 @@
 using BrewBotApp.Application.BrewSessions;
-using BrewBotApp.Application.BrewSessions.Commands;
-using BrewBotApp.Application.BrewSessions.Models.Commands;
 using BrewBotApp.Application.BrewSessions.Models.Results;
 using BrewBotApp.Application.Common.Commands;
 using BrewBotApp.Infrastructure.Persistence.Models.Communication;
@@ -27,18 +25,14 @@ public sealed partial class BrewSessionUsageWriteRepository
         BrewUsageReservationPreview? RefreshedPreview,
         CommandError? Error
     )> ValidateTrustedUsageConfirmationAsync(
-        Guid ownerId,
-        PreparedRecordBrewIngredientUsage command,
-        string sessionStatus,
-        long sessionConcurrencyVersion,
-        Guid? resolvedPlanIngredientId,
+        UsageImpactGateRequest gate,
         BrewUsageProjectionEvidence evidence,
         IReadOnlyList<BrewSessionUsageProjection.ScopedPlanChoice> resolvedChoices,
         CancellationToken cancellationToken
     )
     {
         var confirmation = this.confirmationContext.Current;
-        if (confirmation is null || confirmation.UserId != ownerId)
+        if (confirmation is null || confirmation.UserId != gate.OwnerId)
         {
             return (
                 null,
@@ -76,7 +70,7 @@ public sealed partial class BrewSessionUsageWriteRepository
             var message = await this
                 .unitOfWork.GetTable<ConversationMessageRow>()
                 .AsNoTracking()
-                .Where(m => m.UserId == ownerId && m.Id == sourceMessageId)
+                .Where(m => m.UserId == gate.OwnerId && m.Id == sourceMessageId)
                 .Select(m => new
                 {
                     m.Role,
@@ -92,7 +86,7 @@ public sealed partial class BrewSessionUsageWriteRepository
                     string.Equals(message.Kind, "Text", StringComparison.Ordinal)
                     || string.Equals(message.Kind, "VoiceTranscript", StringComparison.Ordinal)
                 )
-                && message.BrewSessionId == command.BrewSessionId;
+                && message.BrewSessionId == gate.BrewSessionId;
 
             if (!messageValid)
             {
@@ -120,19 +114,15 @@ public sealed partial class BrewSessionUsageWriteRepository
             verifiedCallbackDigestCopy = digest.ToArray();
         }
 
-        var clientHash = command.ConfirmedPreviewHash!;
+        var clientHash = gate.ConfirmedPreviewHash!;
         if (
-            !string.Equals(
-                confirmation.OperationKind,
-                recordUsageOperationKind,
-                StringComparison.Ordinal
-            )
+            !string.Equals(confirmation.OperationKind, gate.OperationKind, StringComparison.Ordinal)
             || !string.Equals(
                 confirmation.IdempotencyKey,
-                command.IdempotencyKey,
+                gate.IdempotencyKey,
                 StringComparison.Ordinal
             )
-            || confirmation.BrewSessionId != command.BrewSessionId
+            || confirmation.BrewSessionId != gate.BrewSessionId
             || !string.Equals(confirmation.PreviewHash, clientHash, StringComparison.Ordinal)
         )
         {
@@ -170,11 +160,7 @@ public sealed partial class BrewSessionUsageWriteRepository
         }
 
         var expectedPreview = BuildReservationImpactPreview(
-            ownerId,
-            command,
-            sessionStatus,
-            sessionConcurrencyVersion,
-            resolvedPlanIngredientId,
+            gate,
             evidence,
             resolvedChoices,
             issuedAtUtc,
@@ -185,11 +171,7 @@ public sealed partial class BrewSessionUsageWriteRepository
             // Underlying impacts/balances/schedules/versions changed since preview was issued:
             // return a refreshed preview with no mutation.
             var refreshed = BuildReservationImpactPreview(
-                ownerId,
-                command,
-                sessionStatus,
-                sessionConcurrencyVersion,
-                resolvedPlanIngredientId,
+                gate,
                 evidence,
                 resolvedChoices,
                 nowUtc,

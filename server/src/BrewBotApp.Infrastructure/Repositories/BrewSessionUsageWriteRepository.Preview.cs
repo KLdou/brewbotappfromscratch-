@@ -1,18 +1,291 @@
 using BrewBotApp.Application.BrewSessions;
 using BrewBotApp.Application.BrewSessions.Commands;
-using BrewBotApp.Application.BrewSessions.Models.Commands;
 using BrewBotApp.Application.BrewSessions.Models.Results;
+using BrewBotApp.Application.Common.Commands;
+using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
+using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 
 namespace BrewBotApp.Infrastructure.Repositories;
 
 public sealed partial class BrewSessionUsageWriteRepository
 {
+    private sealed record UsageImpactGateRequest(
+        Guid OwnerId,
+        string OperationKind,
+        string IdempotencyKey,
+        Guid BrewSessionId,
+        string SessionStatus,
+        long SessionConcurrencyVersion,
+        Guid? ResolvedPlanIngredientId,
+        bool OutsidePlan,
+        string IntentHash,
+        bool ConfirmCrossPlanReservationImpact,
+        bool ConfirmSiblingReservationImpact,
+        Guid? TargetAffectedPlanId,
+        IReadOnlyList<BrewSessionUsageProjection.ScopedPlanChoice>? ExplicitAffectedPlanChoices,
+        string? ConfirmedPreviewHash
+    );
+
+    private sealed record UsageImpactGateOutcome(
+        BrewIngredientUsageOperationResult? GateResult,
+        CommandError? Error,
+        BrewUsageProjectionEvidence? ProjectionEvidence,
+        IReadOnlyList<AffectedBrewPlanImpact> AffectedPlans,
+        Guid? ProposedAffectedPlanId,
+        VerifiedUsageConfirmation? VerifiedConfirmation
+    );
+
+    private async Task<UsageImpactGateOutcome> EvaluateProjectionGateAsync(
+        UsageImpactGateRequest gate,
+        BrewSessionRow session,
+        InventoryItemRow displayPackage,
+        BrewUsageProjectionRequest projectionRequest,
+        IReadOnlyList<BrewSessionUsageWarning> warnings,
+        CancellationToken cancellationToken,
+        EffectiveTrackedUsageLoadResult? preloadedHistory = null
+    )
+    {
+        var effectiveChoices = gate.ExplicitAffectedPlanChoices ?? [];
+        var projRequest = projectionRequest with { ExplicitAffectedPlanChoices = effectiveChoices };
+
+        var projResult = await this.BuildUsageProjectionAsync(
+            projRequest,
+            cancellationToken,
+            preloadedHistory
+        );
+        if (!projResult.IsSuccess)
+        {
+            return new UsageImpactGateOutcome(null, projResult.Error!, null, [], null, null);
+        }
+
+        var evidence = projResult.Value!;
+
+        if (gate.TargetAffectedPlanId is Guid legacyTarget)
+        {
+            if (
+                evidence.Result.Status
+                == BrewSessionUsageProjection.UsageProjectionStatus.NeedsTargetPlanClarification
+            )
+            {
+                var clar = evidence.Result.Clarification!;
+                if (!clar.CandidatePlanIds.Contains(legacyTarget))
+                {
+                    return new UsageImpactGateOutcome(
+                        null,
+                        new CommandError(CommandFailureKind.InvalidRequest, "TargetAffectedPlanId"),
+                        null,
+                        [],
+                        null,
+                        null
+                    );
+                }
+
+                effectiveChoices = [new(clar.PoolKey, legacyTarget)];
+                projResult = await this.BuildUsageProjectionAsync(
+                    projRequest with
+                    {
+                        ExplicitAffectedPlanChoices = effectiveChoices,
+                    },
+                    cancellationToken,
+                    preloadedHistory
+                );
+                if (!projResult.IsSuccess)
+                {
+                    return new UsageImpactGateOutcome(
+                        null,
+                        projResult.Error!,
+                        null,
+                        [],
+                        null,
+                        null
+                    );
+                }
+
+                evidence = projResult.Value!;
+            }
+            else if (
+                evidence.Result.Status == BrewSessionUsageProjection.UsageProjectionStatus.Valid
+            )
+            {
+                var distinctOtherIds = evidence
+                    .Result.OtherPlanChanges.Select(c => c.BrewPlanId)
+                    .Distinct()
+                    .ToList();
+                if (distinctOtherIds.Count != 1 || distinctOtherIds[0] != legacyTarget)
+                {
+                    return new UsageImpactGateOutcome(
+                        null,
+                        new CommandError(CommandFailureKind.InvalidRequest, "TargetAffectedPlanId"),
+                        null,
+                        [],
+                        null,
+                        null
+                    );
+                }
+            }
+        }
+
+        if (
+            evidence.Result.Status
+            == BrewSessionUsageProjection.UsageProjectionStatus.NeedsTargetPlanClarification
+        )
+        {
+            var clar = evidence.Result.Clarification!;
+            return new UsageImpactGateOutcome(
+                CreateGateResult(
+                    BrewIngredientUsageOperationStatus.ConfirmationRequired,
+                    session,
+                    displayPackage,
+                    displayPackage.InitialUnit,
+                    requiresCrossPlanConfirmation: false,
+                    requiresTargetPlanClarification: true,
+                    proposedAffectedPlanId: null,
+                    affectedPlans: [],
+                    warnings: warnings,
+                    requiresSiblingConfirmation: false,
+                    reservationImpactPreview: null,
+                    targetPlanClarification: MapTargetPlanClarification(clar)
+                ),
+                null,
+                null,
+                [],
+                null,
+                null
+            );
+        }
+
+        if (evidence.Result.Status != BrewSessionUsageProjection.UsageProjectionStatus.Valid)
+        {
+            return new UsageImpactGateOutcome(
+                null,
+                new CommandError(CommandFailureKind.InvalidData, "ProjectionResult"),
+                null,
+                [],
+                null,
+                null
+            );
+        }
+
+        var affectedPlans = GroupAffectedPlans(evidence.Result);
+        var proposedAffectedPlanId = ResolveSingleProposedOtherPlanId(evidence.Result);
+
+        var hasPoolCuts =
+            evidence.Result.OtherPlanChanges.Count > 0 || evidence.Result.SiblingChanges.Count > 0;
+
+        if (!hasPoolCuts)
+        {
+            if (gate.ConfirmedPreviewHash is not null)
+            {
+                return new UsageImpactGateOutcome(
+                    null,
+                    new CommandError(CommandFailureKind.Conflict, "ConfirmedPreviewHash"),
+                    null,
+                    [],
+                    null,
+                    null
+                );
+            }
+
+            return new UsageImpactGateOutcome(
+                null,
+                null,
+                evidence,
+                affectedPlans,
+                proposedAffectedPlanId,
+                null
+            );
+        }
+
+        var needsOther = evidence.Result.RequiresOtherPlanConfirmation;
+        var needsSibling = evidence.Result.RequiresSiblingConfirmation;
+        if (
+            (needsOther && !gate.ConfirmCrossPlanReservationImpact)
+            || (needsSibling && !gate.ConfirmSiblingReservationImpact)
+            || gate.ConfirmedPreviewHash is null
+        )
+        {
+            var previewNow = BrewSessionBoilStepValidation.NormalizeUtcToMicroseconds(
+                this.timeProvider.GetUtcNow()
+            );
+            var preview = BuildReservationImpactPreview(
+                gate,
+                evidence,
+                effectiveChoices,
+                previewNow,
+                previewNow + impactConfirmationLifetime
+            );
+            return new UsageImpactGateOutcome(
+                CreateGateResult(
+                    BrewIngredientUsageOperationStatus.ConfirmationRequired,
+                    session,
+                    displayPackage,
+                    displayPackage.InitialUnit,
+                    requiresCrossPlanConfirmation: needsOther,
+                    requiresTargetPlanClarification: false,
+                    proposedAffectedPlanId: proposedAffectedPlanId,
+                    affectedPlans: affectedPlans,
+                    warnings: warnings,
+                    requiresSiblingConfirmation: needsSibling,
+                    reservationImpactPreview: preview,
+                    targetPlanClarification: null
+                ),
+                null,
+                null,
+                [],
+                null,
+                null
+            );
+        }
+
+        var (verified, refreshedPreview, confirmationError) =
+            await this.ValidateTrustedUsageConfirmationAsync(
+                gate,
+                evidence,
+                effectiveChoices,
+                cancellationToken
+            );
+        if (confirmationError is not null)
+        {
+            return new UsageImpactGateOutcome(null, confirmationError, null, [], null, null);
+        }
+
+        if (refreshedPreview is not null)
+        {
+            return new UsageImpactGateOutcome(
+                CreateGateResult(
+                    BrewIngredientUsageOperationStatus.ConfirmationRequired,
+                    session,
+                    displayPackage,
+                    displayPackage.InitialUnit,
+                    requiresCrossPlanConfirmation: needsOther,
+                    requiresTargetPlanClarification: false,
+                    proposedAffectedPlanId: proposedAffectedPlanId,
+                    affectedPlans: affectedPlans,
+                    warnings: warnings,
+                    requiresSiblingConfirmation: needsSibling,
+                    reservationImpactPreview: refreshedPreview,
+                    targetPlanClarification: null
+                ),
+                null,
+                null,
+                [],
+                null,
+                null
+            );
+        }
+
+        return new UsageImpactGateOutcome(
+            null,
+            null,
+            evidence,
+            affectedPlans,
+            proposedAffectedPlanId,
+            verified!
+        );
+    }
+
     private static BrewUsageReservationPreview BuildReservationImpactPreview(
-        Guid ownerId,
-        PreparedRecordBrewIngredientUsage command,
-        string sessionStatus,
-        long sessionConcurrencyVersion,
-        Guid? resolvedPlanIngredientId,
+        UsageImpactGateRequest gate,
         BrewUsageProjectionEvidence evidence,
         IReadOnlyList<BrewSessionUsageProjection.ScopedPlanChoice> resolvedChoices,
         DateTimeOffset issuedAtUtc,
@@ -75,22 +348,18 @@ public sealed partial class BrewSessionUsageWriteRepository
             })
             .ToArray();
 
-        var intentHash = BrewSessionUsageRecordRequestHash.ComputeImpactPreviewIntentHash(
-            command,
-            resolvedPlanIngredientId
-        );
         var previewHash = BrewSessionUsageRecordRequestHash.ComputeImpactPreviewHash(
-            ownerId,
-            command.IdempotencyKey,
-            recordUsageOperationKind,
-            intentHash,
-            command.BrewSessionId,
-            sessionStatus,
-            sessionConcurrencyVersion,
+            gate.OwnerId,
+            gate.IdempotencyKey,
+            gate.OperationKind,
+            gate.IntentHash,
+            gate.BrewSessionId,
+            gate.SessionStatus,
+            gate.SessionConcurrencyVersion,
             evidence.BrewPlanId,
             evidence.PlanRevisionId,
-            resolvedPlanIngredientId,
-            command.OutsidePlan,
+            gate.ResolvedPlanIngredientId,
+            gate.OutsidePlan,
             evidence.Result.RequiresOtherPlanConfirmation,
             evidence.Result.RequiresSiblingConfirmation,
             resolvedChoices,

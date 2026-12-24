@@ -27,11 +27,6 @@ public sealed partial class BrewSessionUsageWriteRepository
         string.Equals(status, "Completed", StringComparison.Ordinal)
         || string.Equals(status, "Cancelled", StringComparison.Ordinal);
 
-    private static bool IsActiveSessionStatus(string status) =>
-        string.Equals(status, "Brewing", StringComparison.Ordinal)
-        || string.Equals(status, "Fermenting", StringComparison.Ordinal)
-        || string.Equals(status, "Packaging", StringComparison.Ordinal);
-
     private static async Task<
         CommandResult<BrewIngredientUsageOperationResult>
     > RollbackCleanAndFailAsync(
@@ -424,128 +419,6 @@ public sealed partial class BrewSessionUsageWriteRepository
             .Select(v => (Guid?)v.Id)
             .FirstOrDefaultAsync(cancellationToken);
 
-    private async Task<BrewSessionReservationImpactCalculator.ReservationImpactPlan> ComputeDeductionImpactPlanAsync(
-        Guid ownerId,
-        Guid sessionPlanId,
-        Guid sessionPlanRevisionId,
-        bool sessionIsTerminal,
-        Guid? resolvedPlanIngredientId,
-        InventoryItemRow package,
-        decimal previousPackageAmount,
-        decimal resultingPackageAmount,
-        Guid? targetAffectedPlanId,
-        CancellationToken cancellationToken
-    )
-    {
-        var ownReservation = await this.FindMatchingOwnPlanReservationAsync(
-            ownerId,
-            sessionPlanId,
-            sessionPlanRevisionId,
-            sessionIsTerminal,
-            resolvedPlanIngredientId,
-            package.InitialUnit,
-            cancellationToken
-        );
-
-        IReadOnlyList<InventoryReservationShortfallCalculator.PoolPackageBalance> poolPackages;
-        if (package.CanonicalIngredientId is Guid cid)
-        {
-            poolPackages = await this
-                .unitOfWork.GetTable<InventoryItemRow>()
-                .AsNoTracking()
-                .Where(i =>
-                    i.UserId == ownerId
-                    && i.ArchivedAt == null
-                    && i.CanonicalIngredientId == cid
-                    && i.InitialUnit == package.InitialUnit
-                )
-                .Select(i => new InventoryReservationShortfallCalculator.PoolPackageBalance(
-                    i.Id,
-                    i.Id == package.Id ? previousPackageAmount : i.CurrentAmount
-                ))
-                .ToListAsync(cancellationToken);
-        }
-        else
-        {
-            poolPackages =
-            [
-                new InventoryReservationShortfallCalculator.PoolPackageBalance(
-                    package.Id,
-                    previousPackageAmount
-                ),
-            ];
-        }
-
-        var poolPackageIds = poolPackages.Select(p => p.PackageId).ToArray();
-        var otherReservations = await this
-            .unitOfWork.GetTable<InventoryReservationRow>()
-            .AsNoTracking()
-            .Where(r =>
-                r.UserId == ownerId
-                && r.BrewPlanId != sessionPlanId
-                && r.Status == "Active"
-                && r.RequiredUnit == package.InitialUnit
-                && r.ReservedAmount > 0m
-                && (
-                    (r.InventoryItemId != null && poolPackageIds.Contains(r.InventoryItemId.Value))
-                    || (
-                        package.CanonicalIngredientId != null
-                        && r.InventoryItemId == null
-                        && r.CanonicalIngredientId == package.CanonicalIngredientId
-                    )
-                )
-            )
-            .Join(
-                this.unitOfWork.GetTable<BrewPlanRow>().AsNoTracking(),
-                r => new { r.UserId, Id = r.BrewPlanId },
-                p => new { p.UserId, p.Id },
-                (r, p) => new { Res = r, Plan = p }
-            )
-            .Join(
-                this.unitOfWork.GetTable<BrewPlanRevisionRow>().AsNoTracking(),
-                x => new
-                {
-                    x.Plan.UserId,
-                    PlanId = x.Plan.Id,
-                    RevId = x.Plan.CurrentRevisionId,
-                },
-                rev => new
-                {
-                    rev.UserId,
-                    PlanId = rev.BrewPlanId,
-                    RevId = rev.Id,
-                },
-                (x, rev) =>
-                    new BrewSessionReservationImpactCalculator.OtherPlanReservationSnapshot(
-                        x.Res.Id,
-                        x.Res.BrewPlanId,
-                        rev.NameSnapshot,
-                        x.Plan.ScheduledAt,
-                        x.Plan.ScheduledOn,
-                        x.Res.InventoryItemId,
-                        x.Res.CanonicalIngredientId,
-                        x.Res.RequiredAmount,
-                        x.Res.FulfilledAmount,
-                        x.Res.ReservedAmount,
-                        x.Res.RequiredUnit
-                    )
-            )
-            .ToListAsync(cancellationToken);
-
-        return BrewSessionReservationImpactCalculator.ComputeForStockDeduction(
-            sessionPlanId,
-            package.Id,
-            package.CanonicalIngredientId,
-            package.InitialUnit,
-            previousPackageAmount,
-            resultingPackageAmount,
-            poolPackages,
-            ownReservation,
-            otherReservations,
-            targetAffectedPlanId
-        );
-    }
-
     private async Task<BrewSessionReservationImpactCalculator.OwnPlanReservationSnapshot?> FindMatchingOwnPlanReservationAsync(
         Guid ownerId,
         Guid sessionPlanId,
@@ -677,85 +550,6 @@ public sealed partial class BrewSessionUsageWriteRepository
         }
     }
 
-    private async Task ReverseOwnPlanReservationIfActiveAsync(
-        Guid ownerId,
-        BrewSessionRow session,
-        Guid? planIngredientId,
-        decimal returnedAmount,
-        Guid operationId,
-        DateTimeOffset now,
-        CancellationToken cancellationToken
-    )
-    {
-        if (!IsActiveSessionStatus(session.Status) || returnedAmount <= 0m)
-        {
-            return;
-        }
-
-        InventoryReservationRow? ownRow = null;
-        if (planIngredientId.HasValue)
-        {
-            ownRow = await this
-                .unitOfWork.GetTable<InventoryReservationRow>()
-                .SingleOrDefaultAsync(
-                    r =>
-                        r.UserId == ownerId
-                        && r.BrewPlanId == session.BrewPlanId
-                        && r.PlanRevisionId == session.PlanRevisionId
-                        && r.PlanIngredientId == planIngredientId.Value,
-                    cancellationToken
-                );
-        }
-
-        if (ownRow is null)
-        {
-            return;
-        }
-
-        var snapshot = new BrewSessionReservationImpactCalculator.OwnPlanReservationSnapshot(
-            ownRow.Id,
-            ownRow.BrewPlanId,
-            ownRow.PlanIngredientId,
-            ownRow.CanonicalIngredientId,
-            ownRow.InventoryItemId,
-            ownRow.RequiredAmount,
-            ownRow.FulfilledAmount,
-            ownRow.ReservedAmount,
-            ownRow.RequiredUnit,
-            ownRow.Status
-        );
-
-        var reversal = BrewSessionReservationImpactCalculator.ComputeOwnPlanReversal(
-            snapshot,
-            returnedAmount,
-            sessionIsActive: true
-        );
-        if (reversal is null)
-        {
-            return;
-        }
-
-        ownRow.FulfilledAmount = reversal.NewFulfilledAmount;
-        ownRow.ReservedAmount = reversal.NewReservedAmount;
-        ownRow.Status = reversal.ResultingStatus;
-        ownRow.UpdatedAt = now;
-        this.MarkUpdatedAtModified(ownRow);
-
-        this.unitOfWork.Add(
-            new ReservationEventRow
-            {
-                Id = Guid.NewGuid(),
-                UserId = ownerId,
-                ReservationId = ownRow.Id,
-                OperationId = operationId,
-                ReservedDelta = reversal.ReservedDelta,
-                FulfilledDelta = reversal.FulfilledDelta,
-                Reason = reversal.Reason,
-                CreatedAt = now,
-            }
-        );
-    }
-
     private async Task FulfillOwnPlanReservationOnAssociationAsync(
         Guid ownerId,
         Guid sessionPlanId,
@@ -865,54 +659,11 @@ public sealed partial class BrewSessionUsageWriteRepository
                 ?? new CommandError(CommandFailureKind.InvalidData, "Calculation");
         }
 
-        if (confirmationExpiresAtUtc is DateTimeOffset expiresAt)
-        {
-            var commitNow = BrewSessionBoilStepValidation.NormalizeUtcToMicroseconds(
-                this.timeProvider.GetUtcNow()
-            );
-            if (commitNow >= expiresAt)
-            {
-                await transaction.DisposeAsync();
-                return new CommandError(CommandFailureKind.Conflict, "ConfirmedPreviewHash");
-            }
-        }
-
-        await transaction.CommitAsync(cancellationToken);
-        return null;
-    }
-
-    private static List<(
-        Guid AllocId,
-        Guid TxId,
-        Guid ItemId,
-        decimal RemainingAmount
-    )> BuildNetAssociateMap(IReadOnlyList<UsageLedgerAllocationRow> allocations)
-    {
-        var reversedById = allocations
-            .Where(a =>
-                string.Equals(a.Kind, "ReverseAssociation", StringComparison.Ordinal)
-                && a.ReversesId.HasValue
-            )
-            .GroupBy(a => a.ReversesId!.Value)
-            .ToDictionary(g => g.Key, g => g.Sum(x => Math.Abs(x.ConsumedDelta)));
-
-        var result = new List<(Guid, Guid, Guid, decimal)>();
-        foreach (var alloc in allocations)
-        {
-            if (!string.Equals(alloc.Kind, "Associate", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            var reversed = reversedById.GetValueOrDefault(alloc.Id);
-            var remaining = Math.Max(0m, alloc.ConsumedDelta - reversed);
-            if (remaining > 0m)
-            {
-                result.Add((alloc.Id, alloc.TransactionId, alloc.InventoryItemId, remaining));
-            }
-        }
-
-        return result;
+        return await this.CommitWithConfirmationExpiryGuardAsync(
+            transaction,
+            confirmationExpiresAtUtc,
+            cancellationToken
+        );
     }
 
     private static CommandError? ValidateMergedRevisionConstraints(

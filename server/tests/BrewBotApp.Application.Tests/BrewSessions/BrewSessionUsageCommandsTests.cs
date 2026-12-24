@@ -220,6 +220,7 @@ public sealed class BrewSessionUsageCommandsTests
     {
         public int CallCount { get; private set; }
         public PreparedRecordBrewIngredientUsage? LastRecord { get; private set; }
+        public PreparedCorrectBrewIngredientUsage? LastCorrect { get; private set; }
         public PreparedAssociateBrewUsageTransaction? LastAssociate { get; private set; }
 
         public Task<CommandResult<BrewIngredientUsageOperationResult>> RecordIngredientUsageAsync(
@@ -269,6 +270,7 @@ public sealed class BrewSessionUsageCommandsTests
         )
         {
             this.CallCount++;
+            this.LastCorrect = command;
             return Task.FromResult(
                 CommandResult<BrewIngredientUsageOperationResult>.Success(
                     new BrewIngredientUsageOperationResult(
@@ -704,6 +706,258 @@ public sealed class BrewSessionUsageCommandsTests
         ms.WriteByte(0); // planIngredientId
         ms.WriteByte(0); // notes
         ms.WriteByte(0); // confirmAssociation
+        ms.WriteByte(0); // confirmTerminal
+        return Convert.ToHexStringLower(SHA256.HashData(ms.ToArray()));
+    }
+
+    [Fact]
+    public async Task Correct_validates_options_preserves_v1_bytes_versions_v2_order_and_ignores_proof_for_replay()
+    {
+        var repo = new FakeUsageWriteRepo();
+        var sut = CreateSut(ownerId, repo);
+        var poolId = Guid.NewGuid();
+        var planA = Guid.NewGuid();
+        var planB = Guid.NewGuid();
+        var pool = new BrewSessionUsageProjection.ReservationPoolKey(
+            BrewSessionUsageProjection.UsageReservationPoolScope.CanonicalPool,
+            poolId,
+            "g"
+        );
+        var validHash = new string('b', 64);
+
+        var badChoices = new IReadOnlyList<BrewSessionUsageProjection.ScopedPlanChoice>[]
+        {
+            [null!],
+            [new(null!, planA)],
+            [
+                new(
+                    new((BrewSessionUsageProjection.UsageReservationPoolScope)99, poolId, "g"),
+                    planA
+                ),
+            ],
+            [
+                new(
+                    new(
+                        BrewSessionUsageProjection.UsageReservationPoolScope.CanonicalPool,
+                        Guid.Empty,
+                        "g"
+                    ),
+                    planA
+                ),
+            ],
+            [new(pool, Guid.Empty)],
+            [
+                new(
+                    new(
+                        BrewSessionUsageProjection.UsageReservationPoolScope.CanonicalPool,
+                        poolId,
+                        "kg"
+                    ),
+                    planA
+                ),
+            ],
+            [new(pool, planA), new(pool, planA)],
+        };
+
+        foreach (var choices in badChoices)
+        {
+            var r = await sut.CorrectIngredientUsageAsync(
+                new CorrectBrewIngredientUsageCommand(
+                    "k-corr-bad-choice",
+                    sessionId,
+                    usageId,
+                    1L,
+                    NewAmount: 15m,
+                    ExplicitAffectedPlanChoices: choices
+                )
+            );
+            Assert.False(r.IsSuccess);
+            Assert.Equal(CommandFailureKind.InvalidRequest, r.Error!.Kind);
+            Assert.Equal("ExplicitAffectedPlanChoices", r.Error.Field);
+        }
+
+        // Mixed legacy TargetAffectedPlanId + ExplicitAffectedPlanChoices rejected
+        var mixed = await sut.CorrectIngredientUsageAsync(
+            new CorrectBrewIngredientUsageCommand(
+                "k-corr-mixed",
+                sessionId,
+                usageId,
+                1L,
+                NewAmount: 15m,
+                TargetAffectedPlanId: planA,
+                ExplicitAffectedPlanChoices: [new(pool, planA)]
+            )
+        );
+        Assert.False(mixed.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidRequest, mixed.Error!.Kind);
+        Assert.Equal("ExplicitAffectedPlanChoices", mixed.Error.Field);
+
+        // Malformed ConfirmedPreviewHash rejected
+        foreach (
+            var badHash in new[]
+            {
+                "",
+                "   ",
+                "abc",
+                new string('A', 64),
+                new string('a', 63) + "\0",
+            }
+        )
+        {
+            var rh = await sut.CorrectIngredientUsageAsync(
+                new CorrectBrewIngredientUsageCommand(
+                    "k-corr-bad-hash",
+                    sessionId,
+                    usageId,
+                    1L,
+                    NewAmount: 15m,
+                    ConfirmedPreviewHash: badHash
+                )
+            );
+            Assert.False(rh.IsSuccess);
+            Assert.Equal(CommandFailureKind.InvalidRequest, rh.Error!.Kind);
+            Assert.Equal("ConfirmedPreviewHash", rh.Error.Field);
+        }
+
+        Assert.Equal(0, repo.CallCount);
+
+        // Exact legacy v1 bytes preserved when new options are absent/default
+        var baseOk = await sut.CorrectIngredientUsageAsync(
+            new CorrectBrewIngredientUsageCommand(
+                "k-corr-v1",
+                sessionId,
+                usageId,
+                1L,
+                NewAmount: 15m
+            )
+        );
+        Assert.True(baseOk.IsSuccess);
+        var baseHash = repo.LastCorrect!.RequestHash;
+        Assert.Equal(ComputeExpectedCorrectV1Hash(sessionId, usageId, 1L, 15m), baseHash);
+        Assert.False(repo.LastCorrect.ConfirmSiblingReservationImpact);
+        Assert.Null(repo.LastCorrect.ExplicitAffectedPlanChoices);
+        Assert.Null(repo.LastCorrect.ConfirmedPreviewHash);
+
+        // Explicit null vs omitted PlanIngredientId produce distinct hashes
+        var explicitNull = await sut.CorrectIngredientUsageAsync(
+            new CorrectBrewIngredientUsageCommand(
+                "k-corr-null-line",
+                sessionId,
+                usageId,
+                1L,
+                PlanIngredientId: BrewSessionFieldPatch<Guid?>.Of(null)
+            )
+        );
+        Assert.True(explicitNull.IsSuccess);
+        Assert.True(repo.LastCorrect!.PlanIngredientId.IsSpecified);
+        Assert.Null(repo.LastCorrect.PlanIngredientId.Value);
+
+        // Proof is NOT identity: trimmed ConfirmedPreviewHash preserved, RequestHash unchanged
+        var withProof = await sut.CorrectIngredientUsageAsync(
+            new CorrectBrewIngredientUsageCommand(
+                "k-corr-v1",
+                sessionId,
+                usageId,
+                1L,
+                NewAmount: 15m,
+                ConfirmedPreviewHash: "  " + validHash + "  "
+            )
+        );
+        Assert.True(withProof.IsSuccess);
+        Assert.Equal(baseHash, repo.LastCorrect!.RequestHash);
+        Assert.Equal(validHash, repo.LastCorrect.ConfirmedPreviewHash);
+
+        // v2 hash triggered by sibling flag or ordered choices; defensive copy
+        var sibOk = await sut.CorrectIngredientUsageAsync(
+            new CorrectBrewIngredientUsageCommand(
+                "k-corr-v2-sib",
+                sessionId,
+                usageId,
+                1L,
+                NewAmount: 15m,
+                ConfirmSiblingReservationImpact: true
+            )
+        );
+        Assert.True(sibOk.IsSuccess);
+        Assert.NotEqual(baseHash, repo.LastCorrect!.RequestHash);
+
+        var mutableList = new List<BrewSessionUsageProjection.ScopedPlanChoice>
+        {
+            new(pool, planA),
+            new(pool, planB),
+        };
+        var abOk = await sut.CorrectIngredientUsageAsync(
+            new CorrectBrewIngredientUsageCommand(
+                "k-corr-v2-ab",
+                sessionId,
+                usageId,
+                1L,
+                NewAmount: 15m,
+                ExplicitAffectedPlanChoices: mutableList
+            )
+        );
+        Assert.True(abOk.IsSuccess);
+        var abHash = repo.LastCorrect!.RequestHash;
+        var captured = repo.LastCorrect.ExplicitAffectedPlanChoices!;
+        mutableList.Clear();
+        Assert.Equal(2, captured.Count);
+        Assert.Equal(planA, captured[0].BrewPlanId);
+
+        var baOk = await sut.CorrectIngredientUsageAsync(
+            new CorrectBrewIngredientUsageCommand(
+                "k-corr-v2-ba",
+                sessionId,
+                usageId,
+                1L,
+                NewAmount: 15m,
+                ExplicitAffectedPlanChoices: [new(pool, planB), new(pool, planA)]
+            )
+        );
+        Assert.True(baOk.IsSuccess);
+        Assert.NotEqual(abHash, repo.LastCorrect!.RequestHash);
+        Assert.NotEqual(baseHash, abHash);
+    }
+
+    private static string ComputeExpectedCorrectV1Hash(
+        Guid brewSessionId,
+        Guid targetUsageId,
+        long version,
+        decimal newAmount
+    )
+    {
+        using var ms = new MemoryStream();
+        WriteStr(ms, "CorrectBrewIngredientUsage:v1");
+        WriteStr(ms, brewSessionId.ToString("D"));
+        WriteStr(ms, targetUsageId.ToString("D"));
+        WriteI64(ms, version);
+        ms.WriteByte(0); // expectedUsageConcurrencyVersion
+        ms.WriteByte(0); // expectedPackageConcurrencyVersion
+        ms.WriteByte(0); // voidUsage
+        WriteNullStr(ms, newAmount.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        ms.WriteByte(0); // replacementInventoryItemId
+        ms.WriteByte(0); // expectedReplacementPackageConcurrencyVersion
+        Span<byte> zero = stackalloc byte[4];
+        BinaryPrimitives.WriteInt32BigEndian(zero, 0);
+        ms.Write(zero); // PlanIngredientId (WriteNullableGuidPatch)
+        for (var i = 0; i < 5; i++)
+        {
+            ms.WriteByte(0); // OriginalName, IngredientKind, ManufacturerName, CountryOfOrigin, Form
+        }
+        for (var i = 0; i < 4; i++)
+        {
+            ms.Write(zero); // CropYear, AlphaAcidPercent, ColorEbc, ExtractPercent
+        }
+        ms.WriteByte(0); // ExtractBasis
+        ms.Write(zero); // MoisturePercent
+        ms.Write(zero); // ConcentrationPercent
+        ms.WriteByte(0); // ConcentrationBasis
+        ms.Write(zero); // DensityGPerMl
+        ms.WriteByte(0); // GrainState
+        ms.Write(zero); // OccurredAt
+        ms.WriteByte(0); // Notes
+        ms.WriteByte(0); // reason
+        ms.WriteByte(0); // confirmCrossPlan
+        ms.WriteByte(0); // targetAffectedPlanId
         ms.WriteByte(0); // confirmTerminal
         return Convert.ToHexStringLower(SHA256.HashData(ms.ToArray()));
     }
