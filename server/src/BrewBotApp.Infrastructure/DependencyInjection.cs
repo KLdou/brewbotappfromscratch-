@@ -146,6 +146,7 @@ public static class DependencyInjection
         string connectionString
     )
     {
+        ArgumentNullException.ThrowIfNull(services);
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<

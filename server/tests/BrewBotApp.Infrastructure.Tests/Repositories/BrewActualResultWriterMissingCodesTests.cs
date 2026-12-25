@@ -81,7 +81,7 @@ public sealed class BrewActualResultWriterMissingCodesTests
             var uow = CreateBaseUnitOfWork(session: MakeSession(boilStepId: null));
             var calculator = new OverrideMissingCodesCalculator(
                 CreateRealCalculator(),
-                expectedCodes
+                expectedCodes.ToArray()
             );
             var writer = new BrewActualResultWriter(uow, calculator);
 

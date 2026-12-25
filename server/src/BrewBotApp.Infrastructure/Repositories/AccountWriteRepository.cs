@@ -726,7 +726,7 @@ public sealed class AccountWriteRepository : IAccountWriteRepository
             );
         }
         catch (DbUpdateException ex)
-            when (ex.InnerException is PostgresException pg
+            when (ex.GetBaseException() is PostgresException pg
                 && pg.SqlState == PostgresErrorCodes.UniqueViolation
                 && string.Equals(
                     pg.ConstraintName,

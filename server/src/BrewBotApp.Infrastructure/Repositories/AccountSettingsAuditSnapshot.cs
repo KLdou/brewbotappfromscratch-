@@ -128,6 +128,7 @@ internal sealed record AccountSettingsAuditSnapshot(
             || repeatSecondsElement.ValueKind != JsonValueKind.Number
             || !repeatSecondsElement.TryGetInt32(out var repeatSeconds)
             || repeatSeconds < 1
+            || repeatSeconds > 86400
             || !InventoryAuditJson.TryReadRequiredDateTimeOffset(
                 settingsElement,
                 "createdAt",

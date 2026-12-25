@@ -33,9 +33,15 @@ public sealed class BrewMeasurementWriteRegistrationTests
         Assert.NotNull(
             scope.ServiceProvider.GetRequiredService<IBrewMeasurementCorrectionService>()
         );
+        var writeRepo = scope.ServiceProvider.GetRequiredService<IBrewMeasurementWriteRepository>();
         Assert.Same(
-            scope.ServiceProvider.GetRequiredService<IBrewMeasurementWriteRepository>(),
+            writeRepo,
             scope.ServiceProvider.GetRequiredService<IBrewMeasurementSelectionWriteRepository>()
+        );
+        await using var secondScope = provider.CreateAsyncScope();
+        Assert.NotSame(
+            writeRepo,
+            secondScope.ServiceProvider.GetRequiredService<IBrewMeasurementWriteRepository>()
         );
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<IBrewMeasurementQueries>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<IBrewMeasurementRepository>());

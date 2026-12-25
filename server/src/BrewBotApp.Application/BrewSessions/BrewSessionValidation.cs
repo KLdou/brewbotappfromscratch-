@@ -97,13 +97,13 @@ internal static class BrewSessionValidation
         0,
         TimeSpan.Zero
     );
-    internal static readonly DateTimeOffset MaxTimestampUtc = new(
-        2999,
-        12,
-        31,
-        23,
-        59,
-        59,
+    internal static readonly DateTimeOffset MaxTimestampExclusiveUtc = new(
+        3000,
+        1,
+        1,
+        0,
+        0,
+        0,
         TimeSpan.Zero
     );
 
@@ -198,7 +198,7 @@ internal static class BrewSessionValidation
         }
 
         normalized = NormalizeUtcToMicroseconds(value);
-        return normalized >= MinTimestampUtc && normalized <= MaxTimestampUtc;
+        return normalized >= MinTimestampUtc && normalized < MaxTimestampExclusiveUtc;
     }
 
     private static bool TryNormalizeOptionalText(

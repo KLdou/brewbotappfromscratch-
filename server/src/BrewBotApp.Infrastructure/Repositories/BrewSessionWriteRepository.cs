@@ -161,6 +161,8 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
                 !ok
                 || payload is null
                 || payload.SessionDetails.Metadata.BrewSessionId != existingOp.TargetSessionId.Value
+                || payload.SessionDetails.Metadata.BrewPlanId != command.BrewPlanId
+                || payload.SessionDetails.FrozenPlanReference.BrewPlanId != command.BrewPlanId
             )
             {
                 return await RollbackCleanAndFailAsync<StartBrewSessionResult>(

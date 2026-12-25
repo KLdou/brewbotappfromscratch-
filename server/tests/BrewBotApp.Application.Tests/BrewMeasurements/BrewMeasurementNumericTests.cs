@@ -196,5 +196,6 @@ public sealed class BrewMeasurementNumericTests
             null
         );
         Assert.Equal("Unavailable", overflowVol.State);
+        Assert.Equal("CorrectedValueOutOfNumericRange", overflowVol.UnavailableReason);
     }
 }

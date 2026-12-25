@@ -142,7 +142,10 @@ public sealed partial class BrewSessionUsageWriteRepository
             var entry = this.dbContext.Entry(row);
             if (entry.State != EntityState.Detached)
             {
-                this.MarkUpdatedAtModified(row);
+                entry.Property(nameof(InventoryReservationRow.FulfilledAmount)).IsModified = true;
+                entry.Property(nameof(InventoryReservationRow.ReservedAmount)).IsModified = true;
+                entry.Property(nameof(InventoryReservationRow.Status)).IsModified = true;
+                entry.Property(nameof(InventoryReservationRow.UpdatedAt)).IsModified = true;
             }
             else
             {

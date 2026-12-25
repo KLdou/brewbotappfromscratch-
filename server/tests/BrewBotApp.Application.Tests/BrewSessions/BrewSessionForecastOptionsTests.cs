@@ -207,7 +207,7 @@ public sealed class BrewSessionForecastOptionsTests
                     null,
                     3.5m,
                     80m,
-                    "FineDry",
+                    "DryBasis",
                     4m,
                     null,
                     null,

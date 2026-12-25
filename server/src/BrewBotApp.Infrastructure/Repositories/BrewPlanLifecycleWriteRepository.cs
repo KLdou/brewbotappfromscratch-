@@ -1584,7 +1584,7 @@ public sealed class BrewPlanLifecycleWriteRepository : IBrewPlanLifecycleWriteRe
                 IsFrozen: false
             ),
             clonedEquipment
-                .OrderBy(e => e.Role)
+                .OrderBy(e => e.Role, StringComparer.Ordinal)
                 .ThenBy(e => e.Id)
                 .Select(e => new BrewPlanEquipmentSnapshot(
                     e.Id,

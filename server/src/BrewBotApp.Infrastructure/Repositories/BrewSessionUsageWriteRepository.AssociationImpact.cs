@@ -97,7 +97,7 @@ public sealed partial class BrewSessionUsageWriteRepository
 
                 if (string.Equals(row.Kind, "StockEffect", StringComparison.Ordinal))
                 {
-                    if (row.ReversesId.HasValue || row.ConsumedDelta == 0m)
+                    if (row.ReversesId.HasValue || row.ConsumedDelta <= 0m)
                     {
                         return (
                             null,
@@ -112,7 +112,11 @@ public sealed partial class BrewSessionUsageWriteRepository
                 }
                 else if (string.Equals(row.Kind, "Associate", StringComparison.Ordinal))
                 {
-                    if (row.ReversesId.HasValue || row.ConsumedDelta <= 0m)
+                    if (
+                        row.ReversesId.HasValue
+                        || row.ConsumedDelta <= 0m
+                        || row.ConsumedDelta > totalOutgoing
+                    )
                     {
                         return (
                             null,
@@ -154,14 +158,6 @@ public sealed partial class BrewSessionUsageWriteRepository
                         new CommandError(CommandFailureKind.InvalidData, "UsageLedgerAllocation")
                     );
                 }
-            }
-
-            if (hasValidStockEffect)
-            {
-                return (
-                    null,
-                    new CommandError(CommandFailureKind.Conflict, "InventoryTransactionId")
-                );
             }
 
             var reversedById = new Dictionary<Guid, decimal>(reversals.Count);
@@ -219,6 +215,14 @@ public sealed partial class BrewSessionUsageWriteRepository
                 return (
                     null,
                     new CommandError(CommandFailureKind.InvalidData, "UsageLedgerAllocation")
+                );
+            }
+
+            if (hasValidStockEffect)
+            {
+                return (
+                    null,
+                    new CommandError(CommandFailureKind.Conflict, "InventoryTransactionId")
                 );
             }
 

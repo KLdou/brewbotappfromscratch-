@@ -204,6 +204,23 @@ internal static class InventoryPackageMatchEvaluator
             p => p.CanonicalIngredientId
         );
         var pinnedByPackage = BuildPinnedReservationMap(reservations);
+        var pinnedByCanonical = new Dictionary<Guid, decimal>();
+        foreach (var r in reservations)
+        {
+            if (r.InventoryItemId is not Guid pkgId)
+            {
+                continue;
+            }
+
+            var canonicalId = packageToCanonical.TryGetValue(pkgId, out var pkgCanonicalId)
+                ? pkgCanonicalId
+                : r.CanonicalIngredientId;
+            if (canonicalId.HasValue)
+            {
+                pinnedByCanonical[canonicalId.Value] =
+                    pinnedByCanonical.GetValueOrDefault(canonicalId.Value) + r.ReservedAmount;
+            }
+        }
         var unboundByCanonical = reservations
             .Where(r => r.InventoryItemId is null && r.CanonicalIngredientId.HasValue)
             .GroupBy(r => r.CanonicalIngredientId!.Value)
@@ -254,16 +271,7 @@ internal static class InventoryPackageMatchEvaluator
             }
 
             var totalPhysical = candidatePackages.Sum(p => p.Details.Package.CurrentAmount);
-            var pinnedTotal = reservations
-                .Where(r =>
-                    r.InventoryItemId is Guid pkgId
-                    && (
-                        packageToCanonical.TryGetValue(pkgId, out var pkgCanonicalId)
-                            ? pkgCanonicalId == candidateCanonicalId
-                            : r.CanonicalIngredientId == candidateCanonicalId
-                    )
-                )
-                .Sum(r => r.ReservedAmount);
+            var pinnedTotal = pinnedByCanonical.GetValueOrDefault(candidateCanonicalId);
             var unbound = unboundByCanonical.GetValueOrDefault(candidateCanonicalId);
             var totalReserved = pinnedTotal + unbound;
             var freeUsable = Math.Max(0m, totalPhysical - totalReserved);

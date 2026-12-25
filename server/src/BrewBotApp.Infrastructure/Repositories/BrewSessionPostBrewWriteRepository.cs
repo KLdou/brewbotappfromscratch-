@@ -1021,7 +1021,7 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
                 .Select(a => a.Details)
                 .ToListAsync(cancellationToken);
 
-            if (audits.Count != 1)
+            if (audits.Count != 1 || audits[0] is null)
             {
                 foreach (var doc in audits)
                 {

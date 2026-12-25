@@ -5,6 +5,7 @@
 .superpowers/
 .agent-exchange/
 .artifacts/
+/ExternalReview/
 **/bin/
 **/obj/
 **/node_modules/

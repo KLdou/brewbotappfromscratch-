@@ -129,30 +129,11 @@ public static class ReadSettingsPublisher
         if (File.Exists(fullSettingsPath))
         {
             var content = File.ReadAllText(fullSettingsPath);
-            if (!string.IsNullOrWhiteSpace(content))
+            if (!string.IsNullOrWhiteSpace(content) && !HasOnlyAllowedReaderKeys(content))
             {
-                var allowed = new HashSet<string>(StringComparer.Ordinal)
-                {
-                    "BREWBOT_TEST_READ_CONNECTION",
-                    "BREWBOT_TEST_READ_GENERATION",
-                    "BREWBOT_TEST_READ_DATABASE_OID",
-                    "BREWBOT_TEST_READ_ROLE_OID",
-                    "BREWBOT_TEST_READ_SERVER_IDENTITY",
-                    "BREWBOT_TEST_READ_NONCE",
-                    "BREWBOT_TEST_READ_FIXTURE_PROFILE",
-                };
-                if (
-                    content
-                        .Split('\n')
-                        .Select(line => line.Trim())
-                        .Where(line => line.Length > 0 && !line.StartsWith('#'))
-                        .Any(line => !allowed.Contains(line.Split('=', 2)[0].Trim()))
-                )
-                {
-                    throw new InvalidOperationException(
-                        "Target settings file contains administrator or unrecognized keys; refusing to overwrite."
-                    );
-                }
+                throw new InvalidOperationException(
+                    "Target settings file contains administrator or unrecognized keys; refusing to overwrite."
+                );
             }
         }
     }
@@ -372,29 +353,31 @@ public static class ReadSettingsPublisher
             throw new InvalidOperationException("Settings content cannot be empty.");
         }
 
-        var allowed = new HashSet<string>(StringComparer.Ordinal)
-        {
-            "BREWBOT_TEST_READ_CONNECTION",
-            "BREWBOT_TEST_READ_GENERATION",
-            "BREWBOT_TEST_READ_DATABASE_OID",
-            "BREWBOT_TEST_READ_ROLE_OID",
-            "BREWBOT_TEST_READ_SERVER_IDENTITY",
-            "BREWBOT_TEST_READ_NONCE",
-            "BREWBOT_TEST_READ_FIXTURE_PROFILE",
-        };
-        if (
-            content
-                .Split('\n')
-                .Select(line => line.Trim())
-                .Where(line => line.Length > 0 && !line.StartsWith('#'))
-                .Any(line => !allowed.Contains(line.Split('=', 2)[0].Trim()))
-        )
+        if (!HasOnlyAllowedReaderKeys(content))
         {
             throw new InvalidOperationException(
                 "Target settings content contains administrator or unrecognized keys."
             );
         }
     }
+
+    private static readonly HashSet<string> allowedReaderKeys = new(StringComparer.Ordinal)
+    {
+        "BREWBOT_TEST_READ_CONNECTION",
+        "BREWBOT_TEST_READ_GENERATION",
+        "BREWBOT_TEST_READ_DATABASE_OID",
+        "BREWBOT_TEST_READ_ROLE_OID",
+        "BREWBOT_TEST_READ_SERVER_IDENTITY",
+        "BREWBOT_TEST_READ_NONCE",
+        "BREWBOT_TEST_READ_FIXTURE_PROFILE",
+    };
+
+    private static bool HasOnlyAllowedReaderKeys(string content) =>
+        content
+            .Split('\n')
+            .Select(line => line.Trim())
+            .Where(line => line.Length > 0 && !line.StartsWith('#'))
+            .All(line => allowedReaderKeys.Contains(line.Split('=', 2)[0].Trim()));
 
     private static string FindRepoRoot()
     {

@@ -353,7 +353,7 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         pkgA.ExtractBasis = "AsIs";
         pkgA.MoisturePercent = 8.5m;
         pkgA.ConcentrationPercent = 100m;
-        pkgA.ConcentrationBasis = "Weight";
+        pkgA.ConcentrationBasis = "MassFraction";
         pkgA.DensityGPerMl = 0.65m;
         pkgA.GrainState = "Whole";
 
@@ -433,7 +433,7 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         Assert.Equal("AsIs", editA.Value.Usage.ExtractBasis);
         Assert.Equal(8.5m, editA.Value.Usage.MoisturePercent);
         Assert.Equal(100m, editA.Value.Usage.ConcentrationPercent);
-        Assert.Equal("Weight", editA.Value.Usage.ConcentrationBasis);
+        Assert.Equal("MassFraction", editA.Value.Usage.ConcentrationBasis);
         Assert.Equal(0.65m, editA.Value.Usage.DensityGPerMl);
         Assert.Equal("Whole", editA.Value.Usage.GrainState);
         Assert.Equal("Updated note only", editA.Value.Usage.Notes);

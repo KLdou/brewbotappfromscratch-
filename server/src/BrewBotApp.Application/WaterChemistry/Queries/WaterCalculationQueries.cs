@@ -1156,7 +1156,9 @@ public sealed class WaterCalculationQueries : IWaterCalculationQueries
             return null;
         }
 
-        return Enum.TryParse<ChlorideSulfatePreference>(raw, ignoreCase: true, out var parsed)
+        return
+            Enum.TryParse<ChlorideSulfatePreference>(raw, ignoreCase: true, out var parsed)
+            && Enum.IsDefined(parsed)
             ? parsed
             : null;
     }
@@ -1168,7 +1170,9 @@ public sealed class WaterCalculationQueries : IWaterCalculationQueries
             return null;
         }
 
-        return Enum.TryParse<VolumeCheckpoint>(raw, ignoreCase: true, out var parsed)
+        return
+            Enum.TryParse<VolumeCheckpoint>(raw, ignoreCase: true, out var parsed)
+            && Enum.IsDefined(parsed)
             ? parsed
             : null;
     }

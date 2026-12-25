@@ -80,7 +80,7 @@ public sealed partial class BrewSessionUsageWriteRepository
                     );
                 }
 
-                effectiveChoices = [new(clar.PoolKey, legacyTarget)];
+                effectiveChoices = [.. clar.ResolvedChoicePrefix, new(clar.PoolKey, legacyTarget)];
                 projResult = await this.BuildUsageProjectionAsync(
                     projRequest with
                     {

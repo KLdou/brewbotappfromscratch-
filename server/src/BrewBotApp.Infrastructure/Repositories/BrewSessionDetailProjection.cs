@@ -35,7 +35,7 @@ public static class BrewSessionDetailProjection
             || root.FrozenRevision.OwnerId != expectedOwnerId
             || root.FrozenRevision.PlanId != root.BrewPlanId
             || root.FrozenRevision.RevisionNumber < 1
-            || string.IsNullOrEmpty(root.FrozenRevision.NameSnapshot?.Trim(' '))
+            || string.IsNullOrWhiteSpace(root.FrozenRevision.NameSnapshot)
         )
         {
             return new QueryError(QueryFailureKind.InvalidData, "PlanRevisionId");

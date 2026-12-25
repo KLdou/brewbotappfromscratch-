@@ -628,9 +628,20 @@ public sealed class YeastPitchingCalculator : IYeastPitchingCalculator
         else if (inoculationRate < braukaiserZeroGrowthThreshold)
         {
             baseYieldPerGram = braukaiserIntercept - (braukaiserSlope * inoculationRate);
-            if (baseYieldPerGram < 0m)
+            if (baseYieldPerGram <= 0m)
             {
                 baseYieldPerGram = 0m;
+                warnings.Add(
+                    new CalculationDiagnostic(
+                        DiagnosticCodes.HighInoculationZeroGrowthWarning,
+                        DiagnosticSeverity.Warning,
+                        nameof(request.StarterVolumeMl),
+                        string.Create(
+                            CultureInfo.InvariantCulture,
+                            $"Inoculation rate ({inoculationRate:0.##} B cells / g extract) yields 0 net cell growth under the Braukaiser model. Increase starter volume."
+                        )
+                    )
+                );
             }
         }
         else

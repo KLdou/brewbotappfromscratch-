@@ -48,12 +48,10 @@ internal static class WaterSaltInventoryClassifier
             }
 
             SaltType? resolvedSalt = null;
-            var hasExplicitBinding = false;
 
             if (byItem.TryGetValue(package.InventoryItemId, out var boundByItem))
             {
                 resolvedSalt = boundByItem;
-                hasExplicitBinding = true;
             }
             else if (
                 package.CanonicalIngredientId.HasValue
@@ -64,7 +62,6 @@ internal static class WaterSaltInventoryClassifier
             )
             {
                 resolvedSalt = boundByCanon;
-                hasExplicitBinding = true;
             }
             else if (
                 TryClassifyByMetadata(
@@ -92,11 +89,6 @@ internal static class WaterSaltInventoryClassifier
 
             if (!resolvedSalt.HasValue)
             {
-                if (hasExplicitBinding)
-                {
-                    continue;
-                }
-
                 continue;
             }
 

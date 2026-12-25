@@ -205,6 +205,8 @@ internal static class BrewSessionPostBrewValidation
                 || entry.FilledCount < 1
                 || entry.NominalVolumeMl <= 0m
                 || entry.NominalVolumeMl > MaxVolumeMl
+                || decimal.Round(entry.NominalVolumeMl, 6, MidpointRounding.AwayFromZero)
+                    != entry.NominalVolumeMl
             )
             {
                 normalized = [];

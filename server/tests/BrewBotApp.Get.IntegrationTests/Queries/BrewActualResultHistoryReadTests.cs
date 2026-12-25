@@ -55,6 +55,7 @@ public sealed class BrewActualResultHistoryReadTests(PersistentGetFixture fixtur
         Assert.InRange(recorder.SelectCount, 1, 3);
 
         // Split the tied CreatedAt (11:30 UTC) across two single-item pages
+        recorder.AssertZeroMutations();
         recorder.Reset();
         var tiePage1 = await queries.ListHistoryAsync(
             new BrewActualResultHistoryQuery(
@@ -87,6 +88,7 @@ public sealed class BrewActualResultHistoryReadTests(PersistentGetFixture fixtur
         );
 
         // Beyond-end offset returns empty page with exact TotalRows
+        recorder.AssertZeroMutations();
         recorder.Reset();
         var beyondEnd = await queries.ListHistoryAsync(
             new BrewActualResultHistoryQuery(

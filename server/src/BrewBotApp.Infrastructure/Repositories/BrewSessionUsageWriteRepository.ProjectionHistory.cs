@@ -253,7 +253,11 @@ public sealed partial class BrewSessionUsageWriteRepository
                     g => g.Select(x => (x.ReservationId, x.PlanIngredientId)).Distinct().ToList()
                 );
 
-            foreach (var row in activeRows.Where(r => !r.PlanIngredientId.HasValue))
+            foreach (
+                var row in activeRows
+                    .Where(r => !r.PlanIngredientId.HasValue)
+                    .OrderBy(r => r.UsageId)
+            )
             {
                 var rev1OpId = rev1ByUsageId[row.UsageId];
                 if (!eventsByOp.TryGetValue(rev1OpId, out var matches) || matches.Count == 0)

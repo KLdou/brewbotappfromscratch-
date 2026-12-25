@@ -20,6 +20,7 @@ public sealed class CanonicalHierarchyRepository : ICanonicalHierarchyRepository
     )
     {
         ArgumentNullException.ThrowIfNull(ingredientKinds);
+        cancellationToken.ThrowIfCancellationRequested();
         if (ingredientKinds.Count == 0)
         {
             return [];
@@ -27,6 +28,7 @@ public sealed class CanonicalHierarchyRepository : ICanonicalHierarchyRepository
 
         return await this
             .unitOfWork.GetTable<CanonicalIngredientRow>()
+            .AsNoTracking()
             .Where(x => ingredientKinds.Contains(x.Kind))
             .Select(x => new CanonicalHierarchyNode(x.Id, x.ParentId, x.Kind, x.Name))
             .ToListAsync(cancellationToken);

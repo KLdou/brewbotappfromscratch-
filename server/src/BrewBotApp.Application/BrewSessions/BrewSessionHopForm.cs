@@ -8,8 +8,9 @@ internal static class BrewSessionHopForm
         form?.Trim().ToLowerInvariant() switch
         {
             "pellet" or "pellets" => HopForm.Pellet,
-            "plug" => HopForm.Plug,
-            "whole" or "wholecone" or "wholeleaf" or "cone" or "leaf" => HopForm.WholeLeaf,
+            "plug" or "plugs" => HopForm.Plug,
+            "whole" or "wholecone" or "wholeleaf" or "whole leaf" or "cone" or "cones" or "leaf" =>
+                HopForm.WholeLeaf,
             _ => null,
         };
 }

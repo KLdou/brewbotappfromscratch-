@@ -527,7 +527,7 @@ public static class BrewMeasurementWriteValidation
             if (
                 utc.Ticks % 10L != 0
                 || utc < BrewSessionValidation.MinTimestampUtc
-                || utc > BrewSessionValidation.MaxTimestampUtc
+                || utc >= BrewSessionValidation.MaxTimestampExclusiveUtc
             )
             {
                 error = new CommandError(CommandFailureKind.InvalidRequest, "ObservedAt");

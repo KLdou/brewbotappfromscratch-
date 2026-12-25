@@ -315,11 +315,17 @@ internal static class BrewSessionUsageAuditSnapshots
             || remainingAllocatable != totalOutgoing - alreadyAllocated
             || outerInventoryItemId != itemId
             || !string.Equals(outerUnit, unit, StringComparison.Ordinal)
+            || string.Equals(txKind, "BrewUsage", StringComparison.Ordinal)
+            || string.Equals(txKind, "Receipt", StringComparison.Ordinal)
+            || string.Equals(txKind, "Purchase", StringComparison.Ordinal)
+            || string.Equals(txKind, "Return", StringComparison.Ordinal)
             || usage is null
             || usage.Amount <= 0m
             || usage.Amount > remainingAllocatable
             || usage.InventoryItemId != itemId
             || !string.Equals(usage.Unit, unit, StringComparison.Ordinal)
+            || !string.Equals(usage.OriginalName, pkgName, StringComparison.Ordinal)
+            || usage.OccurredAt != occurredAt
         )
         {
             return false;

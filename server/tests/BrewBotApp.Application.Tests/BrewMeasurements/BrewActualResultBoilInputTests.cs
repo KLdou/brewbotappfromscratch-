@@ -181,7 +181,9 @@ public sealed class BrewActualResultBoilInputTests
         var ok = calc.Calculate(BaseFactsWithUsages(hop1, externalOtherStep));
         Assert.True(ok.IsSuccess);
         Assert.Equal(41.52m, ok.Value!.Ibu);
-        Assert.Single(ok.Value.UsageInputs);
+        var okInput = Assert.Single(ok.Value.UsageInputs);
+        Assert.Equal(hop1.UsageId, okInput.UsageId);
+        Assert.Equal(hop1.RevisionId, okInput.UsageRevisionId);
 
         var externalBoilStepConflict = externalOtherStep with { EventStepId = BoilStepId };
         var conflict = calc.Calculate(BaseFactsWithUsages(hop1, externalBoilStepConflict));
@@ -191,7 +193,14 @@ public sealed class BrewActualResultBoilInputTests
             $"USAGE_BOIL_STEP_CONFLICT:{externalBoilStepConflict.UsageId:D}",
             conflict.Value.MissingInputCodes
         );
-        Assert.Equal(2, conflict.Value.UsageInputs.Count);
+        Assert.Equal(
+            new HashSet<(Guid, Guid)>
+            {
+                (hop1.UsageId, hop1.RevisionId),
+                (externalBoilStepConflict.UsageId, externalBoilStepConflict.RevisionId),
+            },
+            conflict.Value.UsageInputs.Select(x => (x.UsageId, x.UsageRevisionId)).ToHashSet()
+        );
     }
 
     [Fact]

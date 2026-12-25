@@ -141,8 +141,8 @@ $roundTripCoverageReport = Join-Path $artifactDirectory 'roundtrip-coverage.json
 try {
     $coverage = Get-Content -LiteralPath $coveragePath -Raw | ConvertFrom-Json
     $roundTripChild = if ($null -ne $verification) { $verification.Children | Where-Object Name -eq 'roundtrip' | Select-Object -First 1 } else { $null }
-    if ($null -eq $roundTripChild -or -not $roundTripChild.Passed) {
-        throw 'Round-trip child run did not produce valid passing TRX evidence.'
+    if ($null -eq $roundTripChild -or $null -eq $roundTripChild.PassedTestNames) {
+        throw 'Round-trip child run did not produce readable TRX evidence.'
     }
     $passedNames = @($roundTripChild.PassedTestNames)
     $missingProof = @($coverage.tables | Where-Object {
@@ -153,7 +153,7 @@ try {
         expectedTableCount        = @($coverage.tables).Count
         passedRoundTripTestNames  = @($passedNames | Sort-Object -Unique)
         missingPassingProofTables = $missingProof
-        passed                    = (@($coverage.tables).Count -eq 74 -and $missingProof.Count -eq 0)
+        passed                    = ([bool]$roundTripChild.Passed -and @($coverage.tables).Count -eq 74 -and $missingProof.Count -eq 0)
     }
     $coverageResult | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $roundTripCoverageReport
     $roundTripCoverageExit = if ($coverageResult.passed) { 0 } else { 1 }

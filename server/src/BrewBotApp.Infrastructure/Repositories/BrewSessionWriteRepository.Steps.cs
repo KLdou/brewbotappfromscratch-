@@ -601,6 +601,7 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
         string requestHash,
         long expectedSessionConcurrencyVersion,
         Guid brewSessionId,
+        Guid stepId,
         string auditAction,
         IUnitOfWorkTransaction transaction,
         CancellationToken cancellationToken
@@ -648,7 +649,12 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
                 BrewSessionAuditSnapshots.TryParseStepTransitionAudit,
                 cancellationToken
             );
-        if (!ok || payload is null || payload.BrewSessionId != brewSessionId)
+        if (
+            !ok
+            || payload is null
+            || payload.BrewSessionId != brewSessionId
+            || payload.UpdatedStep.StepId != stepId
+        )
         {
             return await RollbackCleanAndFailAsync<BrewSessionStepTransitionResult>(
                 transaction,
@@ -706,6 +712,7 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
             requestHash,
             expectedSessionConcurrencyVersion,
             brewSessionId,
+            stepId,
             auditAction,
             transaction,
             cancellationToken

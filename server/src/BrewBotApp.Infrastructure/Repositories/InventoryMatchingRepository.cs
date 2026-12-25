@@ -212,6 +212,7 @@ public sealed class InventoryMatchingRepository : IInventoryMatchingRepository
                     && r.InventoryItemId != null
                     && item != null
                     && item.ArchivedAt == null
+                    && item.InitialUnit == unit
                     && packageIdArray.Contains(r.InventoryItemId.Value)
                 )
                 || (

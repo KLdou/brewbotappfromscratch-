@@ -2158,7 +2158,10 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
         }
 
         var trimmed = raw.Trim();
-        if (string.Equals(trimmed, "Pellet", StringComparison.OrdinalIgnoreCase))
+        if (
+            string.Equals(trimmed, "Pellet", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "Pellets", StringComparison.OrdinalIgnoreCase)
+        )
         {
             return HopForm.Pellet;
         }
@@ -2170,7 +2173,9 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
 
         if (
             string.Equals(trimmed, "WholeLeaf", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "WholeCone", StringComparison.OrdinalIgnoreCase)
             || string.Equals(trimmed, "Whole", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "Cone", StringComparison.OrdinalIgnoreCase)
             || string.Equals(trimmed, "Leaf", StringComparison.OrdinalIgnoreCase)
         )
         {

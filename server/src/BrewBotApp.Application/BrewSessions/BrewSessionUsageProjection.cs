@@ -872,6 +872,7 @@ public static class BrewSessionUsageProjection
     )
     {
         byId = new Dictionary<Guid, ReservationSnapshot>(reservations.Count);
+        var seenPlanIngredients = new HashSet<(Guid BrewPlanId, Guid PlanIngredientId)>();
         planSchedules = new Dictionary<Guid, BrewSessionUsageProjectionOrdering.PlanSchedule>();
         error = null;
 
@@ -991,6 +992,15 @@ public static class BrewSessionUsageProjection
             if (!byId.TryAdd(r.ReservationId, r))
             {
                 error = Invalid("DuplicateReservationId", nameof(ProjectionInput.Reservations));
+                return false;
+            }
+
+            if (!seenPlanIngredients.Add((r.BrewPlanId, r.PlanIngredientId)))
+            {
+                error = Invalid(
+                    "DuplicatePlanIngredientReservation",
+                    nameof(ProjectionInput.Reservations)
+                );
                 return false;
             }
 

@@ -378,11 +378,58 @@ public sealed class ActualResultGetSeedTests
             CreatedAt = template.CreatedAt,
         };
 
+        var sampleOnlyNullRow = new MeasurementRevisionRow
+        {
+            Id = Guid.Parse("00000099-0000-0000-0000-000000000103"),
+            UserId = template.UserId,
+            MeasurementId = template.MeasurementId,
+            BrewSessionId = template.BrewSessionId,
+            RevisionNumber = 101,
+            OperationId = template.OperationId,
+            RawValue = template.RawValue,
+            RawUnit = template.RawUnit,
+            Stage = template.Stage,
+            Method = template.Method,
+            TemperatureC = null,
+            CalibrationTemperatureC = 20m,
+            ObservedOn = template.ObservedOn,
+            ObservedAt = template.ObservedAt,
+            ObservedTimeZone = template.ObservedTimeZone,
+            TimePrecision = template.TimePrecision,
+            FermentationContext = template.FermentationContext,
+            IsVoid = false,
+            CreatedAt = template.CreatedAt,
+        };
+        var calibrationOnlyNullRow = new MeasurementRevisionRow
+        {
+            Id = Guid.Parse("00000099-0000-0000-0000-000000000104"),
+            UserId = template.UserId,
+            MeasurementId = template.MeasurementId,
+            BrewSessionId = template.BrewSessionId,
+            RevisionNumber = 102,
+            OperationId = template.OperationId,
+            RawValue = template.RawValue,
+            RawUnit = template.RawUnit,
+            Stage = template.Stage,
+            Method = template.Method,
+            TemperatureC = 18m,
+            CalibrationTemperatureC = null,
+            ObservedOn = template.ObservedOn,
+            ObservedAt = template.ObservedAt,
+            ObservedTimeZone = template.ObservedTimeZone,
+            TimePrecision = template.TimePrecision,
+            FermentationContext = template.FermentationContext,
+            IsVoid = false,
+            CreatedAt = template.CreatedAt,
+        };
+
         using var batch = new NpgsqlBatch { EnableErrorBarriers = false };
         ActualResultGetSeed.AddMeasurementRevision(batch, distinctRow);
         ActualResultGetSeed.AddMeasurementRevision(batch, nullRow);
+        ActualResultGetSeed.AddMeasurementRevision(batch, sampleOnlyNullRow);
+        ActualResultGetSeed.AddMeasurementRevision(batch, calibrationOnlyNullRow);
 
-        Assert.Equal(2, batch.BatchCommands.Count);
+        Assert.Equal(4, batch.BatchCommands.Count);
 
         var distinctCmd = (NpgsqlBatchCommand)batch.BatchCommands[0];
         var (distinctCols, distinctVals) = ParseInsertColumnsAndValues(
@@ -410,6 +457,33 @@ public sealed class ActualResultGetSeedTests
         );
         Assert.Equal(DBNull.Value, nullCmd.Parameters["temperature_c"].Value);
         Assert.Equal(DBNull.Value, nullCmd.Parameters["calibration_temperature_c"].Value);
+
+        var sampleOnlyNullCmd = (NpgsqlBatchCommand)batch.BatchCommands[2];
+        Assert.Equal(
+            NpgsqlDbType.Numeric,
+            sampleOnlyNullCmd.Parameters["temperature_c"].NpgsqlDbType
+        );
+        Assert.Equal(
+            NpgsqlDbType.Numeric,
+            sampleOnlyNullCmd.Parameters["calibration_temperature_c"].NpgsqlDbType
+        );
+        Assert.Equal(DBNull.Value, sampleOnlyNullCmd.Parameters["temperature_c"].Value);
+        Assert.Equal(20m, sampleOnlyNullCmd.Parameters["calibration_temperature_c"].Value);
+
+        var calibrationOnlyNullCmd = (NpgsqlBatchCommand)batch.BatchCommands[3];
+        Assert.Equal(
+            NpgsqlDbType.Numeric,
+            calibrationOnlyNullCmd.Parameters["temperature_c"].NpgsqlDbType
+        );
+        Assert.Equal(
+            NpgsqlDbType.Numeric,
+            calibrationOnlyNullCmd.Parameters["calibration_temperature_c"].NpgsqlDbType
+        );
+        Assert.Equal(18m, calibrationOnlyNullCmd.Parameters["temperature_c"].Value);
+        Assert.Equal(
+            DBNull.Value,
+            calibrationOnlyNullCmd.Parameters["calibration_temperature_c"].Value
+        );
     }
 
     private static (string[] Columns, string[] Values) ParseInsertColumnsAndValues(
