@@ -1,3 +1,4 @@
+using BrewBotApp.Application.BrewMeasurements;
 using BrewBotApp.Application.BrewPlans;
 using BrewBotApp.Application.BrewSessions.Models.Queries;
 using BrewBotApp.Application.BrewSessions.Models.Results;
@@ -26,11 +27,13 @@ public sealed class BrewSessionAnalysisQueries : IBrewSessionAnalysisQueries
     private readonly IQueryAccessService queryAccessService;
     private readonly IBrewSessionAnalysisReadRepository readRepository;
     private readonly IBrewRecipeAndBatchCalculator recipeCalculator;
+    private readonly IBrewMeasurementCorrectionService measurementCorrectionService;
 
     public BrewSessionAnalysisQueries(
         IQueryAccessService queryAccessService,
         IBrewSessionAnalysisReadRepository readRepository,
-        IBrewRecipeAndBatchCalculator recipeCalculator
+        IBrewRecipeAndBatchCalculator recipeCalculator,
+        IBrewMeasurementCorrectionService measurementCorrectionService
     )
     {
         this.queryAccessService =
@@ -39,6 +42,9 @@ public sealed class BrewSessionAnalysisQueries : IBrewSessionAnalysisQueries
             readRepository ?? throw new ArgumentNullException(nameof(readRepository));
         this.recipeCalculator =
             recipeCalculator ?? throw new ArgumentNullException(nameof(recipeCalculator));
+        this.measurementCorrectionService =
+            measurementCorrectionService
+            ?? throw new ArgumentNullException(nameof(measurementCorrectionService));
     }
 
     public async Task<QueryResult<BrewSessionActualForecast>> ForecastActualCompositionAsync(
@@ -203,7 +209,8 @@ public sealed class BrewSessionAnalysisQueries : IBrewSessionAnalysisQueries
         var forecast = BrewSessionActualForecastCalculator.Compute(
             sourceResult.Value!,
             normalizedQuery,
-            this.recipeCalculator
+            this.recipeCalculator,
+            this.measurementCorrectionService
         );
         return QueryResult<BrewSessionActualForecast>.Success(forecast);
     }

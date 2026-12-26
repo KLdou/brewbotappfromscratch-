@@ -10,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BrewBotApp.Infrastructure.Repositories;
 
-public sealed class BrewSessionAnalysisReadRepository : IBrewSessionAnalysisReadRepository
+public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnalysisReadRepository
 {
     private readonly IUnitOfWork unitOfWork;
 
@@ -277,6 +277,9 @@ public sealed class BrewSessionAnalysisReadRepository : IBrewSessionAnalysisRead
             );
         }
 
+        var (selectedPreBoilGravity, selectedPreBoilVolume, measurementDiagnostics) =
+            await this.LoadPreBoilMeasurementsAsync(ownerId, session.Id, cancellationToken);
+
         return QueryResult<BrewSessionForecastSourceContext>.Success(
             new BrewSessionForecastSourceContext(
                 session.Id,
@@ -295,7 +298,10 @@ public sealed class BrewSessionAnalysisReadRepository : IBrewSessionAnalysisRead
                 revision.EfficiencyBasis,
                 PlanKettleLossMl: null,
                 YeastApparentAttenuationPercent: null,
-                forecastUsages
+                forecastUsages,
+                SelectedPreBoilGravity: selectedPreBoilGravity,
+                SelectedPreBoilVolume: selectedPreBoilVolume,
+                MeasurementDiagnostics: measurementDiagnostics
             )
         );
     }

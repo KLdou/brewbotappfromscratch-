@@ -43,5 +43,8 @@ public sealed record BrewSessionForecastSourceContext(
     string? PlanEfficiencyBasis,
     decimal? PlanKettleLossMl,
     decimal? YeastApparentAttenuationPercent,
-    IReadOnlyList<BrewSessionForecastUsageInput> Usages
+    IReadOnlyList<BrewSessionForecastUsageInput> Usages,
+    BrewSessionForecastMeasurement? SelectedPreBoilGravity = null,
+    BrewSessionForecastMeasurement? SelectedPreBoilVolume = null,
+    IReadOnlyList<string>? MeasurementDiagnostics = null
 );

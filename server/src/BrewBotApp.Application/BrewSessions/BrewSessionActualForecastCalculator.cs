@@ -1,4 +1,6 @@
 using System.Globalization;
+using BrewBotApp.Application.BrewMeasurements;
+using BrewBotApp.Application.BrewMeasurements.Models.Results;
 using BrewBotApp.Application.BrewSessions.Models.Queries;
 using BrewBotApp.Application.BrewSessions.Models.Results;
 using BrewBotApp.BrewingCalculations.Common;
@@ -11,7 +13,8 @@ public static class BrewSessionActualForecastCalculator
     public static BrewSessionActualForecast Compute(
         BrewSessionForecastSourceContext source,
         BrewSessionActualForecastQuery query,
-        IBrewRecipeAndBatchCalculator recipeCalculator
+        IBrewRecipeAndBatchCalculator recipeCalculator,
+        IBrewMeasurementCorrectionService? measurementCorrectionService = null
     )
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -65,6 +68,17 @@ public static class BrewSessionActualForecastCalculator
         var diagnostics = new List<string>();
         var excludedIds = new List<Guid>();
 
+        if (source.MeasurementDiagnostics is { Count: > 0 })
+        {
+            foreach (var diag in source.MeasurementDiagnostics)
+            {
+                if (!string.IsNullOrWhiteSpace(diag))
+                {
+                    diagnostics.Add(diag);
+                }
+            }
+        }
+
         if (source.Usages.Count == 0)
         {
             diagnostics.Add("NoActualIngredients");
@@ -96,7 +110,7 @@ public static class BrewSessionActualForecastCalculator
                 ibuMethodStr,
                 false,
                 assumptions,
-                diagnostics,
+                diagnostics.Distinct(StringComparer.Ordinal).ToArray(),
                 excludedIds
             );
         }
@@ -310,7 +324,14 @@ public static class BrewSessionActualForecastCalculator
                     query.YeastApparentAttenuationPercent ?? source.YeastApparentAttenuationPercent;
                 var recordedAttenuationAssumption = effectiveAttenuation.HasValue;
 
-                AppendAppliedInputAssumptions(query, source, assumptions);
+                var resolvedInputs = ResolvePreBoilInputs(
+                    query,
+                    source,
+                    measurementCorrectionService,
+                    diagnostics
+                );
+
+                AppendAppliedInputAssumptions(query, source, resolvedInputs, assumptions);
 
                 var summary = recipeCalculator.CalculateRecipeSummary(
                     new RecipeSummaryRequest(
@@ -321,9 +342,9 @@ public static class BrewSessionActualForecastCalculator
                         EfficiencyBasis: effBasisEnum,
                         EfficiencySource: effAssumptionSource,
                         KettleLossMl: kettleLossMl,
-                        BoilGravitySg: query.BoilGravitySg,
-                        BoilGravityBrix: query.BoilGravityBrix,
-                        PreBoilVolumeMl: query.PreBoilVolumeMl,
+                        BoilGravitySg: resolvedInputs.BoilGravitySg,
+                        BoilGravityBrix: resolvedInputs.BoilGravityBrix,
+                        PreBoilVolumeMl: resolvedInputs.PreBoilVolumeMl,
                         YeastApparentAttenuationPercent: effectiveAttenuation,
                         IbuMethod: ibuMethodEnum
                     )
@@ -518,13 +539,331 @@ public static class BrewSessionActualForecastCalculator
         }
     }
 
+    private const decimal minBoilGravitySg = 0.980m;
+    private const decimal maxBoilGravitySg = 1.250m;
+    private const decimal minBoilGravityBrix = -5m;
+    private const decimal maxBoilGravityBrix = 50m;
+    private const decimal minPreBoilVolumeMl = 0.000001m;
+    private const decimal maxPreBoilVolumeMl = 999_999_999_999.999999m;
+
+    private sealed record ResolvedPreBoilInputs(
+        decimal? BoilGravitySg,
+        decimal? BoilGravityBrix,
+        decimal? PreBoilVolumeMl,
+        BrewSessionForecastAssumption? SelectedGravityAssumption,
+        BrewSessionForecastAssumption? SelectedVolumeAssumption,
+        bool GravityFromExplicit,
+        bool GravityFromSelectedMeasurement
+    );
+
+    private static ResolvedPreBoilInputs ResolvePreBoilInputs(
+        BrewSessionActualForecastQuery query,
+        BrewSessionForecastSourceContext source,
+        IBrewMeasurementCorrectionService? correctionService,
+        List<string> diagnostics
+    )
+    {
+        if (query.BoilGravitySg.HasValue || query.BoilGravityBrix.HasValue)
+        {
+            return new ResolvedPreBoilInputs(
+                query.BoilGravitySg,
+                query.BoilGravityBrix,
+                query.PreBoilVolumeMl,
+                SelectedGravityAssumption: null,
+                SelectedVolumeAssumption: null,
+                GravityFromExplicit: true,
+                GravityFromSelectedMeasurement: false
+            );
+        }
+
+        decimal? selectedGravSg = null;
+        decimal? selectedGravBrix = null;
+        BrewSessionForecastAssumption? selectedGravAssumption = null;
+
+        if (source.SelectedPreBoilGravity is { } selectedGrav)
+        {
+            if (
+                TryResolveSelectedGravity(
+                    selectedGrav,
+                    correctionService,
+                    diagnostics,
+                    out selectedGravSg,
+                    out selectedGravBrix,
+                    out selectedGravAssumption
+                )
+            )
+            {
+                return new ResolvedPreBoilInputs(
+                    selectedGravSg,
+                    selectedGravBrix,
+                    query.PreBoilVolumeMl,
+                    selectedGravAssumption,
+                    SelectedVolumeAssumption: null,
+                    GravityFromExplicit: false,
+                    GravityFromSelectedMeasurement: true
+                );
+            }
+        }
+
+        if (query.PreBoilVolumeMl.HasValue)
+        {
+            return new ResolvedPreBoilInputs(
+                BoilGravitySg: null,
+                BoilGravityBrix: null,
+                PreBoilVolumeMl: query.PreBoilVolumeMl.Value,
+                SelectedGravityAssumption: null,
+                SelectedVolumeAssumption: null,
+                GravityFromExplicit: false,
+                GravityFromSelectedMeasurement: false
+            );
+        }
+
+        if (
+            source.SelectedPreBoilVolume is { } selectedVol
+            && TryResolveSelectedVolume(
+                selectedVol,
+                correctionService,
+                diagnostics,
+                out var resolvedVolumeMl,
+                out var selectedVolAssumption
+            )
+        )
+        {
+            return new ResolvedPreBoilInputs(
+                BoilGravitySg: null,
+                BoilGravityBrix: null,
+                PreBoilVolumeMl: resolvedVolumeMl,
+                SelectedGravityAssumption: null,
+                SelectedVolumeAssumption: selectedVolAssumption,
+                GravityFromExplicit: false,
+                GravityFromSelectedMeasurement: false
+            );
+        }
+
+        return new ResolvedPreBoilInputs(
+            BoilGravitySg: null,
+            BoilGravityBrix: null,
+            PreBoilVolumeMl: null,
+            SelectedGravityAssumption: null,
+            SelectedVolumeAssumption: null,
+            GravityFromExplicit: false,
+            GravityFromSelectedMeasurement: false
+        );
+    }
+
+    private static bool TryResolveSelectedGravity(
+        BrewSessionForecastMeasurement selected,
+        IBrewMeasurementCorrectionService? correctionService,
+        List<string> diagnostics,
+        out decimal? gravitySg,
+        out decimal? gravityBrix,
+        out BrewSessionForecastAssumption? assumption
+    )
+    {
+        gravitySg = null;
+        gravityBrix = null;
+        assumption = null;
+
+        if (!ValidateSelectedMeasurement(selected, "PreBoilGravity", diagnostics))
+        {
+            return false;
+        }
+
+        if (correctionService is null)
+        {
+            diagnostics.Add("SelectedMeasurementCorrectionServiceUnavailable:PreBoilGravity");
+            return false;
+        }
+
+        var outcome = correctionService.ComputeCorrection(selected.Input, selectedOg: null);
+        if (
+            outcome is null
+            || outcome.MeasurementRevisionId != selected.RevisionId
+            || !string.Equals(outcome.State, "Calculated", StringComparison.Ordinal)
+            || !outcome.CorrectedValue.HasValue
+        )
+        {
+            diagnostics.Add("SelectedMeasurementCorrectionUnavailable:PreBoilGravity");
+            if (!string.IsNullOrWhiteSpace(outcome?.UnavailableReason))
+            {
+                diagnostics.Add(
+                    $"SelectedMeasurementCorrectionReason:PreBoilGravity:{outcome.UnavailableReason}"
+                );
+            }
+
+            return false;
+        }
+
+        var correctedValue = outcome.CorrectedValue.Value;
+        var notes = FormatSelectedMeasurementNotes(selected, outcome);
+        if (string.Equals(outcome.CorrectedUnit, "SG", StringComparison.Ordinal))
+        {
+            if (correctedValue < minBoilGravitySg || correctedValue > maxBoilGravitySg)
+            {
+                diagnostics.Add("SelectedMeasurementOutOfRange:PreBoilGravity");
+                return false;
+            }
+
+            gravitySg = correctedValue;
+            assumption = new BrewSessionForecastAssumption(
+                "BoilGravitySg",
+                string.Create(CultureInfo.InvariantCulture, $"{correctedValue:0.############} SG"),
+                "SelectedMeasurement",
+                notes
+            );
+            return true;
+        }
+
+        if (string.Equals(outcome.CorrectedUnit, "Brix", StringComparison.Ordinal))
+        {
+            if (correctedValue < minBoilGravityBrix || correctedValue > maxBoilGravityBrix)
+            {
+                diagnostics.Add("SelectedMeasurementOutOfRange:PreBoilGravity");
+                return false;
+            }
+
+            gravityBrix = correctedValue;
+            assumption = new BrewSessionForecastAssumption(
+                "BoilGravityBrix",
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{correctedValue:0.############} °Brix"
+                ),
+                "SelectedMeasurement",
+                notes
+            );
+            return true;
+        }
+
+        diagnostics.Add("SelectedMeasurementUnsupportedUnit:PreBoilGravity");
+        return false;
+    }
+
+    private static bool TryResolveSelectedVolume(
+        BrewSessionForecastMeasurement selected,
+        IBrewMeasurementCorrectionService? correctionService,
+        List<string> diagnostics,
+        out decimal? volumeMl,
+        out BrewSessionForecastAssumption? assumption
+    )
+    {
+        volumeMl = null;
+        assumption = null;
+
+        if (!ValidateSelectedMeasurement(selected, "PreBoilVolume", diagnostics))
+        {
+            return false;
+        }
+
+        if (correctionService is null)
+        {
+            diagnostics.Add("SelectedMeasurementCorrectionServiceUnavailable:PreBoilVolume");
+            return false;
+        }
+
+        var outcome = correctionService.ComputeCorrection(selected.Input, selectedOg: null);
+        if (
+            outcome is null
+            || outcome.MeasurementRevisionId != selected.RevisionId
+            || !string.Equals(outcome.State, "Calculated", StringComparison.Ordinal)
+            || !outcome.CorrectedValue.HasValue
+        )
+        {
+            diagnostics.Add("SelectedMeasurementCorrectionUnavailable:PreBoilVolume");
+            if (!string.IsNullOrWhiteSpace(outcome?.UnavailableReason))
+            {
+                diagnostics.Add(
+                    $"SelectedMeasurementCorrectionReason:PreBoilVolume:{outcome.UnavailableReason}"
+                );
+            }
+
+            return false;
+        }
+
+        if (!string.Equals(outcome.CorrectedUnit, "ml", StringComparison.Ordinal))
+        {
+            diagnostics.Add("SelectedMeasurementUnsupportedUnit:PreBoilVolume");
+            return false;
+        }
+
+        var rawMl = outcome.CorrectedValue.Value;
+        if (rawMl < minPreBoilVolumeMl || rawMl > maxPreBoilVolumeMl)
+        {
+            diagnostics.Add("SelectedMeasurementOutOfRange:PreBoilVolume");
+            return false;
+        }
+
+        var normalizedMl = Math.Round(rawMl, 6, MidpointRounding.AwayFromZero);
+        if (normalizedMl < minPreBoilVolumeMl || normalizedMl > maxPreBoilVolumeMl)
+        {
+            diagnostics.Add("SelectedMeasurementOutOfRange:PreBoilVolume");
+            return false;
+        }
+
+        volumeMl = normalizedMl;
+        assumption = new BrewSessionForecastAssumption(
+            "PreBoilVolumeMl",
+            string.Create(CultureInfo.InvariantCulture, $"{normalizedMl:0.######} ml"),
+            "SelectedMeasurement",
+            FormatSelectedMeasurementNotes(selected, outcome)
+        );
+        return true;
+    }
+
+    private static bool ValidateSelectedMeasurement(
+        BrewSessionForecastMeasurement selected,
+        string role,
+        List<string> diagnostics
+    )
+    {
+        if (
+            selected.MeasurementId == Guid.Empty
+            || selected.RevisionId == Guid.Empty
+            || selected.Input is null
+            || selected.Input.RevisionId != selected.RevisionId
+        )
+        {
+            diagnostics.Add($"SelectedMeasurementInvalid:{role}");
+            return false;
+        }
+
+        if (
+            !BrewMeasurementRoleRules.IsCompatible(
+                role,
+                selected.Input.Kind,
+                selected.Input.Stage,
+                selected.Input.FermentationContext
+            )
+        )
+        {
+            diagnostics.Add($"SelectedMeasurementIncompatible:{role}");
+            return false;
+        }
+
+        return true;
+    }
+
+    private static string FormatSelectedMeasurementNotes(
+        BrewSessionForecastMeasurement selected,
+        BrewMeasurementCorrectionOutcome outcome
+    ) =>
+        string.Create(
+            CultureInfo.InvariantCulture,
+            $"MeasurementId={selected.MeasurementId:D}; RevisionId={selected.RevisionId:D}; Formula={outcome.FormulaKey}@{outcome.FormulaVersion}; Raw={selected.Input.RawValue:0.######} {selected.Input.RawUnit} ({selected.Input.Method})"
+        );
+
     private static void AppendAppliedInputAssumptions(
         BrewSessionActualForecastQuery query,
         BrewSessionForecastSourceContext source,
+        ResolvedPreBoilInputs resolved,
         List<BrewSessionForecastAssumption> assumptions
     )
     {
-        var hasExplicitGravity = query.BoilGravitySg.HasValue || query.BoilGravityBrix.HasValue;
+        var hasResolvedGravity =
+            resolved.GravityFromExplicit || resolved.GravityFromSelectedMeasurement;
+        var supersededGravityNote = resolved.GravityFromExplicit
+            ? "Superseded by explicit boil gravity"
+            : "Superseded by selected pre-boil gravity";
 
         if (query.BoilGravitySg.HasValue)
         {
@@ -560,6 +899,11 @@ public static class BrewSessionActualForecastCalculator
             );
         }
 
+        if (resolved.SelectedGravityAssumption is not null)
+        {
+            assumptions.Add(resolved.SelectedGravityAssumption);
+        }
+
         if (query.PreBoilVolumeMl.HasValue)
         {
             assumptions.Add(
@@ -570,11 +914,15 @@ public static class BrewSessionActualForecastCalculator
                         $"{query.PreBoilVolumeMl.Value:0.######} ml"
                     ),
                     "ExplicitInput",
-                    hasExplicitGravity
-                        ? "Superseded by explicit boil gravity"
+                    hasResolvedGravity
+                        ? supersededGravityNote
                         : "Used to derive boil gravity from known extract when available"
                 )
             );
+        }
+        else if (resolved.SelectedVolumeAssumption is not null)
+        {
+            assumptions.Add(resolved.SelectedVolumeAssumption);
         }
 
         if (query.YeastApparentAttenuationPercent.HasValue)

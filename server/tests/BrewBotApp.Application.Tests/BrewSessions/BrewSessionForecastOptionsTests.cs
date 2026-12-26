@@ -1,3 +1,4 @@
+using BrewBotApp.Application.BrewMeasurements;
 using BrewBotApp.Application.BrewSessions;
 using BrewBotApp.Application.BrewSessions.Models.Queries;
 using BrewBotApp.Application.BrewSessions.Models.Results;
@@ -5,7 +6,9 @@ using BrewBotApp.Application.BrewSessions.Queries;
 using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.BrewingCalculations.Common;
+using BrewBotApp.BrewingCalculations.Measurements;
 using BrewBotApp.BrewingCalculations.Recipes;
+using BrewBotApp.BrewingCalculations.Units;
 
 namespace BrewBotApp.Application.Tests.BrewSessions;
 
@@ -252,7 +255,16 @@ public sealed class BrewSessionForecastOptionsTests
         SpyAnalysisReadRepo repo,
         IBrewRecipeAndBatchCalculator calculator,
         bool canMutateDomain = false
-    ) => new(new QueryAccessService(new ActorFake(userId, canMutateDomain)), repo, calculator);
+    ) =>
+        new(
+            new QueryAccessService(new ActorFake(userId, canMutateDomain)),
+            repo,
+            calculator,
+            new BrewMeasurementCorrectionService(
+                new MeasurementCorrectionCalculator(),
+                new UnitConversionCalculator()
+            )
+        );
 
     private sealed class ActorFake(Guid userId, bool canMutateDomain) : IApplicationActorContext
     {

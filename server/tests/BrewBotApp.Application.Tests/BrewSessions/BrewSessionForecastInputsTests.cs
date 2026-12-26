@@ -1,4 +1,6 @@
 using System.Globalization;
+using BrewBotApp.Application.BrewMeasurements;
+using BrewBotApp.Application.BrewMeasurements.Models.Results;
 using BrewBotApp.Application.BrewSessions;
 using BrewBotApp.Application.BrewSessions.Models.Queries;
 using BrewBotApp.Application.BrewSessions.Models.Results;
@@ -6,7 +8,9 @@ using BrewBotApp.Application.BrewSessions.Queries;
 using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.BrewingCalculations.Common;
+using BrewBotApp.BrewingCalculations.Measurements;
 using BrewBotApp.BrewingCalculations.Recipes;
+using BrewBotApp.BrewingCalculations.Units;
 
 namespace BrewBotApp.Application.Tests.BrewSessions;
 
@@ -604,7 +608,13 @@ public sealed class BrewSessionForecastInputsTests
         Assert.Null(calc.LastSummaryRequest);
 
         // Viewer read succeeds and preserves raw PostBoil planned targets (finding #11)
-        var viewerSut = CreateSut(ownerId, repo, calc, canMutateDomain: false);
+        var viewerSut = CreateSut(
+            ownerId,
+            repo,
+            calc,
+            correctionService: null,
+            canMutateDomain: false
+        );
         var viewerRes = await viewerSut.ForecastActualCompositionAsync(
             new BrewSessionActualForecastQuery(
                 sessionId,
@@ -622,6 +632,497 @@ public sealed class BrewSessionForecastInputsTests
         Assert.True(viewerRes.Value.PredictedIbu is > 0m);
         Assert.True(viewerRes.Value.PredictedFgSg is > 0m);
         Assert.True(viewerRes.Value.PredictedAbvPercent is > 0m);
+    }
+
+    [Fact]
+    public async Task Forecast_uses_corrected_hydrometer_preboil_gravity_over_raw_with_selected_measurement_provenance()
+    {
+        var previous = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = new CultureInfo("ru-RU");
+
+            var malt = CreateMaltUsage(4500m);
+            var hop = CreateHopUsage();
+            var measId = Guid.Parse("55555555-5555-5555-5555-555555555501");
+            var mRevId = Guid.Parse("66666666-6666-6666-6666-666666666601");
+            var selectedGravity = new BrewSessionForecastMeasurement(
+                measId,
+                mRevId,
+                new BrewMeasurementCorrectionInput(
+                    mRevId,
+                    "Density",
+                    RawValue: 1.040m,
+                    RawUnit: "SG",
+                    Method: "Hydrometer",
+                    Stage: "PreBoil",
+                    FermentationContext: "BeforeAlcohol",
+                    TemperatureC: 60m,
+                    InstrumentOffset: 0m,
+                    InstrumentOffsetUnit: "SG",
+                    CalibrationTemperatureC: 20m,
+                    WortCorrectionFactor: null
+                )
+            );
+
+            var calc = new BrewRecipeAndBatchCalculator();
+            var spyCalc = new SpyRecipeCalculator();
+            var corrService = new BrewMeasurementCorrectionService(
+                new MeasurementCorrectionCalculator(),
+                new UnitConversionCalculator()
+            );
+            var expectedCorrected = corrService.ComputeCorrection(selectedGravity.Input);
+            Assert.Equal("Calculated", expectedCorrected.State);
+            Assert.True(expectedCorrected.CorrectedValue > 1.040m);
+
+            var source = CreateSource([malt, hop], yeastAttenuation: 76m) with
+            {
+                SelectedPreBoilGravity = selectedGravity,
+            };
+            var sut = CreateSut(ownerId, new SpyAnalysisReadRepo(source), spyCalc, corrService);
+            var res = await sut.ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId)
+            );
+
+            Assert.True(res.IsSuccess);
+            var forecast = res.Value!;
+            Assert.Equal(
+                expectedCorrected.CorrectedValue,
+                spyCalc.LastSummaryRequest!.BoilGravitySg
+            );
+            Assert.NotEqual(1.040m, spyCalc.LastSummaryRequest.BoilGravitySg);
+            Assert.False(forecast.IsBitternessIncomplete);
+            Assert.True(forecast.PredictedIbu is > 0m);
+            Assert.Empty(forecast.ExcludedUsageIds);
+
+            // Compare against raw 1.040 SG -> corrected hot sample has higher gravity, so lower IBU.
+            var rawRes = await CreateSut(
+                    ownerId,
+                    new SpyAnalysisReadRepo(CreateSource([malt, hop], yeastAttenuation: 76m)),
+                    calc
+                )
+                .ForecastActualCompositionAsync(
+                    new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.040m)
+                );
+            Assert.True(forecast.PredictedIbu < rawRes.Value!.PredictedIbu);
+
+            var assumption = Assert.Single(forecast.Assumptions, a => a.Key == "BoilGravitySg");
+            Assert.Equal("SelectedMeasurement", assumption.Source);
+            Assert.NotEqual("ExplicitInput", assumption.Source);
+            Assert.DoesNotContain(",", assumption.Value, StringComparison.Ordinal);
+            Assert.Contains(measId.ToString("D"), assumption.Notes, StringComparison.Ordinal);
+            Assert.Contains(mRevId.ToString("D"), assumption.Notes, StringComparison.Ordinal);
+            Assert.Contains("hydrometer_temp_lyons", assumption.Notes, StringComparison.Ordinal);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
+    }
+
+    [Fact]
+    public async Task Forecast_uses_corrected_refractometer_brix_and_converted_selected_volume_with_field_precedence()
+    {
+        var malt = CreateMaltUsage(4500m);
+        var hop = CreateHopUsage();
+        var gravMeasId = Guid.Parse("55555555-5555-5555-5555-555555555502");
+        var gravRevId = Guid.Parse("66666666-6666-6666-6666-666666666602");
+        var volMeasId = Guid.Parse("55555555-5555-5555-5555-555555555503");
+        var volRevId = Guid.Parse("66666666-6666-6666-6666-666666666603");
+
+        var refractoGravity = new BrewSessionForecastMeasurement(
+            gravMeasId,
+            gravRevId,
+            new BrewMeasurementCorrectionInput(
+                gravRevId,
+                "Density",
+                RawValue: 12.0m,
+                RawUnit: "Brix",
+                Method: "Refractometer",
+                Stage: "PreBoil",
+                FermentationContext: "BeforeAlcohol",
+                TemperatureC: null,
+                InstrumentOffset: null,
+                InstrumentOffsetUnit: null,
+                CalibrationTemperatureC: null,
+                WortCorrectionFactor: 1.04m
+            )
+        );
+        var litersVolume = new BrewSessionForecastMeasurement(
+            volMeasId,
+            volRevId,
+            new BrewMeasurementCorrectionInput(
+                volRevId,
+                "Volume",
+                RawValue: 25m,
+                RawUnit: "L",
+                Method: "KettleSightGlass",
+                Stage: "PreBoil",
+                FermentationContext: "BeforeAlcohol",
+                TemperatureC: null,
+                InstrumentOffset: null,
+                InstrumentOffsetUnit: null,
+                CalibrationTemperatureC: null,
+                WortCorrectionFactor: null
+            )
+        );
+
+        var corrService = new BrewMeasurementCorrectionService(
+            new MeasurementCorrectionCalculator(),
+            new UnitConversionCalculator()
+        );
+        var expectedBrix = corrService.ComputeCorrection(refractoGravity.Input).CorrectedValue;
+        Assert.NotNull(expectedBrix);
+
+        // Selected refractometer Brix used directly when no explicit gravity
+        var srcGrav = CreateSource([malt, hop], yeastAttenuation: null) with
+        {
+            SelectedPreBoilGravity = refractoGravity,
+            SelectedPreBoilVolume = litersVolume,
+        };
+        var spyCalc = new SpyRecipeCalculator();
+        var gravRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(srcGrav),
+                spyCalc,
+                corrService
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 30000m)
+            );
+        Assert.True(gravRes.IsSuccess);
+        // Selected gravity overrides explicit PreBoilVolumeMl derivation!
+        Assert.Equal(expectedBrix, spyCalc.LastSummaryRequest!.BoilGravityBrix);
+        Assert.DoesNotContain(gravRes.Value!.Assumptions, a => a.Key == "DerivedBoilGravitySg");
+        var gravAssumption = Assert.Single(
+            gravRes.Value.Assumptions,
+            a => a.Key == "BoilGravityBrix"
+        );
+        Assert.Equal("SelectedMeasurement", gravAssumption.Source);
+        Assert.Contains(gravMeasId.ToString("D"), gravAssumption.Notes, StringComparison.Ordinal);
+        Assert.Contains(gravRevId.ToString("D"), gravAssumption.Notes, StringComparison.Ordinal);
+        // Missing attenuation does not mark bitterness incomplete
+        Assert.False(gravRes.Value.IsBitternessIncomplete);
+        Assert.True(gravRes.Value.PredictedIbu is > 0m);
+        Assert.Contains("MissingYeastAttenuation", gravRes.Value.Diagnostics);
+
+        // Explicit BoilGravitySg overrides selected pre-boil gravity and volume
+        var explicitGravRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(srcGrav),
+                spyCalc,
+                corrService
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.090m)
+            );
+        Assert.True(explicitGravRes.IsSuccess);
+        Assert.Equal(1.090m, spyCalc.LastSummaryRequest!.BoilGravitySg);
+        Assert.Null(spyCalc.LastSummaryRequest.BoilGravityBrix);
+        var explicitAssumption = Assert.Single(
+            explicitGravRes.Value!.Assumptions,
+            a => a.Key == "BoilGravitySg"
+        );
+        Assert.Equal("ExplicitInput", explicitAssumption.Source);
+        Assert.True(explicitGravRes.Value.PredictedIbu < gravRes.Value.PredictedIbu);
+
+        // When no gravity (explicit or selected), selected volume (25 L -> 25000 ml) drives derivation
+        var srcVolOnly = CreateSource([malt, hop], yeastAttenuation: 76m) with
+        {
+            SelectedPreBoilVolume = litersVolume,
+        };
+        var volRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(srcVolOnly),
+                spyCalc,
+                corrService
+            )
+            .ForecastActualCompositionAsync(new BrewSessionActualForecastQuery(sessionId));
+        Assert.True(volRes.IsSuccess);
+        Assert.Equal(25000m, spyCalc.LastSummaryRequest!.PreBoilVolumeMl);
+        Assert.Contains(volRes.Value!.Assumptions, a => a.Key == "DerivedBoilGravitySg");
+        var volAssumption = Assert.Single(
+            volRes.Value.Assumptions,
+            a => a.Key == "PreBoilVolumeMl"
+        );
+        Assert.Equal("SelectedMeasurement", volAssumption.Source);
+        Assert.Contains("25000", volAssumption.Value, StringComparison.Ordinal);
+        Assert.Contains(volMeasId.ToString("D"), volAssumption.Notes, StringComparison.Ordinal);
+        Assert.Contains(volRevId.ToString("D"), volAssumption.Notes, StringComparison.Ordinal);
+        Assert.False(volRes.Value.IsBitternessIncomplete);
+        Assert.True(volRes.Value.PredictedIbu is > 0m);
+
+        // Explicit PreBoilVolumeMl overrides selected PreBoilVolume
+        var explicitVolRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(srcVolOnly),
+                spyCalc,
+                corrService
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 30000m)
+            );
+        Assert.True(explicitVolRes.IsSuccess);
+        Assert.Equal(30000m, spyCalc.LastSummaryRequest!.PreBoilVolumeMl);
+        var expVolAssumption = Assert.Single(
+            explicitVolRes.Value!.Assumptions,
+            a => a.Key == "PreBoilVolumeMl"
+        );
+        Assert.Equal("ExplicitInput", expVolAssumption.Source);
+        Assert.True(explicitVolRes.Value.PredictedIbu > volRes.Value.PredictedIbu);
+    }
+
+    [Fact]
+    public async Task Forecast_never_falls_back_to_raw_unusable_measurement_and_emits_diagnostics()
+    {
+        var malt = CreateMaltUsage(4500m);
+        var hop = CreateHopUsage();
+        var measId = Guid.NewGuid();
+        var mRevId = Guid.NewGuid();
+        var volMeasId = Guid.NewGuid();
+        var volRevId = Guid.NewGuid();
+
+        // Refractometer missing WortCorrectionFactor -> MUST NOT fall back to raw 12.0 Brix
+        var badRefracto = new BrewSessionForecastMeasurement(
+            measId,
+            mRevId,
+            new BrewMeasurementCorrectionInput(
+                mRevId,
+                "Density",
+                RawValue: 12.0m,
+                RawUnit: "Brix",
+                Method: "Refractometer",
+                Stage: "PreBoil",
+                FermentationContext: "BeforeAlcohol",
+                TemperatureC: null,
+                InstrumentOffset: null,
+                InstrumentOffsetUnit: null,
+                CalibrationTemperatureC: null,
+                WortCorrectionFactor: null
+            )
+        );
+        var srcNoFallback = CreateSource([malt, hop], yeastAttenuation: 76m) with
+        {
+            SelectedPreBoilGravity = badRefracto,
+        };
+        var resNoFallback = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(srcNoFallback),
+                new BrewRecipeAndBatchCalculator()
+            )
+            .ForecastActualCompositionAsync(new BrewSessionActualForecastQuery(sessionId));
+        Assert.True(resNoFallback.IsSuccess);
+        Assert.Null(resNoFallback.Value!.PredictedIbu);
+        Assert.True(resNoFallback.Value.IsBitternessIncomplete);
+        Assert.Contains(
+            "SelectedMeasurementCorrectionUnavailable:PreBoilGravity",
+            resNoFallback.Value.Diagnostics
+        );
+        Assert.Contains("MissingBoilGravity", resNoFallback.Value.Diagnostics);
+        Assert.DoesNotContain(
+            resNoFallback.Value.Assumptions,
+            a => a.Key is "BoilGravityBrix" or "BoilGravitySg"
+        );
+
+        // Unavailable selected gravity falls back to valid selected volume (never raw refractometer)
+        var validVol = new BrewSessionForecastMeasurement(
+            volMeasId,
+            volRevId,
+            new BrewMeasurementCorrectionInput(
+                volRevId,
+                "Volume",
+                RawValue: 25m,
+                RawUnit: "L",
+                Method: "SightGlass",
+                Stage: "PreBoil",
+                FermentationContext: "BeforeAlcohol",
+                TemperatureC: null,
+                InstrumentOffset: null,
+                InstrumentOffsetUnit: null,
+                CalibrationTemperatureC: null,
+                WortCorrectionFactor: null
+            )
+        );
+        var srcVolFallback = srcNoFallback with { SelectedPreBoilVolume = validVol };
+        var resVolFallback = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(srcVolFallback),
+                new BrewRecipeAndBatchCalculator()
+            )
+            .ForecastActualCompositionAsync(new BrewSessionActualForecastQuery(sessionId));
+        Assert.True(resVolFallback.IsSuccess);
+        Assert.Contains(
+            "SelectedMeasurementCorrectionUnavailable:PreBoilGravity",
+            resVolFallback.Value!.Diagnostics
+        );
+        Assert.Contains(resVolFallback.Value.Assumptions, a => a.Key == "DerivedBoilGravitySg");
+        Assert.Contains(
+            resVolFallback.Value.Assumptions,
+            a => a.Key == "PreBoilVolumeMl" && a.Source == "SelectedMeasurement"
+        );
+        Assert.False(resVolFallback.Value.IsBitternessIncomplete);
+        Assert.True(resVolFallback.Value.PredictedIbu is > 0m);
+
+        // Unsupported unit and out-of-range outcomes from correction service are rejected
+        var unsupportedUnitStub = new StubCorrectionService(
+            new BrewMeasurementCorrectionOutcome(
+                mRevId,
+                "custom",
+                "1.0.0",
+                "Calculated",
+                12m,
+                "Plato",
+                null,
+                null,
+                null,
+                null
+            )
+        );
+        var resUnit = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(srcNoFallback),
+                new BrewRecipeAndBatchCalculator(),
+                unsupportedUnitStub
+            )
+            .ForecastActualCompositionAsync(new BrewSessionActualForecastQuery(sessionId));
+        Assert.Contains(
+            "SelectedMeasurementUnsupportedUnit:PreBoilGravity",
+            resUnit.Value!.Diagnostics
+        );
+        Assert.Null(resUnit.Value.PredictedIbu);
+        Assert.True(resUnit.Value.IsBitternessIncomplete);
+
+        var outOfRangeStub = new StubCorrectionService(
+            new BrewMeasurementCorrectionOutcome(
+                mRevId,
+                "custom",
+                "1.0.0",
+                "Calculated",
+                1.999m,
+                "SG",
+                null,
+                null,
+                null,
+                null
+            )
+        );
+        var resRange = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(srcNoFallback),
+                new BrewRecipeAndBatchCalculator(),
+                outOfRangeStub
+            )
+            .ForecastActualCompositionAsync(new BrewSessionActualForecastQuery(sessionId));
+        Assert.Contains(
+            "SelectedMeasurementOutOfRange:PreBoilGravity",
+            resRange.Value!.Diagnostics
+        );
+        Assert.Null(resRange.Value.PredictedIbu);
+        Assert.True(resRange.Value.IsBitternessIncomplete);
+
+        // Incompatible role rejected in Application defense-in-depth
+        var incompatible = new BrewSessionForecastMeasurement(
+            measId,
+            mRevId,
+            badRefracto.Input with
+            {
+                FermentationContext = "AlcoholPresent",
+            }
+        );
+        var resIncompat = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    srcNoFallback with
+                    {
+                        SelectedPreBoilGravity = incompatible,
+                    }
+                ),
+                new BrewRecipeAndBatchCalculator()
+            )
+            .ForecastActualCompositionAsync(new BrewSessionActualForecastQuery(sessionId));
+        Assert.Contains(
+            "SelectedMeasurementIncompatible:PreBoilGravity",
+            resIncompat.Value!.Diagnostics
+        );
+        Assert.Null(resIncompat.Value.PredictedIbu);
+        Assert.True(resIncompat.Value.IsBitternessIncomplete);
+
+        // Direct Compute without correction service never falls back to raw
+        var directNoSvc = BrewSessionActualForecastCalculator.Compute(
+            srcNoFallback,
+            new BrewSessionActualForecastQuery(sessionId),
+            new BrewRecipeAndBatchCalculator(),
+            measurementCorrectionService: null
+        );
+        Assert.Null(directNoSvc.PredictedIbu);
+        Assert.True(directNoSvc.IsBitternessIncomplete);
+        Assert.Contains(
+            "SelectedMeasurementCorrectionServiceUnavailable:PreBoilGravity",
+            directNoSvc.Diagnostics
+        );
+    }
+
+    [Fact]
+    public async Task Forecast_preserves_source_measurement_diagnostics_and_raw_postboil_plan_finding_11()
+    {
+        var malt = CreateMaltUsage(4500m);
+        var hop = CreateHopUsage();
+        var volMeasId = Guid.NewGuid();
+        var volRevId = Guid.NewGuid();
+        var src = CreateSource(
+            [malt, hop],
+            yeastAttenuation: null,
+            targetVolumeMl: 22000m,
+            targetVolumeBasis: "PostBoil",
+            planKettleLossMl: 2000m
+        ) with
+        {
+            SelectedPreBoilVolume = new BrewSessionForecastMeasurement(
+                volMeasId,
+                volRevId,
+                new BrewMeasurementCorrectionInput(
+                    volRevId,
+                    "Volume",
+                    25000m,
+                    "ml",
+                    "KettleScale",
+                    "PreBoil",
+                    "BeforeAlcohol",
+                    null,
+                    null,
+                    null,
+                    null,
+                    null
+                )
+            ),
+            MeasurementDiagnostics =
+            [
+                "SelectedMeasurementVoid:PreBoilGravity",
+                "SelectedMeasurementVoid:PreBoilGravity",
+            ],
+        };
+
+        var res = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(src),
+                new BrewRecipeAndBatchCalculator()
+            )
+            .ForecastActualCompositionAsync(new BrewSessionActualForecastQuery(sessionId));
+
+        Assert.True(res.IsSuccess);
+        var forecast = res.Value!;
+        Assert.Equal(22000m, forecast.PlannedTargets.TargetVolumeMl);
+        Assert.Equal("PostBoil", forecast.PlannedTargets.TargetVolumeBasis);
+        Assert.Contains(
+            forecast.Assumptions,
+            a => a.Key == "TargetVolumeNormalizedToIntoFermenter"
+        );
+        Assert.Single(forecast.Diagnostics, d => d == "SelectedMeasurementVoid:PreBoilGravity");
+        Assert.Contains("MissingYeastAttenuation", forecast.Diagnostics);
+        Assert.Null(forecast.PredictedFgSg);
+        Assert.Null(forecast.PredictedAbvPercent);
+        Assert.False(forecast.IsBitternessIncomplete);
+        Assert.True(forecast.PredictedIbu is > 0m);
     }
 
     private static BrewSessionForecastUsageInput CreateMaltUsage(decimal amountG) =>
@@ -710,8 +1211,28 @@ public sealed class BrewSessionForecastInputsTests
         Guid userId,
         SpyAnalysisReadRepo repo,
         IBrewRecipeAndBatchCalculator calculator,
+        IBrewMeasurementCorrectionService? correctionService = null,
         bool canMutateDomain = false
-    ) => new(new QueryAccessService(new ActorFake(userId, canMutateDomain)), repo, calculator);
+    ) =>
+        new(
+            new QueryAccessService(new ActorFake(userId, canMutateDomain)),
+            repo,
+            calculator,
+            correctionService
+                ?? new BrewMeasurementCorrectionService(
+                    new MeasurementCorrectionCalculator(),
+                    new UnitConversionCalculator()
+                )
+        );
+
+    private sealed class StubCorrectionService(BrewMeasurementCorrectionOutcome outcome)
+        : IBrewMeasurementCorrectionService
+    {
+        public BrewMeasurementCorrectionOutcome ComputeCorrection(
+            BrewMeasurementCorrectionInput target,
+            BrewMeasurementCorrectionInput? selectedOg = null
+        ) => outcome;
+    }
 
     private sealed class ActorFake(Guid userId, bool canMutateDomain) : IApplicationActorContext
     {
