@@ -1,3 +1,4 @@
+using System.Globalization;
 using BrewBotApp.Application.BrewSessions.Models.Queries;
 using BrewBotApp.Application.BrewSessions.Models.Results;
 using BrewBotApp.BrewingCalculations.Common;
@@ -53,6 +54,12 @@ public static class BrewSessionActualForecastCalculator
             ? IbuMethod.Rager
             : IbuMethod.Tinseth;
         var kettleLossMl = query.KettleLossMlOverride ?? source.PlanKettleLossMl;
+        var kettleLossSource =
+            query.KettleLossMlOverride.HasValue ? "ExplicitInput"
+            : source.PlanKettleLossMl.HasValue ? "BrewPlanSnapshot"
+            : null;
+        var isMashExtractionMissingLoss =
+            effBasisEnum == EfficiencyBasis.MashExtraction && !kettleLossMl.HasValue;
 
         var assumptions = new List<BrewSessionForecastAssumption>();
         var diagnostics = new List<string>();
@@ -93,6 +100,15 @@ public static class BrewSessionActualForecastCalculator
                 excludedIds
             );
         }
+
+        var normalizedTargetIntoFermenterMl = NormalizeTargetVolumeToIntoFermenter(
+            source.TargetVolumeMl,
+            source.TargetVolumeBasis,
+            kettleLossMl,
+            kettleLossSource,
+            assumptions,
+            diagnostics
+        );
 
         var fermentables = new List<FermentableInput>();
         var hops = new List<HopAdditionInput>();
@@ -228,7 +244,9 @@ public static class BrewSessionActualForecastCalculator
                 new BatchRecalculationRequest(
                     ActualFermentables: fermentables,
                     TargetOgBrix: source.TargetOgBrix,
-                    OriginalTargetVolumeMl: source.TargetVolumeMl,
+                    OriginalTargetVolumeMl: isMashExtractionMissingLoss
+                        ? null
+                        : normalizedTargetIntoFermenterMl,
                     EfficiencyPercent: effectiveEff,
                     EfficiencyBasis: effBasisEnum,
                     EfficiencySource: effAssumptionSource,
@@ -243,13 +261,18 @@ public static class BrewSessionActualForecastCalculator
 
             if (batchRecalc.Data is { } recalcData)
             {
-                predictedIntoFermenterMl = GetKnownMetric(recalcData.PredictedIntoFermenterMl);
                 predictedPostBoilMl = GetKnownMetric(recalcData.PredictedPostBoilMl);
-                volumeDeltaMl = GetKnownMetric(recalcData.VolumeDeltaMl);
                 targetOgSg = GetKnownMetric(recalcData.TargetOgSg);
                 targetOgBrix = GetKnownMetric(recalcData.TargetOgBrix);
-                ogAtOrigSg = GetKnownMetric(recalcData.OgAtOriginalVolumeSg);
-                ogAtOrigBrix = GetKnownMetric(recalcData.OgAtOriginalVolumeBrix);
+
+                // Without loss shared batch aliases post-boil volume to fermenter volume.
+                if (!isMashExtractionMissingLoss)
+                {
+                    predictedIntoFermenterMl = GetKnownMetric(recalcData.PredictedIntoFermenterMl);
+                    volumeDeltaMl = GetKnownMetric(recalcData.VolumeDeltaMl);
+                    ogAtOrigSg = GetKnownMetric(recalcData.OgAtOriginalVolumeSg);
+                    ogAtOrigBrix = GetKnownMetric(recalcData.OgAtOriginalVolumeBrix);
+                }
 
                 foreach (var exId in recalcData.ExcludedFermentableIds)
                 {
@@ -261,64 +284,76 @@ public static class BrewSessionActualForecastCalculator
             }
         }
 
-        var summaryVolumeMl = predictedIntoFermenterMl ?? source.TargetVolumeMl;
+        if (isMashExtractionMissingLoss)
+        {
+            diagnostics.Add("MashExtractionRequiresKettleLossForFermenterVolume");
+        }
+
+        var summaryVolumeMl = predictedIntoFermenterMl ?? normalizedTargetIntoFermenterMl;
         decimal? predictedFgSg = null;
         decimal? predictedFgBrix = null;
         decimal? predictedAbv = null;
         decimal? predictedColor = null;
         decimal? predictedIbu = null;
 
-        if ((fermentables.Count > 0 || hops.Count > 0) && summaryVolumeMl is > 0m)
+        if (fermentables.Count > 0 || hops.Count > 0)
         {
-            var summary = recipeCalculator.CalculateRecipeSummary(
-                new RecipeSummaryRequest(
-                    TargetVolumeMl: summaryVolumeMl.Value,
-                    Fermentables: fermentables,
-                    HopAdditions: hops,
-                    EfficiencyPercent: effectiveEff,
-                    EfficiencyBasis: effBasisEnum,
-                    EfficiencySource: effAssumptionSource,
-                    KettleLossMl: kettleLossMl,
-                    YeastApparentAttenuationPercent: source.YeastApparentAttenuationPercent,
-                    IbuMethod: ibuMethodEnum
-                )
-            );
-
-            foreach (var a in summary.Assumptions)
+            if (!isMashExtractionMissingLoss && summaryVolumeMl is > 0m)
             {
-                assumptions.Add(
-                    new BrewSessionForecastAssumption(
-                        a.ParameterName,
-                        a.ValueDescription,
-                        a.Source.ToString(),
-                        a.Basis
+                var summary = recipeCalculator.CalculateRecipeSummary(
+                    new RecipeSummaryRequest(
+                        TargetVolumeMl: summaryVolumeMl.Value,
+                        Fermentables: fermentables,
+                        HopAdditions: hops,
+                        EfficiencyPercent: effectiveEff,
+                        EfficiencyBasis: effBasisEnum,
+                        EfficiencySource: effAssumptionSource,
+                        KettleLossMl: kettleLossMl,
+                        YeastApparentAttenuationPercent: source.YeastApparentAttenuationPercent,
+                        IbuMethod: ibuMethodEnum
                     )
                 );
+
+                foreach (var a in summary.Assumptions)
+                {
+                    assumptions.Add(
+                        new BrewSessionForecastAssumption(
+                            a.ParameterName,
+                            a.ValueDescription,
+                            a.Source.ToString(),
+                            a.Basis
+                        )
+                    );
+                }
+
+                foreach (var w in summary.Warnings)
+                {
+                    diagnostics.Add(w.Code);
+                }
+
+                if (summary.Data is { } summaryData)
+                {
+                    if (summaryData.Color is not null)
+                    {
+                        predictedColor = GetKnownMetric(summaryData.Color.Ebc);
+                    }
+
+                    if (summaryData.Bitterness is not null && !isBitternessIncomplete)
+                    {
+                        predictedIbu = GetKnownMetric(summaryData.Bitterness.TotalIbu);
+                    }
+
+                    if (summaryData.FermentationAndAlcohol is { } fa)
+                    {
+                        predictedFgSg = GetKnownMetric(fa.PredictedFinalGravitySg);
+                        predictedFgBrix = GetKnownMetric(fa.PredictedFinalGravityBrix);
+                        predictedAbv = GetKnownMetric(fa.AbvPercent);
+                    }
+                }
             }
-
-            foreach (var w in summary.Warnings)
+            else if (!isMashExtractionMissingLoss)
             {
-                diagnostics.Add(w.Code);
-            }
-
-            if (summary.Data is { } summaryData)
-            {
-                if (summaryData.Color is not null)
-                {
-                    predictedColor = GetKnownMetric(summaryData.Color.Ebc);
-                }
-
-                if (summaryData.Bitterness is not null && !isBitternessIncomplete)
-                {
-                    predictedIbu = GetKnownMetric(summaryData.Bitterness.TotalIbu);
-                }
-
-                if (summaryData.FermentationAndAlcohol is { } fa)
-                {
-                    predictedFgSg = GetKnownMetric(fa.PredictedFinalGravitySg);
-                    predictedFgBrix = GetKnownMetric(fa.PredictedFinalGravityBrix);
-                    predictedAbv = GetKnownMetric(fa.AbvPercent);
-                }
+                diagnostics.Add("SummaryVolumeUnavailable");
             }
         }
 
@@ -353,6 +388,74 @@ public static class BrewSessionActualForecastCalculator
             diagnostics.Distinct(StringComparer.Ordinal).ToArray(),
             excludedIds
         );
+    }
+
+    private static decimal? NormalizeTargetVolumeToIntoFermenter(
+        decimal? targetVolumeMl,
+        string? targetVolumeBasis,
+        decimal? kettleLossMl,
+        string? kettleLossSource,
+        List<BrewSessionForecastAssumption> assumptions,
+        List<string> diagnostics
+    )
+    {
+        if (!targetVolumeMl.HasValue)
+        {
+            return null;
+        }
+
+        if (targetVolumeMl.Value <= 0m)
+        {
+            diagnostics.Add("TargetVolumeNotPositive");
+            return null;
+        }
+
+        if (string.Equals(targetVolumeBasis, "IntoFermenter", StringComparison.Ordinal))
+        {
+            return targetVolumeMl.Value;
+        }
+
+        if (string.Equals(targetVolumeBasis, "PostBoil", StringComparison.Ordinal))
+        {
+            if (!kettleLossMl.HasValue)
+            {
+                diagnostics.Add("TargetVolumeConversionRequiresKettleLoss");
+                return null;
+            }
+
+            if (kettleLossMl.Value < 0m)
+            {
+                diagnostics.Add("TargetVolumeInvalidKettleLoss");
+                return null;
+            }
+
+            if (kettleLossMl.Value >= targetVolumeMl.Value)
+            {
+                diagnostics.Add("TargetVolumeNotPositiveAfterLoss");
+                return null;
+            }
+
+            var converted = targetVolumeMl.Value - kettleLossMl.Value;
+            assumptions.Add(
+                new BrewSessionForecastAssumption(
+                    "TargetVolumeNormalizedToIntoFermenter",
+                    string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"Converted {targetVolumeMl.Value:0.######} ml PostBoil to {converted:0.######} ml IntoFermenter by subtracting {kettleLossMl.Value:0.######} ml KettleLossMl."
+                    ),
+                    kettleLossSource ?? "Unknown",
+                    $"PostBoil -> IntoFermenter ({kettleLossSource})"
+                )
+            );
+            return converted;
+        }
+
+        diagnostics.Add(
+            string.IsNullOrWhiteSpace(targetVolumeBasis)
+                ? "TargetVolumeBasisMissing"
+                : $"TargetVolumeBasisConversionUnavailable:{targetVolumeBasis}"
+        );
+        return null;
     }
 
     private static decimal? GetKnownMetric(CalculatedMetric<decimal> metric) =>
