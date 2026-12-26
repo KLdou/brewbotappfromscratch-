@@ -21,6 +21,7 @@
 
 ## Legacy data
 
+- Seed source files alone are not proof of actual database contents.
 - Data transfer (Unified dictionary only): inventory actual DB rows first (keys, names, aliases,
   relations); preserve read-only export, counts, hashes, deterministic mapping. Do not invent
   hierarchy/tags, silently merge names, import old
