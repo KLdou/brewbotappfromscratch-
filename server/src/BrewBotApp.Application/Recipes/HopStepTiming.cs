@@ -1,6 +1,6 @@
 namespace BrewBotApp.Application.Recipes;
 
-internal static class HopStepTiming
+public static class HopStepTiming
 {
     public static int? ResolveDurationSeconds(
         int? stepDurationSeconds,

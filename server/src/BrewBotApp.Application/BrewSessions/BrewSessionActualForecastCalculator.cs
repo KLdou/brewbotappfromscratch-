@@ -3,6 +3,7 @@ using BrewBotApp.Application.BrewMeasurements;
 using BrewBotApp.Application.BrewMeasurements.Models.Results;
 using BrewBotApp.Application.BrewSessions.Models.Queries;
 using BrewBotApp.Application.BrewSessions.Models.Results;
+using BrewBotApp.Application.Recipes;
 using BrewBotApp.BrewingCalculations.Common;
 using BrewBotApp.BrewingCalculations.Recipes;
 
@@ -185,6 +186,29 @@ public static class BrewSessionActualForecastCalculator
             }
             else if (string.Equals(usage.IngredientKind, "Hop", StringComparison.Ordinal))
             {
+                if (
+                    string.Equals(usage.PlanStage, "Fermentation", StringComparison.Ordinal)
+                    || string.Equals(usage.PlanStage, "Packaging", StringComparison.Ordinal)
+                )
+                {
+                    continue;
+                }
+
+                var isBoil = string.Equals(usage.PlanStage, "Boil", StringComparison.Ordinal);
+                var isWhirlpool = string.Equals(
+                    usage.PlanStage,
+                    "Whirlpool",
+                    StringComparison.Ordinal
+                );
+                if (!isBoil && !isWhirlpool)
+                {
+                    hasRelevantHops = true;
+                    isBitternessIncomplete = true;
+                    diagnostics.Add($"UnresolvedHopStage:{usage.UsageId}");
+                    AddUniqueId(excludedIds, usage.UsageId);
+                    continue;
+                }
+
                 hasRelevantHops = true;
                 var massG = TryResolveMassG(usage);
                 if (!massG.HasValue || massG.Value <= 0m)
@@ -201,24 +225,40 @@ public static class BrewSessionActualForecastCalculator
                     diagnostics.Add($"UnknownHopAlphaAcid:{usage.UsageId}");
                 }
 
-                var isWhirlpool = string.Equals(
-                    usage.PlanStage,
-                    "Whirlpool",
-                    StringComparison.Ordinal
-                );
-                var boilSeconds = ResolveBoilDurationSeconds(usage);
-                if (boilSeconds is null && !isWhirlpool)
-                {
-                    isBitternessIncomplete = true;
-                    diagnostics.Add($"MissingHopTiming:{usage.UsageId}");
-                }
-
+                var resolvedSeconds = ResolveBoilDurationSeconds(usage);
                 if (isWhirlpool)
                 {
-                    var wpSeconds = usage.PlannedDurationSeconds ?? 0;
-                    if (wpSeconds <= 0)
+                    if (resolvedSeconds is not > 0)
                     {
                         isBitternessIncomplete = true;
+                        diagnostics.Add($"MissingHopTiming:{usage.UsageId}");
+                        AddUniqueId(excludedIds, usage.UsageId);
+                        continue;
+                    }
+
+                    var wpValue = usage.PlannedWhirlpoolTemperatureC.HasValue
+                        ? string.Create(
+                            CultureInfo.InvariantCulture,
+                            $"Whirlpool {resolvedSeconds.Value} s at {usage.PlannedWhirlpoolTemperatureC.Value:0.######} C"
+                        )
+                        : string.Create(
+                            CultureInfo.InvariantCulture,
+                            $"Whirlpool {resolvedSeconds.Value} s"
+                        );
+                    assumptions.Add(
+                        new BrewSessionForecastAssumption(
+                            $"HopTiming:{usage.UsageId}",
+                            wpValue,
+                            "BrewPlanSnapshot",
+                            $"Planned whirlpool timing for {usage.OriginalName}; not measured actual timing"
+                        )
+                    );
+
+                    if (!usage.PlannedWhirlpoolTemperatureC.HasValue)
+                    {
+                        isBitternessIncomplete = true;
+                        diagnostics.Add(DiagnosticCodes.MissingWhirlpoolTemperature);
+                        AddUniqueId(excludedIds, usage.UsageId);
                     }
 
                     hops.Add(
@@ -229,20 +269,40 @@ public static class BrewSessionActualForecastCalculator
                             usage.AlphaAcidPercent,
                             TimeSpan.Zero,
                             ParseHopForm(usage.Form),
-                            WhirlpoolTime: TimeSpan.FromSeconds(Math.Max(0, wpSeconds)),
-                            WhirlpoolTemperatureC: usage.PlannedWhirlpoolTemperatureC ?? 85m
+                            WhirlpoolTime: TimeSpan.FromSeconds(resolvedSeconds.Value),
+                            WhirlpoolTemperatureC: usage.PlannedWhirlpoolTemperatureC
                         )
                     );
                 }
                 else
                 {
+                    if (!resolvedSeconds.HasValue)
+                    {
+                        isBitternessIncomplete = true;
+                        diagnostics.Add($"MissingHopTiming:{usage.UsageId}");
+                        AddUniqueId(excludedIds, usage.UsageId);
+                        continue;
+                    }
+
+                    assumptions.Add(
+                        new BrewSessionForecastAssumption(
+                            $"HopTiming:{usage.UsageId}",
+                            string.Create(
+                                CultureInfo.InvariantCulture,
+                                $"Boil {resolvedSeconds.Value} s"
+                            ),
+                            "BrewPlanSnapshot",
+                            $"Planned boil duration for {usage.OriginalName}; not measured actual timing"
+                        )
+                    );
+
                     hops.Add(
                         new HopAdditionInput(
                             usage.UsageId.ToString("D"),
                             usage.OriginalName,
                             massG.Value,
                             usage.AlphaAcidPercent,
-                            TimeSpan.FromSeconds(Math.Max(0, boilSeconds ?? 0)),
+                            TimeSpan.FromSeconds(resolvedSeconds.Value),
                             ParseHopForm(usage.Form)
                         )
                     );
@@ -1038,18 +1098,27 @@ public static class BrewSessionActualForecastCalculator
 
     private static int? ResolveBoilDurationSeconds(BrewSessionForecastUsageInput usage)
     {
-        if (
-            usage.PlannedTotalBoilDurationSeconds.HasValue
-            && usage.PlannedRelativeOffsetSeconds.HasValue
-        )
+        if (usage.PlannedDurationSeconds is < 0)
         {
-            return Math.Max(
-                0,
-                usage.PlannedTotalBoilDurationSeconds.Value
-                    - usage.PlannedRelativeOffsetSeconds.Value
-            );
+            return null;
         }
 
-        return usage.PlannedDurationSeconds;
+        if (
+            !usage.PlannedDurationSeconds.HasValue
+            && (
+                usage.PlannedRelativeOffsetSeconds is < 0
+                || usage.PlannedTotalBoilDurationSeconds is < 0
+            )
+        )
+        {
+            return null;
+        }
+
+        var resolved = HopStepTiming.ResolveDurationSeconds(
+            usage.PlannedDurationSeconds,
+            usage.PlannedRelativeOffsetSeconds,
+            usage.PlannedTotalBoilDurationSeconds
+        );
+        return resolved is >= 0 ? resolved : null;
     }
 }

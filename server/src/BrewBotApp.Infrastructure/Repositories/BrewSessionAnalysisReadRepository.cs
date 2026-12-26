@@ -3,6 +3,7 @@ using BrewBotApp.Application.BrewSessions.Models.Queries;
 using BrewBotApp.Application.BrewSessions.Models.Results;
 using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.Application.Persistence;
+using BrewBotApp.Application.Recipes;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
 using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
@@ -145,31 +146,30 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
                 && ps.BrewPlanId == session.BrewPlanId
                 && ps.PlanRevisionId == session.PlanRevisionId
             )
-            .Select(ps => new
-            {
+            .OrderBy(ps => ps.Position)
+            .ThenBy(ps => ps.Id)
+            .Select(ps => new PlanStepTimingProjection(
                 ps.Id,
-                ps.Kind,
-                ps.Name,
+                ps.ParentStepId,
+                ps.Position,
                 ps.IngredientId,
                 ps.DurationSeconds,
                 ps.RelativeOffsetSeconds,
                 ps.TemperatureMinC,
-                ps.TemperatureMaxC,
-            })
+                ps.TemperatureMaxC
+            ))
             .ToListAsync(cancellationToken);
 
-        var totalBoilSeconds = planSteps
-            .Where(s =>
-                string.Equals(s.Kind, "Timed", StringComparison.Ordinal)
-                && s.Name.Contains("Boil", StringComparison.OrdinalIgnoreCase)
-            )
-            .Select(s => s.DurationSeconds)
-            .FirstOrDefault(d => d.HasValue);
+        var stepById = new Dictionary<Guid, PlanStepTimingProjection>(planSteps.Count);
+        foreach (var step in planSteps)
+        {
+            stepById.TryAdd(step.Id, step);
+        }
 
-        var stepByPlanIngId = planSteps
+        var candidatesByPlanIngId = planSteps
             .Where(s => s.IngredientId.HasValue)
             .GroupBy(s => s.IngredientId!.Value)
-            .ToDictionary(g => g.Key, g => g.First());
+            .ToDictionary(g => g.Key, g => g.OrderBy(s => s.Position).ThenBy(s => s.Id).ToList());
 
         var refIdsNeeded = usages
             .Where(u =>
@@ -219,20 +219,15 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
         {
             string? planStage = null;
             int? plannedDuration = null;
-            int? plannedOffset = null;
             decimal? wpTemp = null;
             if (u.PlanIngredientId.HasValue)
             {
                 planIngredients.TryGetValue(u.PlanIngredientId.Value, out planStage);
-                if (stepByPlanIngId.TryGetValue(u.PlanIngredientId.Value, out var step))
-                {
-                    plannedDuration = step.DurationSeconds;
-                    plannedOffset = step.RelativeOffsetSeconds;
-                    wpTemp =
-                        step.TemperatureMinC.HasValue && step.TemperatureMaxC.HasValue
-                            ? (step.TemperatureMinC.Value + step.TemperatureMaxC.Value) / 2m
-                            : (step.TemperatureMinC ?? step.TemperatureMaxC);
-                }
+                (plannedDuration, wpTemp) = ResolveHopTimingAndTemperature(
+                    u.PlanIngredientId.Value,
+                    candidatesByPlanIngId,
+                    stepById
+                );
             }
 
             decimal? refExtract = null;
@@ -270,9 +265,9 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
                     refColor,
                     planStage,
                     plannedDuration,
-                    plannedOffset,
+                    PlannedRelativeOffsetSeconds: null,
                     wpTemp,
-                    totalBoilSeconds
+                    PlannedTotalBoilDurationSeconds: null
                 )
             );
         }
@@ -503,6 +498,69 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
                 usageHistory
             )
         );
+    }
+
+    private sealed record PlanStepTimingProjection(
+        Guid Id,
+        Guid? ParentStepId,
+        int Position,
+        Guid? IngredientId,
+        int? DurationSeconds,
+        int? RelativeOffsetSeconds,
+        decimal? TemperatureMinC,
+        decimal? TemperatureMaxC
+    );
+
+    private static (int? DurationSeconds, decimal? TemperatureC) ResolveHopTimingAndTemperature(
+        Guid planIngredientId,
+        Dictionary<Guid, List<PlanStepTimingProjection>> candidatesByPlanIngId,
+        Dictionary<Guid, PlanStepTimingProjection> stepById
+    )
+    {
+        if (!candidatesByPlanIngId.TryGetValue(planIngredientId, out var linkedSteps))
+        {
+            return (null, null);
+        }
+
+        foreach (var step in linkedSteps)
+        {
+            if (step.DurationSeconds is < 0)
+            {
+                continue;
+            }
+
+            if (!step.DurationSeconds.HasValue && step.RelativeOffsetSeconds is < 0)
+            {
+                continue;
+            }
+
+            PlanStepTimingProjection? parent =
+                step.ParentStepId.HasValue
+                && step.ParentStepId.Value != step.Id
+                && stepById.TryGetValue(step.ParentStepId.Value, out var resolvedParent)
+                    ? resolvedParent
+                    : null;
+
+            var parentDuration = parent?.DurationSeconds is >= 0 ? parent.DurationSeconds : null;
+            var duration = HopStepTiming.ResolveDurationSeconds(
+                step.DurationSeconds,
+                step.RelativeOffsetSeconds,
+                parentDuration
+            );
+
+            if (duration is >= 0)
+            {
+                var temp = HopStepTiming.ResolveTemperatureC(
+                    step.TemperatureMinC,
+                    step.TemperatureMaxC,
+                    parent?.TemperatureMinC,
+                    parent?.TemperatureMaxC
+                );
+                return (duration, temp);
+            }
+        }
+
+        return (null, null);
     }
 
     private static void ValidateArgs(Guid ownerId, Guid sessionId)

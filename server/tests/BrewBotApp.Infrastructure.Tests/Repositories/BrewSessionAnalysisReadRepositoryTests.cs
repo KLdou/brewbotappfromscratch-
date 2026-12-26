@@ -939,6 +939,433 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
         );
     }
 
+    [Fact]
+    public async Task LoadForecastSourceAsync_resolves_hop_timing_and_temp_by_ordered_candidates_and_own_parent_without_name_guessing()
+    {
+        var innerUow = new RepositoryTestUnitOfWork();
+        var uow = new CountingUnitOfWork(innerUow);
+        var opId = Guid.NewGuid();
+        var foreignPlanId = Guid.NewGuid();
+        var foreignRevId = Guid.NewGuid();
+
+        var piRuBoil = Guid.NewGuid();
+        var piEnBoil = Guid.NewGuid();
+        var piFallback = Guid.NewGuid();
+        var piExcessOnly = Guid.NewGuid();
+        var piForeignParent = Guid.NewGuid();
+        var piNoOffset = Guid.NewGuid();
+        var piExplicitZero = Guid.NewGuid();
+
+        var uRu = Guid.NewGuid();
+        var uEn = Guid.NewGuid();
+        var uFallback = Guid.NewGuid();
+        var uExcess = Guid.NewGuid();
+        var uForeignParent = Guid.NewGuid();
+        var uNoOffset = Guid.NewGuid();
+        var uExplicitZero = Guid.NewGuid();
+
+        var parentRuId = Guid.NewGuid();
+        var parentEnId = Guid.NewGuid();
+        var decoyBoilId = Guid.NewGuid();
+        var parentTempId = Guid.NewGuid();
+        var foreignParentStepId = Guid.NewGuid();
+
+        innerUow.RegisterTable([
+            new BrewSessionRow
+            {
+                Id = sessionId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                Status = "Brewing",
+                StartedAt = t0,
+                ConcurrencyVersion = 1L,
+            },
+        ]);
+        innerUow.RegisterTable([
+            new BrewPlanRevisionRow
+            {
+                Id = revId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                RevisionNumber = 1,
+                NameSnapshot = "Timing Plan",
+                TargetVolumeMl = 20000m,
+                TargetVolumeBasis = "IntoFermenter",
+                TargetOgBrix = 12.0m,
+                EfficiencyPercent = 75m,
+                EfficiencyBasis = "IntoFermenter",
+            },
+        ]);
+        innerUow.RegisterTable([
+            MakePlanIngredient(piRuBoil, ownerId, planId, revId, "Boil"),
+            MakePlanIngredient(piEnBoil, ownerId, planId, revId, "Boil"),
+            MakePlanIngredient(piFallback, ownerId, planId, revId, "Whirlpool"),
+            MakePlanIngredient(piExcessOnly, ownerId, planId, revId, "Boil"),
+            MakePlanIngredient(piForeignParent, ownerId, planId, revId, "Boil"),
+            MakePlanIngredient(piNoOffset, ownerId, planId, revId, "Boil"),
+            MakePlanIngredient(piExplicitZero, ownerId, planId, revId, "Boil"),
+        ]);
+        innerUow.RegisterTable([
+            // Decoy global Timed step named "Boil" with 5400 s must NEVER be picked
+            MakePlanStep(
+                decoyBoilId,
+                ownerId,
+                planId,
+                revId,
+                position: 0,
+                kind: "Timed",
+                name: "Boil",
+                parentId: null,
+                ingId: null,
+                duration: 5400,
+                offset: null,
+                minT: 99m,
+                maxT: 99m
+            ),
+            // Russian parent "Кипячение" 3600 s
+            MakePlanStep(
+                parentRuId,
+                ownerId,
+                planId,
+                revId,
+                position: 1,
+                kind: "Timed",
+                name: "Кипячение",
+                parentId: null,
+                ingId: null,
+                duration: 3600,
+                offset: null,
+                minT: null,
+                maxT: null
+            ),
+            // Second same-name "Boil" parent 3600 s
+            MakePlanStep(
+                parentEnId,
+                ownerId,
+                planId,
+                revId,
+                position: 2,
+                kind: "Timed",
+                name: "Boil",
+                parentId: null,
+                ingId: null,
+                duration: 3600,
+                offset: null,
+                minT: null,
+                maxT: null
+            ),
+            // Whirlpool parent with range 76..80 (mean 78 C)
+            MakePlanStep(
+                parentTempId,
+                ownerId,
+                planId,
+                revId,
+                position: 3,
+                kind: "Timed",
+                name: "Вирпул",
+                parentId: null,
+                ingId: null,
+                duration: 1800,
+                offset: null,
+                minT: 76m,
+                maxT: 80m
+            ),
+            // Russian child offset 3000 s under Кипячение 3600 s => 600 s
+            MakePlanStep(
+                Guid.NewGuid(),
+                ownerId,
+                planId,
+                revId,
+                position: 10,
+                kind: "Addition",
+                name: "Хмель",
+                parentId: parentRuId,
+                ingId: piRuBoil,
+                duration: null,
+                offset: 3000,
+                minT: null,
+                maxT: null
+            ),
+            // English child offset 3000 s under Boil 3600 s => 600 s
+            MakePlanStep(
+                Guid.NewGuid(),
+                ownerId,
+                planId,
+                revId,
+                position: 11,
+                kind: "Addition",
+                name: "Hop",
+                parentId: parentEnId,
+                ingId: piEnBoil,
+                duration: null,
+                offset: 3000,
+                minT: null,
+                maxT: null
+            ),
+            // First candidate (Position 5) unusable (offset > parent) WITH temp 90 C -> MUST skip without leaking 90 C
+            MakePlanStep(
+                Guid.NewGuid(),
+                ownerId,
+                planId,
+                revId,
+                position: 5,
+                kind: "Addition",
+                name: "BadFirst",
+                parentId: parentRuId,
+                ingId: piFallback,
+                duration: null,
+                offset: 4000,
+                minT: 90m,
+                maxT: 90m
+            ),
+            // Second candidate (Position 6) valid duration 900 s, no own temp -> inherits own parent mean 78 C
+            MakePlanStep(
+                Guid.NewGuid(),
+                ownerId,
+                planId,
+                revId,
+                position: 6,
+                kind: "Addition",
+                name: "GoodSecond",
+                parentId: parentTempId,
+                ingId: piFallback,
+                duration: 900,
+                offset: null,
+                minT: null,
+                maxT: null
+            ),
+            // Excess offset only => unresolved (null)
+            MakePlanStep(
+                Guid.NewGuid(),
+                ownerId,
+                planId,
+                revId,
+                position: 12,
+                kind: "Addition",
+                name: "Excess",
+                parentId: parentRuId,
+                ingId: piExcessOnly,
+                duration: null,
+                offset: 4000,
+                minT: null,
+                maxT: null
+            ),
+            // Child pointing to parent in a FOREIGN plan/revision => parent ignored => null
+            MakePlanStep(
+                foreignParentStepId,
+                ownerId,
+                foreignPlanId,
+                foreignRevId,
+                position: 1,
+                kind: "Timed",
+                name: "Boil",
+                parentId: null,
+                ingId: null,
+                duration: 3600,
+                offset: null,
+                minT: 85m,
+                maxT: 85m
+            ),
+            MakePlanStep(
+                Guid.NewGuid(),
+                ownerId,
+                planId,
+                revId,
+                position: 13,
+                kind: "Addition",
+                name: "ForeignParent",
+                parentId: foreignParentStepId,
+                ingId: piForeignParent,
+                duration: null,
+                offset: 600,
+                minT: null,
+                maxT: null
+            ),
+            // No offset => inherits parent duration 3600 s
+            MakePlanStep(
+                Guid.NewGuid(),
+                ownerId,
+                planId,
+                revId,
+                position: 14,
+                kind: "Addition",
+                name: "FullBoil",
+                parentId: parentRuId,
+                ingId: piNoOffset,
+                duration: null,
+                offset: null,
+                minT: null,
+                maxT: null
+            ),
+            // Explicit 0 duration wins over parent - offset
+            MakePlanStep(
+                Guid.NewGuid(),
+                ownerId,
+                planId,
+                revId,
+                position: 15,
+                kind: "Addition",
+                name: "Flameout",
+                parentId: parentRuId,
+                ingId: piExplicitZero,
+                duration: 0,
+                offset: 600,
+                minT: null,
+                maxT: null
+            ),
+        ]);
+
+        var usages = new List<BrewIngredientUsageRow>();
+        var revs = new List<BrewUsageRevisionRow>();
+        foreach (
+            var (uid, piid) in new[]
+            {
+                (uRu, piRuBoil),
+                (uEn, piEnBoil),
+                (uFallback, piFallback),
+                (uExcess, piExcessOnly),
+                (uForeignParent, piForeignParent),
+                (uNoOffset, piNoOffset),
+                (uExplicitZero, piExplicitZero),
+            }
+        )
+        {
+            var rId = Guid.NewGuid();
+            revs.Add(
+                new BrewUsageRevisionRow
+                {
+                    Id = rId,
+                    UserId = ownerId,
+                    UsageId = uid,
+                    BrewSessionId = sessionId,
+                    RevisionNumber = 1,
+                    OperationId = opId,
+                    OriginalName = "Cascade",
+                    Amount = 25m,
+                    Unit = "g",
+                    IngredientKind = "Hop",
+                    Form = "Pellet",
+                    AlphaAcidPercent = 7m,
+                    IsVoid = false,
+                    CreatedAt = t0,
+                }
+            );
+            usages.Add(
+                new BrewIngredientUsageRow
+                {
+                    Id = uid,
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    BrewPlanId = planId,
+                    PlanRevisionId = revId,
+                    PlanIngredientId = piid,
+                    StockMode = "Tracked",
+                    CurrentRevisionId = rId,
+                    ConcurrencyVersion = 1L,
+                    CreatedAt = t0,
+                }
+            );
+        }
+        innerUow.RegisterTable(usages);
+        innerUow.RegisterTable(revs);
+        innerUow.RegisterTable(Array.Empty<IngredientReferenceRow>());
+        innerUow.RegisterTable(Array.Empty<BrewMeasurementSelectionRow>());
+        innerUow.RegisterTable(Array.Empty<BrewMeasurementRow>());
+        innerUow.RegisterTable(Array.Empty<MeasurementRevisionRow>());
+
+        var repo = new BrewSessionAnalysisReadRepository(uow);
+        var res = await repo.LoadForecastSourceAsync(ownerId, sessionId, false);
+        Assert.True(res.IsSuccess);
+        var byId = res.Value!.Usages.ToDictionary(x => x.UsageId);
+
+        // Russian and English parent names yield identical 600 s with NO double subtraction fields
+        Assert.Equal(600, byId[uRu].PlannedDurationSeconds);
+        Assert.Null(byId[uRu].PlannedRelativeOffsetSeconds);
+        Assert.Null(byId[uRu].PlannedTotalBoilDurationSeconds);
+        Assert.Equal(600, byId[uEn].PlannedDurationSeconds);
+        Assert.Null(byId[uEn].PlannedRelativeOffsetSeconds);
+        Assert.Null(byId[uEn].PlannedTotalBoilDurationSeconds);
+
+        // Unusable first candidate skipped; second candidate wins with its OWN parent mean 78 C (not 90 C)
+        Assert.Equal(900, byId[uFallback].PlannedDurationSeconds);
+        Assert.Equal(78m, byId[uFallback].PlannedWhirlpoolTemperatureC);
+
+        // Excess offset unresolved (null)
+        Assert.Null(byId[uExcess].PlannedDurationSeconds);
+        Assert.Null(byId[uExcess].PlannedTotalBoilDurationSeconds);
+
+        // Foreign plan/revision parent strictly excluded
+        Assert.Null(byId[uForeignParent].PlannedDurationSeconds);
+        Assert.Null(byId[uForeignParent].PlannedWhirlpoolTemperatureC);
+
+        // No offset uses own parent duration
+        Assert.Equal(3600, byId[uNoOffset].PlannedDurationSeconds);
+
+        // Explicit 0 wins over parent - offset
+        Assert.Equal(0, byId[uExplicitZero].PlannedDurationSeconds);
+
+        var steps = innerUow.GetTable<BrewPlanStepRow>();
+        steps.Single(step => step.Position == 14).RelativeOffsetSeconds = 3600;
+        steps.Single(step => step.Position == 6).TemperatureMaxC = 81.5m;
+        var boundary = await repo.LoadForecastSourceAsync(ownerId, sessionId, false);
+        Assert.True(boundary.IsSuccess);
+        var resolved = boundary.Value!.Usages.ToDictionary(x => x.UsageId);
+        Assert.Equal(0, resolved[uNoOffset].PlannedDurationSeconds);
+        Assert.Equal(81.5m, resolved[uFallback].PlannedWhirlpoolTemperatureC);
+    }
+
+    private static BrewPlanIngredientRow MakePlanIngredient(
+        Guid id,
+        Guid userId,
+        Guid brewPlanId,
+        Guid planRevisionId,
+        string stage
+    ) =>
+        new()
+        {
+            Id = id,
+            UserId = userId,
+            BrewPlanId = brewPlanId,
+            PlanRevisionId = planRevisionId,
+            OriginalName = "Cascade",
+            Stage = stage,
+            Amount = 25m,
+            Unit = "g",
+        };
+
+    private static BrewPlanStepRow MakePlanStep(
+        Guid id,
+        Guid userId,
+        Guid brewPlanId,
+        Guid planRevisionId,
+        int position,
+        string kind,
+        string name,
+        Guid? parentId,
+        Guid? ingId,
+        int? duration,
+        int? offset,
+        decimal? minT,
+        decimal? maxT
+    ) =>
+        new()
+        {
+            Id = id,
+            UserId = userId,
+            BrewPlanId = brewPlanId,
+            PlanRevisionId = planRevisionId,
+            Position = position,
+            Kind = kind,
+            Name = name,
+            ParentStepId = parentId,
+            IngredientId = ingId,
+            DurationSeconds = duration,
+            RelativeOffsetSeconds = offset,
+            TemperatureMinC = minT,
+            TemperatureMaxC = maxT,
+        };
+
     private static MeasurementRevisionRow MakeRev(
         Guid id,
         Guid userId,

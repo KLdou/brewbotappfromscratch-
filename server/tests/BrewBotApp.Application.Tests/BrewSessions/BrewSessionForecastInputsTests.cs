@@ -368,6 +368,7 @@ public sealed class BrewSessionForecastInputsTests
             $"MissingHopTiming:{missingTimingHop.UsageId}",
             timingRes.Value.Diagnostics
         );
+        Assert.Equal([missingTimingHop.UsageId], timingRes.Value.ExcludedUsageIds);
 
         // Unavailable bitterness calculation (MashExtraction without KettleLossMl)
         var unavailableSource = CreateSource(
@@ -1123,6 +1124,67 @@ public sealed class BrewSessionForecastInputsTests
         Assert.Null(forecast.PredictedAbvPercent);
         Assert.False(forecast.IsBitternessIncomplete);
         Assert.True(forecast.PredictedIbu is > 0m);
+    }
+
+    [Fact]
+    public async Task Forecast_captures_identical_hop_timing_for_russian_and_english_parent_outputs_and_preserves_plan_provenance()
+    {
+        var malt = CreateMaltUsage(4500m);
+        var ruHop = CreateHopUsage() with
+        {
+            OriginalName = "Каскад",
+            PlanStage = "Boil",
+            PlannedDurationSeconds = 600,
+            PlannedRelativeOffsetSeconds = null,
+            PlannedTotalBoilDurationSeconds = null,
+        };
+        var enHop = CreateHopUsage() with
+        {
+            OriginalName = "Cascade",
+            PlanStage = "Boil",
+            PlannedDurationSeconds = 600,
+            PlannedRelativeOffsetSeconds = null,
+            PlannedTotalBoilDurationSeconds = null,
+        };
+
+        var spyRu = new SpyRecipeCalculator();
+        var ruRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(CreateSource([malt, ruHop], yeastAttenuation: 76m)),
+                spyRu
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m)
+            );
+
+        var spyEn = new SpyRecipeCalculator();
+        var enRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(CreateSource([malt, enHop], yeastAttenuation: 76m)),
+                spyEn
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m)
+            );
+
+        var ruCaptured = Assert.Single(spyRu.LastSummaryRequest!.HopAdditions);
+        var enCaptured = Assert.Single(spyEn.LastSummaryRequest!.HopAdditions);
+        Assert.Equal(TimeSpan.FromSeconds(600), ruCaptured.BoilTime);
+        Assert.Equal(ruCaptured.BoilTime, enCaptured.BoilTime);
+        Assert.Equal(ruRes.Value!.PredictedIbu, enRes.Value!.PredictedIbu);
+
+        var ruAssumption = Assert.Single(
+            ruRes.Value.Assumptions,
+            a => a.Key == $"HopTiming:{ruHop.UsageId}"
+        );
+        Assert.Equal("BrewPlanSnapshot", ruAssumption.Source);
+        Assert.Contains("600 s", ruAssumption.Value, StringComparison.Ordinal);
+        var enAssumption = Assert.Single(
+            enRes.Value.Assumptions,
+            a => a.Key == $"HopTiming:{enHop.UsageId}"
+        );
+        Assert.Equal("BrewPlanSnapshot", enAssumption.Source);
+        Assert.Contains("600 s", enAssumption.Value, StringComparison.Ordinal);
     }
 
     private static BrewSessionForecastUsageInput CreateMaltUsage(decimal amountG) =>
