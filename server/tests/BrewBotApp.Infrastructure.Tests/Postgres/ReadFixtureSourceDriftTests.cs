@@ -30,6 +30,12 @@ public sealed class ReadFixtureSourceDriftTests
     [InlineData("actual-profile-data", "fixture", "actual-results-v1")]
     [InlineData("actual-query", "fixture", "actual-results-v1")]
     [InlineData("actual-profile", "fixture", "actual-results-v1")]
+    [InlineData("analysis-ids", "fixture", "session-analysis-v1")]
+    [InlineData("analysis-data", "fixture", "session-analysis-v1")]
+    [InlineData("analysis-encoder", "fixture", "session-analysis-v1")]
+    [InlineData("analysis-profile-data", "fixture", "session-analysis-v1")]
+    [InlineData("analysis-query", "fixture", "session-analysis-v1")]
+    [InlineData("analysis-profile", "fixture", "session-analysis-v1")]
     public async Task Candidate_generation_detects_source_drift_without_changing_fixture_data(
         string source,
         string fingerprint,
@@ -44,6 +50,7 @@ public sealed class ReadFixtureSourceDriftTests
             "brew-measurement-v1" => "brew-measurement-fixtures.manifest.json",
             "inventory-history-v1" => "inventory-history-fixtures.manifest.json",
             "actual-results-v1" => "actual-results-fixtures.manifest.json",
+            "session-analysis-v1" => "session-analysis-fixtures.manifest.json",
             _ => "brew-plan-fixtures.manifest.json",
         };
         var target = Path.Combine(mirror.Directory, fileName);
@@ -142,6 +149,30 @@ public sealed class ReadFixtureSourceDriftTests
                 mirror.SupportRoot,
                 "Postgres/Reads/ActualResultReadFixtureProfile.cs"
             ),
+            "analysis-ids" => Path.Combine(
+                mirror.SupportRoot,
+                "Fixtures/Reads/SessionAnalysisFixtureIds.cs"
+            ),
+            "analysis-data" => Path.Combine(
+                mirror.SupportRoot,
+                "Fixtures/Reads/SessionAnalysisFixtureData.cs"
+            ),
+            "analysis-encoder" => Path.Combine(
+                mirror.SupportRoot,
+                "Fixtures/Reads/SessionAnalysisFixtureEncoder.cs"
+            ),
+            "analysis-profile-data" => Path.Combine(
+                mirror.SupportRoot,
+                "Fixtures/Reads/SessionAnalysisFixtureProfileData.cs"
+            ),
+            "analysis-query" => Path.Combine(
+                mirror.SupportRoot,
+                "Postgres/Reads/SessionAnalysisFixtureQueries.cs"
+            ),
+            "analysis-profile" => Path.Combine(
+                mirror.SupportRoot,
+                "Postgres/Reads/SessionAnalysisReadFixtureProfile.cs"
+            ),
             _ => throw new ArgumentException("Unknown test source.", nameof(source)),
         };
         File.AppendAllText(changedPath, "\n// isolated behavioral source-drift probe\n");
@@ -221,6 +252,9 @@ public sealed class ReadFixtureSourceDriftTests
     [InlineData("actual-results-v1", "arbitrary-manifest.json")]
     [InlineData("actual-results-v1", "ACTUAL-RESULTS-FIXTURES.MANIFEST.JSON")]
     [InlineData("actual-results-v1", "inventory-history-fixtures.manifest.json")]
+    [InlineData("session-analysis-v1", "arbitrary-manifest.json")]
+    [InlineData("session-analysis-v1", "SESSION-ANALYSIS-FIXTURES.MANIFEST.JSON")]
+    [InlineData("session-analysis-v1", "actual-results-fixtures.manifest.json")]
     public async Task Nonbaseline_generator_requires_exact_selected_profile_filename(
         string profileId,
         string fileName
@@ -254,6 +288,8 @@ public sealed class ReadFixtureSourceDriftTests
     [InlineData("BREW-MEASUREMENT-FIXTURES.PRE-INVENTORY-HISTORY.MANIFEST.JSON")]
     [InlineData("actual-results-fixtures.manifest.json")]
     [InlineData("ACTUAL-RESULTS-FIXTURES.MANIFEST.JSON")]
+    [InlineData("session-analysis-fixtures.manifest.json")]
+    [InlineData("SESSION-ANALYSIS-FIXTURES.MANIFEST.JSON")]
     public async Task Baseline_generator_cannot_overwrite_protected_assets_using_filename_casing(
         string fileName
     )
@@ -352,6 +388,26 @@ public sealed class ReadFixtureSourceDriftTests
     [InlineData("actual-results-fixtures.manifest.json", "actual-results-fixtures.manifest.json ")]
     [InlineData("actual-results-fixtures.manifest.json", "ACTUAL-RESULTS-FIXTURES.MANIFEST.JSON.")]
     [InlineData("actual-results-fixtures.manifest.json", "ACTUAL-RESULTS-FIXTURES.MANIFEST.JSON ")]
+    [InlineData(
+        "session-analysis-fixtures.manifest.json",
+        "session-analysis-fixtures.manifest.json"
+    )]
+    [InlineData(
+        "session-analysis-fixtures.manifest.json",
+        "session-analysis-fixtures.manifest.json."
+    )]
+    [InlineData(
+        "session-analysis-fixtures.manifest.json",
+        "session-analysis-fixtures.manifest.json "
+    )]
+    [InlineData(
+        "session-analysis-fixtures.manifest.json",
+        "SESSION-ANALYSIS-FIXTURES.MANIFEST.JSON."
+    )]
+    [InlineData(
+        "session-analysis-fixtures.manifest.json",
+        "SESSION-ANALYSIS-FIXTURES.MANIFEST.JSON "
+    )]
     public async Task Baseline_generator_refuses_canonical_and_windows_normalized_protected_targets(
         string canonicalFileName,
         string requestedFileName
@@ -390,6 +446,9 @@ public sealed class ReadFixtureSourceDriftTests
     [InlineData("actual-results-v1", "actual-results-fixtures.manifest.json.")]
     [InlineData("actual-results-v1", "actual-results-fixtures.manifest.json ")]
     [InlineData("actual-results-v1", "ACTUAL-RESULTS-FIXTURES.MANIFEST.JSON.")]
+    [InlineData("session-analysis-v1", "session-analysis-fixtures.manifest.json.")]
+    [InlineData("session-analysis-v1", "session-analysis-fixtures.manifest.json ")]
+    [InlineData("session-analysis-v1", "SESSION-ANALYSIS-FIXTURES.MANIFEST.JSON.")]
     public async Task Candidate_generator_refuses_windows_normalized_target_and_preserves_canonical_file(
         string profileId,
         string requestedFileName
@@ -511,6 +570,42 @@ public sealed class ReadFixtureSourceDriftTests
         Assert.Contains("Failed: 1", stale.Output, StringComparison.Ordinal);
         Assert.Contains(
             "The ActualResult fixture snapshot is stale.",
+            stale.Output,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain("FileNotFoundException", stale.Output, StringComparison.Ordinal);
+        Assert.DoesNotContain("unsupported", stale.Output, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("analysis-encoder", "Fixtures/Reads/SessionAnalysisFixtureEncoder.cs")]
+    [InlineData("analysis-query", "Postgres/Reads/SessionAnalysisFixtureQueries.cs")]
+    public async Task Session_analysis_profile_loader_accepts_fresh_asset_and_refuses_unchanged_asset_after_source_drift(
+        string _,
+        string relativeSourcePath
+    )
+    {
+        using var mirror = new SourceMirror();
+        const string filter =
+            "FullyQualifiedName=BrewBotApp.Infrastructure.Tests.Postgres.SessionAnalysisReadFixtureProfileTests.Checked_in_manifest_matches_generated_snapshot_and_fails_closed_when_stale";
+
+        var fresh = await mirror.RunFilteredInfrastructureTest(filter);
+        Assert.Equal(0, fresh.ExitCode);
+        Assert.Contains("Total tests: 1", fresh.Output, StringComparison.Ordinal);
+        Assert.Contains("Passed: 1", fresh.Output, StringComparison.Ordinal);
+
+        var changedPath = Path.Combine(
+            mirror.SupportRoot,
+            relativeSourcePath.Replace('/', Path.DirectorySeparatorChar)
+        );
+        File.AppendAllText(changedPath, "\n// isolated behavioral stale-loader probe\n");
+
+        var stale = await mirror.RunFilteredInfrastructureTest(filter);
+        Assert.NotEqual(0, stale.ExitCode);
+        Assert.Contains("Total tests: 1", stale.Output, StringComparison.Ordinal);
+        Assert.Contains("Failed: 1", stale.Output, StringComparison.Ordinal);
+        Assert.Contains(
+            "The SessionAnalysis fixture snapshot is stale.",
             stale.Output,
             StringComparison.Ordinal
         );

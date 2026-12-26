@@ -161,6 +161,7 @@ internal static class Program
                     "brew-measurement-fixtures.pre-inventory-history.manifest.json",
                     "inventory-history-fixtures.manifest.json",
                     "actual-results-fixtures.manifest.json",
+                    "session-analysis-fixtures.manifest.json",
                 ];
                 if (
                     targetProvided
@@ -187,6 +188,11 @@ internal static class Program
                     string.Equals(
                         profile.Id,
                         ReadFixtureProfiles.ActualResultsId,
+                        StringComparison.Ordinal
+                    )
+                    || string.Equals(
+                        profile.Id,
+                        ReadFixtureProfiles.SessionAnalysisId,
                         StringComparison.Ordinal
                     )
                 )

@@ -48,3 +48,38 @@ UTF-8 without BOM) with:
 ```powershell
 dotnet server/tests/BrewBotApp.TestSupport/bin/Release/net10.0/BrewBotApp.TestSupport.dll generate-manifest --fixture-profile actual-results-v1
 ```
+
+## `session-analysis-v1`
+
+`session-analysis-v1` is a closed offline test-only fixture profile extending `actual-results-v1`
+(33 tables) to 36 unique tables on the same two-migration `ActualResultInputs` schema
+(`20261007192548_InitialFullSchema` + `20261215090725_ActualResultInputs`, schema SHA-256
+`3cce0145666383339f90eefd5e4266f2b385e8a3d33473395fb3e5e1f7a07ba8`, fixture data SHA-256
+`755b9574feb8e94c649e9f5e96be7d4b5546a184fca9a205e6608543fd57911c`).
+
+It adds three tables (`ingredient_reference`, `brew_event`, `usage_ledger_allocation`) and
+extends `domain_operation`, `brew_ingredient_usage`, and `brew_usage_revision` with synthetic
+`OwnerA` session-analysis facts: two `PilsnerMalt` ingredient reference revisions with FK-only
+`knowledge_document`/`knowledge_document_version` prerequisites, one late-mapped `Tracked` usage
+(`CanonicalAtUseId = null`, `PlanIngredientId = null`, `ColorEbc = 0`, `ConcurrencyVersion = 2`)
+with two revisions (initial 50 g snapshot at minute 30 and notes-only correction revision 2 at
+minute 31 with unchanged amount/properties/occurredAt and no stock change), and two correction
+`brew_event` rows — legacy `null` metadata on the existing `OwnerA` amount-correction operation
+(`00000031-...-0002`) and v1 JSON metadata on the late-mapped usage's notes-only correction
+(`before`/`after` referencing rev 1/rev 2, `planIngredientId = null`, `changes.notes.changed = true`
+only, no `amount` diff and no note text). Because `InventoryHistoryFixtureData` has no outgoing
+transactions for `OwnerAPilsnerPackage1` or `BrewUsage`, `usage_ledger_allocation` is intentionally
+empty (0-row SHA-256 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`); populated
+ledger-allocation scenarios remain a documented coverage gap for a future profile.
+
+`SessionAnalysisReadFixtureProfile` delegates the 33 predecessor tables to
+`ActualResultReadFixtureProfile` (41 data SELECTs) and adds 3 untracked SELECT-only projections
+(`SessionAnalysisFixtureQueries.IngredientReferences`, `BrewEvents`, `UsageLedgerAllocations`),
+never querying `knowledge_*` tables: 44 data SELECTs total during read database preflight.
+
+Generate the fixed `session-analysis-v1` snapshot (serialized with explicit OS-independent CRLF
+and UTF-8 without BOM) with:
+
+```powershell
+dotnet server/tests/BrewBotApp.TestSupport/bin/Release/net10.0/BrewBotApp.TestSupport.dll generate-manifest --fixture-profile session-analysis-v1
+```

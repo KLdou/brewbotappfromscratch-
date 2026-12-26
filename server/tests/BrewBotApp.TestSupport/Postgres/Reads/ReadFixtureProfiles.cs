@@ -12,6 +12,7 @@ public static class ReadFixtureProfiles
     public const string BrewMeasurementId = "brew-measurement-v1";
     public const string InventoryHistoryId = "inventory-history-v1";
     public const string ActualResultsId = "actual-results-v1";
+    public const string SessionAnalysisId = "session-analysis-v1";
 
     public static IReadFixtureProfile Resolve(string? id = null)
     {
@@ -44,6 +45,10 @@ public static class ReadFixtureProfiles
         {
             return new ActualResultReadFixtureProfile();
         }
+        if (string.Equals(selected, SessionAnalysisId, StringComparison.Ordinal))
+        {
+            return new SessionAnalysisReadFixtureProfile();
+        }
         throw new InvalidOperationException("The requested read fixture profile is unsupported.");
     }
 
@@ -62,6 +67,7 @@ public static class ReadFixtureProfiles
             BrewMeasurementReadFixtureProfile profile => profile.GenerateCurrentExpectedManifest(),
             InventoryHistoryReadFixtureProfile profile => profile.GenerateCurrentExpectedManifest(),
             ActualResultReadFixtureProfile profile => profile.GenerateCurrentExpectedManifest(),
+            SessionAnalysisReadFixtureProfile profile => profile.GenerateCurrentExpectedManifest(),
             _ => throw new InvalidOperationException(
                 "The requested read fixture profile is unsupported."
             ),
@@ -76,6 +82,7 @@ public static class ReadFixtureProfiles
             BrewMeasurementReadFixtureProfile => "brew-measurement-fixtures.manifest.json",
             InventoryHistoryReadFixtureProfile => "inventory-history-fixtures.manifest.json",
             ActualResultReadFixtureProfile => "actual-results-fixtures.manifest.json",
+            SessionAnalysisReadFixtureProfile => "session-analysis-fixtures.manifest.json",
             _ => "read-fixtures.manifest.json",
         };
 }
