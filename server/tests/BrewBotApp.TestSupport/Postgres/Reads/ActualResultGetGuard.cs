@@ -176,6 +176,25 @@ public static class ActualResultGetGuard
                 ? ActualResultGetSnapshot.TargetProfileId
                 : ActualResultGetSnapshot.PredecessorProfileId;
 
+        return RequireMatchingReadyRegistryEntry(
+            registryDirectory,
+            settings,
+            expectedManifest,
+            expectedProfileId,
+            operation,
+            stage
+        );
+    }
+
+    public static ReadDatabaseRegistryEntry RequireMatchingReadyRegistryEntry(
+        string registryDirectory,
+        ReadTestDatabaseSettings settings,
+        ReadDatabaseManifest expectedManifest,
+        string expectedProfileId,
+        string operation,
+        string stage
+    )
+    {
         if (!string.Equals(settings.FixtureProfileId, expectedProfileId, StringComparison.Ordinal))
         {
             throw new ActualResultGetOperationException(operation, stage, "ProfileMismatch");

@@ -1,0 +1,219 @@
+using System.Text;
+using BrewBotApp.TestSupport.Postgres.Reads;
+
+namespace BrewBotApp.Infrastructure.Tests.Postgres;
+
+public sealed class SessionAnalysisGetGuardTests : IDisposable
+{
+    private readonly string tempRoot;
+    private readonly SessionAnalysisGetPaths paths;
+
+    public SessionAnalysisGetGuardTests()
+    {
+        this.tempRoot = Path.Combine(
+            Path.GetTempPath(),
+            "bb-sa-guard-" + Guid.NewGuid().ToString("N")
+        );
+        Directory.CreateDirectory(Path.Combine(this.tempRoot, ".git"));
+        Directory.CreateDirectory(Path.Combine(this.tempRoot, "server"));
+        File.WriteAllText(Path.Combine(this.tempRoot, "server", "BrewBotApp.slnx"), "<Solution />");
+        this.paths = SessionAnalysisGetPaths.ForRepositoryRoot(this.tempRoot);
+        Directory.CreateDirectory(this.paths.RegistryDirectory);
+        File.WriteAllText(
+            this.paths.AdminEnvFilePath,
+            "BREWBOT_TEST_ADMIN_CONNECTION=\"Host=127.0.0.1;Port=5432;Database=postgres;Username=u;Password=p\"\n",
+            new UTF8Encoding(false)
+        );
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(this.tempRoot))
+        {
+            Directory.Delete(this.tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Target_manifest_is_pinned_to_exact_36_tables_fixture_sha_and_empty_ledger()
+    {
+        var manifest = SessionAnalysisGetGuard.LoadAndVerifyTargetManifest();
+        Assert.Equal(36, manifest.Tables.Count);
+        Assert.Equal(
+            SessionAnalysisGetGuard.TargetSchemaSha256,
+            manifest.SchemaSha256,
+            StringComparer.OrdinalIgnoreCase
+        );
+        Assert.Equal(
+            "755b9574feb8e94c649e9f5e96be7d4b5546a184fca9a205e6608543fd57911c",
+            manifest.FixtureSha256,
+            StringComparer.OrdinalIgnoreCase
+        );
+        Assert.Equal(SessionAnalysisGetGuard.TargetMigrations, manifest.Migrations);
+        var ledger = Assert.Single(manifest.Tables, t => t.TableName == "usage_ledger_allocation");
+        Assert.Equal(0, ledger.RowCount);
+        Assert.Equal(SessionAnalysisGetGuard.EmptyLedgerSha256, ledger.ContentSha256);
+    }
+
+    [Fact]
+    public void Paths_reject_off_root_wrong_filename_and_tracked_admin_env()
+    {
+        Assert.Throws<ActualResultGetOperationException>(() =>
+            this.paths.ValidateAdminEnvPath("../outside.env", (_, _) => { })
+        );
+        Assert.Throws<ActualResultGetOperationException>(() =>
+            this.paths.ValidateAdminEnvPath("./.env.other", (_, _) => { })
+        );
+        Assert.Throws<ActualResultGetOperationException>(() =>
+            this.paths.ValidateAll(
+                requireAdminEnvExists: true,
+                validateGitIgnoredAndUntracked: (path, _) =>
+                {
+                    if (
+                        string.Equals(
+                            path,
+                            this.paths.AdminEnvFilePath,
+                            StringComparison.OrdinalIgnoreCase
+                        )
+                    )
+                    {
+                        throw new ActualResultGetOperationException(
+                            SessionAnalysisGetCommands.PrepareCommand,
+                            "paths",
+                            "TrackedOrUnignoredFile"
+                        );
+                    }
+                }
+            )
+        );
+    }
+
+    [Fact]
+    public void Paths_reject_tampered_target_path_collision()
+    {
+        var collided = this.paths with { TargetSettingsPathB = this.paths.ActiveSettingsPathA };
+        Assert.Throws<ActualResultGetOperationException>(() =>
+            collided.ValidateAll(requireAdminEnvExists: true, (_, _) => { })
+        );
+    }
+
+    [Fact]
+    public void Paths_reject_unexpected_files_in_target_directory()
+    {
+        Directory.CreateDirectory(this.paths.TargetDirectoryB);
+        File.WriteAllText(Path.Combine(this.paths.TargetDirectoryB, "unexpected.txt"), "stray");
+
+        var ex = Assert.Throws<ActualResultGetOperationException>(() =>
+            this.paths.EnsureNoUnexpectedFilesInTargetDirectory()
+        );
+        Assert.Equal("UnexpectedTargetDirectoryFile", ex.FailureKind);
+    }
+
+    [Theory]
+    [InlineData("BREWBOT_TEST_READ_CONNECTION", "Host=evil")]
+    [InlineData("BREWBOT_TEST_READ_GENERATION", "other")]
+    [InlineData("BREWBOT_TEST_READ_FIXTURE_PROFILE", "baseline-v1")]
+    [InlineData("BREWBOT_TEST_READ_ENV_FILE", "C:\\other\\.env.get-tests.local")]
+    public void Environment_guard_rejects_conflicting_overrides(string name, string value)
+    {
+        var ex = Assert.Throws<ActualResultGetOperationException>(() =>
+            SessionAnalysisGetGuard.ValidateNoConflictingEnvironmentOverrides(
+                this.paths.ActiveSettingsPathA,
+                (key, _) => key == name ? value : null
+            )
+        );
+        Assert.Equal("ConflictingEnvironmentOverride", ex.FailureKind);
+    }
+
+    [Fact]
+    public void Guard_rejects_pending_predecessor_recovery_and_own_recovery_state()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(this.paths.PredecessorRecoveryStatePath)!);
+        File.WriteAllText(this.paths.PredecessorRecoveryStatePath, "{}");
+        var predEx = Assert.Throws<ActualResultGetOperationException>(() =>
+            SessionAnalysisGetGuard.EnsureNoPendingPredecessorRecovery(this.paths)
+        );
+        Assert.Equal("PendingPredecessorRecovery", predEx.FailureKind);
+
+        Directory.CreateDirectory(this.paths.TargetDirectoryB);
+        File.WriteAllText(this.paths.RecoveryStatePath, "{}");
+        var ownEx = Assert.Throws<ActualResultGetOperationException>(() =>
+            SessionAnalysisGetGuard.EnsureNoOwnRecoveryState(this.paths)
+        );
+        Assert.Equal("UnresolvedRecoveryState", ownEx.FailureKind);
+    }
+
+    [Fact]
+    public void Guard_rejects_existing_ready_target_without_settings_file()
+    {
+        var manifest = SessionAnalysisGetGuard.LoadAndVerifyTargetManifest();
+        var gen = "a0000000000000000000000000000001";
+        var nonce = "b00000000000000000000000000000000000000000000001";
+        ReadDatabaseRegistry.SaveEntry(
+            this.paths.RegistryDirectory,
+            new ReadDatabaseRegistryEntry(
+                gen,
+                $"bbget_{gen}",
+                201,
+                $"bbgetr_{gen}",
+                202,
+                "srv-1",
+                nonce,
+                "Ready",
+                manifest.SchemaSha256,
+                manifest.FixtureSha256,
+                DateTimeOffset.UtcNow,
+                null
+            )
+        );
+
+        var ex = Assert.Throws<ActualResultGetOperationException>(() =>
+            SessionAnalysisGetGuard.EnsureNoExistingReadyTargetWithoutSettings(
+                this.paths.RegistryDirectory,
+                manifest
+            )
+        );
+        Assert.Equal("ExistingReadyTargetWithoutSettings", ex.FailureKind);
+    }
+
+    [Fact]
+    public void Verify_provisioned_matches_published_rejects_mismatched_identity()
+    {
+        var manifest = SessionAnalysisGetGuard.LoadAndVerifyTargetManifest();
+        var entry = new ReadDatabaseRegistryEntry(
+            "a0000000000000000000000000000002",
+            "bbget_b",
+            201,
+            "bbgetr_b",
+            202,
+            "srv-1",
+            "b00000000000000000000000000000000000000000000002",
+            "Ready",
+            manifest.SchemaSha256,
+            manifest.FixtureSha256,
+            DateTimeOffset.UtcNow,
+            null
+        );
+        var provisioned = new ReadDatabaseIdentity(
+            "a0000000000000000000000000000002",
+            "bbget_b",
+            201,
+            "bbgetr_b",
+            202,
+            "srv-1",
+            "b00000000000000000000000000000000000000000000002",
+            manifest.SchemaSha256,
+            manifest.FixtureSha256
+        );
+        var mismatchLive = provisioned with { OwnershipNonce = "nonce-other" };
+
+        var ex = Assert.Throws<ActualResultGetOperationException>(() =>
+            SessionAnalysisGetGuard.VerifyProvisionedMatchesPublished(
+                provisioned,
+                entry,
+                mismatchLive
+            )
+        );
+        Assert.Equal("ProvisionedIdentityMismatch", ex.FailureKind);
+    }
+}

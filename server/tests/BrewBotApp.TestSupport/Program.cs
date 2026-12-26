@@ -68,6 +68,10 @@ internal static class Program
             {
                 return await ActualResultGetCommands.RunSelectAsync(args);
             }
+            if (args.Length >= 1 && args[0] == SessionAnalysisGetCommands.PrepareCommand)
+            {
+                return await SessionAnalysisGetCommands.RunPrepareAsync(args);
+            }
             if (args.Length >= 1 && args[0] == "update-equipment-get-fixtures")
             {
                 return await UpdateEquipmentGetFixturesAsync(args);
@@ -211,7 +215,7 @@ internal static class Program
                 return 0;
             }
             Console.Error.WriteLine(
-                "Usage: BrewBotApp.TestSupport.dll cleanup [--report path]|prepare-get-database --settings-file path [--refresh]|prepare-actual-results-get --env-file ./.env|select-actual-results-get activate|select-actual-results-get rollback|update-equipment-get-fixtures --settings-file path --env-file path --previous-manifest path --evidence-directory path [--registry-dir path] [--recover]|update-brew-plan-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|update-brew-plan-resources-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|update-brew-session-detail-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|update-brew-measurement-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|update-inventory-history-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|hold-maintenance-gate identity|hold-lease|hold-allocation stage"
+                "Usage: BrewBotApp.TestSupport.dll cleanup [--report path]|prepare-get-database --settings-file path [--refresh]|prepare-actual-results-get --env-file ./.env|prepare-session-analysis-get --env-file ./.env|select-actual-results-get activate|select-actual-results-get rollback|update-equipment-get-fixtures --settings-file path --env-file path --previous-manifest path --evidence-directory path [--registry-dir path] [--recover]|update-brew-plan-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|update-brew-plan-resources-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|update-brew-session-detail-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|update-brew-measurement-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|update-inventory-history-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|hold-maintenance-gate identity|hold-lease|hold-allocation stage"
             );
             return 2;
         }
