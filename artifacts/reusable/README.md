@@ -16,7 +16,7 @@ To list all open register entries regardless of whether the file is still in `Ex
 
 Append a CSV row for each new path/hash pair using forward slashes and a YYYY-MM-DD date.
 Update the matching row as findings are assessed. Preserve past versions and follow the
-[status definitions](../../AGENTS.md#external-code-reviews). Do not store report contents or credentials.
+[status definitions](../../docs/agent-rules/external-reviews.md). Do not store report contents or credentials.
 
 ## Targeted integration policy summary
 

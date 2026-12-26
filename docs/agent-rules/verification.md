@@ -1,0 +1,39 @@
+# Verification and evidence
+
+## Capture and reporting
+
+- Verification & logs: run required checks in full, capture stdout/stderr under ignored
+  `.artifacts/`, and save each runner's exit code before summarizing. Never pipe a live run to
+  `Select-Object -First`. For each expected child run separately, require exit 0 and current TRX or
+  verified counters with `executed > 0` and no failures (wrapper success or totals including skips
+  are insufficient).
+- Report **one line per test batch**: scope, status, passed/failed/skipped, elapsed, exit code. On
+  failure add only the first failing test/setup error and log path (<=3 lines, 500 chars total).
+  Same limits for report extracts. Use `?` for unknowns. Diagnose further failures by name without
+  dumping logs/TRX.
+
+## Integration selection and persistent GET database
+
+- Targeted integration policy (`docs/decisions/2026-10-11-targeted-integration-tests.md`): during
+  implementation run only affected GET scenarios on the persistent read-only DB (none if no DB read
+  path changed). Mutating/round-trip suites run only on explicit user request or schema change, at
+  step end. Task completion/commit/CI alone never authorizes them. Record selection/deferred
+  checks.
+- Provision or refresh the persistent GET DB separately (see the
+  [provisioning guide](../../artifacts/reusable/README.md)). GET verification is `SELECT`-only (check
+  identity, schema, fixture version); never migrate, seed, reset, create/drop, use admin creds, or
+  fall back to disposable fixtures. Exclude it from cleanup. Fail missing/stale config; disclose
+  pending checks. Targeted policy overrides older gates.
+
+## Build and test execution
+
+- Check legacy fixture semantics first. Record logical CPU count, concurrency settings, and elapsed
+  time. After final source edit, build the solution once with bare `-m`; run independent test
+  projects concurrently with matching config/framework, `--no-build` and
+  `-- RunConfiguration.MaxCpuCount=0 xUnit.MaxParallelThreads=0` (preserve collection locks; a
+  smaller limit needs a diagnosed conflict). Do not inherit the legacy serial API exception.
+- Integration gates require real Npgsql/PostgreSQL (fail missing/invalid config; no in-memory
+  fallback). Test-created DBs require exact ownership identity and a measured name <=63 bytes.
+  Clean up each owned resource independently on success or failure, including runner cleanup
+  of verified remnants after interruption. Clear only owned pools (no global pool clearing);
+  never drop application, system or other runs' databases. Preserve evidence and report cleanup failures.
