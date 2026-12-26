@@ -7,11 +7,15 @@
   audits and diagnosis. Luna (`gpt-6-luna`, `high` reasoning, isolated context) is the internal
   alternative. Use review subagents only for high risk or explicit user requests.
 - Assign one bounded task at a time (prefer cohesive vertical slices over micro-steps unless
-  schema/risk/disjoint ownership justifies splitting) with exact paths, contracts, exclusions,
-  checks, and report path `docs/superpowers/reports/<date>-<task>-<executor>.md`
-  (`antigravity`|`luna`). Include objective, authority, criteria and scenarios or frozen RED
-  evidence. Report task, files, exact commands/results, limitations, cleanup and confirmed stop of
-  commands/writes. Checkboxes are not proof.
+  schema/risk/disjoint ownership justifies splitting) with exact paths, exclusions, checks, a
+  compact inline contract (signatures, invariants, scenarios — so executors avoid re-reading large
+  specs), only the relevant `docs/agent-rules/*.md` files (especially for Luna subagents), and
+  report path `docs/superpowers/reports/<date>-<task>-<executor>.md` (`antigravity`|`luna`).
+  Include objective, authority, criteria and scenarios or frozen RED evidence.
+- Keep implementer reports concise (~30-60 lines target; no code dumps, full diffs or raw logs —
+  Codex reviews the actual diff and TRX). Report task, changed files, exact commands/results,
+  limitations, cleanup and confirmed stop of commands/writes. Return only the report path and a
+  ~5-10 line summary in chat. Checkboxes are not proof.
 
 ## Transport
 

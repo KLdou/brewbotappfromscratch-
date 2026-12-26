@@ -1,47 +1,48 @@
-# Политика сотрудничества Codex, Antigravity и Luna
+# Collaboration Policy for Codex, Antigravity, and Luna
 
-Основание: [решение пользователя 2026-10-08](decisions/2026-10-08-agent-collaboration.md).
-Правила относятся к разработке `D:\Projects\brewbotappfromscratch`, а не к AI внутри приложения.
-Пользовательские и более приоритетные инструкции среды имеют преимущество.
+Basis: [user decision 2026-10-08](decisions/2026-10-08-agent-collaboration.md).
+These rules apply to **paired** development of `D:\Projects\brewbotappfromscratch` (Codex +
+Antigravity/Gemini or Luna), not to solo sessions or AI inside the app. Skip this file in solo
+mode. User instructions and higher-priority environment instructions take precedence.
 
-## Роли и выбор на рабочую сессию
+## Roles and working-session selection
 
-Codex утверждает архитектуру и планы, формулирует проверяемые сценарии, инварианты и критерии
-приёмки (а при необходимости — критические контрактные RED-тесты), назначает ровно одну
-ограниченную задачу, независимо принимает результат (включая проверку самих тестов) и коммитит.
-Antigravity/Gemini или Luna исполняет задачу без коммитов; для выравнивания расхода лимитов
-Antigravity также может получать написание тестов и фикстур по TDD, разведку кодовой
-базы/Context7, черновики планов и спецификаций, первичное ревью/аудит и диагностику падений.
-Небольшие документальные правки и тривиальные исправления Codex может делать самостоятельно.
+Codex approves architecture and plans, defines testable scenarios, invariants and acceptance
+criteria (and critical contract RED tests when warranted), assigns exactly one bounded task,
+independently accepts the result (including auditing the tests themselves), and commits.
+Antigravity/Gemini or Luna executes the task without committing. To balance quota usage,
+Antigravity may also receive TDD test/fixture authoring, codebase/Context7 discovery, draft
+plans and specs, first-pass code review/audit, and failure diagnosis. Codex may handle small
+documentation edits and trivial fixes directly.
 
-По [решению 2026-10-11](decisions/2026-10-11-primary-checkout-workflow.md) работаем в основной
-папке `D:\Projects\brewbotappfromscratch` на обычных feature-ветках. Новые linked worktree
-не создаём без явного запроса пользователя. Изолированный контекст Luna относится к контексту
-модели и не требует отдельной копии файлов. Все назначения и transport files используют
-основную папку; исторические пути завершённых задач остаются только свидетельством их выполнения.
+Per [decision 2026-10-11](decisions/2026-10-11-primary-checkout-workflow.md), work in the
+primary checkout `D:\Projects\brewbotappfromscratch` on ordinary feature branches. Do not create
+new linked worktrees without an explicit user request. Luna's isolated context refers to model
+context and does not require a separate file copy. All assignments and transport files use the
+primary checkout; historical paths of finished tasks remain only as execution evidence.
 
-Рабочая сессия — непрерывный рабочий заход: новый чат или возвращение к работе после
-перерыва как новый заход. Смена календарного дня сама по себе не начинает новую сессию.
-Продолжение текущей работы, compaction контекста и correction rounds сохраняют её выбор;
-перед каждой задачей внутри такой сессии вопрос не повторяется. Перезапуск того же захода
-может использовать сохранённый session ID; новый чат не наследует выбор автоматически.
+A working session is one continuous work period: a new chat or returning after a break as a new
+period. A calendar-day change alone does not start a new session. Continuation, context
+compaction, and correction rounds preserve the session's choice; do not repeat the question before
+every task within that session. Restarting the same work period may reuse the saved session ID; a
+new chat does not inherit the choice automatically.
 
-В начале каждой рабочей сессии, до передачи реализации, Codex:
+At the start of each working session, before assigning implementation, Codex:
 
-1. Читает только локальные управляющие файлы, проверяет STOP и сохранённую активную задачу.
-2. Определяет рабочую сессию; дата `Europe/Minsk` служит метаданными, а не сроком выбора.
-3. Если явного выбора для этой сессии нет, спрашивает пользователя:
-   **«В этой сессии работаем с Antigravity (рекомендуется) или Luna внутри Codex?»**
-4. Ждёт ответа до назначения реализации. Пока можно читать требования и готовить план,
-   если текущий исполнитель не находится в RUNNING. Молчание не означает согласие.
-5. После ответа сохраняет выбор и уникальный `session_id` в ignored `.agent-exchange/session.json`.
-   В текущей непрерывной сессии использует выбор без повторного вопроса. Явная команда
-   «В этой сессии Luna» или «В этой сессии Antigravity» уже является ответом.
-   Если лимиты закончились или исполнитель недоступен, повторно спрашивает о переходе на
-   Luna либо ожидании. Пятичасовое окно лимитов не считается гарантией доступности;
-   переключение происходит по решению пользователя, без автоматических таймеров.
+1. Reads only local control files, checks `STOP`, and checks any persisted active task.
+2. Identifies the working session; the `Europe/Minsk` date is metadata, not an expiry.
+3. If there is no explicit choice for this session, asks the user:
+   **"В этой сессии работаем с Antigravity (рекомендуется) или Luna внутри Codex?"**
+4. Waits for the answer before assigning implementation. Reading requirements and drafting a plan
+   are allowed while waiting if no executor is `RUNNING`. Silence is not consent.
+5. Saves the choice and a unique `session_id` in ignored `.agent-exchange/session.json`. Reuses
+   it throughout the continuous session without re-asking. Explicit phrasing like `"В этой сессии
+   Luna"` or `"В этой сессии Antigravity"` already counts as the answer. If limits are exhausted
+   or the executor is unavailable, asks again whether to switch to Luna or wait. A five-hour quota
+   window is not guaranteed availability; switching requires a user decision with no automatic
+   timers.
 
-Формат session.json (пример, не фактический выбор пользователя):
+`session.json` format (example, not an actual user selection):
 
 ```json
 {
@@ -56,244 +57,230 @@ Antigravity также может получать написание тесто
 }
 ```
 
-Допустимые пары executor/transport: `antigravity/file`, `antigravity/manual`, `luna/native`.
-Codex записывает `file` только при явной активации; выбор Antigravity сам по себе не включает
-файловый режим. Запись выбора производится атомарно под тем же коротким writer.lock,
-что и mailbox, с повторной проверкой состояния; повреждённый файл не перезаписывают.
-Не хранят секреты, переписку или необоснованное предположение о доступности исполнителя.
+Valid executor/transport pairs: `antigravity/file`, `antigravity/manual`, `luna/native`.
+Codex records `file` only after explicit activation; choosing Antigravity alone does not enable
+file mode. Write the selection atomically under the same short `writer.lock` as the mailbox,
+re-checking state first; never overwrite a corrupted file. Never store secrets, transcripts, or
+unverified assumptions about executor availability.
 
-В новой рабочей сессии вопрос повторяется даже в тот же день. Сохранённый выбор версии 1
-без `session_id` не подтверждает выбор для новой сессии; после ответа сохраняется версия 2.
-Активная задача при этом не сбрасывается и не дублируется: до ответа запрещена новая
-передача, а начатая задача остаётся за прежним исполнителем. Если выбран другой исполнитель,
-сначала остановить прежнего, получить подтверждение остановки всех команд/записей, сверить
-сохранённый результат и явно передать остаток с новым ID. Истечение времени не доказывает остановку.
+In a new working session, ask again even on the same day. A version 1 selection without
+`session_id` does not confirm a new session; after the user answers, save version 2. Never reset
+or duplicate an active task: no new handoff is allowed before the answer, and an in-progress task
+stays with its current executor. When switching executors, first stop the previous one, obtain
+confirmation that all commands/writes stopped, reconcile the saved result, and explicitly hand off
+the remainder with a new task ID. Elapsed time does not prove a stop.
 
-## Antigravity — приоритетный внешний исполнитель
+## Antigravity — preferred external executor
 
-После выбора Antigravity используется существующая IDE-сессия Gemini. Для файлового режима
-пользователь активирует его в обоих чатах командами из [протокола](agent-file-protocol.md).
-Codex самостоятельно доставляет задания и получает результаты через локальный mailbox.
-Оба активных IDE-агента продолжают цикл по [единому контракту scripted wait](agent-file-protocol.md#scripted-wait):
-общий PowerShell monitor, без отдельной модели для опроса. TIMEOUT продолжает ожидание;
-новое событие возвращается в активный tool call. Пробуждение завершённой IDE-сессии требует
-отдельного поддерживаемого механизма, а не обещания в Markdown.
-Запускать `agy`, `codex exec`, другие agent CLI, agent API, UI automation или фоновый launcher для пробуждения другого агента запрещено.
+Once Antigravity is selected, use the existing Gemini IDE session. For file mode, the user
+activates it in both chats using commands from the [file protocol](agent-file-protocol.md). Codex
+delivers assignments and receives results via the local mailbox. Both active IDE agents continue
+via the [shared scripted-wait contract](agent-file-protocol.md#scripted-wait): one PowerShell
+monitor, no separate model for polling. `TIMEOUT` continues waiting; a new event returns to the
+active tool call. Waking a stopped IDE session requires a separate supported mechanism, not a
+Markdown promise. Never run `agy`, `codex exec`, other agent CLIs, agent APIs, UI automation, or
+background launchers to wake another agent.
 
-Без активации файлового режима Codex даёт готовый prompt для ручной пересылки и ждёт
-сообщения о завершении от пользователя. Не просматривает частичные изменения в ожидании.
-Если Antigravity недоступен, явно сообщает причину и спрашивает о переходе на Luna или
-ожидании; не подменяет исполнителя самостоятельно.
+Without file-mode activation, Codex outputs a copy-ready prompt for manual forwarding and waits
+for the user to report completion. Do not inspect partial changes while waiting. If Antigravity
+is unavailable, report the reason explicitly and ask whether to switch to Luna or wait; never
+substitute an executor silently.
 
-### Балансировка нагрузки в пользу Antigravity
+### Load balancing toward Antigravity
 
-Чтобы Codex не расходовал лимиты на рутинную подготовку и оркестрацию быстрее Antigravity:
+To avoid burning Codex limits on routine prep and orchestration faster than Antigravity:
 
-1. **Укрупнённые задачи.** Объединять логически связанные изменения (например, связанные
-   модели, проекции, обработчики и профили данных) в один целостный bounded task вместо
-   серии шагов по 1–3 класса, если границы схемы БД, риски или владение файлами не
-   требуют разделения.
-2. **Тесты, фикстуры и полный TDD-цикл у исполнителя.** По умолчанию Codex задаёт в плане
-   поведенческие сценарии, инварианты, граничные/негативные случаи, ownership и ожидаемые
-   результаты, а Antigravity сам пишет тестовые фикстуры, заглушки и тесты, подтверждает
-   реальный поведенческий **RED** (не ошибки компиляции/настройки), затем реализует код до
-   **GREEN** и отражает оба этапа в отчёте. Для особо критичных контрактов (или в параллельном
-   конвейере) Codex при необходимости может заранее написать и заморозить базовые RED-тесты;
-   на приёмке Codex в любом случае проверяет качество и независимость самих тестов.
-3. **Разведка, Context7 и черновики планов.** До финального проектирования Codex может
-   поручить Antigravity исследование существующих контрактов/типов/схемы, сверку с
-   Context7 MCP и подготовку черновика плана, ADR или списка затронутых файлов. Окончательное
-   утверждение плана остаётся за Codex.
-4. **Первичное ревью, аудит и диагностика сбоев.** Codex может поручать Antigravity
-   первичный read-only аудит написанного кода (соответствие спеке, N+1, схема БД,
-   безопасность, пробелы в тестах) с отчётом и/или прямую диагностику и исправление
-   падающих сборок/тестов в рамках allowlist без заранее расписанного correction-плана.
-   Внутренние subagent-ревьюеры Codex применяются выборочно — на высокорисковых этапах
-   (изменения схемы БД, границы безопасности, базовые контракты) или по явному запросу
-   пользователя.
+1. **Cohesive tasks.** Group logically connected changes (e.g., related models, projections,
+   handlers, and data profiles) into one cohesive bounded task instead of a chain of 1-3 class
+   micro-steps, unless schema boundaries, risk, or file ownership require splitting.
+2. **Executor-authored tests, fixtures, and full TDD cycle.** By default, Codex defines
+   behavioral scenarios, invariants, boundary/negative cases, ownership rules, and expected
+   results in the plan; Antigravity writes fixtures, scaffolds, and tests, confirms real
+   behavioral **RED** (not compile/setup errors), implements to **GREEN**, and records both in the
+   report. For critical contracts (or parallel pipelines), Codex may still write and freeze core
+   RED tests beforehand; at acceptance, Codex always audits test quality and independence.
+3. **Discovery, Context7, and draft plans.** Before finalizing design, Codex may assign
+   Antigravity to inspect existing contracts/types/schema, verify via Context7 MCP, and draft a
+   plan, ADR, or affected-file list. Final plan approval stays with Codex.
+4. **First-pass review, audit, and failure diagnosis.** Codex may assign Antigravity a read-only
+   first-pass audit (spec alignment, N+1 queries, DB schema, security, test gaps) and/or direct
+   diagnosis and fixes for failing builds/tests within an allowlist without a pre-written
+   correction plan. Reserve internal Codex review subagents for high-risk stages (DB schema
+   changes, security boundaries, core contracts) or explicit user requests.
 
-## Luna — внутренний исполнитель Codex
+## Luna — internal Codex executor
 
-При выборе Luna Codex использует доступные native subagent tools. Проверяет фактическую
-схему и список разрешённых моделей текущего инструмента; имя модели — `gpt-6-luna`.
-По постоянному выбору пользователя2026-10-14 явно задаёт модель и `reasoning_effort: high`
-во всех последующих рабочих сессиях, пока пользователь явно не изменит эту настройку.
-Использует изолированный контекст `fork_turns: none`, где инструмент его поддерживает.
-Если инструмент не позволяет это задать или модель недоступна, сообщает ограничение и
-получает решение пользователя. Не меняет глобальные настройки Codex и не запускает agent CLI.
+When Luna is selected, Codex uses available native subagent tools. Verify the live schema and
+allowed model list of the current tool; model name is `gpt-6-luna`. Per the standing user choice
+on 2026-10-14, pass the model explicitly with `reasoning_effort: high` in all subsequent working
+sessions unless the user explicitly changes it. Use isolated context `fork_turns: none` where
+supported. If the tool cannot set this or the model is unavailable, report the limitation and ask
+the user. Never change global Codex settings or launch an agent CLI.
 
-Prompt содержит весь нужный контекст: новый проект, точный task ID, план/шаг, документы,
-allowlist/exclusions, gates и report path. Luna читает AGENTS.md. Один активный исполнитель;
-не запускаются дополнительные исполнители/рецензенты без отдельного разрешения или
-применимых инструкций. Исправления передаются существующему агенту через native follow-up,
-если он доступен, вместо создания дублирующего исполнителя.
+The prompt carries all needed context: new project, exact task ID, plan/step, docs,
+allowlist/exclusions, gates, and report path. Luna reads `AGENTS.md` and the triggered
+`docs/agent-rules/*.md` files. One active executor only; do not spawn extra implementers or
+reviewers without separate authorization or applicable rules. Deliver corrections to the existing
+agent via native follow-up when available instead of spawning a duplicate executor.
 
-Mailboxes Antigravity не используются как транспорт Luna. Codex ожидает native completion,
-отвечает на запросы статуса и соблюдает ограничения длительности wait-вызовов среды.
-Завершение подтверждает остановку всех команд/записей и указывает полный отчёт; Codex
-только после этого читает реализацию. STOP проверяется перед передачей, при возобновлении,
-перед новым редактированием и завершением задачи. При остановке Codex использует доступный
-native interrupt и проверяет остановку исполнителя; отсутствие ответа не означает остановку.
+Antigravity mailboxes are not used for Luna. Codex waits for native completion, answers status
+requests, and respects host wait-duration limits. Completion confirms all commands/writes stopped
+and points to the report; only then does Codex inspect the implementation. Check `STOP` before
+handoff, on resume, before new edits, and at completion. On stop, Codex uses the available native
+interrupt and verifies the executor stopped; silence does not prove a stop.
 
-После перезапуска нельзя считать старый native agent ID живым или создавать его замену
-вслепую. Сначала сверить доступные сведения native tools и доказательства остановки прежней
-сессии. При неоднозначности спросить пользователя. Оба транспорта сохраняют одинаковые gates.
+After a restart, never assume an old native agent ID is still alive or blindly spawn a replacement.
+Check native tool status and evidence that the prior session stopped. If ambiguous, ask the user.
+Both transports keep identical gates.
 
-## Документация библиотек и инструментов
+## Library and tool documentation
 
-По решению пользователя от 2026-10-10 Codex, Antigravity и Luna сначала используют
-Context7 MCP, когда требуется документация библиотек, framework, SDK или инструментов.
-Сначала выполнить resolve library ID, затем query documentation; сопоставить найденный
-пример с закреплённой в репозитории версией. Ссылки на существенные основания сохранять
-в дизайне/отчёте. Контракты проекта и пользовательские решения Context7 не заменяет.
+Per user decision 2026-10-10, Codex, Antigravity, and Luna use Context7 MCP first when library,
+framework, SDK, or tool documentation is needed. Resolve the library ID first, then query docs;
+compare examples against repo-pinned versions. Record material references in the design/report.
+Context7 does not override project contracts or user decisions.
 
-Проверять фактически доступные MCP tools каждого исполнителя: наличие Context7 у Codex
-не доказывает его наличие у Antigravity или Luna. Если Context7 недоступен или не покрывает
-вопрос, явно указать это ограничение и использовать официальную первичную документацию.
-Не утверждать использование Context7 без реального вызова; доступная документация не
-заменяет сборку, behavioral tests и проверку реального PostgreSQL.
+Verify each executor's actually available MCP tools: Context7 availability in Codex does not prove
+availability in Antigravity or Luna. If Context7 is unavailable or lacks coverage, state that
+limitation and use official primary documentation. Never claim Context7 usage without an actual
+call; documentation never substitutes for builds, behavioral tests, or real PostgreSQL checks.
 
-## План и шаблон назначения
+## Plan and assignment template
 
-До существенной реализации Codex пишет подробный план/checklist в целевом worktree.
-Согласование исполнителя не утверждает дизайн, не разрешает superseded-план и не добавляет
-задачи вне пользовательского объёма. Любой gate меняется через обновление плана с причиной.
+Before substantial implementation, Codex writes a detailed plan/checklist in the target worktree.
+Selecting an executor does not approve design, authorize a superseded plan, or add out-of-scope
+work. Any gate change requires updating the plan with a reason.
 
 ```text
 Open the primary checkout at D:\Projects\brewbotappfromscratch on the exact assigned feature branch.
 Execute only <task ID / step> from <absolute current plan path>.
-Read AGENTS.md and follow <exact authoritative new-project specs/contracts>.
+Read AGENTS.md and <triggered docs/agent-rules/*.md files>; follow <inline contract summary / exact authoritative specs>.
 For library/framework/SDK/tool documentation questions, use Context7 MCP first; resolve the library ID, query docs and check the pinned version. State unavailability or missing coverage before using official primary documentation as fallback.
 Change only <allowlist>; do not change <exclusions>. Do not commit, push or publish.
 Run <exact verification commands>, diagnose and fix failures without weakening gates.
 Mark only verified checklist items - [x] with evidence; identify unverified criteria.
 Record newly discovered contracts in <allowed architecture/decision documents>.
-Write the full report to <absolute docs/superpowers/reports/date-task-executor.md>.
+Write a concise report (~30-60 lines target; no code dumps, full diffs or raw logs) to <absolute docs/superpowers/reports/date-task-executor.md>.
 Include changed files, exact commands/exit codes/results, CPU/concurrency/elapsed,
 real PostgreSQL evidence when required, cleanup, unmet criteria and blockers; redact secrets.
 Stop all task commands and writes before delivering completion.
 Clean up unneeded step-owned execution artifacts before handoff; retain evidence needed
 for acceptance. Record cleanup results, retained paths/reasons and failures in the report.
 Useful reusable tools may be retained in artifacts/reusable/ with purpose, usage and prerequisites.
-Antigravity/file: save full report (including unmet gates), stop task writes/commands, publish RESULT and follow scripted wait in docs/agent-file-protocol.md.
-Antigravity/manual or Luna/native: return short status, task ID, absolute report path
+Antigravity/file: save report (including unmet gates), stop task writes/commands, publish RESULT and follow scripted wait in docs/agent-file-protocol.md.
+Antigravity/manual or Luna/native: return ~5-10 lines of status, task ID, absolute report path
 and confirmation that all task commands and writes stopped; then wait.
 ```
 
-Транспортные файлы разрешены сверх allowlist только для координации. Полные отчёты сохраняются
-в `docs/superpowers/reports/<date>-<task>-antigravity.md` или `...-luna.md`.
-Логи/TRX/временные данные — в ignored `.artifacts/`. Исторические отчёты сохраняют исходные факты.
+Transport files are allowed outside the task allowlist solely for coordination. Reports go to
+`docs/superpowers/reports/<date>-<task>-antigravity.md` or `...-luna.md`. Raw logs/TRX/temp files
+stay in ignored `.artifacts/`. Historical reports preserve original facts.
 
-## Очистка артефактов после шага
+## Post-step artifact cleanup
 
-Очистка артефактов выполнения обязательна при завершении каждого шага, до следующей передачи.
-Исполнитель перед сдачей удаляет уже ненужные временные файлы и созданные шагом временные
-ресурсы. Доказательства, необходимые для независимой приёмки, сохраняет до проверки Codex.
-После приёмки Codex фиксирует результаты проверок в постоянном отчёте и удаляет оставшиеся
-временные артефакты шага: сырые логи/TRX, временные выгрузки, скрипты и рабочие каталоги,
-включая соответствующие файлы в `.artifacts/` и `.superpowers/`.
+Cleaning up execution artifacts is mandatory at the end of every step before the next handoff.
+Before handoff, the implementer removes unneeded temporary files and step-created temporary
+resources, retaining evidence needed for independent acceptance until Codex finishes review. After
+acceptance, Codex records verification results in the permanent report and deletes remaining temp
+step artifacts: raw logs/TRX, temp exports, scratch scripts, and working folders (including
+matching files under `.artifacts/` and `.superpowers/`).
 
-Полезные артефакты, которые можно переиспользовать, разрешено оставить и вынести в общую
-для проекта папку `artifacts/reusable/` внутри репозитория. Например, это может быть скрипт
-запуска всех тестов определённого слоя. Рядом сохранить краткое описание назначения, команды
-запуска и необходимых зависимостей/настроек; в отчёте указать путь и причину сохранения.
-Такие инструменты хранятся в Git и исключаются из очистки временных артефактов. Их сырые
-логи, TRX и другие результаты запусков остаются временными и создаются в ignored `.artifacts/`.
-Уже сопровождаемые инструменты, например в `scripts/`, переносить только ради этого правила
-не требуется. Секреты и локальные настройки в общую папку не помещают.
+Useful reusable artifacts may be kept under the shared repo directory `artifacts/reusable/` (for
+example, a runner for all tests in a layer). Document purpose, run command, and prerequisites
+alongside them; note the path and reason in the report. Reusable tools stay in Git and are
+excluded from temporary cleanup; their generated logs, TRX, and run outputs remain temporary in
+ignored `.artifacts/`. Do not move already maintained tooling (e.g., under `scripts/`) solely for
+this convention. Never put secrets or local settings in `artifacts/reusable/`.
 
-Результаты задачи и постоянные отчёты сохраняются. Доказательства нерешённых ошибок и данные
-с отдельным требованием хранения сохраняются с указанием пути, причины и условия последующей
-очистки. При ошибке, отмене или прерывании шага очищают доступные ненужные ресурсы; при
-возобновлении проверяют оставшиеся ресурсы этого шага. STOP соблюдается и при очистке.
+Preserve task deliverables and permanent reports. Retain evidence for unresolved failures and
+items with explicit retention requirements, recording path, reason, and later cleanup condition.
+On error, cancellation, or interruption, clean up accessible unneeded resources; on resume, inspect
+remaining resources from that step. Honor `STOP` during cleanup as well.
 
-Удалять можно только ресурсы с подтверждённой принадлежностью шагу. Перед рекурсивным
-удалением проверить абсолютный путь и его границы; не очищать общие каталоги целиком,
-ресурсы других задач, старое приложение, активные mailbox/session/STOP/lock-файлы.
-Правила владения и независимой очистки тестовых БД из AGENTS.md остаются обязательными.
-В отчёте указывают, что удалено, что оставлено и почему, а также все ошибки очистки.
-Неполную очистку нельзя выдавать за успешную; Codex фиксирует остатки и дальнейшее действие
-до закрытия шага или следующей передачи.
+Delete only resources with verified ownership by this step. Before recursive deletion, verify the
+absolute path and boundaries; never wipe shared folders wholesale, other tasks' resources, the old
+app, or active mailbox/session/`STOP`/lock files. Test-DB ownership and independent cleanup rules
+from `AGENTS.md` / `docs/agent-rules/verification.md` remain mandatory. Reports list what was
+deleted, what was retained and why, and any cleanup errors. Never report incomplete cleanup as
+successful; Codex records remnants and follow-up before closing the step or handing off next.
 
-## Единственный писатель, приёмка и коммит
+## Single-writer, acceptance, and commit
 
-Пока исполнитель работает, Codex не редактирует и не читает частичную реализацию, не запускает
-параллельный build/review и не назначает следующую задачу. В файловом режиме отслеживает
-состояние только по transport/control files. Писатель меняется после остановки всех команд и записей.
-Пользователь может явно поручить Codex параллельную работу над отдельными непересекающимися
-tooling/documents. Это не разрешает читать или менять частичную реализацию исполнителя.
-До его остановки не менять HEAD, live assignment или общий build output.
+While the executor runs, Codex does not edit or read partial implementation, run parallel
+builds/reviews, or assign the next task. In file mode, track state only through transport/control
+files. Ownership changes only after all commands and writes stop. The user may explicitly
+authorize parallel Codex work on disjoint tooling/documents; that never permits reading or editing
+partial task source. Do not change `HEAD`, live assignment, or shared build outputs before stop.
 
-По решению пользователя от 2026-12-15 во время реализации и исправлений темы 1 Codex
-заранее готовит план следующей разрешённой темы 2 независимо от транспорта.
-Только в активном antigravity/file продолжает работать scripted wait; для начала
-работы нужен успешный claim нового READY. В manual результат и следующее задание
-передаёт пользователь, в native используются события завершения и follow-up без mailbox.
-В черновике указать цель, зависимости, точные пути, границы, проверочные сценарии и команды.
-Вопросы, зависящие от результата темы 1, пометить и сверить с принятым коммитом до передачи.
-Исправления темы 1 приоритетны. Если выбор темы 2 требует решения пользователя, подготовить
-независимую часть в пределах согласованного направления.
+Per user decision 2026-12-15, while topic 1 is in implementation or correction, Codex drafts the
+next authorized plan (topic 2) regardless of transport. Only active `antigravity/file` keeps
+scripted wait running; starting topic 2 requires claiming a new `READY`. In `manual`, the user
+forwards the result and next assignment; in `native`, use completion events and follow-up without
+a mailbox. The draft records goal, dependencies, exact paths, boundaries, verification scenarios,
+and commands. Mark items depending on topic 1 and reconcile with the accepted commit before
+handoff. Topic 1 corrections take priority. If selecting topic 2 needs a user decision, draft only
+the independent part within the agreed direction.
 
-Codex может также изучать требования и готовить тесты темы 2, при необходимости
-в отдельном потоке Codex. До начала фиксировать непересекающиеся пути и владельцев. Использовать
-принятые закоммиченные контракты; частичную реализацию темы 1 не читать. Пока исполнитель работает,
-черновики планов и тестов хранить вне входов общей сборки, например в ignored `.artifacts/`, не менять
-его файлы, project configuration, HEAD или live assignment. После остановки интегрировать тесты,
-сверить зависимости с принятым контрактом и подтвердить RED запуском. Черновик не является RED.
-Передавать тему 2 только после независимой приёмки, gates, очистки и focused commit темы 1.
-Одновременно активно лишь одно задание реализации; подготовка не расширяет разрешённый объём.
+Codex may also study requirements and draft tests for topic 2 (optionally in a separate Codex
+thread). Record disjoint paths and owners upfront. Use accepted committed contracts; never read
+partial topic 1 implementation. While the executor runs, keep plan and test drafts outside shared
+build inputs (e.g., ignored `.artifacts/`), without modifying executor files, project config,
+`HEAD`, or the live assignment. After stop, integrate tests, reconcile dependencies with the
+accepted contract, and run RED. A draft is not RED. Assign topic 2 only after topic 1's
+independent acceptance, gates, cleanup, and focused commit. Only one implementation assignment is
+active at a time; prep does not expand authorized scope.
 
-Codex проверяет свежий task ID, читает полный отчёт и фактический diff (включая качество
-и независимость тестов от реализации), сверяет план/контракты, самостоятельно выполняет
-релевантные gates. Checked box или текст «всё прошло» не является приёмкой. PostgreSQL gate
-подтверждается настоящим PostgreSQL; in-memory fallback не засчитывается.
-Соблюдаются CPU/build/test/cleanup правила AGENTS.md, без конкурирующих builds и редактирования
-исходников во время тестов. Отчёт фиксирует использованный CPU count, настройки и время.
+Codex verifies the fresh task ID, reads the report and actual diff (including test quality and
+independence from implementation), checks plans/contracts, and runs relevant gates independently.
+Checked boxes or "all green" claims are not acceptance. PostgreSQL gates require real PostgreSQL;
+in-memory fallbacks do not count. Follow CPU/build/test/cleanup rules from
+`docs/agent-rules/verification.md`, with no competing builds or source edits during tests. Record
+logical CPU count, concurrency settings, and elapsed time.
 
-Выбор интеграционных проверок определяется [решением пользователя 2026-10-11](decisions/2026-10-11-targeted-integration-tests.md),
-в том числе при независимой приёмке. Только затронутые GET-сценарии используют постоянную
-базу с доступом на чтение. Проверки записи/round-trip запускаются лишь по явному запросу
-или при изменении схемы, в конце шага. Сам конец задачи, коммит и CI не являются таким
-запросом. Старые широкие gates не отменяют эту политику. Отчёт различает пройденные,
-невыбранные и отложенные проверки; повторять успешный запуск без причины не требуется.
+Integration test selection follows
+[user decision 2026-10-11](decisions/2026-10-11-targeted-integration-tests.md), including during
+independent acceptance. Only affected GET scenarios use the persistent read-only database.
+Mutating/round-trip suites run only on explicit user request or schema change, at step end; task
+completion, commit, or CI alone is not authorization. Older broad gates do not override this
+policy. Reports distinguish passed, unselected, and deferred checks; do not re-run a passing check
+without reason.
 
-Мелкие расхождения Codex исправляет сам и повторяет затронутые проверки. Существенные —
-оформляет одной ограниченной корректировкой в плане и передаёт тому же выбранному исполнителю.
-Для семьи задачи initial round = 0, максимум три correction rounds: 1, 2, 3. После третьей
-неуспешной корректировки требуется решение пользователя; лимит не позволяет принять неполный результат.
+Codex fixes minor discrepancies directly and re-runs affected checks. Substantial gaps become one
+bounded correction in the plan assigned to the same executor. Per task family, initial round = 0
+and maximum correction rounds = 3 (1, 2, 3). After the third failed correction, ask the user; the
+limit never permits accepting an incomplete result.
 
-После полной приёмки Codex создаёт focused Conventional Commit только из проверенных файлов.
-Не включает чужую/частичную работу, credentials, transport files, логи и TRX. До следующего
-назначения записывает hash и scope в отчёт приёмки или mailbox, для native/manual сообщает
-их пользователю. После явной окончательной приёмки фичи пользователем Codex может вмержить
-её проверенные изменения в основную ветку без отдельного разрешения на merge. Сейчас основная
-ветка называется `main` (пользователь называет её «мастер»). Разрешение на реализацию, успешные
-проверки и приёмка самим Codex не заменяют окончательную приёмку пользователем. Merge не должен
-включать непринятую работу. Push/publication и изменение remotes требуют отдельной авторизации.
+After full acceptance, Codex creates a focused Conventional Commit containing only reviewed files,
+excluding unrelated/partial work, credentials, transport files, logs, and TRX. Before the next
+assignment, record the commit hash and scope in the acceptance report or mailbox (for
+`native`/`manual`, report them to the user). After the user's explicit final acceptance of a
+feature, Codex may merge its verified changes into the primary branch without separate merge
+permission. The primary branch is `main` (the user refers to it as "master"). Implementation
+approval, passing checks, and Codex acceptance alone are not final user acceptance. Never include
+unaccepted work in the merge. Push, publication, and remote changes require separate authorization.
 
-## Автоматический переход к следующей задаче
+## Automatic continuation to the next task
 
-По решению пользователя от 2026-12-03 Codex ведёт задачи последовательно в рамках текущего
-направления работ. Как только Codex независимо принял результат, выполнил выбранные проверки,
-очистил артефакты (или зафиксировал конкретный сбой очистки) и записал hash коммита, он сразу
-начинает следующий шаг в том же рабочем цикле. Вопрос «продолжать?» между задачами не нужен.
+Per user decision 2026-12-03, Codex executes tasks sequentially within the active workstream. As
+soon as Codex independently accepts a result, runs selected checks, cleans up artifacts (or records
+a concrete cleanup failure), and records the commit hash, it starts the next step in the same work
+cycle. Do not ask "continue?" ("продолжать?") between tasks.
 
-Если порядок уже согласован, Codex берёт следующую задачу из него. Если точного назначения
-ещё нет, Codex сам выбирает следующий ограниченный шаг по принятым требованиям и зависимостям
-текущего направления, готовит контракт и проверочные сценарии и передаёт задание выбранному
-исполнителю. Допустима подготовительная разведка, если для окончательного плана нужны факты.
-Подготовленный заранее черновик сверяется с только что принятым коммитом. В файловом режиме
-Codex публикует новый `READY` прямо из `REVIEWING` и продолжает ожидание по скрипту.
+If an order is already agreed, take the next task from it. Otherwise pick the next bounded step
+from accepted requirements and dependencies in the active workstream, prepare the contract and
+verification scenarios, and hand it to the selected executor. Brief discovery is allowed when facts
+are needed for the final plan. Reconcile any pre-drafted plan with the just-accepted commit. In
+file mode, publish the new `READY` directly from `REVIEWING` and resume scripted wait.
 
-`DONE` означает, что в текущем направлении исчерпан разрешённый объём. Существенный открытый
-продуктовый вопрос, недоступный исполнитель или исчерпанный лимит исправлений требуют решения
-пользователя, если от них зависит следующий шаг. Независимая разрешённая подготовка может
-продолжаться. Просьба остановиться и `STOP` переводят цикл в паузу. Для смены исполнителя,
-работ с БД, требующих отдельного разрешения, merge и push действуют их собственные правила.
+`DONE` means authorized scope in the current workstream is exhausted. A material open product
+question, unavailable executor, or exhausted correction limit requires user input if the next step
+depends on it. Independent authorized prep may continue. Stop requests and `STOP` pause the cycle.
+Executor switching, DB work requiring separate authorization, merge, and push keep their own
+rules.
 
-## Границы документальной настройки
+## Documentation scope limits
 
-Документы не запускают агентов, не устанавливают daemon и не гарантируют пробуждение
-завершённой IDE-сессии. Для этого изменения достаточно проверить ссылки/пути, JSON-примеры,
-согласованность ролей/состояний и `git diff --check`; backend/browser/DB gates не требуются.
-Не заявлять end-to-end обмен до реальной передачи, завершения и независимой приёмки задачи.
+Documentation does not launch agents, install daemons, or guarantee waking a stopped IDE session.
+For changes to these docs, verifying links/paths, JSON examples, role/state consistency, and
+`git diff --check` is sufficient; backend/browser/DB gates are not required. Never claim end-to-end
+exchange until a real task handoff, completion, and independent acceptance have occurred.

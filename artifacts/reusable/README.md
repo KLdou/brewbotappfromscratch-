@@ -5,18 +5,8 @@ This directory contains reusable test runners and database maintenance tooling a
 
 ## External review inbox
 
-From the project root in PowerShell 5.1 or newer, run
-`./artifacts/reusable/get-external-review-status.ps1 | Format-Table Status,Path,Registered`.
-The script only reads the local `ExternalReview/` inbox and the
-[versioned register](../../docs/development/external-reviews.csv). It requires no SDK or database.
-To see new or replaced submissions including their hashes, run
-`./artifacts/reusable/get-external-review-status.ps1 | Where-Object { !$_.Registered } | Format-List`.
-To list all open register entries regardless of whether the file is still in `ExternalReview/`, run
-`Import-Csv -LiteralPath docs/development/external-reviews.csv -Encoding UTF8 | Where-Object { $_.Status -ne 'DONE' } | Format-Table Status,Path,Updated`.
-
-Append a CSV row for each new path/hash pair using forward slashes and a YYYY-MM-DD date.
-Update the matching row as findings are assessed. Preserve past versions and follow the
-[status definitions](../../docs/agent-rules/external-reviews.md). Do not store report contents or credentials.
+Inbox commands (`get-external-review-status.ps1`), CSV register rules and status definitions live
+in [docs/agent-rules/external-reviews.md](../../docs/agent-rules/external-reviews.md).
 
 ## Targeted integration policy summary
 

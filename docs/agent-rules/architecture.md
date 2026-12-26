@@ -16,11 +16,13 @@
 
 ## Client-facing contracts
 
-- Agent tool catalog: maintain `docs/agent-tools/README.md`. Update every affected tool card in the
-  same task/commit whenever a client-facing Application contract changes (inputs, outputs, errors,
-  permissions, units, nullability, pagination, behavior, renames/removals, new scenarios); update
-  existing adapter schemas/mappings/tests too. Otherwise describe future tools only. Link new cards
-  before acceptance. Tools never accept or assign actor `UserId`.
+- Agent tool catalog: maintain `docs/agent-tools/README.md`. Search it with `Select-String` by
+  tool/domain/interface and open only the linked card (plus the sync/boundary sections only when
+  adding a card or checking format rules); do not read the entire index table. Update every affected
+  tool card in the same task/commit whenever a client-facing Application contract changes (inputs,
+  outputs, errors, permissions, units, nullability, pagination, behavior, renames/removals, new
+  scenarios); update existing adapter schemas/mappings/tests too. Otherwise describe future tools
+  only. Link new cards before acceptance. Tools never accept or assign actor `UserId`.
 - Read before finalizing data/read contracts (`docs/decisions/2026-10-07-reuse-existing-ui.md`,
   `docs/architecture/2026-10-07-ui-read-models.md`): model facts and provenance; expose
   screen-specific projections; no legacy Dexie objects or duplicate unit columns; distinguish

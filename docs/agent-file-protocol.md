@@ -1,153 +1,152 @@
-# Файловый обмен существующих Codex и Antigravity/Gemini IDE-сессий
+# File Exchange Between Existing Codex and Antigravity/Gemini IDE Sessions
 
-Применяется вместе с [политикой сотрудничества](agent-collaboration.md),
-[AGENTS.md](../AGENTS.md) и [GEMINI.md](../GEMINI.md). Адаптирован из протокола старого
-BrewBotApp; старые mailbox, task IDs, retry state и миграционные контракты не переносятся.
+Used with [collaboration policy](agent-collaboration.md), [AGENTS.md](../AGENTS.md), and
+[GEMINI.md](../GEMINI.md). To start the monitor, [Scripted wait](#scripted-wait) (commands and exit
+codes) is sufficient. Adapted from the old BrewBotApp protocol; old mailboxes, task IDs, retry
+state, and migration contracts are not carried over.
 
-## Область и включение
+## Scope and activation
 
-Рабочий корень: `D:\Projects\brewbotappfromscratch`, обычная feature-ветка в основной папке.
-По [решению 2026-10-11](decisions/2026-10-11-primary-checkout-workflow.md) linked worktree
-не создаются без нового явного запроса пользователя. Поле `worktree` и аргумент `-Worktree`
-означают согласованный корень checkout, включая основную папку; их названия не требуют linked
-worktree. Все transport files находятся именно здесь. Никогда не использовать mailbox старого проекта.
+Workspace root: `D:\Projects\brewbotappfromscratch`, ordinary feature branch in the primary
+checkout. Per [decision 2026-10-11](decisions/2026-10-11-primary-checkout-workflow.md), do not
+create linked worktrees without a new explicit user request. The `worktree` field and `-Worktree`
+argument mean the agreed checkout root, including the primary folder; their names do not require
+a linked worktree. All transport files live here. Never use the old project's mailbox.
 
-Файловый режим требует явного включения пользователем в обеих существующих IDE-сессиях
-и выбора Antigravity для рабочей сессии. Codex не может включить/разбудить чужой IDE turn записью файла.
-Используются одна сессия Codex и одна сессия Gemini; agent CLI/API/UI automation/launchers запрещены.
+File mode requires explicit user activation in both existing IDE sessions and selecting
+Antigravity for the working session. Codex cannot enable or wake another IDE turn by writing a
+file. Use one Codex session and one Gemini session; agent CLI/API/UI automation and launchers are
+prohibited.
 
-Пути относительно согласованного корня:
+Paths relative to the agreed root:
 
-| Путь | Назначение |
+| Path | Purpose |
 | --- | --- |
-| `.agent-exchange/session.json` | Явный выбор и ID рабочей сессии из общей политики; меняет только Codex |
-| `.agent-exchange/mailbox.json` | Текущая задача/результат, UTF-8 JSON |
-| `.agent-exchange/STOP` | Существование означает остановку |
-| `.agent-exchange/writer.lock` | Короткий exclusive lock для атомарной записи управления |
-| `.agent-exchange/watchers/*.json` | Уникальные heartbeat records monitor; не право владения исходниками |
-| `docs/superpowers/plans/` | Планы Codex |
-| `docs/superpowers/reports/` | Полные отчёты; raw evidence отдельно в ignored `.artifacts/` |
+| `.agent-exchange/session.json` | Explicit working-session choice and ID per collaboration policy; edited only by Codex |
+| `.agent-exchange/mailbox.json` | Current task/result, UTF-8 JSON |
+| `.agent-exchange/STOP` | Existence means stop |
+| `.agent-exchange/writer.lock` | Short exclusive lock for atomic control writes |
+| `.agent-exchange/watchers/*.json` | Unique monitor heartbeat records; not source ownership |
+| `docs/superpowers/plans/` | Codex plans |
+| `docs/superpowers/reports/` | Reports; raw evidence separately in ignored `.artifacts/` |
 
-`.agent-exchange/` уже исключён из Git. Документирование не создаёт живой mailbox.
-Если mailbox отсутствует, Codex создаёт его только при активации и наличии подготовленной
-разрешённой задачи. До этого Gemini ждёт; отсутствие файла не разрешает выбирать задачу самому.
+`.agent-exchange/` is already gitignored. Documentation does not create a live mailbox. If no
+mailbox exists, Codex creates it only upon activation with a prepared authorized task. Until then
+Gemini waits; a missing file never authorizes self-selecting a task.
 
-## Запись mailbox
+## Mailbox record
 
-| Поле | Правило |
+| Field | Rule |
 | --- | --- |
-| `protocol_version` | 1; неизвестная версия требует решения пользователя |
-| `sequence` | Целое, +1 при каждой опубликованной смене состояния; initial READY = 1 |
-| `task_id` | Уникальный ID; correction имеет новый ID, принятые ID не повторяются |
-| `state` | READY / RUNNING / RESULT / REVIEWING / BLOCKED / PAUSED / DONE |
-| `sender`, `recipient` | Codex / Gemini / User; получатель определяет следующего участника |
-| `worktree` | Точный согласованный абсолютный путь нового проекта |
-| `plan_path`, `task`, `report_path` | Абсолютные пути текущего плана/отчёта и точный шаг |
-| `prompt` | Полное ограниченное назначение; сохраняется до завершения приёмки |
-| `result` | Null до передачи; затем outcome, message, report_path, commands_stopped |
-| `review` | Null либо evidence/причины Codex, acceptance и commit hash после коммита |
-| `resume_state` | Null либо предшествующая фаза при PAUSED/BLOCKED |
-| `reason` | Null либо сохранённая причина паузы/блокера |
-| `correction_round` | 0 для initial, затем 1..3 для одной семьи задачи |
-| `poll_interval_seconds` | 10 для новых назначений; интервал чтения файлов, не запуск модели |
-| `updated_at_utc` | Фактическое UTC-время последней публикации, ISO 8601 |
+| `protocol_version` | 1; unknown version requires a user decision |
+| `sequence` | Integer, +1 on every published state change; initial `READY` = 1 |
+| `task_id` | Unique ID; corrections use a new ID; accepted IDs are never reused |
+| `state` | `READY` / `RUNNING` / `RESULT` / `REVIEWING` / `BLOCKED` / `PAUSED` / `DONE` |
+| `sender`, `recipient` | `Codex` / `Gemini` / `User`; recipient determines the next actor |
+| `worktree` | Exact agreed absolute path of the new project |
+| `plan_path`, `task`, `report_path` | Absolute paths of current plan/report and exact step |
+| `prompt` | Full bounded assignment; preserved until acceptance finishes |
+| `result` | `null` until handoff; then `outcome`, `message`, `report_path`, `commands_stopped` |
+| `review` | `null` or Codex evidence/reasons, acceptance, and commit hash after commit |
+| `resume_state` | `null` or prior phase when `PAUSED`/`BLOCKED` |
+| `reason` | `null` or persisted pause/blocker reason |
+| `correction_round` | `0` for initial, then `1..3` within one task family |
+| `poll_interval_seconds` | `10` for new assignments; file-read interval, not model invocation |
+| `updated_at_utc` | Actual UTC time of last publication, ISO 8601 |
 
-Для result: `outcome` = completed/incomplete/blocked; `commands_stopped` = true только
-после фактической остановки всех task commands/writes. `report_path` точно совпадает
-с назначенным. Отчёт описывает неполный результат честно; RESULT не означает acceptance.
-Запрещены credentials, connection strings и tokens.
+For `result`: `outcome` = `completed` / `incomplete` / `blocked`; `commands_stopped` = `true` only
+after all task commands/writes actually stopped. `report_path` matches the assigned path exactly.
+Reports state incomplete results honestly; `RESULT` is not acceptance. Credentials, connection
+strings, and tokens are prohibited.
 
-Проверять JSON, версию, точный worktree, task ID, sequence, state, получателя и обязательные
-поля перед действием. При повреждении один раз повторить чтение после короткого ожидания;
-затем сообщить проблему без перезаписи. Не лечить неизвестное состояние сбросом READY.
-Свежая задача требует подтверждённого для текущей рабочей сессии выбора `antigravity/file`;
-уже начатая RUNNING задача сохраняет прежнего писателя до остановки/сверки по общей политике.
+Validate JSON, version, exact `worktree`, `task_id`, `sequence`, `state`, recipient, and required
+fields before acting. On corruption, re-read once after a brief wait, then report the problem
+without overwriting. Never "fix" an unknown state by resetting `READY`. A fresh task requires a
+confirmed `antigravity/file` choice for the current working session; an already `RUNNING` task
+keeps its previous writer until stopped and reconciled per collaboration policy.
 
-## Состояния и единственный писатель
+## States and single writer
 
-| Состояние | Действие | Следующее состояние |
+| State | Action | Next state |
 | --- | --- | --- |
-| READY, Gemini | Под lock claim точного ID/sequence до первого редактирования | RUNNING, Gemini |
-| RUNNING, Gemini | Исполнить задачу, сохранить отчёт, остановить все task commands/writes | RESULT, Codex |
-| RESULT, Codex | Claim свежего результата до чтения diff/report | REVIEWING, Codex |
-| REVIEWING, Codex | Независимая приёмка, gates, очистка и commit | Сразу подготовить и опубликовать READY следующей задачи текущего направления |
-| REVIEWING, Codex | Существенное отклонение: evidence в отчёт/план, один follow-up, round +1 | READY correction с новым ID |
-| REVIEWING, Codex | Разрешённый объём текущего направления исчерпан | DONE |
-| RUNNING/REVIEWING | Настоящий blocker/решение: остановить команды, сохранить reason/resume_state | BLOCKED, User |
-| Любое | STOP или пользовательская остановка: безопасно остановить команды, сохранить прогресс | PAUSED, User |
-| PAUSED/BLOCKED/DONE | Только явное возобновление/решение/новый объём пользователя | Сохранённая допустимая фаза |
+| `READY`, Gemini | Claim exact ID/sequence under lock before first edit | `RUNNING`, Gemini |
+| `RUNNING`, Gemini | Execute task, save report, stop all task commands/writes | `RESULT`, Codex |
+| `RESULT`, Codex | Claim fresh result before reading diff/report | `REVIEWING`, Codex |
+| `REVIEWING`, Codex | Independent acceptance, gates, cleanup, and commit | Immediately prepare and publish next task's `READY` in the active workstream |
+| `REVIEWING`, Codex | Material gap: record evidence in report/plan, one follow-up, round +1 | Correction `READY` with new ID |
+| `REVIEWING`, Codex | Authorized scope of active workstream is exhausted | `DONE` |
+| `RUNNING`/`REVIEWING` | Real blocker/decision: stop commands, save `reason`/`resume_state` | `BLOCKED`, User |
+| Any | `STOP` or user stop: safely stop commands, save progress | `PAUSED`, User |
+| `PAUSED`/`BLOCKED`/`DONE` | Only explicit user resume/decision/new scope | Preserved valid phase |
 
-Во время RUNNING только Gemini пишет файлы задачи. Codex следит за её состоянием только
-по transport/control files. Пока работает монитор, Codex готовит черновик следующего плана
-по принятым коммитам согласно [правилам совместной работы](agent-collaboration.md).
-Заранее записать раздельные пути и владельцев. Хранить черновик в ignored `.artifacts/`.
-Черновик не публикуется в mailbox и не даёт права начать следующую реализацию.
-При RESULT/REVIEWING Gemini не пишет реализацию; только Codex проверяет/исправляет её.
-Lock защищает публикацию mailbox, состояние определяет длительное владение исходниками.
-Во время READY Gemini ещё не имеет права редактировать до успешного claim.
-`READY → RUNNING` выполняется до первого изменения файлов задачи, а не после её выполнения.
-Перед `RUNNING → RESULT` обязательны полный отчёт и остановка всех task commands/writes.
-Неуспешные gates не запрещают RESULT: записать `incomplete/blocked`, unmet criteria и cleanup
-failures; не выдавать их за completed. Это позволяет Codex принять решение по фактам.
-Явно порученная пользователем параллельная работа Codex над отдельными tooling/documents
-не меняет владение файлами текущей задачи. До остановки Gemini не менять HEAD/live assignment
-и не запускать build/review его частичной реализации.
+During `RUNNING`, only Gemini writes task files. Codex tracks state only via transport/control
+files. While the monitor runs, Codex drafts the next plan from accepted commits per
+[collaboration policy](agent-collaboration.md). Record disjoint paths and owners upfront. Keep
+drafts in ignored `.artifacts/`. A draft is never published to the mailbox and does not authorize
+starting the next implementation. During `RESULT`/`REVIEWING`, Gemini does not edit
+implementation; only Codex inspects or fixes it. The lock guards mailbox publication; state
+determines long-lived source ownership. During `READY`, Gemini may not edit until a successful
+claim. `READY -> RUNNING` happens before the first task-file edit, not afterward. Before
+`RUNNING -> RESULT`, both the report and stopping all task commands/writes are mandatory. Failed
+gates do not block `RESULT`: record `incomplete`/`blocked`, unmet criteria, and cleanup failures
+instead of claiming `completed`, so Codex can decide from facts. User-authorized parallel Codex
+work on disjoint tooling/docs does not change ownership of the active task. Before Gemini stops,
+never touch `HEAD`, the live assignment, or run build/review on partial implementation.
 
-Correction сохраняет review и прежнее evidence в отчёте/плане, очищает result, увеличивает round.
-Перед round 4 остановиться и запросить решение пользователя. Новый принятый task family
-начинается с 0. Не переносить старый round 3 из протокола миграции другого проекта.
+Corrections preserve `review` and prior evidence in the report/plan, clear `result`, and increment
+`correction_round`. Stop before round 4 and ask the user. A new accepted task family starts at `0`.
+Do not carry over legacy round 3 from the old project's migration protocol.
 
-Codex коммитит только в REVIEWING после gates, до следующего READY. Stage только проверенные
-файлы, исключив transport/секреты/временное evidence. После приёмки Codex фиксирует hash и scope
-в отчёте приёмки или сохраняет принятую запись в архиве обмена под writer.lock. Codex сразу
-сверяет подготовленный план с принятым коммитом и проверяет ExternalReview по [политике автопродолжения](agent-collaboration.md#автоматический-переход-к-следующей-задаче),
-пока mailbox остаётся в REVIEWING, а монитор Gemini продолжает ждать. Даже если назначения
-заранее не было, Codex выбирает и готовит следующий ограниченный шаг текущего направления.
-Затем публикует READY с новым task ID и очередным sequence в той же сессии и продолжает
-scripted wait. Дополнительная команда пользователя и промежуточный DONE между задачами не нужны.
-Gemini никогда не коммитит. После явной окончательной приёмки фичи
-пользователем Codex может вмержить её проверенные изменения в основную ветку (`main`, «мастер»)
-без отдельного разрешения на merge; непринятая работа в merge не включается.
-Push/publication отдельно разрешает пользователь.
+Codex commits only in `REVIEWING` after gates and before the next `READY`. Stage only reviewed
+files, excluding transport, secrets, and temporary evidence. After acceptance, Codex records commit
+hash and scope in the acceptance report or exchange archive under `writer.lock`. Codex immediately
+reconciles any drafted plan with the accepted commit and checks `ExternalReview/` per the
+[auto-continuation policy](agent-collaboration.md#automatic-continuation-to-the-next-task), while
+the mailbox stays in `REVIEWING` and Gemini's monitor keeps waiting. Even if no task was
+pre-drafted, Codex picks and prepares the next bounded step in the active workstream. Then publish
+`READY` with a new `task_id` and incremented `sequence` in the same session and resume scripted
+wait. No extra user prompt or intervening `DONE` is needed between tasks. Gemini never commits.
+After explicit user final acceptance of a feature, Codex may merge its verified changes into the
+primary branch (`main`, "master") without separate merge permission; unaccepted work is excluded.
+Push/publication requires separate user authorization.
 
-## Атомарная публикация
+## Atomic publication
 
-1. Проверить STOP перед claim, изменением task files и публикацией. При STOP разрешена только
-   безопасная остановка и фиксация PAUSED; не публиковать новое назначение или success вместо паузы.
-2. Создать writer.lock через exclusive create (`FileMode.CreateNew`). При наличии ждать,
-   не удаляя чужой lock. Записать владельца/сессию для диагностики, без секретов.
-3. Под lock повторно прочитать запись и сравнить ожидаемые ID/state/sequence, проверить STOP.
-   Несовпадение отменяет публикацию. Перед первым mailbox creation проверить его отсутствие
-   и корректность session.json. Не сбрасывать существующий mailbox.
-4. Записать полный JSON в собственный уникальный temp file в той же папке. Для существующего
-   mailbox использовать `System.IO.File.Replace`; в Windows PowerShell передать уникальный
-   backup path в этой папке, а не `$null`, который может стать пустой строкой. Для initial
-   creation — atomic move собственного temp в ещё отсутствующий target, без overwrite.
-   Увеличить sequence и записать фактическое UTC-время.
-5. В finally удалить только собственные temp/backup и собственный lock. Никогда не truncate
-   mailbox на месте. Lock не удерживается всё время исполнения или ожидания.
-6. Lock после сбоя сообщить пользователю. Удаление разрешено только после подтверждения,
-   что прежние сессии завершились; возраст lock не доказывает этого.
+1. Check `STOP` before claiming, editing task files, or publishing. When `STOP` exists, only safe
+   shutdown and recording `PAUSED` are allowed; never publish a new assignment or report success
+   instead of pausing.
+2. Create `writer.lock` via exclusive create (`FileMode.CreateNew`). If present, wait without
+   deleting another writer's lock. Record owner/session for diagnostics, no secrets.
+3. Under the lock, re-read the record, compare expected ID/state/sequence, and re-check `STOP`.
+   Any mismatch aborts publication. Before initial mailbox creation, verify it does not exist and
+   `session.json` is valid. Never reset an existing mailbox.
+4. Write the full JSON to a unique temp file in the same directory. For an existing mailbox, use
+   `System.IO.File.Replace`; in Windows PowerShell pass a unique backup path in the same folder,
+   not `$null` (which may coerce to an empty string). For initial creation, atomically move your
+   temp file to the missing target without overwrite. Increment `sequence` and write actual UTC.
+5. In `finally`, delete only your own temp/backup and your own lock. Never truncate the mailbox in
+   place. Never hold the lock across execution or waiting.
+6. Report any lock left after a crash to the user. Removal is allowed only after confirming prior
+   sessions ended; lock age alone does not prove it.
 
-## Ожидание, STOP и восстановление
+## Waiting, STOP, and recovery
 
 ### Scripted wait
 
-После публикации READY (Codex) или RESULT (Gemini) активный агент запускает общий
-[scripts/wait-agent-mailbox.ps1](../scripts/wait-agent-mailbox.ps1). Опрос выполняет обычный
-PowerShell 5.1+ process: первый сразу, последующие по умолчанию раз в **10 секунд**. Отдельный
-LLM watcher не нужен. Скрипт не вызывает модели/SQL/CLI агентов и не читает task source,
-отчёты или credentials. Он не меняет mailbox/session, не берёт writer.lock и не делает claim.
+After publishing `READY` (Codex) or `RESULT` (Gemini), the active agent launches the shared
+[scripts/wait-agent-mailbox.ps1](../scripts/wait-agent-mailbox.ps1). A normal PowerShell 5.1+
+process polls: immediately first, then every **10 seconds** by default. No separate LLM watcher is
+needed. The script never invokes models/SQL/agent CLIs and never reads task source, reports, or
+credentials. It does not modify mailbox/session, take `writer.lock`, or claim tasks.
 
-Готовить черновик короткими этапами, между ними учитывать события уже запущенного
-monitor handle, перед записью проверять STOP. Не запускать второй монитор. При событии
-прервать подготовку и применить таблицу exit codes ниже: STOP останавливает работу,
-TIMEOUT возобновляет то же ожидание, RESULT требует сверки и перехода к приёмке.
-Если нужна коррекция, передать её первой; черновик следующей темы не публиковать
-до приёмки и коммита текущей.
+Draft the next plan in short stages, checking events on the running monitor handle between stages
+and checking `STOP` before writes. Never start a second monitor. On an event, pause drafting and
+apply the exit-code table below: `STOP` halts work, `TIMEOUT` resumes the same wait, `RESULT`
+triggers reconciliation and acceptance. If a correction is needed, send it first; never publish
+the next topic draft before accepting and committing the current one.
 
-Примеры вызова из согласованного worktree; переменные session/task/sequence берутся из
-**собственной успешной публикации**, а не из нового чтения уже изменившегося mailbox:
+Example calls from the agreed worktree; take session/task/sequence from **your own successful
+publication**, not from re-reading a mailbox that may already have moved:
 
 ```powershell
 # Codex: exact task just published READY.
@@ -161,125 +160,123 @@ powershell -NoProfile -NonInteractive -File scripts/wait-agent-mailbox.ps1 `
     -PreviousTaskId $taskId -AfterSequence $publishedSequence
 ```
 
-Сохранять identity/task ожидания между TIMEOUT окнами. Начальный AfterSequence — собственная
-publication sequence; после TIMEOUT можно поднять его до возвращённого observed sequence,
-не уменьшая и не заменяя новым чтением mailbox. Скрипт проверяет session version/ID/executor/
-transport, protocol version, абсолютный worktree, монотонный sequence, task ID и роли.
-Codex получает только свежий RESULT своей задачи с valid outcome, `commands_stopped=true`
-и совпадающим report path. Gemini получает свежий READY другого task ID в той же сессии.
-Повреждённый JSON перечитывается один раз, затем ERROR; содержимое ошибки/control не печатается.
-В stdout одна JSON-запись с metadata; prompt/result message не копируются.
+Preserve wait identity/task across `TIMEOUT` windows. Initial `AfterSequence` is your publication
+sequence; after `TIMEOUT`, you may raise it to the returned observed sequence, never lowering it or
+replacing it from a fresh mailbox read. The script validates session version/ID/executor/transport,
+protocol version, absolute worktree, monotonic sequence, task ID, and roles. Codex receives only a
+fresh `RESULT` for its task with valid outcome, `commands_stopped=true`, and matching
+`report_path`. Gemini receives a fresh `READY` with a different `task_id` in the same session.
+Corrupted JSON is re-read once, then `ERROR`; error/control contents are not printed. Stdout emits
+one JSON metadata record; prompt/result messages are not copied.
 
-| Exit | Event | Действие основного агента |
+| Exit | Event | Action by primary agent |
 | --- | --- | --- |
-| 0 | RESULT / READY | Повторно проверить свежий control под lock и claim REVIEWING / RUNNING; событие само не приёмка |
-| 2 | TIMEOUT | Немедленно повторить monitor с теми же ожиданиями; не завершать рабочий цикл |
-| 3 | STOP | Безопасно остановить свою работу и действовать по процедуре PAUSED |
-| 4 | PAUSED / BLOCKED / DONE | Сохранить состояние; не выбирать следующую задачу автоматически |
-| 1 | ERROR | Сообщить ограничение/ошибку; не сбрасывать mailbox и не переключать исполнителя |
+| 0 | `RESULT` / `READY` | Re-check fresh control under lock and claim `REVIEWING` / `RUNNING`; event alone is not acceptance |
+| 2 | `TIMEOUT` | Immediately repeat monitor with the same expectations; do not end the work cycle |
+| 3 | `STOP` | Safely stop work and follow the `PAUSED` procedure |
+| 4 | `PAUSED` / `BLOCKED` / `DONE` | Preserve state; do not auto-select the next task |
+| 1 | `ERROR` | Report the limitation/error; do not reset mailbox or switch executors |
 
-Один запуск ограничен `-TimeoutSeconds 3600` (default: один час, range 1..3600). Это срок
-ожидания события внутри одного процесса, а не период опроса или обязательная задержка ответа.
-`-PollIntervalSeconds 10`
-можно явно переопределить, но пользовательский выбор сейчас 10. Legacy `poll_interval_seconds=180`
-в уже RUNNING assignment не меняет этот выбор; поле обновляется при следующей разрешённой публикации.
-Не изменять активное задание только ради интервала. Следующее событие/STOP обнаруживается на
-очередном опросе: задержка обычно до 10 секунд плюс I/O и планирование, а не «немедленно».
+Each invocation is capped at `-TimeoutSeconds 3600` (default: 1 hour, range `1..3600`). That is
+the single-process wait window, not the poll interval or a mandatory delay.
+`-PollIntervalSeconds 10` can be overridden explicitly, but the current user choice is `10`.
+Legacy `poll_interval_seconds=180` in an already `RUNNING` assignment does not alter that choice;
+update the field on the next authorized publication. Do not modify an active assignment just for
+the interval. Next event/`STOP` is detected on the next poll: typically up to 10s plus I/O and
+scheduling, not "instant".
 
-Каждый запуск пишет atomic heartbeat только в собственный уникальный
-`.agent-exchange/watchers/<role>-<pid>-<watch-id>.json`: ожидания, PID, timestamps, observed
-state/sequence, interval/deadline, active flag и terminal event. `active=false` означает, что
-этот запуск завершён; при TIMEOUT основной агент запускает следующий. Stale heartbeat сам
-по себе не доказывает остановку исполнителя и не разрешает удалять lock или перехватывать задачу.
+Each run writes an atomic heartbeat only to its own unique
+`.agent-exchange/watchers/<role>-<pid>-<watch-id>.json`: expectations, PID, timestamps, observed
+state/sequence, interval/deadline, active flag, and terminal event. `active=false` means that run
+ended; on `TIMEOUT`, launch the next one. A stale heartbeat alone does not prove the executor
+stopped and does not authorize removing a lock or taking over a task.
 
-Использовать доступный IDE shell tool с yield/session handle; возвращённый JSON доставляется
-в активный tool call основного агента. Не ограничивать `yield_time_ms` искусственно 55–60
-секундами: для `exec`/`wait` в Codex передавать `yield_time_ms: 600000` (10 минут, либо
-максимум, поддерживаемый хостом) и крутить 30-секундные `tools.write_stdin` внутри JS-цикла
-`exec` (V8), чтобы один процесс `scripts/wait-agent-mailbox.ps1` не дробился на десятки
-пустых API-пробуждений. Сам опрос не требует model calls, но каждое tool continuation/status
-пробуждение расходует токены всего контекста.
+Use the available IDE shell tool with yield/session handle; the returned JSON arrives in the
+primary agent's active tool call. Do not cap `yield_time_ms` artificially to 55-60s: in Codex
+`exec`/`wait`, pass `yield_time_ms: 600000` (10 minutes, or the host maximum) and loop 30-second
+`tools.write_stdin` inside the JS `exec` (V8) loop so one `scripts/wait-agent-mailbox.ps1` process
+is not split into dozens of empty API wake-ups. Polling itself makes zero model calls, but every
+tool continuation/status wake-up spends tokens for the entire context.
 
-**Экономия квоты при ожидании (Codex):**
-- **Автономный режим (длинный `wait`):** запускать один `scripts/wait-agent-mailbox.ps1` с
-  `yield_time_ms: 600000` (10 минут), **без** промежуточных `exec`-проверок между
-  `wait`-циклами. Если контекст перед ожиданием >50k (или если хост принудительно режет
-  `yield_time_ms` до ~60с) — предварительно выполнить `/compact` либо делегировать ожидание
-  минимальному субагенту с пустым контекстом (`wait_agent`).
-- **Максимальная экономия (0 токенов на ожидание):** если автономное ожидание не требуется,
-  после публикации `READY` (и подготовки черновика следующего плана) Codex завершает свой turn
-  без запуска `wait`, а `RESULT` отслеживается внешним запуском `scripts/wait-agent-mailbox.ps1`
-  в терминале пользователя.
+**Wait quota savings (Codex):**
+- **Autonomous mode (long `wait`):** run one `scripts/wait-agent-mailbox.ps1` with
+  `yield_time_ms: 600000` (10 minutes), **without** intermediate `exec` checks between `wait`
+  cycles. If context exceeds ~50k before waiting (or the host forces `yield_time_ms` down to ~60s),
+  run `/compact` first or delegate waiting to a minimal empty-context subagent (`wait_agent`).
+- **Max savings (0 wait tokens):** when autonomous waiting is unnecessary, after publishing `READY`
+  (and drafting the next plan), Codex ends its turn without starting `wait`; `RESULT` is watched
+  by running `scripts/wait-agent-mailbox.ps1` externally in the user's terminal.
 
-Один агент не запускает перекрывающиеся
-monitor processes; после прерывания сначала сверить собственный process/session handle.
+Never run overlapping monitor processes from one agent; after an interruption, inspect your own
+process/session handle first.
 
-Это механизм ожидания **активного** IDE turn, не daemon и не запуск завершённой модели.
-Если host завершил ход, инструменты недоступны или IDE требует continuation, явно сообщить
-остановку мониторинга и сохранить mailbox. Пробуждение после завершения требует отдельно
-поддерживаемого и проверенного механизма среды; запись файла сама его не гарантирует.
-Не завершать активный рабочий цикл только из-за TIMEOUT или передачи следующего шага.
+This waits inside an **active** IDE turn; it is not a daemon and cannot wake a stopped model. If
+the host ends the turn, tools become unavailable, or the IDE requires continuation, report clearly
+that monitoring stopped and preserve the mailbox. Waking after completion requires a separately
+supported, verified host mechanism; writing a file never guarantees it. Do not end an active work
+cycle solely because of `TIMEOUT` or handing off the next step.
 
-STOP не удалять без явного resume. Публикующий PAUSED/BLOCKED сохраняет предыдущую фазу
-в resume_state и reason. Если пауза/блокер уже сохранены, не затирать их повторной паузой.
-На stop запрос Codex не захватывает исходники у работающего Gemini: ждёт подтверждённой
-остановки; до этого запрещены review/edit/переназначение.
+Never remove `STOP` without explicit resume. Publishing `PAUSED`/`BLOCKED` saves the prior phase
+in `resume_state` and records `reason`. If a pause/blocker is already saved, do not overwrite it
+with another pause. On a stop request, Codex never seizes source files from a running Gemini: wait
+for confirmed stop; until then, review, edits, and reassignment are forbidden.
 
-При restart сначала проверить STOP, session и mailbox, затем:
+On restart, check `STOP`, `session.json`, and `mailbox.json` first, then:
 
-- READY: Gemini claim только с подтверждённым выбором текущей рабочей сессии; Codex ждёт.
-- RUNNING: Codex ждёт, Gemini продолжает тот же task ID после подтверждения завершения
-  предыдущей Gemini-сессии; сверяет сохранённые шаги без повторного исполнения вслепую.
-- RESULT: Codex claim/review, Gemini ждёт.
-- REVIEWING: Codex продолжает ту же проверку после подтверждения завершения прежней
-  Codex-сессии, Gemini ждёт.
-- PAUSED/BLOCKED: сохранить причину, ждать явного resume и решения blocker.
-- DONE: серия завершена. При новом разрешённом объёме Codex публикует свежий READY с новым
-  task ID и следующим sequence. Если Gemini уже завершил IDE turn, нужен запуск ожидания в
-  существующем чате после публикации READY.
+- `READY`: Gemini claims only with a confirmed choice for the current working session; Codex waits.
+- `RUNNING`: Codex waits; Gemini resumes the same `task_id` after confirming the prior Gemini
+  session ended, reconciling saved steps without blindly re-running them.
+- `RESULT`: Codex claims/reviews; Gemini waits.
+- `REVIEWING`: Codex resumes the same review after confirming the prior Codex session ended;
+  Gemini waits.
+- `PAUSED`/`BLOCKED`: preserve the reason; wait for explicit resume and blocker resolution.
+- `DONE`: series complete. On new authorized scope, Codex publishes a fresh `READY` with a new
+  `task_id` and next `sequence`. If Gemini already ended its IDE turn, start waiting again in the
+  existing chat after `READY` is published.
 
-После явного resume Codex под lock восстанавливает resume_state и сохраняет assignment/result;
-Gemini ждёт этого восстановления. Если требуется удалить STOP, это отдельно разрешено
-командой resume. При смене исполнителя сначала подтвердить остановку старого, сохранить
-review/evidence и закончить/приостановить его assignment; только затем новый ID новому исполнителю.
+After explicit resume, Codex restores `resume_state` under lock while preserving assignment/result;
+Gemini waits for that restoration. If removing `STOP` is required, the resume command must
+authorize it explicitly. When switching executors, first confirm the old one stopped, save
+review/evidence, and finish or pause its assignment; only then issue a new ID to the new executor.
 
-## Команды запуска
+## Launch commands
 
-В чат Codex, после выбора Antigravity для рабочей сессии:
+In the Codex chat, after choosing Antigravity for the working session:
 
 ```text
-Включи файловый режим как Codex в D:\Projects\brewbotappfromscratch.
-Прочитай AGENTS.md, GEMINI.md, docs/agent-collaboration.md и docs/agent-file-protocol.md.
-Используй только .agent-exchange этого проекта, сохрани текущую задачу/статус и выбор рабочей сессии.
-При RESULT независимо прими результат и выполни gates; после полной приёмки коммит и hash.
-Во время реализации и исправлений готовь следующий план по принятым коммитам, оставляя монитор активным.
-После приёмки и коммита сверь план, проверь ExternalReview и сразу передай следующий READY. Не жди команды «продолжай».
-Используй DONE, когда разрешённые задачи текущего направления исчерпаны. Correction ограничен тремя раундами.
-В ожидании используй общий scripts/wait-agent-mailbox.ps1 по scripted-wait контракту; после TIMEOUT повторяй ожидание.
-Merge выполняй только после явной окончательной приёмки фичи пользователем по AGENTS.md.
-Не выполняй push без отдельного разрешения. Если ожидание завершилось, сообщи об этом явно.
+Enable file mode as Codex in D:\Projects\brewbotappfromscratch.
+Read AGENTS.md, GEMINI.md, and docs/agent-rules/handoff.md (plus docs/agent-collaboration.md and docs/agent-file-protocol.md when needed).
+Use only this project's .agent-exchange, preserving the current task/status and working-session choice.
+On RESULT, independently accept the result and run gates; after full acceptance, commit and record the hash.
+While implementation/corrections run, draft the next plan from accepted commits while keeping the monitor active.
+After acceptance and commit, reconcile the plan, check ExternalReview, and immediately publish the next READY. Do not wait for "continue".
+Use DONE when authorized tasks in the current workstream are exhausted. Corrections are capped at 3 rounds.
+While waiting, use shared scripts/wait-agent-mailbox.ps1 per the scripted-wait contract; repeat on TIMEOUT.
+Merge only after explicit final user acceptance of the feature per AGENTS.md.
+Do not push without separate authorization. If waiting stops, report it explicitly.
 ```
 
-В существующий чат Gemini в Antigravity:
+In the existing Gemini chat in Antigravity:
 
 ```text
-Включи файловый режим как Gemini в D:\Projects\brewbotappfromscratch.
-Прочитай AGENTS.md, GEMINI.md, docs/agent-collaboration.md и docs/agent-file-protocol.md.
-Используй только .agent-exchange этого проекта, сохрани текущую задачу и статус.
-При READY claim ровно назначенную задачу; при RUNNING продолжи её после сверки восстановления.
-Выполни только назначенный шаг, все gates и полный отчёт; останови все task commands/writes.
-Опубликуй короткий RESULT с абсолютным report path, затем используй scripts/wait-agent-mailbox.ps1 по scripted-wait контракту до свежего READY.
-Не коммить, не запускай agent CLI/API. Если IDE не может продолжать ожидание, сообщи явно.
+Enable file mode as Gemini in D:\Projects\brewbotappfromscratch.
+Read AGENTS.md and GEMINI.md (plus docs/agent-collaboration.md and docs/agent-file-protocol.md when needed).
+Use only this project's .agent-exchange, preserving the current task and status.
+On READY, claim exactly the assigned task; on RUNNING, resume it after recovery reconciliation.
+Execute only the assigned step, all gates, and a concise report; stop all task commands/writes.
+Publish a short RESULT with the absolute report path, then run scripts/wait-agent-mailbox.ps1 per the scripted-wait contract until a fresh READY.
+Do not commit or launch agent CLI/API. If the IDE cannot keep waiting, report it explicitly.
 ```
 
-Остановить: `Останови файловый режим` в обоих чатах либо создать STOP.
-Возобновить в обоих чатах: `Возобнови файловый режим; разрешаю удалить STOP и продолжить
-сохранённую задачу`; сохранённый blocker требуется явно разрешить. Удаление STOP само по себе
-не является resume. Для другого worktree заменить корень в обеих командах согласованно.
+Stop: `Stop file mode` (`Останови файловый режим`) in both chats or create `STOP`.
+Resume in both chats: `Resume file mode; I authorize removing STOP and continuing the saved task`
+(`Возобнови файловый режим; разрешаю удалить STOP и продолжить сохранённую задачу`); any saved
+blocker must be resolved explicitly. Removing `STOP` alone is not resume. For another worktree,
+replace the root in both commands consistently.
 
-## Проверка настройки
+## Setup verification
 
-Для документальной настройки проверить пути/ссылки, согласованность state/role/lock/retry,
-валидность JSON-примеров и `git diff --check`. Не создавать READY для superseded-плана.
-Не запускать приложение/БД/исполнителя ради изменения этой документации. End-to-end файловый
-обмен подтверждается отдельно только после реальной передачи и независимой приёмки.
+For doc-only changes, verify paths/links, state/role/lock/retry consistency, valid JSON examples,
+and `git diff --check`. Never create `READY` for a superseded plan. Do not run the app, DB, or
+executor just for doc changes. End-to-end file exchange is verified separately only after a real
+task handoff and independent acceptance.
