@@ -112,10 +112,13 @@ public static class BrewSessionActualForecastCalculator
 
         var fermentables = new List<FermentableInput>();
         var hops = new List<HopAdditionInput>();
+        var actualUsageIds = new HashSet<Guid>(source.Usages.Count);
+        var hasRelevantHops = false;
         var isBitternessIncomplete = false;
 
         foreach (var usage in source.Usages)
         {
+            actualUsageIds.Add(usage.UsageId);
             if (
                 string.Equals(usage.IngredientKind, "Malt", StringComparison.Ordinal)
                 || (
@@ -127,7 +130,7 @@ public static class BrewSessionActualForecastCalculator
                 var massG = TryResolveMassG(usage);
                 if (!massG.HasValue || massG.Value <= 0m)
                 {
-                    excludedIds.Add(usage.UsageId);
+                    AddUniqueId(excludedIds, usage.UsageId);
                     continue;
                 }
 
@@ -168,10 +171,13 @@ public static class BrewSessionActualForecastCalculator
             }
             else if (string.Equals(usage.IngredientKind, "Hop", StringComparison.Ordinal))
             {
+                hasRelevantHops = true;
                 var massG = TryResolveMassG(usage);
                 if (!massG.HasValue || massG.Value <= 0m)
                 {
-                    excludedIds.Add(usage.UsageId);
+                    isBitternessIncomplete = true;
+                    diagnostics.Add($"MissingHopMass:{usage.UsageId}");
+                    AddUniqueId(excludedIds, usage.UsageId);
                     continue;
                 }
 
@@ -254,10 +260,10 @@ public static class BrewSessionActualForecastCalculator
                 )
             );
 
-            foreach (var w in batchRecalc.Warnings)
-            {
-                diagnostics.Add(w.Code);
-            }
+            AppendAssumptions(batchRecalc.Assumptions, assumptions);
+            AppendDiagnosticCodes(batchRecalc.Errors, diagnostics);
+            AppendDiagnosticCodes(batchRecalc.MissingInputs, diagnostics);
+            AppendDiagnosticCodes(batchRecalc.Warnings, diagnostics);
 
             if (batchRecalc.Data is { } recalcData)
             {
@@ -276,9 +282,9 @@ public static class BrewSessionActualForecastCalculator
 
                 foreach (var exId in recalcData.ExcludedFermentableIds)
                 {
-                    if (Guid.TryParse(exId, out var parsed) && !excludedIds.Contains(parsed))
+                    if (Guid.TryParse(exId, out var parsed) && actualUsageIds.Contains(parsed))
                     {
-                        excludedIds.Add(parsed);
+                        AddUniqueId(excludedIds, parsed);
                     }
                 }
             }
@@ -300,6 +306,12 @@ public static class BrewSessionActualForecastCalculator
         {
             if (!isMashExtractionMissingLoss && summaryVolumeMl is > 0m)
             {
+                var effectiveAttenuation =
+                    query.YeastApparentAttenuationPercent ?? source.YeastApparentAttenuationPercent;
+                var recordedAttenuationAssumption = effectiveAttenuation.HasValue;
+
+                AppendAppliedInputAssumptions(query, source, assumptions);
+
                 var summary = recipeCalculator.CalculateRecipeSummary(
                     new RecipeSummaryRequest(
                         TargetVolumeMl: summaryVolumeMl.Value,
@@ -309,27 +321,24 @@ public static class BrewSessionActualForecastCalculator
                         EfficiencyBasis: effBasisEnum,
                         EfficiencySource: effAssumptionSource,
                         KettleLossMl: kettleLossMl,
-                        YeastApparentAttenuationPercent: source.YeastApparentAttenuationPercent,
+                        BoilGravitySg: query.BoilGravitySg,
+                        BoilGravityBrix: query.BoilGravityBrix,
+                        PreBoilVolumeMl: query.PreBoilVolumeMl,
+                        YeastApparentAttenuationPercent: effectiveAttenuation,
                         IbuMethod: ibuMethodEnum
                     )
                 );
 
-                foreach (var a in summary.Assumptions)
-                {
-                    assumptions.Add(
-                        new BrewSessionForecastAssumption(
-                            a.ParameterName,
-                            a.ValueDescription,
-                            a.Source.ToString(),
-                            a.Basis
-                        )
-                    );
-                }
-
-                foreach (var w in summary.Warnings)
-                {
-                    diagnostics.Add(w.Code);
-                }
+                AppendAssumptions(
+                    summary.Assumptions,
+                    assumptions,
+                    skipParameterName: recordedAttenuationAssumption
+                        ? "YeastApparentAttenuationPercent"
+                        : null
+                );
+                AppendDiagnosticCodes(summary.Errors, diagnostics);
+                AppendDiagnosticCodes(summary.MissingInputs, diagnostics);
+                AppendDiagnosticCodes(summary.Warnings, diagnostics);
 
                 if (summary.Data is { } summaryData)
                 {
@@ -338,9 +347,40 @@ public static class BrewSessionActualForecastCalculator
                         predictedColor = GetKnownMetric(summaryData.Color.Ebc);
                     }
 
-                    if (summaryData.Bitterness is not null && !isBitternessIncomplete)
+                    if (summaryData.Bitterness is { } bitterness)
                     {
-                        predictedIbu = GetKnownMetric(summaryData.Bitterness.TotalIbu);
+                        var hasExcludedBitternessHops = false;
+                        foreach (var exId in bitterness.ExcludedHopIds)
+                        {
+                            hasExcludedBitternessHops = true;
+                            if (
+                                Guid.TryParse(exId, out var parsed)
+                                && actualUsageIds.Contains(parsed)
+                            )
+                            {
+                                AddUniqueId(excludedIds, parsed);
+                            }
+                        }
+
+                        if (
+                            hasRelevantHops
+                            && (
+                                hasExcludedBitternessHops
+                                || bitterness.TotalIbu.Status != MetricStatus.Calculated
+                            )
+                        )
+                        {
+                            isBitternessIncomplete = true;
+                        }
+
+                        if (!isBitternessIncomplete)
+                        {
+                            predictedIbu = GetKnownMetric(bitterness.TotalIbu);
+                        }
+                    }
+                    else if (hasRelevantHops)
+                    {
+                        isBitternessIncomplete = true;
                     }
 
                     if (summaryData.FermentationAndAlcohol is { } fa)
@@ -350,10 +390,22 @@ public static class BrewSessionActualForecastCalculator
                         predictedAbv = GetKnownMetric(fa.AbvPercent);
                     }
                 }
+                else if (hasRelevantHops)
+                {
+                    isBitternessIncomplete = true;
+                }
             }
-            else if (!isMashExtractionMissingLoss)
+            else
             {
-                diagnostics.Add("SummaryVolumeUnavailable");
+                if (hasRelevantHops)
+                {
+                    isBitternessIncomplete = true;
+                }
+
+                if (!isMashExtractionMissingLoss)
+                {
+                    diagnostics.Add("SummaryVolumeUnavailable");
+                }
             }
         }
 
@@ -456,6 +508,149 @@ public static class BrewSessionActualForecastCalculator
                 : $"TargetVolumeBasisConversionUnavailable:{targetVolumeBasis}"
         );
         return null;
+    }
+
+    private static void AddUniqueId(List<Guid> ids, Guid id)
+    {
+        if (!ids.Contains(id))
+        {
+            ids.Add(id);
+        }
+    }
+
+    private static void AppendAppliedInputAssumptions(
+        BrewSessionActualForecastQuery query,
+        BrewSessionForecastSourceContext source,
+        List<BrewSessionForecastAssumption> assumptions
+    )
+    {
+        var hasExplicitGravity = query.BoilGravitySg.HasValue || query.BoilGravityBrix.HasValue;
+
+        if (query.BoilGravitySg.HasValue)
+        {
+            assumptions.Add(
+                new BrewSessionForecastAssumption(
+                    "BoilGravitySg",
+                    string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"{query.BoilGravitySg.Value:0.######} SG"
+                    ),
+                    "ExplicitInput",
+                    query.PreBoilVolumeMl.HasValue
+                        ? "Explicit boil gravity takes precedence over PreBoilVolumeMl derivation"
+                        : null
+                )
+            );
+        }
+
+        if (query.BoilGravityBrix.HasValue)
+        {
+            assumptions.Add(
+                new BrewSessionForecastAssumption(
+                    "BoilGravityBrix",
+                    string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"{query.BoilGravityBrix.Value:0.######} °Brix"
+                    ),
+                    "ExplicitInput",
+                    query.PreBoilVolumeMl.HasValue
+                        ? "Explicit boil gravity takes precedence over PreBoilVolumeMl derivation"
+                        : null
+                )
+            );
+        }
+
+        if (query.PreBoilVolumeMl.HasValue)
+        {
+            assumptions.Add(
+                new BrewSessionForecastAssumption(
+                    "PreBoilVolumeMl",
+                    string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"{query.PreBoilVolumeMl.Value:0.######} ml"
+                    ),
+                    "ExplicitInput",
+                    hasExplicitGravity
+                        ? "Superseded by explicit boil gravity"
+                        : "Used to derive boil gravity from known extract when available"
+                )
+            );
+        }
+
+        if (query.YeastApparentAttenuationPercent.HasValue)
+        {
+            assumptions.Add(
+                new BrewSessionForecastAssumption(
+                    "YeastApparentAttenuationPercent",
+                    string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"{query.YeastApparentAttenuationPercent.Value:0.######}%"
+                    ),
+                    "ExplicitInput",
+                    source.YeastApparentAttenuationPercent.HasValue
+                        ? "Overrides BrewPlanSnapshot yeast attenuation"
+                        : null
+                )
+            );
+        }
+        else if (source.YeastApparentAttenuationPercent.HasValue)
+        {
+            assumptions.Add(
+                new BrewSessionForecastAssumption(
+                    "YeastApparentAttenuationPercent",
+                    string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"{source.YeastApparentAttenuationPercent.Value:0.######}%"
+                    ),
+                    "BrewPlanSnapshot"
+                )
+            );
+        }
+    }
+
+    private static void AppendAssumptions(
+        IReadOnlyList<CalculationAssumption> sourceAssumptions,
+        List<BrewSessionForecastAssumption> target,
+        string? skipParameterName = null
+    )
+    {
+        foreach (var assumption in sourceAssumptions)
+        {
+            if (
+                skipParameterName is not null
+                && string.Equals(
+                    assumption.ParameterName,
+                    skipParameterName,
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                continue;
+            }
+
+            target.Add(
+                new BrewSessionForecastAssumption(
+                    assumption.ParameterName,
+                    assumption.ValueDescription,
+                    assumption.Source.ToString(),
+                    assumption.Basis
+                )
+            );
+        }
+    }
+
+    private static void AppendDiagnosticCodes(
+        IReadOnlyList<CalculationDiagnostic> sourceDiagnostics,
+        List<string> target
+    )
+    {
+        foreach (var diagnostic in sourceDiagnostics)
+        {
+            if (!string.IsNullOrWhiteSpace(diagnostic.Code))
+            {
+                target.Add(diagnostic.Code);
+            }
+        }
     }
 
     private static decimal? GetKnownMetric(CalculatedMetric<decimal> metric) =>

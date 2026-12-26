@@ -6,5 +6,9 @@ public sealed record BrewSessionActualForecastQuery(
     string? EfficiencyBasisOverride = null,
     decimal? KettleLossMlOverride = null,
     string? IbuMethod = null,
-    bool IncludeArchived = false
+    bool IncludeArchived = false,
+    decimal? PreBoilVolumeMl = null,
+    decimal? BoilGravitySg = null,
+    decimal? BoilGravityBrix = null,
+    decimal? YeastApparentAttenuationPercent = null
 );

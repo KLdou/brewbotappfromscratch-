@@ -1,3 +1,4 @@
+using BrewBotApp.Application.BrewPlans;
 using BrewBotApp.Application.BrewSessions.Models.Queries;
 using BrewBotApp.Application.BrewSessions.Models.Results;
 using BrewBotApp.Application.Common.Identity;
@@ -115,10 +116,77 @@ public sealed class BrewSessionAnalysisQueries : IBrewSessionAnalysisQueries
             normalizedIbuMethod = trimmedIbuMethod;
         }
 
+        if (
+            !BrewPlanValidation.TryNormalizeNumeric(
+                query.PreBoilVolumeMl,
+                "PreBoilVolumeMl",
+                0.000001m,
+                BrewPlanValidation.MaxNumeric18Scale6,
+                out var normalizedPreBoilVolumeMl,
+                out var numericError
+            )
+        )
+        {
+            return QueryResult<BrewSessionActualForecast>.Failure(
+                new QueryError(
+                    QueryFailureKind.InvalidRequest,
+                    numericError?.Field ?? "PreBoilVolumeMl"
+                )
+            );
+        }
+
+        if (query.BoilGravitySg.HasValue && query.BoilGravityBrix.HasValue)
+        {
+            return QueryResult<BrewSessionActualForecast>.Failure(
+                new QueryError(QueryFailureKind.InvalidRequest, "BoilGravityBrix")
+            );
+        }
+
+        if (
+            query.BoilGravitySg.HasValue
+            && (query.BoilGravitySg.Value < 0.980m || query.BoilGravitySg.Value > 1.250m)
+        )
+        {
+            return QueryResult<BrewSessionActualForecast>.Failure(
+                new QueryError(QueryFailureKind.InvalidRequest, "BoilGravitySg")
+            );
+        }
+
+        if (
+            query.BoilGravityBrix.HasValue
+            && (query.BoilGravityBrix.Value < -5m || query.BoilGravityBrix.Value > 50m)
+        )
+        {
+            return QueryResult<BrewSessionActualForecast>.Failure(
+                new QueryError(QueryFailureKind.InvalidRequest, "BoilGravityBrix")
+            );
+        }
+
+        if (
+            !BrewPlanValidation.TryNormalizeNumeric(
+                query.YeastApparentAttenuationPercent,
+                "YeastApparentAttenuationPercent",
+                0m,
+                110m,
+                out var normalizedYeastAttenuationPercent,
+                out numericError
+            )
+        )
+        {
+            return QueryResult<BrewSessionActualForecast>.Failure(
+                new QueryError(
+                    QueryFailureKind.InvalidRequest,
+                    numericError?.Field ?? "YeastApparentAttenuationPercent"
+                )
+            );
+        }
+
         var normalizedQuery = query with
         {
             EfficiencyBasisOverride = normalizedEfficiencyBasis,
             IbuMethod = normalizedIbuMethod,
+            PreBoilVolumeMl = normalizedPreBoilVolumeMl,
+            YeastApparentAttenuationPercent = normalizedYeastAttenuationPercent,
         };
 
         var sourceResult = await this.readRepository.LoadForecastSourceAsync(
