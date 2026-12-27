@@ -36,6 +36,7 @@ public sealed partial class BrewSessionPostBrewWriteRepository
         // Lock order: Idempotency -> OwnerStock -> OwnerPlan -> OwnerSession
         var (replayDoc, replayOp, earlyError) = await this.TryBeginOperationAsync(
             ownerId,
+            command.BrewSessionId,
             command.IdempotencyKey,
             completeOperationKind,
             command.RequestHash,
@@ -62,7 +63,9 @@ public sealed partial class BrewSessionPostBrewWriteRepository
                         replayOp.Id,
                         replayOp.CommittedAt!.Value,
                         out var replayResult
-                    ) || replayResult is null
+                    )
+                    || replayResult is null
+                    || !IsValidCompleteReplay(replayResult, command, replayOp.Id)
                 )
                 {
                     await transaction.RollbackCleanAsync(cancellationToken);
@@ -492,6 +495,7 @@ public sealed partial class BrewSessionPostBrewWriteRepository
         // Lock order: Idempotency -> OwnerStock -> OwnerPlan -> OwnerSession (full chain when confirming)
         var (replayDoc, replayOp, earlyError) = await this.TryBeginOperationAsync(
             ownerId,
+            command.BrewSessionId,
             command.IdempotencyKey,
             cancelOperationKind,
             command.RequestHash,
@@ -518,7 +522,9 @@ public sealed partial class BrewSessionPostBrewWriteRepository
                         replayOp.Id,
                         replayOp.CommittedAt!.Value,
                         out var replayResult
-                    ) || replayResult is null
+                    )
+                    || replayResult is null
+                    || !IsValidCancelReplay(replayResult, command, replayOp.Id)
                 )
                 {
                     await transaction.RollbackCleanAsync(cancellationToken);

@@ -79,6 +79,7 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
 
         var (replayDoc, replayOp, earlyError) = await this.TryBeginOperationAsync(
             ownerId,
+            command.BrewSessionId,
             command.IdempotencyKey,
             transitionOperationKind,
             command.RequestHash,
@@ -105,7 +106,9 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
                         replayOp.Id,
                         replayOp.CommittedAt!.Value,
                         out var replayResult
-                    ) || replayResult is null
+                    )
+                    || replayResult is null
+                    || !IsValidTransitionReplay(replayResult, command, replayOp.Id)
                 )
                 {
                     await transaction.RollbackCleanAsync(cancellationToken);
@@ -530,6 +533,7 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
 
         var (replayDoc, replayOp, earlyError) = await this.TryBeginOperationAsync(
             ownerId,
+            command.BrewSessionId,
             command.IdempotencyKey,
             transferOperationKind,
             command.RequestHash,
@@ -556,7 +560,9 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
                         replayOp.Id,
                         replayOp.CommittedAt!.Value,
                         out var replayResult
-                    ) || replayResult is null
+                    )
+                    || replayResult is null
+                    || !IsValidTransferReplay(replayResult, command, replayOp.Id)
                 )
                 {
                     await transaction.RollbackCleanAsync(cancellationToken);
@@ -913,6 +919,220 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
         return false;
     }
 
+    private static bool TryGetExpectedNextSessionVersion(
+        long expectedSessionConcurrencyVersion,
+        out long nextSessionConcurrencyVersion
+    )
+    {
+        if (
+            expectedSessionConcurrencyVersion < 1L
+            || expectedSessionConcurrencyVersion == long.MaxValue
+        )
+        {
+            nextSessionConcurrencyVersion = 0L;
+            return false;
+        }
+
+        nextSessionConcurrencyVersion = checked(expectedSessionConcurrencyVersion + 1L);
+        return true;
+    }
+
+    private static bool IsValidTransitionReplay(
+        TransitionBrewSessionStageResult result,
+        PreparedTransitionBrewSessionStage command,
+        Guid operationId
+    )
+    {
+        if (
+            !TryGetExpectedNextSessionVersion(
+                command.ExpectedSessionConcurrencyVersion,
+                out var expectedNextVersion
+            )
+        )
+        {
+            return false;
+        }
+
+        var expectedEventKind = string.Equals(
+            result.PreviousStatus,
+            result.SessionStatus,
+            StringComparison.Ordinal
+        )
+            ? "StageMilestoneRecorded"
+            : "StageTransitioned";
+
+        return result.BrewSessionId == command.BrewSessionId
+            && result.SessionConcurrencyVersion == expectedNextVersion
+            && IsActiveSessionStatus(result.PreviousStatus)
+            && string.Equals(result.SessionStatus, command.TargetStatus, StringComparison.Ordinal)
+            && IsAllowedStageTransition(
+                result.PreviousStatus,
+                command.TargetStatus,
+                command.StageKind
+            )
+            && result.RecordedEvent.OperationId == operationId
+            && string.Equals(
+                result.RecordedEvent.Kind,
+                expectedEventKind,
+                StringComparison.Ordinal
+            );
+    }
+
+    private static bool IsValidTransferReplay(
+        RecordBrewEquipmentTransferResult result,
+        PreparedRecordBrewEquipmentTransfer command,
+        Guid operationId
+    )
+    {
+        if (
+            !TryGetExpectedNextSessionVersion(
+                command.ExpectedSessionConcurrencyVersion,
+                out var expectedNextVersion
+            )
+        )
+        {
+            return false;
+        }
+
+        var isKnownTransferKind =
+            string.Equals(result.TransferKind, "FullTransfer", StringComparison.Ordinal)
+            || string.Equals(result.TransferKind, "PartialTransfer", StringComparison.Ordinal)
+            || string.Equals(result.TransferKind, "Release", StringComparison.Ordinal);
+        if (
+            !isKnownTransferKind
+            || !string.Equals(result.TransferKind, command.TransferKind, StringComparison.Ordinal)
+        )
+        {
+            return false;
+        }
+
+        var isRelease = string.Equals(result.TransferKind, "Release", StringComparison.Ordinal);
+        var isAllowedStatus = isRelease
+            ? IsActiveSessionStatus(result.SessionStatus)
+                || string.Equals(result.SessionStatus, statusCompleted, StringComparison.Ordinal)
+                || string.Equals(result.SessionStatus, statusCancelled, StringComparison.Ordinal)
+            : IsActiveSessionStatus(result.SessionStatus);
+        var expectedEventKind = isRelease ? "EquipmentReleased" : "EquipmentTransfer";
+
+        return result.BrewSessionId == command.BrewSessionId
+            && result.SessionConcurrencyVersion == expectedNextVersion
+            && isAllowedStatus
+            && result.RecordedEvent.OperationId == operationId
+            && string.Equals(
+                result.RecordedEvent.Kind,
+                expectedEventKind,
+                StringComparison.Ordinal
+            );
+    }
+
+    private static bool IsValidPackagingReplay(
+        RecordBrewPackagingResult result,
+        PreparedRecordBrewPackaging command,
+        Guid operationId
+    )
+    {
+        if (
+            !TryGetExpectedNextSessionVersion(
+                command.ExpectedSessionConcurrencyVersion,
+                out var expectedNextVersion
+            )
+        )
+        {
+            return false;
+        }
+
+        var previousIsActive = IsActiveSessionStatus(result.PreviousStatus);
+        var previousIsCompleted = string.Equals(
+            result.PreviousStatus,
+            statusCompleted,
+            StringComparison.Ordinal
+        );
+        if (!previousIsActive && !previousIsCompleted)
+        {
+            return false;
+        }
+
+        var isStatusTransitionValid = command.TransitionToPackaging
+            ? previousIsActive
+                && string.Equals(result.SessionStatus, statusPackaging, StringComparison.Ordinal)
+            : string.Equals(result.SessionStatus, result.PreviousStatus, StringComparison.Ordinal);
+
+        return result.BrewSessionId == command.BrewSessionId
+            && result.SessionConcurrencyVersion == expectedNextVersion
+            && isStatusTransitionValid
+            && result.RecordedEvent.OperationId == operationId
+            && string.Equals(
+                result.RecordedEvent.Kind,
+                "PackagingRecorded",
+                StringComparison.Ordinal
+            )
+            && result.AddedEntries.All(entry => entry.OperationId == operationId);
+    }
+
+    private static bool IsValidCompleteReplay(
+        CompleteBrewSessionResult result,
+        PreparedCompleteBrewSession command,
+        Guid operationId
+    )
+    {
+        if (
+            !TryGetExpectedNextSessionVersion(
+                command.ExpectedSessionConcurrencyVersion,
+                out var expectedNextVersion
+            )
+        )
+        {
+            return false;
+        }
+
+        return result.BrewSessionId == command.BrewSessionId
+            && result.SessionConcurrencyVersion == expectedNextVersion
+            && IsActiveSessionStatus(result.PreviousStatus)
+            && string.Equals(result.SessionStatus, statusCompleted, StringComparison.Ordinal)
+            && string.Equals(result.PlanStatus, statusCompleted, StringComparison.Ordinal)
+            && result.PlanConcurrencyVersion >= 2L
+            && result.RecordedEvent.OperationId == operationId
+            && string.Equals(
+                result.RecordedEvent.Kind,
+                "SessionCompleted",
+                StringComparison.Ordinal
+            );
+    }
+
+    private static bool IsValidCancelReplay(
+        CancelBrewSessionResult result,
+        PreparedCancelBrewSession command,
+        Guid operationId
+    )
+    {
+        if (
+            !TryGetExpectedNextSessionVersion(
+                command.ExpectedSessionConcurrencyVersion,
+                out var expectedNextVersion
+            )
+        )
+        {
+            return false;
+        }
+
+        return result.Cancelled
+            && !result.RequiresUsageReviewConfirmation
+            && result.CancelledAt.HasValue
+            && result.RecordedEvent is not null
+            && result.BrewSessionId == command.BrewSessionId
+            && result.SessionConcurrencyVersion == expectedNextVersion
+            && IsActiveSessionStatus(result.PreviousStatus)
+            && string.Equals(result.SessionStatus, statusCancelled, StringComparison.Ordinal)
+            && string.Equals(result.PlanStatus, statusCancelled, StringComparison.Ordinal)
+            && result.PlanConcurrencyVersion is >= 2L
+            && result.RecordedEvent.OperationId == operationId
+            && string.Equals(
+                result.RecordedEvent.Kind,
+                "SessionCancelled",
+                StringComparison.Ordinal
+            );
+    }
+
     private async Task<CommandError?> SaveWithExceptionMappingAsync(
         CancellationToken cancellationToken
     )
@@ -969,6 +1189,7 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
         CommandError? Error
     )> TryBeginOperationAsync(
         Guid ownerId,
+        Guid expectedSessionId,
         string idempotencyKey,
         string operationKind,
         string requestHash,
@@ -1018,14 +1239,18 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
                     && a.EntityKind == auditEntityKind
                     && a.Action == auditAction
                 )
-                .Select(a => a.Details)
+                .Select(a => new { a.EntityId, a.Details })
                 .ToListAsync(cancellationToken);
 
-            if (audits.Count != 1 || audits[0] is null)
+            if (
+                audits.Count != 1
+                || audits[0].Details is null
+                || audits[0].EntityId != expectedSessionId
+            )
             {
-                foreach (var doc in audits)
+                foreach (var audit in audits)
                 {
-                    doc?.Dispose();
+                    audit.Details?.Dispose();
                 }
 
                 await transaction.RollbackCleanAsync(cancellationToken);
@@ -1036,7 +1261,7 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
                 );
             }
 
-            return (audits[0], existing, null);
+            return (audits[0].Details, existing, null);
         }
 
         if (acquireStockLock)

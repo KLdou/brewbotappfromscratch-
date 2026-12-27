@@ -1091,4 +1091,789 @@ public sealed class BrewSessionPostBrewWriteReplayTests
                 )
             );
     }
+
+    [Fact]
+    public async Task Replay_accepts_valid_identities_including_terminal_release_and_completed_packaging_and_rejects_corrupted_audits()
+    {
+        var opId = Guid.NewGuid();
+        var otherSessionId = Guid.NewGuid();
+        var otherOpId = Guid.NewGuid();
+
+        BrewSessionEventSummary MakeEv(string kind, Guid? evOpId = null) =>
+            new(Guid.NewGuid(), evOpId ?? opId, kind, fixedNow, "Event", null, fixedNow);
+
+        // --- Valid positives ---
+        var validTransition = new TransitionBrewSessionStageResult(
+            opId,
+            sessionId,
+            "Brewing",
+            "Fermenting",
+            2L,
+            null,
+            null,
+            null,
+            [],
+            MakeEv("StageTransitioned"),
+            fixedNow,
+            false
+        );
+        var validMilestone = new TransitionBrewSessionStageResult(
+            opId,
+            sessionId,
+            "Fermenting",
+            "Fermenting",
+            2L,
+            null,
+            null,
+            null,
+            [],
+            MakeEv("StageMilestoneRecorded"),
+            fixedNow,
+            false
+        );
+        var validTerminalRelease = new RecordBrewEquipmentTransferResult(
+            opId,
+            sessionId,
+            "Completed",
+            4L,
+            "Release",
+            null,
+            null,
+            [],
+            MakeEv("EquipmentReleased"),
+            fixedNow,
+            false
+        );
+        var validCompletedPkg = new RecordBrewPackagingResult(
+            opId,
+            sessionId,
+            "Completed",
+            "Completed",
+            5L,
+            [
+                new BrewSessionPackagingEntrySummary(
+                    Guid.NewGuid(),
+                    "Bottle",
+                    10,
+                    500m,
+                    5000m,
+                    new DateOnly(2026, 12, 14),
+                    opId,
+                    fixedNow
+                ),
+            ],
+            [],
+            5000m,
+            10,
+            MakeEv("PackagingRecorded"),
+            fixedNow,
+            false
+        );
+        var validComplete = new CompleteBrewSessionResult(
+            opId,
+            sessionId,
+            planId,
+            "Packaging",
+            "Completed",
+            5L,
+            "Completed",
+            2L,
+            fixedNow,
+            [],
+            [],
+            [],
+            [],
+            MakeEv("SessionCompleted"),
+            fixedNow,
+            false
+        );
+        var validCancel = new CancelBrewSessionResult(
+            Cancelled: true,
+            RequiresUsageReviewConfirmation: false,
+            opId,
+            sessionId,
+            planId,
+            "Brewing",
+            "Cancelled",
+            2L,
+            "Cancelled",
+            2L,
+            fixedNow,
+            [],
+            [],
+            [],
+            [],
+            MakeEv("SessionCancelled"),
+            fixedNow,
+            false
+        );
+
+        Assert.True(
+            (
+                await ReplayTransitionAsync(
+                    opId,
+                    sessionId,
+                    BrewSessionPostBrewAuditSnapshots.CreateTransitionStageAudit(validTransition),
+                    expectedVer: 1L,
+                    targetStatus: "Fermenting"
+                )
+            ).IsSuccess
+        );
+        Assert.True(
+            (
+                await ReplayTransitionAsync(
+                    opId,
+                    sessionId,
+                    BrewSessionPostBrewAuditSnapshots.CreateTransitionStageAudit(validMilestone),
+                    expectedVer: 1L,
+                    targetStatus: "Fermenting",
+                    stageKind: "Secondary"
+                )
+            ).IsSuccess
+        );
+        Assert.True(
+            (
+                await ReplayTransferAsync(
+                    opId,
+                    sessionId,
+                    BrewSessionPostBrewAuditSnapshots.CreateEquipmentTransferAudit(
+                        validTerminalRelease
+                    ),
+                    expectedVer: 3L,
+                    transferKind: "Release"
+                )
+            ).IsSuccess
+        );
+        Assert.True(
+            (
+                await ReplayPackagingAsync(
+                    opId,
+                    sessionId,
+                    BrewSessionPostBrewAuditSnapshots.CreatePackagingAudit(validCompletedPkg),
+                    expectedVer: 4L,
+                    transitionToPackaging: false
+                )
+            ).IsSuccess
+        );
+        Assert.True(
+            (
+                await ReplayCompleteAsync(
+                    opId,
+                    sessionId,
+                    BrewSessionPostBrewAuditSnapshots.CreateCompleteSessionAudit(validComplete),
+                    expectedVer: 4L
+                )
+            ).IsSuccess
+        );
+        Assert.True(
+            (
+                await ReplayCancelAsync(
+                    opId,
+                    sessionId,
+                    BrewSessionPostBrewAuditSnapshots.CreateCancelSessionAudit(validCancel),
+                    expectedVer: 1L
+                )
+            ).IsSuccess
+        );
+
+        // --- Wrong EntityId / Empty EntityId / Duplicates ---
+        await AssertReplayInvalidAsync(() =>
+            ReplayTransitionAsync(
+                opId,
+                otherSessionId,
+                BrewSessionPostBrewAuditSnapshots.CreateTransitionStageAudit(validTransition),
+                1L,
+                "Fermenting"
+            )
+        );
+        await AssertReplayInvalidAsync(() =>
+            ReplayTransitionAsync(
+                opId,
+                Guid.Empty,
+                BrewSessionPostBrewAuditSnapshots.CreateTransitionStageAudit(validTransition),
+                1L,
+                "Fermenting"
+            )
+        );
+        await AssertReplayInvalidAsync(() =>
+            ReplayTransitionAsync(
+                opId,
+                sessionId,
+                BrewSessionPostBrewAuditSnapshots.CreateTransitionStageAudit(validTransition),
+                1L,
+                "Fermenting",
+                addCorruptDuplicate: true
+            )
+        );
+
+        // --- Wrong payload session, nested opId, session version, status/event invariants ---
+        await AssertReplayInvalidAsync(() =>
+            ReplayTransitionAsync(
+                opId,
+                sessionId,
+                BrewSessionPostBrewAuditSnapshots.CreateTransitionStageAudit(
+                    validTransition with
+                    {
+                        BrewSessionId = otherSessionId,
+                    }
+                ),
+                1L,
+                "Fermenting"
+            )
+        );
+        await AssertReplayInvalidAsync(() =>
+            ReplayTransitionAsync(
+                opId,
+                sessionId,
+                BrewSessionPostBrewAuditSnapshots.CreateTransitionStageAudit(
+                    validTransition with
+                    {
+                        RecordedEvent = MakeEv("StageTransitioned", otherOpId),
+                    }
+                ),
+                1L,
+                "Fermenting"
+            )
+        );
+        await AssertReplayInvalidAsync(() =>
+            ReplayTransitionAsync(
+                opId,
+                sessionId,
+                BrewSessionPostBrewAuditSnapshots.CreateTransitionStageAudit(
+                    validTransition with
+                    {
+                        SessionConcurrencyVersion = 99L,
+                    }
+                ),
+                1L,
+                "Fermenting"
+            )
+        );
+        await AssertReplayInvalidAsync(() =>
+            ReplayTransitionAsync(
+                opId,
+                sessionId,
+                BrewSessionPostBrewAuditSnapshots.CreateTransitionStageAudit(
+                    validTransition with
+                    {
+                        RecordedEvent = MakeEv("StageMilestoneRecorded"),
+                    }
+                ),
+                1L,
+                "Fermenting"
+            )
+        );
+        await AssertReplayInvalidAsync(() =>
+            ReplayTransitionAsync(
+                opId,
+                sessionId,
+                BrewSessionPostBrewAuditSnapshots.CreateTransitionStageAudit(
+                    validTransition with
+                    {
+                        SessionStatus = "Packaging",
+                    }
+                ),
+                1L,
+                "Fermenting"
+            )
+        );
+
+        // Transfer: non-Release on terminal Completed rejected; wrong event kind rejected; wrong transferKind rejected
+        await AssertReplayInvalidAsync(() =>
+            ReplayTransferAsync(
+                opId,
+                sessionId,
+                BrewSessionPostBrewAuditSnapshots.CreateEquipmentTransferAudit(
+                    validTerminalRelease with
+                    {
+                        TransferKind = "FullTransfer",
+                        RecordedEvent = MakeEv("EquipmentTransfer"),
+                    }
+                ),
+                3L,
+                "FullTransfer"
+            )
+        );
+        await AssertReplayInvalidAsync(() =>
+            ReplayTransferAsync(
+                opId,
+                sessionId,
+                BrewSessionPostBrewAuditSnapshots.CreateEquipmentTransferAudit(
+                    validTerminalRelease with
+                    {
+                        RecordedEvent = MakeEv("EquipmentTransfer"),
+                    }
+                ),
+                3L,
+                "Release"
+            )
+        );
+        await AssertReplayInvalidAsync(() =>
+            ReplayTransferAsync(
+                opId,
+                sessionId,
+                BrewSessionPostBrewAuditSnapshots.CreateEquipmentTransferAudit(
+                    validTerminalRelease with
+                    {
+                        TransferKind = "PartialTransfer",
+                    }
+                ),
+                3L,
+                "Release"
+            )
+        );
+
+        // Packaging: wrong entry opId, transitionToPackaging on Completed, wrong status when transitionToPackaging=false
+        await AssertReplayInvalidAsync(() =>
+            ReplayPackagingAsync(
+                opId,
+                sessionId,
+                BrewSessionPostBrewAuditSnapshots.CreatePackagingAudit(
+                    validCompletedPkg with
+                    {
+                        AddedEntries =
+                        [
+                            validCompletedPkg.AddedEntries[0] with
+                            {
+                                OperationId = otherOpId,
+                            },
+                        ],
+                    }
+                ),
+                4L,
+                transitionToPackaging: false
+            )
+        );
+        await AssertReplayInvalidAsync(() =>
+            ReplayPackagingAsync(
+                opId,
+                sessionId,
+                BrewSessionPostBrewAuditSnapshots.CreatePackagingAudit(validCompletedPkg),
+                4L,
+                transitionToPackaging: true
+            )
+        );
+        await AssertReplayInvalidAsync(() =>
+            ReplayPackagingAsync(
+                opId,
+                sessionId,
+                BrewSessionPostBrewAuditSnapshots.CreatePackagingAudit(
+                    validCompletedPkg with
+                    {
+                        PreviousStatus = "Fermenting",
+                        SessionStatus = "Packaging",
+                    }
+                ),
+                4L,
+                transitionToPackaging: false
+            )
+        );
+
+        // Complete: wrong plan status, plan version 1, wrong event kind, inactive previous status
+        await AssertReplayInvalidAsync(() =>
+            ReplayCompleteAsync(
+                opId,
+                sessionId,
+                BrewSessionPostBrewAuditSnapshots.CreateCompleteSessionAudit(
+                    validComplete with
+                    {
+                        PlanStatus = "Started",
+                    }
+                ),
+                4L
+            )
+        );
+        await AssertReplayInvalidAsync(() =>
+            ReplayCompleteAsync(
+                opId,
+                sessionId,
+                BrewSessionPostBrewAuditSnapshots.CreateCompleteSessionAudit(
+                    validComplete with
+                    {
+                        PlanConcurrencyVersion = 1L,
+                    }
+                ),
+                4L
+            )
+        );
+        await AssertReplayInvalidAsync(() =>
+            ReplayCompleteAsync(
+                opId,
+                sessionId,
+                BrewSessionPostBrewAuditSnapshots.CreateCompleteSessionAudit(
+                    validComplete with
+                    {
+                        RecordedEvent = MakeEv("SessionCancelled"),
+                    }
+                ),
+                4L
+            )
+        );
+        await AssertReplayInvalidAsync(() =>
+            ReplayCompleteAsync(
+                opId,
+                sessionId,
+                BrewSessionPostBrewAuditSnapshots.CreateCompleteSessionAudit(
+                    validComplete with
+                    {
+                        PreviousStatus = "Completed",
+                    }
+                ),
+                4L
+            )
+        );
+
+        // Cancel: wrong plan status, plan version 1, wrong event kind, wrong entityId
+        await AssertReplayInvalidAsync(() =>
+            ReplayCancelAsync(
+                opId,
+                sessionId,
+                BrewSessionPostBrewAuditSnapshots.CreateCancelSessionAudit(
+                    validCancel with
+                    {
+                        PlanStatus = "Completed",
+                    }
+                ),
+                1L
+            )
+        );
+        await AssertReplayInvalidAsync(() =>
+            ReplayCancelAsync(
+                opId,
+                sessionId,
+                BrewSessionPostBrewAuditSnapshots.CreateCancelSessionAudit(
+                    validCancel with
+                    {
+                        PlanConcurrencyVersion = 1L,
+                    }
+                ),
+                1L
+            )
+        );
+        await AssertReplayInvalidAsync(() =>
+            ReplayCancelAsync(
+                opId,
+                sessionId,
+                BrewSessionPostBrewAuditSnapshots.CreateCancelSessionAudit(
+                    validCancel with
+                    {
+                        RecordedEvent = MakeEv("SessionCompleted"),
+                    }
+                ),
+                1L
+            )
+        );
+        await AssertReplayInvalidAsync(() =>
+            ReplayCancelAsync(
+                opId,
+                otherSessionId,
+                BrewSessionPostBrewAuditSnapshots.CreateCancelSessionAudit(validCancel),
+                1L
+            )
+        );
+        await AssertReplayInvalidAsync(() =>
+            ReplayTransitionAsync(
+                opId,
+                sessionId,
+                BrewSessionPostBrewAuditSnapshots.CreateTransitionStageAudit(validTransition),
+                0L,
+                "Fermenting"
+            )
+        );
+        await AssertReplayInvalidAsync(() =>
+            ReplayTransitionAsync(
+                opId,
+                sessionId,
+                BrewSessionPostBrewAuditSnapshots.CreateTransitionStageAudit(validTransition),
+                long.MaxValue,
+                "Fermenting"
+            )
+        );
+        using (
+            var dupDoc = BrewSessionPostBrewAuditSnapshots.CreateTransitionStageAudit(
+                validTransition
+            )
+        )
+        {
+            await AssertReplayInvalidAsync(() =>
+                ReplayTransitionAsync(
+                    opId,
+                    sessionId,
+                    dupDoc,
+                    1L,
+                    "Fermenting",
+                    addCorruptDuplicate: true
+                )
+            );
+            Assert.Throws<ObjectDisposedException>(() => dupDoc.RootElement.ValueKind);
+        }
+    }
+
+    private static async Task AssertReplayInvalidAsync<T>(Func<Task<CommandResult<T>>> action)
+        where T : class
+    {
+        var res = await action();
+        Assert.False(res.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, res.Error!.Kind);
+        Assert.Equal("IdempotencyKey", res.Error.Field);
+    }
+
+    private static (
+        BrewSessionPostBrewWriteRepository Repo,
+        PostBrewCapturingUnitOfWork Uow
+    ) CreateReplayRepo(
+        BrewBotDbContext db,
+        Guid opId,
+        string opKind,
+        string auditAction,
+        Guid entityId,
+        JsonDocument auditDoc,
+        bool addCorruptDuplicate = false
+    )
+    {
+        var uow = new PostBrewCapturingUnitOfWork();
+        uow.Operations.Add(
+            new DomainOperationRow
+            {
+                Id = opId,
+                UserId = ownerId,
+                Kind = opKind,
+                IdempotencyKey = "k-c",
+                RequestHash = hashA,
+                Status = "Committed",
+                CommittedAt = fixedNow,
+                CreatedAt = fixedNow,
+            }
+        );
+        uow.Audits.Add(
+            new DomainAuditRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                OperationId = opId,
+                EntityKind = "BrewSession",
+                EntityId = entityId,
+                Action = auditAction,
+                Details = auditDoc,
+                CreatedAt = fixedNow,
+            }
+        );
+        if (addCorruptDuplicate)
+        {
+            uow.Audits.Add(
+                new DomainAuditRow
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = ownerId,
+                    OperationId = opId,
+                    EntityKind = "BrewSession",
+                    EntityId = Guid.NewGuid(),
+                    Action = auditAction,
+                    Details = JsonDocument.Parse("{\"schemaVersion\":999}"),
+                    CreatedAt = fixedNow,
+                }
+            );
+        }
+
+        return (
+            new BrewSessionPostBrewWriteRepository(
+                uow,
+                db,
+                new NoOpAutoRecalculator(),
+                new FixedTimeProvider(fixedNow)
+            ),
+            uow
+        );
+    }
+
+    private static async Task<
+        CommandResult<TransitionBrewSessionStageResult>
+    > ReplayTransitionAsync(
+        Guid opId,
+        Guid entityId,
+        JsonDocument doc,
+        long expectedVer,
+        string targetStatus,
+        string? stageKind = null,
+        bool addCorruptDuplicate = false
+    )
+    {
+        using var db = CreateDummyDbContext(fixedNow);
+        var (repo, uow) = CreateReplayRepo(
+            db,
+            opId,
+            "BrewSessionTransitionStage",
+            "BrewSessionStageTransitioned",
+            entityId,
+            doc,
+            addCorruptDuplicate
+        );
+        var res = await repo.TransitionStageAsync(
+            ownerId,
+            new PreparedTransitionBrewSessionStage(
+                "k-c",
+                hashA,
+                sessionId,
+                expectedVer,
+                targetStatus,
+                stageKind,
+                null,
+                fixedNow,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+            )
+        );
+        Assert.Equal(0, uow.SaveChangesCallCount);
+        Assert.True(uow.LastTransaction is { RolledBackCleanly: true, Committed: false });
+        return res;
+    }
+
+    private static async Task<CommandResult<RecordBrewEquipmentTransferResult>> ReplayTransferAsync(
+        Guid opId,
+        Guid entityId,
+        JsonDocument doc,
+        long expectedVer,
+        string transferKind
+    )
+    {
+        using var db = CreateDummyDbContext(fixedNow);
+        var (repo, uow) = CreateReplayRepo(
+            db,
+            opId,
+            "BrewSessionRecordEquipmentTransfer",
+            "BrewSessionEquipmentTransferRecorded",
+            entityId,
+            doc
+        );
+        var res = await repo.RecordEquipmentTransferAsync(
+            ownerId,
+            new PreparedRecordBrewEquipmentTransfer(
+                "k-c",
+                hashA,
+                sessionId,
+                expectedVer,
+                transferKind,
+                useId1,
+                null,
+                null,
+                null,
+                null,
+                fixedNow,
+                null
+            )
+        );
+        Assert.Equal(0, uow.SaveChangesCallCount);
+        Assert.True(uow.LastTransaction is { RolledBackCleanly: true, Committed: false });
+        return res;
+    }
+
+    private static async Task<CommandResult<RecordBrewPackagingResult>> ReplayPackagingAsync(
+        Guid opId,
+        Guid entityId,
+        JsonDocument doc,
+        long expectedVer,
+        bool transitionToPackaging
+    )
+    {
+        using var db = CreateDummyDbContext(fixedNow);
+        var (repo, uow) = CreateReplayRepo(
+            db,
+            opId,
+            "BrewSessionRecordPackaging",
+            "BrewSessionPackagingRecorded",
+            entityId,
+            doc
+        );
+        var res = await repo.RecordPackagingAsync(
+            ownerId,
+            new PreparedRecordBrewPackaging(
+                "k-c",
+                hashA,
+                sessionId,
+                expectedVer,
+                [new BrewPackagingEntryInput("Bottle", 10, 500m)],
+                new DateOnly(2026, 12, 14),
+                fixedNow,
+                transitionToPackaging,
+                [],
+                null
+            )
+        );
+        Assert.Equal(0, uow.SaveChangesCallCount);
+        Assert.True(uow.LastTransaction is { RolledBackCleanly: true, Committed: false });
+        return res;
+    }
+
+    private static async Task<CommandResult<CompleteBrewSessionResult>> ReplayCompleteAsync(
+        Guid opId,
+        Guid entityId,
+        JsonDocument doc,
+        long expectedVer
+    )
+    {
+        using var db = CreateDummyDbContext(fixedNow);
+        var (repo, uow) = CreateReplayRepo(
+            db,
+            opId,
+            "BrewSessionComplete",
+            "BrewSessionCompleted",
+            entityId,
+            doc
+        );
+        var res = await repo.CompleteSessionAsync(
+            ownerId,
+            new PreparedCompleteBrewSession(
+                "k-c",
+                hashA,
+                sessionId,
+                expectedVer,
+                fixedNow,
+                [],
+                null
+            )
+        );
+        Assert.Equal(0, uow.SaveChangesCallCount);
+        Assert.True(uow.LastTransaction is { RolledBackCleanly: true, Committed: false });
+        return res;
+    }
+
+    private static async Task<CommandResult<CancelBrewSessionResult>> ReplayCancelAsync(
+        Guid opId,
+        Guid entityId,
+        JsonDocument doc,
+        long expectedVer
+    )
+    {
+        using var db = CreateDummyDbContext(fixedNow);
+        var (repo, uow) = CreateReplayRepo(
+            db,
+            opId,
+            "BrewSessionCancel",
+            "BrewSessionCancelled",
+            entityId,
+            doc
+        );
+        var res = await repo.CancelSessionAsync(
+            ownerId,
+            new PreparedCancelBrewSession(
+                "k-c",
+                hashA,
+                sessionId,
+                expectedVer,
+                ConfirmCancellation: true,
+                fixedNow,
+                "Cancelled",
+                null
+            )
+        );
+        Assert.Equal(0, uow.SaveChangesCallCount);
+        Assert.True(uow.LastTransaction is { RolledBackCleanly: true, Committed: false });
+        return res;
+    }
 }

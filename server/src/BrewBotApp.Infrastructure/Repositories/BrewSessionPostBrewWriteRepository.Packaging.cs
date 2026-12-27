@@ -30,6 +30,7 @@ public sealed partial class BrewSessionPostBrewWriteRepository
 
         var (replayDoc, replayOp, earlyError) = await this.TryBeginOperationAsync(
             ownerId,
+            command.BrewSessionId,
             command.IdempotencyKey,
             packagingOperationKind,
             command.RequestHash,
@@ -56,7 +57,9 @@ public sealed partial class BrewSessionPostBrewWriteRepository
                         replayOp.Id,
                         replayOp.CommittedAt!.Value,
                         out var replayResult
-                    ) || replayResult is null
+                    )
+                    || replayResult is null
+                    || !IsValidPackagingReplay(replayResult, command, replayOp.Id)
                 )
                 {
                     await transaction.RollbackCleanAsync(cancellationToken);
