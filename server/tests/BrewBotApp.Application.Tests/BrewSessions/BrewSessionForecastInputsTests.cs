@@ -1187,6 +1187,182 @@ public sealed class BrewSessionForecastInputsTests
         Assert.Contains("600 s", enAssumption.Value, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Forecast_with_partial_og_from_missing_malt_extract_withholds_fg_and_abv_but_keeps_direct_gravity_ibu()
+    {
+        var malt = CreateMaltUsage(4500m);
+        var missingExtractMalt = CreateMaltUsage(500m) with
+        {
+            ExtractPercent = null,
+            ExtractBasis = null,
+            MoisturePercent = null,
+            ReferenceExtractPercent = null,
+            ReferenceExtractBasis = null,
+            ReferenceMoisturePercent = null,
+        };
+        var hop = CreateHopUsage();
+        var calc = new BrewRecipeAndBatchCalculator();
+        var query = new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.050m);
+
+        var partialRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource([malt, missingExtractMalt, hop], yeastAttenuation: 76m)
+                ),
+                calc
+            )
+            .ForecastActualCompositionAsync(query);
+
+        Assert.True(partialRes.IsSuccess);
+        var partial = partialRes.Value!;
+        Assert.Null(partial.PredictedFgSg);
+        Assert.Null(partial.PredictedFgBrix);
+        Assert.Null(partial.PredictedAbvPercent);
+        Assert.Contains(DiagnosticCodes.MissingFermentableExtract, partial.Diagnostics);
+        Assert.Single(partial.ExcludedUsageIds, id => id == missingExtractMalt.UsageId);
+        Assert.True(partial.PredictedIbu is > 0m);
+        Assert.False(partial.IsBitternessIncomplete);
+
+        var restoredMalt = missingExtractMalt with
+        {
+            ExtractPercent = 80m,
+            ExtractBasis = "DryBasis",
+            MoisturePercent = 4m,
+        };
+        var completeRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource([malt, restoredMalt, hop], yeastAttenuation: 76m)
+                ),
+                calc
+            )
+            .ForecastActualCompositionAsync(query);
+
+        Assert.True(completeRes.IsSuccess);
+        var complete = completeRes.Value!;
+        Assert.True(complete.PredictedFgSg is > 0m);
+        Assert.True(complete.PredictedFgBrix is > 0m);
+        Assert.True(complete.PredictedAbvPercent is > 0m);
+        Assert.Empty(complete.ExcludedUsageIds);
+        Assert.True(complete.PredictedIbu is > 0m);
+        Assert.False(complete.IsBitternessIncomplete);
+    }
+
+    [Fact]
+    public async Task Forecast_with_skipped_fermentable_mass_withholds_derived_gravity_and_fg_abv_until_direct_gravity_or_mass_present()
+    {
+        var malt = CreateMaltUsage(4500m);
+        var hop = CreateHopUsage();
+        var skippedAdjunct = new BrewSessionForecastUsageInput(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            "Liquid Malt Extract",
+            Guid.NewGuid(),
+            Amount: 500m,
+            Unit: "ml",
+            IngredientKind: "Adjunct",
+            Form: "Syrup",
+            AlphaAcidPercent: null,
+            ColorEbc: 8m,
+            ExtractPercent: 80m,
+            ExtractBasis: "AsIs",
+            MoisturePercent: null,
+            DensityGPerMl: null,
+            ReferenceExtractPercent: null,
+            ReferenceExtractBasis: null,
+            ReferenceColorEbc: null,
+            PlanStage: "Boil",
+            PlannedDurationSeconds: 900,
+            PlannedRelativeOffsetSeconds: null,
+            PlannedWhirlpoolTemperatureC: null,
+            PlannedTotalBoilDurationSeconds: 3600
+        );
+
+        var missingMassRepo = new SpyAnalysisReadRepo(
+            CreateSource([malt, hop, skippedAdjunct], yeastAttenuation: 76m)
+        );
+        var spyCalc = new SpyRecipeCalculator();
+        var sut = CreateSut(ownerId, missingMassRepo, spyCalc);
+
+        // No direct gravity: must NOT derive gravity from reduced grain bill.
+        var derivedAttempt = await sut.ForecastActualCompositionAsync(
+            new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m)
+        );
+        Assert.True(derivedAttempt.IsSuccess);
+        var derivedForecast = derivedAttempt.Value!;
+        Assert.Null(spyCalc.LastSummaryRequest!.PreBoilVolumeMl);
+        Assert.Single(derivedForecast.ExcludedUsageIds, id => id == skippedAdjunct.UsageId);
+        Assert.Null(derivedForecast.PredictedIbu);
+        Assert.True(derivedForecast.IsBitternessIncomplete);
+        Assert.DoesNotContain(derivedForecast.Assumptions, a => a.Key == "DerivedBoilGravitySg");
+        Assert.Contains("MissingBoilGravity", derivedForecast.Diagnostics);
+        Assert.Null(derivedForecast.PredictedFgSg);
+        Assert.Null(derivedForecast.PredictedFgBrix);
+        Assert.Null(derivedForecast.PredictedAbvPercent);
+
+        // Direct SG with known volume: retains IBU and not incomplete, but still withholds FG/ABV.
+        var withDirectSg = await sut.ForecastActualCompositionAsync(
+            new BrewSessionActualForecastQuery(
+                sessionId,
+                PreBoilVolumeMl: 25000m,
+                BoilGravitySg: 1.050m
+            )
+        );
+        Assert.True(withDirectSg.IsSuccess);
+        var directSgForecast = withDirectSg.Value!;
+        Assert.Single(directSgForecast.ExcludedUsageIds, id => id == skippedAdjunct.UsageId);
+        Assert.True(directSgForecast.PredictedIbu is > 0m);
+        Assert.False(directSgForecast.IsBitternessIncomplete);
+        Assert.Null(directSgForecast.PredictedFgSg);
+        Assert.Null(directSgForecast.PredictedFgBrix);
+        Assert.Null(directSgForecast.PredictedAbvPercent);
+
+        // Direct Brix with known volume: retains IBU and not incomplete, but still withholds FG/ABV.
+        var withDirectBrix = await sut.ForecastActualCompositionAsync(
+            new BrewSessionActualForecastQuery(
+                sessionId,
+                PreBoilVolumeMl: 25000m,
+                BoilGravityBrix: 12.4m
+            )
+        );
+        Assert.True(withDirectBrix.IsSuccess);
+        var directBrixForecast = withDirectBrix.Value!;
+        Assert.Single(directBrixForecast.ExcludedUsageIds, id => id == skippedAdjunct.UsageId);
+        Assert.True(directBrixForecast.PredictedIbu is > 0m);
+        Assert.False(directBrixForecast.IsBitternessIncomplete);
+        Assert.Null(directBrixForecast.PredictedFgSg);
+        Assert.Null(directBrixForecast.PredictedFgBrix);
+        Assert.Null(directBrixForecast.PredictedAbvPercent);
+
+        // Restore resolvable mass => derived gravity and all metrics return.
+        var resolvedAdjunct = skippedAdjunct with
+        {
+            DensityGPerMl = 1.2m,
+        };
+        var restoredSpy = new SpyRecipeCalculator();
+        var restoredRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource([malt, hop, resolvedAdjunct], yeastAttenuation: 76m)
+                ),
+                restoredSpy
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m)
+            );
+        Assert.True(restoredRes.IsSuccess);
+        var restored = restoredRes.Value!;
+        Assert.Equal(25000m, restoredSpy.LastSummaryRequest!.PreBoilVolumeMl);
+        Assert.Contains(restored.Assumptions, a => a.Key == "DerivedBoilGravitySg");
+        Assert.True(restored.PredictedIbu is > 0m);
+        Assert.False(restored.IsBitternessIncomplete);
+        Assert.True(restored.PredictedFgSg is > 0m);
+        Assert.True(restored.PredictedFgBrix is > 0m);
+        Assert.True(restored.PredictedAbvPercent is > 0m);
+        Assert.Empty(restored.ExcludedUsageIds);
+    }
+
     private static BrewSessionForecastUsageInput CreateMaltUsage(decimal amountG) =>
         new(
             Guid.NewGuid(),

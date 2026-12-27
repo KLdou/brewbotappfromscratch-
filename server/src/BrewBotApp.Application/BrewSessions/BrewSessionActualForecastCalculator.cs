@@ -131,6 +131,7 @@ public static class BrewSessionActualForecastCalculator
         var hasRelevantHops = false;
         var isBitternessIncomplete = false;
         var allUsagesAreColdSideHops = source.Usages.Count > 0;
+        var hasSkippedFermentableMass = false;
 
         foreach (var usage in source.Usages)
         {
@@ -147,6 +148,7 @@ public static class BrewSessionActualForecastCalculator
                 var massG = TryResolveMassG(usage);
                 if (!massG.HasValue || massG.Value <= 0m)
                 {
+                    hasSkippedFermentableMass = true;
                     AddUniqueId(excludedIds, usage.UsageId);
                     continue;
                 }
@@ -506,7 +508,9 @@ public static class BrewSessionActualForecastCalculator
                         KettleLossMl: kettleLossMl,
                         BoilGravitySg: resolvedInputs.BoilGravitySg,
                         BoilGravityBrix: resolvedInputs.BoilGravityBrix,
-                        PreBoilVolumeMl: resolvedInputs.PreBoilVolumeMl,
+                        PreBoilVolumeMl: hasSkippedFermentableMass
+                            ? null
+                            : resolvedInputs.PreBoilVolumeMl,
                         YeastApparentAttenuationPercent: effectiveAttenuation,
                         IbuMethod: ibuMethodEnum
                     )
@@ -566,7 +570,13 @@ public static class BrewSessionActualForecastCalculator
                         isBitternessIncomplete = true;
                     }
 
-                    if (summaryData.FermentationAndAlcohol is { } fa)
+                    var hasCalculatedOriginalGravity =
+                        !hasSkippedFermentableMass
+                        && summaryData.OriginalGravity?.OriginalGravitySg.Status
+                            == MetricStatus.Calculated;
+                    if (
+                        hasCalculatedOriginalGravity && summaryData.FermentationAndAlcohol is { } fa
+                    )
                     {
                         predictedFgSg = GetKnownMetric(fa.PredictedFinalGravitySg);
                         predictedFgBrix = GetKnownMetric(fa.PredictedFinalGravityBrix);
