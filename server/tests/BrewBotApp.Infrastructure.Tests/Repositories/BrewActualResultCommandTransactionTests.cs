@@ -268,6 +268,101 @@ public sealed class BrewActualResultCommandTransactionTests
         Assert.Equal(8L, trackedSession.ConcurrencyVersion);
     }
 
+    [Fact]
+    public async Task RecalculateAsync_with_disabled_AutoDetectChanges_rejects_clean_tracker_before_transaction_and_succeeds_after_reenable()
+    {
+        var previousCalcId = DeterministicGuid("autodetect-prev-calc");
+        var beginCount = 0;
+        var session = new BrewActualResultCommandTestSession { OnBegin = () => beginCount++ };
+        session.Sessions.Add(
+            MakeSession(
+                status: "Fermenting",
+                concurrencyVersion: 4L,
+                boilStepId: BoilStepId,
+                currentCalculationId: previousCalcId
+            )
+        );
+        SeedStandardBrewFacts(session);
+        session.Calculations.Add(
+            new BrewCalculationRow
+            {
+                Id = previousCalcId,
+                UserId = OwnerId,
+                BrewPlanId = PlanId,
+                PlanRevisionId = PlanRevisionId,
+                BrewSessionId = SessionId,
+                Scope = "ActualForecast",
+                PlanVersion = PlanConcurrencyVersion,
+                SessionVersion = 4L,
+                EngineVersion = "1.0.0",
+                EfficiencySource = "Unknown",
+                MissingInputCodes = [],
+                CreatedAt = BaseNow.AddMinutes(-10),
+            }
+        );
+
+        using var db = CreateDummyDbContext(BaseNow);
+        var unrelatedSession = MakeSession(id: OtherSessionId, concurrencyVersion: 99L);
+        db.Attach(unrelatedSession);
+        Assert.False(db.ChangeTracker.HasChanges());
+        Assert.Single(db.ChangeTracker.Entries());
+
+        var repo = CreateRepo(session, dbOverride: db);
+        var cmd = PrepareRecalculate("tx-recalc-autodetect", SessionId, 4L);
+
+        db.ChangeTracker.AutoDetectChangesEnabled = false;
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            repo.RecalculateAsync(OwnerId, cmd)
+        );
+        Assert.Contains("AutoDetectChangesEnabled", ex.Message, StringComparison.Ordinal);
+        Assert.False(db.ChangeTracker.AutoDetectChangesEnabled);
+        Assert.Equal(0, beginCount);
+        Assert.Equal(0, session.FlushCount);
+        Assert.Equal(0, session.CommitCount);
+        Assert.Equal(0, session.RollbackCount);
+        Assert.Equal(4L, session.Sessions[0].ConcurrencyVersion);
+        Assert.Equal(previousCalcId, session.Sessions[0].CurrentCalculationId);
+        Assert.Empty(session.Operations);
+        Assert.Empty(session.Audits);
+        Assert.Empty(session.Events);
+        var baselineCalc = Assert.Single(session.Calculations);
+        Assert.Equal(previousCalcId, baselineCalc.Id);
+        Assert.Empty(session.CalculationMeasurementInputs);
+        Assert.Empty(session.CalculationUsageInputs);
+
+        var entryAfterReject = Assert.Single(db.ChangeTracker.Entries());
+        Assert.Same(unrelatedSession, entryAfterReject.Entity);
+        Assert.Equal(EntityState.Unchanged, entryAfterReject.State);
+        Assert.False(db.ChangeTracker.HasChanges());
+
+        db.ChangeTracker.AutoDetectChangesEnabled = true;
+        var retry = await repo.RecalculateAsync(OwnerId, cmd);
+        Assert.True(retry.IsSuccess, $"Unexpected retry error: {retry.Error}");
+        Assert.Equal(1, beginCount);
+        Assert.Equal(1, session.CommitCount);
+        Assert.Equal(0, session.RollbackCount);
+        Assert.Equal(5L, session.Sessions[0].ConcurrencyVersion);
+        Assert.NotNull(session.Sessions[0].CurrentCalculationId);
+        var newCalcId = session.Sessions[0].CurrentCalculationId!.Value;
+        Assert.NotEqual(previousCalcId, newCalcId);
+        Assert.Equal(2, session.Calculations.Count);
+        Assert.Contains(
+            session.Calculations,
+            c => c.Id == previousCalcId && c.Scope == "ActualForecast"
+        );
+        var newCalc = session.Calculations.Single(c => c.Id == newCalcId);
+        Assert.Equal("ActualResult", newCalc.Scope);
+        Assert.Equal(5L, newCalc.SessionVersion);
+        Assert.Single(session.Operations);
+        Assert.Single(session.Audits, a => a.EntityKind == "BrewCalculation");
+        Assert.Single(session.Events);
+        Assert.NotEmpty(session.CalculationMeasurementInputs);
+
+        var entryAfterRetry = Assert.Single(db.ChangeTracker.Entries());
+        Assert.Same(unrelatedSession, entryAfterRetry.Entity);
+        Assert.Equal(EntityState.Unchanged, entryAfterRetry.State);
+    }
+
     private static PostgresException CreatePostgresException(string sqlState, string constraintName)
     {
         var ctor = typeof(PostgresException).GetConstructor(

@@ -103,6 +103,7 @@ internal sealed class BrewSessionBoilStepTestSession : IUnitOfWorkSession
     public Exception? FlushFailure { get; set; }
     public Exception? CommitFailure { get; set; }
     public int FlushCount => this.flushCalls;
+    public int BeginCount { get; private set; }
     public int CommitAttemptCount { get; private set; }
     public int CommitCount { get; private set; }
     public int RollbackCount { get; private set; }
@@ -265,6 +266,7 @@ internal sealed class BrewSessionBoilStepTestSession : IUnitOfWorkSession
     public Task BeginAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        this.BeginCount++;
         this.txBeginSnapshot = this.CaptureCurrentState();
         this.committedSnapshot ??= this.txBeginSnapshot;
         return Task.CompletedTask;

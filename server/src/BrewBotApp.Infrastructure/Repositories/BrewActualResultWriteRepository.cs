@@ -305,6 +305,11 @@ public sealed partial class BrewActualResultWriteRepository(
             );
         }
 
+        BrewSessionTransactionGuard.EnsureAutoDetectChangesEnabled(
+            this.dbContext,
+            "an actual result recalculation"
+        );
+
         return await this.unitOfWork.BeginTransactionAsync(cancellationToken);
     }
 

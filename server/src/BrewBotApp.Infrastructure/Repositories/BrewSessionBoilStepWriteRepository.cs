@@ -479,6 +479,11 @@ public sealed partial class BrewSessionBoilStepWriteRepository(
             );
         }
 
+        BrewSessionTransactionGuard.EnsureAutoDetectChangesEnabled(
+            this.dbContext,
+            "a boil step write operation"
+        );
+
         return await this.unitOfWork.BeginTransactionAsync(cancellationToken);
     }
 

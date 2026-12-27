@@ -19,13 +19,21 @@ internal static class BrewSessionTransactionGuard
             );
         }
 
+        EnsureAutoDetectChangesEnabled(dbContext, "a brew session write transaction");
+
+        return unitOfWork.BeginTransactionAsync(cancellationToken);
+    }
+
+    public static void EnsureAutoDetectChangesEnabled(
+        BrewBotDbContext dbContext,
+        string operationDescription
+    )
+    {
         if (!dbContext.ChangeTracker.AutoDetectChangesEnabled)
         {
             throw new InvalidOperationException(
-                "Cannot begin a brew session write transaction when ChangeTracker.AutoDetectChangesEnabled is false on the scoped DbContext. Enable AutoDetectChangesEnabled before invoking brew session writes."
+                $"Cannot begin {operationDescription} when ChangeTracker.AutoDetectChangesEnabled is false on the scoped DbContext. Enable AutoDetectChangesEnabled before invoking this operation."
             );
         }
-
-        return unitOfWork.BeginTransactionAsync(cancellationToken);
     }
 }
