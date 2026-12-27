@@ -1,0 +1,229 @@
+using BrewBotApp.Application.BrewMeasurements;
+using BrewBotApp.Application.Common.Commands;
+using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
+using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
+using BrewBotApp.Infrastructure.Persistence.Models.Identity;
+using BrewBotApp.Infrastructure.Repositories;
+
+namespace BrewBotApp.Infrastructure.Tests.Repositories;
+
+internal sealed record StepRecalcSessionSnap(
+    Guid Id,
+    string Status,
+    long ConcurrencyVersion,
+    Guid? CurrentCalculationId
+);
+
+internal sealed record StepRecalcStepSnap(
+    Guid Id,
+    string Status,
+    DateTimeOffset? EstimatedStartAt,
+    DateTimeOffset? EstimatedEndAt,
+    DateTimeOffset? ActualStartAt,
+    DateTimeOffset? ActualEndAt,
+    DateTimeOffset? ConfirmedAt,
+    long ConcurrencyVersion
+);
+
+internal sealed record StepRecalcOpSnap(Guid Id, string IdempotencyKey, string Kind, string Status);
+
+internal sealed record StepRecalcAuditSnap(Guid Id, Guid OperationId, Guid EntityId, string Action);
+
+internal sealed record StepRecalcEventSnap(Guid Id, Guid OperationId, string Kind, Guid? StepId);
+
+internal sealed record StepRecalcCalcSnap(
+    Guid Id,
+    string Scope,
+    long? SessionVersion,
+    decimal? Ibu,
+    decimal? AbvPercent
+);
+
+internal sealed record StepRecalcMeasurementInputSnap(
+    Guid CalculationId,
+    Guid MeasurementRevisionId,
+    string? Role
+);
+
+internal sealed record StepRecalcUsageInputSnap(Guid CalculationId, Guid UsageRevisionId);
+
+internal sealed record StepRecalcEquipmentUseSnap(
+    Guid Id,
+    Guid EquipmentId,
+    string Role,
+    DateTimeOffset StartedAt,
+    DateTimeOffset? EndedAt,
+    long ConcurrencyVersion
+);
+
+// Snapshot arrays hold fresh scalar record copies (not immutable collections)
+// with no references to mutable tracked rows or disposable JsonDocuments.
+internal sealed record StepRecalcSnapshot(
+    StepRecalcSessionSnap[] Sessions,
+    StepRecalcStepSnap[] Steps,
+    StepRecalcOpSnap[] Operations,
+    StepRecalcAuditSnap[] Audits,
+    StepRecalcEventSnap[] Events,
+    StepRecalcCalcSnap[] Calculations,
+    StepRecalcMeasurementInputSnap[] CalculationMeasurementInputs,
+    StepRecalcUsageInputSnap[] CalculationUsageInputs,
+    StepRecalcEquipmentUseSnap[] EquipmentUses
+);
+
+internal sealed class StepRecalculationTestStore
+{
+    public StepRecalcSnapshot? TentativeSnapshot { get; private set; }
+    public StepRecalcSnapshot? DurableSnapshot { get; private set; }
+
+    public void Begin(Func<StepRecalcSnapshot> capture)
+    {
+        this.DurableSnapshot ??= capture();
+        this.TentativeSnapshot = null;
+    }
+
+    public void Flush(Func<StepRecalcSnapshot> capture) => this.TentativeSnapshot = capture();
+
+    public void Commit()
+    {
+        if (this.TentativeSnapshot is not null)
+        {
+            this.DurableSnapshot = this.TentativeSnapshot;
+        }
+
+        this.TentativeSnapshot = null;
+    }
+
+    public void Rollback() => this.TentativeSnapshot = null;
+
+    public StepRecalcSnapshot ReadDurable(Func<StepRecalcSnapshot> fallbackCapture) =>
+        this.DurableSnapshot ?? fallbackCapture();
+
+    public static StepRecalcSnapshot Capture(
+        IReadOnlyList<BrewSessionRow> sessions,
+        IReadOnlyList<BrewSessionStepRow> steps,
+        IReadOnlyList<DomainOperationRow> operations,
+        IReadOnlyList<DomainAuditRow> audits,
+        IReadOnlyList<BrewEventRow> events,
+        IReadOnlyList<BrewCalculationRow> calculations,
+        IReadOnlyList<CalculationMeasurementInputRow> measurementInputs,
+        IReadOnlyList<CalculationUsageInputRow> usageInputs,
+        IReadOnlyList<BrewEquipmentUseRow>? equipmentUses = null
+    ) =>
+        new(
+            sessions
+                .Select(s => new StepRecalcSessionSnap(
+                    s.Id,
+                    s.Status,
+                    s.ConcurrencyVersion,
+                    s.CurrentCalculationId
+                ))
+                .OrderBy(s => s.Id)
+                .ToArray(),
+            steps
+                .Select(s => new StepRecalcStepSnap(
+                    s.Id,
+                    s.Status,
+                    s.EstimatedStartAt,
+                    s.EstimatedEndAt,
+                    s.ActualStartAt,
+                    s.ActualEndAt,
+                    s.ConfirmedAt,
+                    s.ConcurrencyVersion
+                ))
+                .OrderBy(s => s.Id)
+                .ToArray(),
+            operations
+                .Select(o => new StepRecalcOpSnap(o.Id, o.IdempotencyKey, o.Kind, o.Status))
+                .OrderBy(o => o.Id)
+                .ToArray(),
+            audits
+                .Select(a => new StepRecalcAuditSnap(a.Id, a.OperationId, a.EntityId, a.Action))
+                .OrderBy(a => a.Id)
+                .ToArray(),
+            events
+                .Select(e => new StepRecalcEventSnap(e.Id, e.OperationId, e.Kind, e.StepId))
+                .OrderBy(e => e.Id)
+                .ToArray(),
+            calculations
+                .Select(c => new StepRecalcCalcSnap(
+                    c.Id,
+                    c.Scope,
+                    c.SessionVersion,
+                    c.Ibu,
+                    c.AbvPercent
+                ))
+                .OrderBy(c => c.Id)
+                .ToArray(),
+            measurementInputs
+                .Select(i => new StepRecalcMeasurementInputSnap(
+                    i.CalculationId,
+                    i.MeasurementRevisionId,
+                    i.Role
+                ))
+                .OrderBy(i => i.CalculationId)
+                .ThenBy(i => i.MeasurementRevisionId)
+                .ToArray(),
+            usageInputs
+                .Select(i => new StepRecalcUsageInputSnap(i.CalculationId, i.UsageRevisionId))
+                .OrderBy(i => i.CalculationId)
+                .ThenBy(i => i.UsageRevisionId)
+                .ToArray(),
+            (equipmentUses ?? [])
+                .Select(u => new StepRecalcEquipmentUseSnap(
+                    u.Id,
+                    u.EquipmentId,
+                    u.Role,
+                    u.StartedAt,
+                    u.EndedAt,
+                    u.ConcurrencyVersion
+                ))
+                .OrderBy(u => u.Id)
+                .ToArray()
+        );
+
+    public static void AssertSnapshotsEqual(StepRecalcSnapshot expected, StepRecalcSnapshot actual)
+    {
+        Assert.Equal(expected.Sessions, actual.Sessions);
+        Assert.Equal(expected.Steps, actual.Steps);
+        Assert.Equal(expected.Operations, actual.Operations);
+        Assert.Equal(expected.Audits, actual.Audits);
+        Assert.Equal(expected.Events, actual.Events);
+        Assert.Equal(expected.Calculations, actual.Calculations);
+        Assert.Equal(expected.CalculationMeasurementInputs, actual.CalculationMeasurementInputs);
+        Assert.Equal(expected.CalculationUsageInputs, actual.CalculationUsageInputs);
+        Assert.Equal(expected.EquipmentUses, actual.EquipmentUses);
+    }
+}
+
+internal sealed class StepRecalculationSpyWriter(
+    IBrewActualResultWriter? inner,
+    CommandError? failWith,
+    Func<int> flushCountReader,
+    Func<StepRecalcSnapshot?> tentativeReader
+) : IBrewActualResultWriter
+{
+    public int CallCount { get; private set; }
+    public List<int> FlushCountAtEntry { get; } = [];
+    public List<StepRecalcSnapshot> TentativeAtEntry { get; } = [];
+
+    public Task<CommandResult<BrewActualResultWriteReceipt>> StageAsync(
+        BrewActualResultWriteContext context,
+        CancellationToken cancellationToken = default
+    )
+    {
+        this.CallCount++;
+        this.FlushCountAtEntry.Add(flushCountReader());
+        var tentative = tentativeReader();
+        if (tentative is not null)
+        {
+            this.TentativeAtEntry.Add(tentative);
+        }
+
+        if (failWith is not null)
+        {
+            return Task.FromResult(CommandResult<BrewActualResultWriteReceipt>.Failure(failWith));
+        }
+
+        return inner!.StageAsync(context, cancellationToken);
+    }
+}

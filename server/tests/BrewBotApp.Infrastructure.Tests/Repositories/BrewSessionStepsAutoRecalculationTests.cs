@@ -630,50 +630,185 @@ public sealed class BrewSessionStepsAutoRecalculationTests
     [Fact]
     public async Task StageAsync_failure_on_selected_boil_step_rolls_back_cleanly_without_commit()
     {
-        var session = CreateStandardSession(
-            status: "Brewing",
-            concurrencyVersion: 4L,
-            boilStepId: boilStepId
-        );
-        session.Steps.Add(
-            CreateStep(
-                boilStepId,
-                planBoilStepId,
-                "Boil",
-                position: 0,
-                status: "Active",
-                concurrencyVersion: 2L,
-                actualStartAt: baseNow.AddHours(-1)
-            )
-        );
+        var boilStart = baseNow.AddHours(-1);
         var failure = new CommandError(CommandFailureKind.InvalidData, "BrewPlanId");
-        var failingRecalculator = new BrewActualResultAutoRecalculator(
-            new EfUnitOfWork(new StepsAutoRecalcTestSession(), new FixedTimeProvider(baseNow)),
-            CreateDummyDbContext(baseNow),
-            new FailingWriter(failure)
-        );
-        var repo = CreateRealRepo(session, failingRecalculator);
 
-        var res = await repo.CompleteStepAsync(
-            ownerId,
-            new PreparedCompleteBrewSessionStep(
-                "steps-fail-boil",
-                validHash,
-                sessionId,
-                boilStepId,
-                4L,
-                2L,
-                baseNow,
-                null,
-                null
-            )
-        );
+        // 1. Writer failure path — shared real UoW, DbContext, and AutoRecalculator
+        {
+            var session = CreateStandardSession(
+                status: "Brewing",
+                concurrencyVersion: 4L,
+                boilStepId: boilStepId
+            );
+            session.Steps.Add(
+                CreateStep(
+                    boilStepId,
+                    planBoilStepId,
+                    "Boil",
+                    position: 0,
+                    status: "Active",
+                    concurrencyVersion: 2L,
+                    actualStartAt: boilStart
+                )
+            );
+            var baseline = session.ReadDurableSnapshot();
+            using var db = CreateDummyDbContext(baseNow);
+            var clock = new FixedTimeProvider(baseNow);
+            var uow = new EfUnitOfWork(session, clock);
+            session.TrackedContext = db;
+            var spy = new StepRecalculationSpyWriter(
+                inner: null,
+                failWith: failure,
+                () => session.FlushCount,
+                () => session.Store.TentativeSnapshot
+            );
+            var recalc = new BrewActualResultAutoRecalculator(uow, db, spy);
+            var repo = new BrewSessionWriteRepository(
+                uow,
+                db,
+                new BrewPlanReservationReadRepository(uow),
+                new BrewVolumeAndEquipmentCalculator(),
+                recalc,
+                clock
+            );
 
-        Assert.False(res.IsSuccess);
-        Assert.Equal(failure, res.Error);
-        Assert.Equal(0, session.CommitCount);
-        Assert.Equal(1, session.RollbackCount);
-        Assert.Empty(session.Calculations);
+            var res = await repo.CompleteStepAsync(
+                ownerId,
+                new PreparedCompleteBrewSessionStep(
+                    "steps-fail-boil",
+                    validHash,
+                    sessionId,
+                    boilStepId,
+                    4L,
+                    2L,
+                    baseNow,
+                    null,
+                    null
+                )
+            );
+
+            Assert.False(res.IsSuccess);
+            Assert.Equal(failure, res.Error);
+            Assert.Equal(1, spy.CallCount);
+            Assert.Equal(1, spy.FlushCountAtEntry.Single());
+            Assert.Equal(1, session.FlushCount);
+            Assert.Equal(0, session.CommitCount);
+            Assert.Equal(1, session.RollbackCount);
+            Assert.Null(session.Store.TentativeSnapshot);
+
+            // Actual tentative changes reached flush BEFORE writer failure.
+            var tentative = spy.TentativeAtEntry.Single();
+            var tSession = tentative.Sessions.Single(s => s.Id == sessionId);
+            Assert.Equal("Brewing", tSession.Status);
+            Assert.Equal(5L, tSession.ConcurrencyVersion);
+            var tStep = tentative.Steps.Single(s => s.Id == boilStepId);
+            Assert.Equal("Completed", tStep.Status);
+            Assert.Equal(boilStart, tStep.ActualStartAt);
+            Assert.Equal(baseNow, tStep.ActualEndAt);
+            Assert.Single(tentative.Operations);
+            Assert.Single(tentative.Audits);
+            Assert.Single(tentative.Events);
+
+            // Fresh reader confirms durable state matches baseline (zero leaked rows or mutations).
+            StepRecalculationTestStore.AssertSnapshotsEqual(
+                baseline,
+                session.ReadDurableSnapshot()
+            );
+        }
+
+        // 2. Durable success control — same shared UoW/DbContext/AutoRecalculator with real writer
+        {
+            var session = CreateStandardSession(
+                status: "Brewing",
+                concurrencyVersion: 4L,
+                boilStepId: boilStepId
+            );
+            session.Steps.Add(
+                CreateStep(
+                    boilStepId,
+                    planBoilStepId,
+                    "Boil",
+                    position: 0,
+                    status: "Active",
+                    concurrencyVersion: 2L,
+                    actualStartAt: boilStart
+                )
+            );
+            using var db = CreateDummyDbContext(baseNow);
+            var clock = new FixedTimeProvider(baseNow);
+            var uow = new EfUnitOfWork(session, clock);
+            session.TrackedContext = db;
+            var realWriter = new BrewActualResultWriter(
+                uow,
+                new BrewActualResultCalculator(
+                    new BrewMeasurementCorrectionService(
+                        new MeasurementCorrectionCalculator(),
+                        new UnitConversionCalculator()
+                    ),
+                    new MeasurementCorrectionCalculator(),
+                    new BrewRecipeAndBatchCalculator()
+                )
+            );
+            var spy = new StepRecalculationSpyWriter(
+                realWriter,
+                failWith: null,
+                () => session.FlushCount,
+                () => session.Store.TentativeSnapshot
+            );
+            var recalc = new BrewActualResultAutoRecalculator(uow, db, spy);
+            var repo = new BrewSessionWriteRepository(
+                uow,
+                db,
+                new BrewPlanReservationReadRepository(uow),
+                new BrewVolumeAndEquipmentCalculator(),
+                recalc,
+                clock
+            );
+
+            var ok = await repo.CompleteStepAsync(
+                ownerId,
+                new PreparedCompleteBrewSessionStep(
+                    "steps-ok-boil",
+                    validHash,
+                    sessionId,
+                    boilStepId,
+                    4L,
+                    2L,
+                    baseNow,
+                    null,
+                    null
+                )
+            );
+
+            Assert.True(ok.IsSuccess, $"Unexpected error: {ok.Error}");
+            Assert.Equal(1, spy.CallCount);
+            Assert.Equal(1, session.CommitCount);
+            Assert.Equal(0, session.RollbackCount);
+            Assert.Null(session.Store.TentativeSnapshot);
+
+            var durable = session.ReadDurableSnapshot();
+            var dSession = durable.Sessions.Single(s => s.Id == sessionId);
+            Assert.Equal("Brewing", dSession.Status);
+            Assert.Equal(5L, dSession.ConcurrencyVersion);
+            Assert.NotNull(dSession.CurrentCalculationId);
+            var dStep = durable.Steps.Single(s => s.Id == boilStepId);
+            Assert.Equal("Completed", dStep.Status);
+            Assert.Equal(boilStart, dStep.ActualStartAt);
+            Assert.Equal(baseNow, dStep.ActualEndAt);
+            Assert.Single(durable.Operations);
+            Assert.Single(durable.Audits);
+            Assert.Single(durable.Events);
+            var dCalc = Assert.Single(durable.Calculations);
+            Assert.Equal(dSession.CurrentCalculationId.Value, dCalc.Id);
+            Assert.Equal("ActualResult", dCalc.Scope);
+            Assert.Equal(5L, dCalc.SessionVersion);
+            Assert.NotEmpty(durable.CalculationMeasurementInputs);
+            Assert.All(
+                durable.CalculationMeasurementInputs,
+                i => Assert.Equal(dCalc.Id, i.CalculationId)
+            );
+            Assert.Single(durable.CalculationUsageInputs, i => i.CalculationId == dCalc.Id);
+        }
     }
 
     [Fact]
@@ -2112,6 +2247,23 @@ public sealed class BrewSessionStepsAutoRecalculationTests
         public int FlushCount { get; private set; }
         public int CommitCount { get; private set; }
         public int RollbackCount { get; private set; }
+        public StepRecalculationTestStore Store { get; } = new();
+
+        public StepRecalcSnapshot CaptureSnapshot() =>
+            StepRecalculationTestStore.Capture(
+                this.Sessions,
+                this.Steps,
+                this.Operations,
+                this.Audits,
+                this.Events,
+                this.Calculations,
+                this.CalculationMeasurementInputs,
+                this.CalculationUsageInputs
+            );
+
+        public StepRecalcSnapshot ReadDurableSnapshot() =>
+            this.Store.ReadDurable(this.CaptureSnapshot);
+
         public int SessionQueryCount { get; private set; }
         public int StepQueryCount { get; private set; }
 
@@ -2329,6 +2481,7 @@ public sealed class BrewSessionStepsAutoRecalculationTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             this.BeginCount++;
+            this.Store.Begin(this.CaptureSnapshot);
             return Task.CompletedTask;
         }
 
@@ -2346,6 +2499,7 @@ public sealed class BrewSessionStepsAutoRecalculationTests
                 }
             }
 
+            this.Store.Flush(this.CaptureSnapshot);
             return Task.CompletedTask;
         }
 
@@ -2353,6 +2507,7 @@ public sealed class BrewSessionStepsAutoRecalculationTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             this.CommitCount++;
+            this.Store.Commit();
             if (this.EmulateIdentityResolution && this.TrackedContext is not null)
             {
                 this.TrackedContext.ChangeTracker.DetectChanges();
@@ -2529,6 +2684,7 @@ public sealed class BrewSessionStepsAutoRecalculationTests
         public Task RollbackAsync(CancellationToken cancellationToken)
         {
             this.RollbackCount++;
+            this.Store.Rollback();
             return Task.CompletedTask;
         }
 
@@ -2557,14 +2713,6 @@ public sealed class BrewSessionStepsAutoRecalculationTests
                 )
             );
         }
-    }
-
-    private sealed class FailingWriter(CommandError error) : IBrewActualResultWriter
-    {
-        public Task<CommandResult<BrewActualResultWriteReceipt>> StageAsync(
-            BrewActualResultWriteContext context,
-            CancellationToken cancellationToken = default
-        ) => Task.FromResult(CommandResult<BrewActualResultWriteReceipt>.Failure(error));
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
