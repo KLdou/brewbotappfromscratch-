@@ -1325,6 +1325,7 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
     private sealed class UsageAutoRecalcTestSession : IUnitOfWorkSession
     {
         private readonly Dictionary<Guid, string> capturedAuditJson = [];
+        private readonly Dictionary<Guid, string?> capturedEventMetadataJson = [];
 
         public List<DomainOperationRow> Operations { get; } = [];
         public List<DomainAuditRow> Audits { get; } = [];
@@ -1455,7 +1456,16 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                 this.Audits.Select(a => new AuditSnap(a.Id, a.OperationId, a.EntityId, a.Action))
                     .OrderBy(a => a.Id)
                     .ToArray(),
-                this.Events.Select(e => new EventSnap(e.Id, e.OperationId, e.Kind, e.StepId))
+                this.Events.Select(e => new EventSnap(
+                        e.Id,
+                        e.OperationId,
+                        e.Kind,
+                        e.StepId,
+                        e.UsageId,
+                        this.capturedEventMetadataJson.TryGetValue(e.Id, out var metadataJson)
+                            ? metadataJson
+                            : null
+                    ))
                     .OrderBy(e => e.Id)
                     .ToArray(),
                 this.Calculations.Select(c => new CalcSnap(
@@ -1734,6 +1744,14 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                 }
             }
 
+            foreach (var ev in this.Events)
+            {
+                if (!this.capturedEventMetadataJson.ContainsKey(ev.Id))
+                {
+                    this.capturedEventMetadataJson[ev.Id] = ev.Metadata?.RootElement.GetRawText();
+                }
+            }
+
             this.TentativeSnapshot = this.CaptureSnapshot();
             return Task.CompletedTask;
         }
@@ -1876,7 +1894,14 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
 
     private sealed record AuditSnap(Guid Id, Guid OperationId, Guid EntityId, string Action);
 
-    private sealed record EventSnap(Guid Id, Guid OperationId, string Kind, Guid? StepId);
+    private sealed record EventSnap(
+        Guid Id,
+        Guid OperationId,
+        string Kind,
+        Guid? StepId,
+        Guid? UsageId,
+        string? MetadataJson
+    );
 
     private sealed record CalcSnap(
         Guid Id,

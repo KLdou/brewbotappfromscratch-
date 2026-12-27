@@ -132,6 +132,7 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
             );
             Assert.True(rec.IsSuccess);
             var usageId = rec.Value!.Usage!.UsageId;
+            var initRevId = rec.Value.Usage.RevisionId;
 
             // 1. Multiple changes: same form (no diff!), clear AA to null, set notes (marker only, no free text!),
             //    null reason (must NOT infer from notes!), explicit detach, fractional decimal under ru-RU!
@@ -152,15 +153,41 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                 }
             );
             Assert.True(corr1.IsSuccess, $"corr1 failed: {corr1.Error}");
-            var ev1 = Assert.Single(session.Events, e => e.OperationId == corr1.Value!.OperationId);
+            var corr1RevId = corr1.Value!.Usage!.RevisionId;
+            Assert.NotEqual(initRevId, corr1RevId);
+            var corr1RevRow = session.UsageRevisions.Single(r => r.Id == corr1RevId);
+            Assert.Equal(usageId, corr1RevRow.UsageId);
+            Assert.False(corr1RevRow.IsVoid);
+            Assert.Equal(corr1.Value.OperationId, corr1RevRow.OperationId);
+            Assert.Equal(corr1RevId, session.Usages.Single(u => u.Id == usageId).CurrentRevisionId);
+
+            var ev1 = Assert.Single(session.Events, e => e.OperationId == corr1.Value.OperationId);
             var json1 = session.EventMetadataJsonById[ev1.Id]!;
             Assert.DoesNotContain("SECRET_NOTE_TEXT_DO_NOT_COPY", json1, StringComparison.Ordinal);
             Assert.DoesNotContain("18,5", json1, StringComparison.Ordinal);
             using (var doc1 = JsonDocument.Parse(json1))
             {
                 var r1 = doc1.RootElement;
+                Assert.Equal("Correct", r1.GetProperty("action").GetString());
                 Assert.Equal(JsonValueKind.Null, r1.GetProperty("reason").ValueKind);
+                Assert.Equal(JsonValueKind.Null, r1.GetProperty("voidRevisionId").ValueKind);
                 Assert.True(r1.GetProperty("explicitPlanLineDetach").GetBoolean());
+                Assert.Equal(
+                    usageId.ToString("D"),
+                    r1.GetProperty("before").GetProperty("usageId").GetString()
+                );
+                Assert.Equal(
+                    initRevId.ToString("D"),
+                    r1.GetProperty("before").GetProperty("revisionId").GetString()
+                );
+                Assert.Equal(
+                    usageId.ToString("D"),
+                    r1.GetProperty("after").GetProperty("usageId").GetString()
+                );
+                Assert.Equal(
+                    corr1RevId.ToString("D"),
+                    r1.GetProperty("after").GetProperty("revisionId").GetString()
+                );
                 Assert.Equal(
                     planIngId.ToString("D"),
                     r1.GetProperty("before").GetProperty("planIngredientId").GetString()
@@ -220,9 +247,31 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
             );
             Assert.True(swap.IsSuccess, $"swap failed: {swap.Error}");
             var newUsageId = swap.Value!.Usage!.UsageId;
-            var voidRevOnOld = session
-                .UsageRevisions.Single(r => r.UsageId == usageId && r.IsVoid)
-                .Id;
+            var swapActiveRevId = swap.Value.Usage.RevisionId;
+            Assert.Equal(usageId, swap.Value.VoidedUsageId);
+            Assert.NotEqual(usageId, newUsageId);
+            var voidRevOnOldRow = session.UsageRevisions.Single(r =>
+                r.UsageId == usageId && r.IsVoid
+            );
+            var voidRevOnOld = voidRevOnOldRow.Id;
+            var swapActiveRevRow = session.UsageRevisions.Single(r => r.Id == swapActiveRevId);
+            Assert.Equal(usageId, voidRevOnOldRow.UsageId);
+            Assert.Equal(swap.Value.OperationId, voidRevOnOldRow.OperationId);
+            Assert.Equal(
+                voidRevOnOld,
+                session.Usages.Single(u => u.Id == usageId).CurrentRevisionId
+            );
+            Assert.Equal(newUsageId, swapActiveRevRow.UsageId);
+            Assert.False(swapActiveRevRow.IsVoid);
+            Assert.Equal(swap.Value.OperationId, swapActiveRevRow.OperationId);
+            Assert.Equal(
+                swapActiveRevId,
+                session.Usages.Single(u => u.Id == newUsageId).CurrentRevisionId
+            );
+            Assert.NotEqual(initRevId, voidRevOnOld);
+            Assert.NotEqual(corr1RevId, voidRevOnOld);
+            Assert.NotEqual(voidRevOnOld, swapActiveRevId);
+
             var evSwap = Assert.Single(
                 session.Events,
                 e => e.OperationId == swap.Value.OperationId
@@ -242,10 +291,18 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                     usageId.ToString("D"),
                     rs.GetProperty("before").GetProperty("usageId").GetString()
                 );
+                var swapBeforeRevId = rs.GetProperty("before")
+                    .GetProperty("revisionId")
+                    .GetString();
+                Assert.Equal(corr1RevId.ToString("D"), swapBeforeRevId);
+                Assert.NotEqual(initRevId.ToString("D"), swapBeforeRevId);
                 Assert.Equal(
                     newUsageId.ToString("D"),
                     rs.GetProperty("after").GetProperty("usageId").GetString()
                 );
+                var swapAfterRevId = rs.GetProperty("after").GetProperty("revisionId").GetString();
+                Assert.Equal(swapActiveRevId.ToString("D"), swapAfterRevId);
+                Assert.NotEqual(voidRevOnOld.ToString("D"), swapAfterRevId);
                 Assert.Equal(
                     package1Id.ToString("D"),
                     rs.GetProperty("before").GetProperty("inventoryItemId").GetString()
@@ -274,12 +331,24 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                 }
             );
             Assert.True(voided.IsSuccess, $"voided failed: {voided.Error}");
-            var voidRevOnNew = session
-                .UsageRevisions.Single(r => r.UsageId == newUsageId && r.IsVoid)
-                .Id;
+            Assert.Null(voided.Value!.Usage);
+            Assert.Equal(newUsageId, voided.Value.VoidedUsageId);
+            var voidRevOnNewRow = session.UsageRevisions.Single(r =>
+                r.UsageId == newUsageId && r.IsVoid
+            );
+            var voidRevOnNew = voidRevOnNewRow.Id;
+            Assert.Equal(newUsageId, voidRevOnNewRow.UsageId);
+            Assert.Equal(voided.Value.OperationId, voidRevOnNewRow.OperationId);
+            Assert.Equal(
+                voidRevOnNew,
+                session.Usages.Single(u => u.Id == newUsageId).CurrentRevisionId
+            );
+            Assert.NotEqual(voidRevOnOld, voidRevOnNew);
+            Assert.NotEqual(swapActiveRevId, voidRevOnNew);
+
             var evVoid = Assert.Single(
                 session.Events,
-                e => e.OperationId == voided.Value!.OperationId
+                e => e.OperationId == voided.Value.OperationId
             );
             Assert.Equal("IngredientUsageVoided", evVoid.Kind);
             Assert.Equal(newUsageId, evVoid.UsageId);
@@ -288,6 +357,15 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                 var rv = docVoid.RootElement;
                 Assert.Equal("Void", rv.GetProperty("action").GetString());
                 Assert.Equal("duplicate entry", rv.GetProperty("reason").GetString());
+                Assert.Equal(
+                    newUsageId.ToString("D"),
+                    rv.GetProperty("before").GetProperty("usageId").GetString()
+                );
+                var voidBeforeRevId = rv.GetProperty("before")
+                    .GetProperty("revisionId")
+                    .GetString();
+                Assert.Equal(swapActiveRevId.ToString("D"), voidBeforeRevId);
+                Assert.NotEqual(voidRevOnNew.ToString("D"), voidBeforeRevId);
                 Assert.Equal(JsonValueKind.Null, rv.GetProperty("after").ValueKind);
                 Assert.Equal(
                     voidRevOnNew.ToString("D"),
@@ -473,5 +551,242 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                 .GetProperty("new")
                 .GetDecimal()
         );
+    }
+
+    [Fact]
+    public async Task Correction_event_late_recalculation_failure_rolls_back_flushed_metadata_for_Correct_Void_and_PackageSwap_while_success_persists_it()
+    {
+        var failure = new CommandError(CommandFailureKind.InvalidData, "BrewPlanId");
+
+        async Task AssertLateStageFailureRollsBackCorrectionEventAsync(
+            string keyPrefix,
+            string expectedEventKind,
+            string expectedAction,
+            Func<Guid, PreparedCorrectBrewIngredientUsage> createCommand
+        )
+        {
+            var session = CreateStandardSession("Brewing", concurrencyVersion: 1L);
+            using var dbRecord = CreateDummyDbContext(baseNow);
+            var recordRepo = CreateRealRepo(session, dbOverride: dbRecord);
+
+            var rec = await recordRepo.RecordIngredientUsageAsync(
+                ownerId,
+                CreateRecordCmd(
+                    $"{keyPrefix}-rec",
+                    1L,
+                    "Tracked",
+                    package1Id,
+                    amount: 20m,
+                    alphaAcid: 12m,
+                    occurredAt: boilStart
+                )
+            );
+            Assert.True(rec.IsSuccess, $"record failed: {rec.Error}");
+            var usageId = rec.Value!.Usage!.UsageId;
+            var initRevId = rec.Value.Usage.RevisionId;
+
+            var baseline = session.ReadDurableSnapshot();
+            var preexistingEvent = Assert.Single(baseline.Events);
+            Assert.Equal("IngredientUsageRecorded", preexistingEvent.Kind);
+            Assert.Equal(rec.Value.OperationId, preexistingEvent.OperationId);
+            Assert.Null(preexistingEvent.MetadataJson);
+            var commitsBefore = session.CommitCount;
+            var rollbacksBefore = session.RollbackCount;
+            Assert.Equal(1, commitsBefore);
+            Assert.Equal(0, rollbacksBefore);
+
+            using var dbFail = CreateDummyDbContext(baseNow);
+            var spy = new SpyWriter(inner: null, failWith: failure, session: session);
+            var failingRepo = CreateRepoWithSpyWriter(session, dbFail, spy);
+
+            var res = await failingRepo.CorrectIngredientUsageAsync(
+                ownerId,
+                createCommand(usageId)
+            );
+
+            // Exact error, single spy call, rollback without extra commit, tentative state discarded.
+            Assert.False(res.IsSuccess);
+            Assert.Equal(failure, res.Error);
+            Assert.Equal(1, spy.CallCount);
+            Assert.Equal(spy.FlushCountAtEntry.Single(), session.FlushCount);
+            Assert.Equal(commitsBefore, session.CommitCount);
+            Assert.Equal(rollbacksBefore + 1, session.RollbackCount);
+            Assert.Null(session.TentativeSnapshot);
+
+            // Observe the new correction event and frozen metadata at flush BEFORE spy failure.
+            var tentative = spy.TentativeAtEntry.Single();
+            var baselineOpIds = baseline.Operations.Select(o => o.Id).ToHashSet();
+            var baselineEventIds = baseline.Events.Select(e => e.Id).ToHashSet();
+            var newOp = Assert.Single(tentative.Operations, o => !baselineOpIds.Contains(o.Id));
+            var newEvent = Assert.Single(tentative.Events, e => !baselineEventIds.Contains(e.Id));
+            Assert.Equal(newOp.Id, newEvent.OperationId);
+            Assert.Equal(expectedEventKind, newEvent.Kind);
+            Assert.False(string.IsNullOrWhiteSpace(newEvent.MetadataJson));
+
+            using (var metaDoc = JsonDocument.Parse(newEvent.MetadataJson!))
+            {
+                var root = metaDoc.RootElement;
+                Assert.Equal(1, root.GetProperty("schemaVersion").GetInt32());
+                Assert.Equal(expectedAction, root.GetProperty("action").GetString());
+                Assert.Equal(
+                    usageId.ToString("D"),
+                    root.GetProperty("before").GetProperty("usageId").GetString()
+                );
+                Assert.Equal(
+                    initRevId.ToString("D"),
+                    root.GetProperty("before").GetProperty("revisionId").GetString()
+                );
+
+                if (expectedAction == "Correct")
+                {
+                    Assert.Equal(JsonValueKind.Null, root.GetProperty("voidRevisionId").ValueKind);
+                    Assert.Equal(
+                        usageId.ToString("D"),
+                        root.GetProperty("after").GetProperty("usageId").GetString()
+                    );
+                }
+                else if (expectedAction == "Void")
+                {
+                    Assert.Equal(JsonValueKind.Null, root.GetProperty("after").ValueKind);
+                    Assert.Equal(
+                        JsonValueKind.String,
+                        root.GetProperty("voidRevisionId").ValueKind
+                    );
+                }
+                else
+                {
+                    Assert.Equal(
+                        JsonValueKind.String,
+                        root.GetProperty("voidRevisionId").ValueKind
+                    );
+                    Assert.NotEqual(
+                        usageId.ToString("D"),
+                        root.GetProperty("after").GetProperty("usageId").GetString()
+                    );
+                }
+            }
+
+            // Committed durable snapshot (including EventSnap.MetadataJson) matches baseline:
+            // preexisting event preserved, flushed correction event never durable.
+            // Tracked in-memory list still holds the added row (in-memory UoW rollback, not physical DB rollback).
+            var durableAfter = session.ReadDurableSnapshot();
+            AssertSnapshotsEqual(baseline, durableAfter);
+            Assert.Equal(preexistingEvent, Assert.Single(durableAfter.Events));
+            Assert.DoesNotContain(durableAfter.Events, e => e.Id == newEvent.Id);
+            Assert.Contains(session.Events, e => e.Id == newEvent.Id);
+        }
+
+        // 1. Standard Correct late recalculation failure
+        await AssertLateStageFailureRollsBackCorrectionEventAsync(
+            "late-fail-corr",
+            "IngredientUsageCorrected",
+            "Correct",
+            usageId =>
+                CreateCorrectCmd("late-fail-corr-cmd", usageId, 2L, newAmount: 25m) with
+                {
+                    Reason = "scale check",
+                }
+        );
+
+        // 2. Void late recalculation failure
+        await AssertLateStageFailureRollsBackCorrectionEventAsync(
+            "late-fail-void",
+            "IngredientUsageVoided",
+            "Void",
+            usageId =>
+                CreateCorrectCmd("late-fail-void-cmd", usageId, 2L, voidUsage: true) with
+                {
+                    Reason = "wrong entry",
+                }
+        );
+
+        // 3. PackageSwap late recalculation failure
+        await AssertLateStageFailureRollsBackCorrectionEventAsync(
+            "late-fail-swap",
+            "IngredientUsagePackageReplaced",
+            "PackageSwap",
+            usageId =>
+                CreateCorrectCmd(
+                    "late-fail-swap-cmd",
+                    usageId,
+                    2L,
+                    newAmount: 20m,
+                    replacementPackageId: package2Id
+                ) with
+                {
+                    Reason = "other bag",
+                }
+        );
+
+        // 4. Successful path control: flushed correction event and its metadata persist durably on commit.
+        {
+            var session = CreateStandardSession("Brewing", concurrencyVersion: 1L);
+            using var dbRecord = CreateDummyDbContext(baseNow);
+            var recordRepo = CreateRealRepo(session, dbOverride: dbRecord);
+
+            var rec = await recordRepo.RecordIngredientUsageAsync(
+                ownerId,
+                CreateRecordCmd(
+                    "late-ok-rec",
+                    1L,
+                    "Tracked",
+                    package1Id,
+                    amount: 20m,
+                    alphaAcid: 12m,
+                    occurredAt: boilStart
+                )
+            );
+            Assert.True(rec.IsSuccess, $"record failed: {rec.Error}");
+            var usageId = rec.Value!.Usage!.UsageId;
+            var initRevId = rec.Value.Usage.RevisionId;
+            var baseline = session.ReadDurableSnapshot();
+            var preexistingEvent = Assert.Single(baseline.Events);
+
+            using var dbOk = CreateDummyDbContext(baseNow);
+            var (okRepo, spy) = CreateRealRepoWithForwardingSpy(session, dbOk);
+            var okCorr = await okRepo.CorrectIngredientUsageAsync(
+                ownerId,
+                CreateCorrectCmd("late-ok-corr", usageId, 2L, newAmount: 25m) with
+                {
+                    Reason = "confirmed weight",
+                }
+            );
+            Assert.True(okCorr.IsSuccess, $"okCorr failed: {okCorr.Error}");
+            Assert.Equal(1, spy.CallCount);
+            Assert.Equal(2, session.CommitCount);
+            Assert.Equal(0, session.RollbackCount);
+            Assert.Null(session.TentativeSnapshot);
+
+            var durableAfter = session.ReadDurableSnapshot();
+            Assert.Equal(2, durableAfter.Events.Length);
+            Assert.Contains(preexistingEvent, durableAfter.Events);
+            var durableCorrEvent = Assert.Single(
+                durableAfter.Events,
+                e => e.OperationId == okCorr.Value!.OperationId
+            );
+            Assert.Equal("IngredientUsageCorrected", durableCorrEvent.Kind);
+            Assert.Equal(usageId, durableCorrEvent.UsageId);
+            Assert.False(string.IsNullOrWhiteSpace(durableCorrEvent.MetadataJson));
+
+            var flushedCorrEvent = Assert.Single(
+                spy.TentativeAtEntry.Single().Events,
+                e => e.Id == durableCorrEvent.Id
+            );
+            Assert.Equal(flushedCorrEvent.MetadataJson, durableCorrEvent.MetadataJson);
+
+            using var doc = JsonDocument.Parse(durableCorrEvent.MetadataJson!);
+            var root = doc.RootElement;
+            Assert.Equal(1, root.GetProperty("schemaVersion").GetInt32());
+            Assert.Equal("Correct", root.GetProperty("action").GetString());
+            Assert.Equal("confirmed weight", root.GetProperty("reason").GetString());
+            Assert.Equal(
+                initRevId.ToString("D"),
+                root.GetProperty("before").GetProperty("revisionId").GetString()
+            );
+            Assert.Equal(
+                okCorr.Value!.Usage!.RevisionId.ToString("D"),
+                root.GetProperty("after").GetProperty("revisionId").GetString()
+            );
+        }
     }
 }
