@@ -109,6 +109,67 @@ public sealed class SessionAnalysisGetGuardTests : IDisposable
         Assert.Equal("UnexpectedTargetDirectoryFile", ex.FailureKind);
     }
 
+    [Fact]
+    public void Paths_reject_regular_file_in_place_of_target_directory()
+    {
+        var sentinel = new UTF8Encoding(false).GetBytes("not-a-directory");
+        File.WriteAllBytes(this.paths.TargetDirectoryB, sentinel);
+
+        var ex = Assert.Throws<ActualResultGetOperationException>(() =>
+            this.paths.EnsureNoUnexpectedFilesInTargetDirectory()
+        );
+        Assert.Equal(SessionAnalysisGetCommands.PrepareCommand, ex.Operation);
+        Assert.Equal("target-dir", ex.Stage);
+        Assert.Equal("UnexpectedTargetDirectoryFile", ex.FailureKind);
+        Assert.True(File.Exists(this.paths.TargetDirectoryB));
+        Assert.Equal(sentinel, File.ReadAllBytes(this.paths.TargetDirectoryB));
+    }
+
+    [Theory]
+    [InlineData(".ENV.GET-TESTS.LOCAL")]
+    [InlineData(".env.Get-Tests.local")]
+    [InlineData("OPERATION-STATE.JSON")]
+    [InlineData("Operation-State.json")]
+    public void Paths_reject_wrong_case_canonical_names_in_target_directory(string fileName)
+    {
+        Directory.CreateDirectory(this.paths.TargetDirectoryB);
+        var filePath = Path.Combine(this.paths.TargetDirectoryB, fileName);
+        var sentinel = new UTF8Encoding(false).GetBytes("wrong-case-content");
+        File.WriteAllBytes(filePath, sentinel);
+
+        var ex = Assert.Throws<ActualResultGetOperationException>(() =>
+            this.paths.EnsureNoUnexpectedFilesInTargetDirectory()
+        );
+        Assert.Equal(SessionAnalysisGetCommands.PrepareCommand, ex.Operation);
+        Assert.Equal("target-dir", ex.Stage);
+        Assert.Equal("UnexpectedTargetDirectoryFile", ex.FailureKind);
+        Assert.Equal(sentinel, File.ReadAllBytes(filePath));
+    }
+
+    [Fact]
+    public void Paths_allow_missing_empty_and_exact_canonical_target_directory()
+    {
+        // Missing directory
+        Assert.False(Directory.Exists(this.paths.TargetDirectoryB));
+        this.paths.EnsureNoUnexpectedFilesInTargetDirectory();
+
+        // Empty directory
+        Directory.CreateDirectory(this.paths.TargetDirectoryB);
+        this.paths.EnsureNoUnexpectedFilesInTargetDirectory();
+
+        // Exact canonical settings file only
+        File.WriteAllText(this.paths.TargetSettingsPathB, "settings");
+        this.paths.EnsureNoUnexpectedFilesInTargetDirectory();
+
+        // Both exact canonical files
+        File.WriteAllText(this.paths.RecoveryStatePath, "{}");
+        this.paths.EnsureNoUnexpectedFilesInTargetDirectory();
+
+        // Exact canonical recovery state only
+        File.Delete(this.paths.TargetSettingsPathB);
+        this.paths.EnsureNoUnexpectedFilesInTargetDirectory();
+    }
+
     [Theory]
     [InlineData("BREWBOT_TEST_READ_CONNECTION", "Host=evil")]
     [InlineData("BREWBOT_TEST_READ_GENERATION", "other")]

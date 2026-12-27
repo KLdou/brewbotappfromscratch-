@@ -187,6 +187,15 @@ public sealed record SessionAnalysisGetPaths(
     public void EnsureNoUnexpectedFilesInTargetDirectory()
     {
         var fullTargetDir = Path.GetFullPath(this.TargetDirectoryB);
+        if (File.Exists(fullTargetDir))
+        {
+            throw new ActualResultGetOperationException(
+                SessionAnalysisGetCommands.PrepareCommand,
+                "target-dir",
+                "UnexpectedTargetDirectoryFile"
+            );
+        }
+
         if (!Directory.Exists(fullTargetDir))
         {
             return;
@@ -201,7 +210,7 @@ public sealed record SessionAnalysisGetPaths(
             );
         }
 
-        var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        var allowed = new HashSet<string>(StringComparer.Ordinal)
         {
             Path.GetFileName(this.TargetSettingsPathB),
             Path.GetFileName(this.RecoveryStatePath),

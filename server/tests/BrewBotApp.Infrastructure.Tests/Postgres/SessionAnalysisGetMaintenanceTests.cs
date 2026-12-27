@@ -603,6 +603,87 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
         Assert.Equal(registryBefore, SnapshotDirectoryFiles(this.paths.RegistryDirectory));
     }
 
+    [Fact]
+    public async Task Rejects_regular_file_in_place_of_target_directory_before_provisioning()
+    {
+        var sentinel = new UTF8Encoding(false).GetBytes("regular-file-not-directory");
+        File.WriteAllBytes(this.paths.TargetDirectoryB, sentinel);
+
+        var aBefore = File.ReadAllBytes(this.paths.ActiveSettingsPathA);
+        var registryBefore = SnapshotDirectoryFiles(this.paths.RegistryDirectory);
+        var provisioned = false;
+
+        var ex = await Assert.ThrowsAsync<ActualResultGetOperationException>(() =>
+            SessionAnalysisGetMaintenance.PrepareAsync(
+                this.paths,
+                "./.env",
+                new FakeReader(this.paths.RegistryDirectory),
+                new SessionAnalysisGetSeed(),
+                (_, _) =>
+                {
+                    provisioned = true;
+                    return Task.FromResult(
+                        ToIdentity(NewEntryB(this.manifestB, genB1, 771, 772, nonceB1, "srv-main"))
+                    );
+                },
+                getEnvVar: (_, _) => null,
+                validateGitIgnoredAndUntracked: (_, _) => { },
+                loadEffectiveReader: path => ReadTestDatabaseSettings.FromSources(null, null, path),
+                getAssemblyMigrations: () => SessionAnalysisGetGuard.TargetMigrations
+            )
+        );
+
+        Assert.False(provisioned);
+        Assert.Equal(SessionAnalysisGetCommands.PrepareCommand, ex.Operation);
+        Assert.Equal("target-dir", ex.Stage);
+        Assert.Equal("UnexpectedTargetDirectoryFile", ex.FailureKind);
+        Assert.Equal(aBefore, File.ReadAllBytes(this.paths.ActiveSettingsPathA));
+        Assert.True(File.Exists(this.paths.TargetDirectoryB));
+        Assert.Equal(sentinel, File.ReadAllBytes(this.paths.TargetDirectoryB));
+        Assert.Equal(registryBefore, SnapshotDirectoryFiles(this.paths.RegistryDirectory));
+    }
+
+    [Fact]
+    public async Task Rejects_wrong_case_target_settings_file_before_provisioning()
+    {
+        Directory.CreateDirectory(this.paths.TargetDirectoryB);
+        var wrongCasePath = Path.Combine(this.paths.TargetDirectoryB, ".ENV.GET-TESTS.LOCAL");
+        var sentinel = new UTF8Encoding(false).GetBytes("wrong-case-settings");
+        File.WriteAllBytes(wrongCasePath, sentinel);
+
+        var aBefore = File.ReadAllBytes(this.paths.ActiveSettingsPathA);
+        var registryBefore = SnapshotDirectoryFiles(this.paths.RegistryDirectory);
+        var provisioned = false;
+
+        var ex = await Assert.ThrowsAsync<ActualResultGetOperationException>(() =>
+            SessionAnalysisGetMaintenance.PrepareAsync(
+                this.paths,
+                "./.env",
+                new FakeReader(this.paths.RegistryDirectory),
+                new SessionAnalysisGetSeed(),
+                (_, _) =>
+                {
+                    provisioned = true;
+                    return Task.FromResult(
+                        ToIdentity(NewEntryB(this.manifestB, genB1, 781, 782, nonceB1, "srv-main"))
+                    );
+                },
+                getEnvVar: (_, _) => null,
+                validateGitIgnoredAndUntracked: (_, _) => { },
+                loadEffectiveReader: path => ReadTestDatabaseSettings.FromSources(null, null, path),
+                getAssemblyMigrations: () => SessionAnalysisGetGuard.TargetMigrations
+            )
+        );
+
+        Assert.False(provisioned);
+        Assert.Equal(SessionAnalysisGetCommands.PrepareCommand, ex.Operation);
+        Assert.Equal("target-dir", ex.Stage);
+        Assert.Equal("UnexpectedTargetDirectoryFile", ex.FailureKind);
+        Assert.Equal(aBefore, File.ReadAllBytes(this.paths.ActiveSettingsPathA));
+        Assert.Equal(sentinel, File.ReadAllBytes(wrongCasePath));
+        Assert.Equal(registryBefore, SnapshotDirectoryFiles(this.paths.RegistryDirectory));
+    }
+
     private static ReadDatabaseRegistryEntry NewEntryB(
         ReadDatabaseManifest manifest,
         string gen,
