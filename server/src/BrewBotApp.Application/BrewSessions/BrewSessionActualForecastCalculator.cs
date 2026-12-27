@@ -149,22 +149,103 @@ public static class BrewSessionActualForecastCalculator
                     continue;
                 }
 
-                var extract = usage.ExtractPercent ?? usage.ReferenceExtractPercent;
-                var extractBasisRaw = usage.ExtractPercent.HasValue
-                    ? usage.ExtractBasis
-                    : usage.ReferenceExtractBasis;
-                var color = usage.ColorEbc ?? usage.ReferenceColorEbc;
+                var effectiveCanonicalId =
+                    usage.CurrentCanonicalIngredientId ?? usage.CanonicalAtUseId;
 
-                if (!usage.ExtractPercent.HasValue && usage.ReferenceExtractPercent.HasValue)
+                // Observed lot extract + basis are a pair; never mix basis from another source.
+                decimal? extract;
+                string? extractBasisRaw;
+                var usedReferenceExtract = false;
+                if (usage.ExtractPercent.HasValue)
                 {
-                    assumptions.Add(
-                        new BrewSessionForecastAssumption(
-                            $"Extract:{usage.UsageId}",
-                            $"{usage.ReferenceExtractPercent.Value}%",
-                            "CanonicalReference",
-                            usage.OriginalName
-                        )
-                    );
+                    extract = usage.ExtractPercent;
+                    extractBasisRaw = usage.ExtractBasis;
+                }
+                else
+                {
+                    extract = usage.ReferenceExtractPercent;
+                    extractBasisRaw = usage.ReferenceExtractBasis;
+                    usedReferenceExtract = usage.ReferenceExtractPercent.HasValue;
+                }
+
+                var extractBasisEnum = MapExtractBasis(extractBasisRaw);
+
+                // DryBasis needs moisture: prefer known lot moisture (including 0), otherwise
+                // use applicable reference moisture with provenance; never assume zero moisture.
+                var moisture = usage.MoisturePercent;
+                var usedReferenceMoisture = false;
+                if (
+                    !moisture.HasValue
+                    && extractBasisEnum == ExtractBasis.DryBasis
+                    && usage.ReferenceMoisturePercent.HasValue
+                )
+                {
+                    moisture = usage.ReferenceMoisturePercent;
+                    usedReferenceMoisture = true;
+                }
+
+                // Color is resolved independently; lot color 0 is known and preserved.
+                var color = usage.ColorEbc;
+                var usedReferenceColor = false;
+                if (!color.HasValue && usage.ReferenceColorEbc.HasValue)
+                {
+                    color = usage.ReferenceColorEbc;
+                    usedReferenceColor = true;
+                }
+
+                if (usedReferenceExtract || usedReferenceMoisture || usedReferenceColor)
+                {
+                    var provenance = FormatReferenceProvenance(usage, effectiveCanonicalId);
+                    if (usedReferenceExtract)
+                    {
+                        var extractValue = string.IsNullOrEmpty(extractBasisRaw)
+                            ? string.Create(
+                                CultureInfo.InvariantCulture,
+                                $"{extract!.Value:0.######}%"
+                            )
+                            : string.Create(
+                                CultureInfo.InvariantCulture,
+                                $"{extract!.Value:0.######}% ({extractBasisRaw})"
+                            );
+                        assumptions.Add(
+                            new BrewSessionForecastAssumption(
+                                $"Extract:{usage.UsageId}",
+                                extractValue,
+                                "CanonicalReference",
+                                provenance
+                            )
+                        );
+                    }
+
+                    if (usedReferenceMoisture)
+                    {
+                        assumptions.Add(
+                            new BrewSessionForecastAssumption(
+                                $"Moisture:{usage.UsageId}",
+                                string.Create(
+                                    CultureInfo.InvariantCulture,
+                                    $"{moisture!.Value:0.######}%"
+                                ),
+                                "CanonicalReference",
+                                provenance
+                            )
+                        );
+                    }
+
+                    if (usedReferenceColor)
+                    {
+                        assumptions.Add(
+                            new BrewSessionForecastAssumption(
+                                $"Color:{usage.UsageId}",
+                                string.Create(
+                                    CultureInfo.InvariantCulture,
+                                    $"{color!.Value:0.######} EBC"
+                                ),
+                                "CanonicalReference",
+                                provenance
+                            )
+                        );
+                    }
                 }
 
                 fermentables.Add(
@@ -173,8 +254,8 @@ public static class BrewSessionActualForecastCalculator
                         usage.OriginalName,
                         massG.Value,
                         extract,
-                        MapExtractBasis(extractBasisRaw),
-                        usage.MoisturePercent,
+                        extractBasisEnum,
+                        moisture,
                         color,
                         AffectedByMashEfficiency: string.Equals(
                             usage.IngredientKind,
@@ -1085,6 +1166,15 @@ public static class BrewSessionActualForecastCalculator
 
         return null;
     }
+
+    private static string FormatReferenceProvenance(
+        BrewSessionForecastUsageInput usage,
+        Guid? canonicalId
+    ) =>
+        string.Create(
+            CultureInfo.InvariantCulture,
+            $"{usage.OriginalName}; CanonicalIngredientId={canonicalId?.ToString("D") ?? "none"}; ReferenceId={usage.ReferenceId?.ToString("D") ?? "none"}; ReferenceRevision={usage.ReferenceRevisionNumber?.ToString(CultureInfo.InvariantCulture) ?? "none"}"
+        );
 
     private static ExtractBasis? MapExtractBasis(string? basis) =>
         basis switch

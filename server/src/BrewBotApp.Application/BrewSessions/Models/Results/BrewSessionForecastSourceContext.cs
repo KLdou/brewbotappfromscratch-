@@ -23,7 +23,11 @@ public sealed record BrewSessionForecastUsageInput(
     int? PlannedDurationSeconds,
     int? PlannedRelativeOffsetSeconds,
     decimal? PlannedWhirlpoolTemperatureC,
-    int? PlannedTotalBoilDurationSeconds
+    int? PlannedTotalBoilDurationSeconds,
+    Guid? CurrentCanonicalIngredientId = null,
+    Guid? ReferenceId = null,
+    int? ReferenceRevisionNumber = null,
+    decimal? ReferenceMoisturePercent = null
 );
 
 public sealed record BrewSessionForecastSourceContext(

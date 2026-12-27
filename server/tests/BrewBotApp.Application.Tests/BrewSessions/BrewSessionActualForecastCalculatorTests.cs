@@ -316,6 +316,469 @@ public sealed class BrewSessionActualForecastCalculatorTests
         Assert.Empty(mixed.ExcludedUsageIds);
     }
 
+    [Fact]
+    public void Reference_fallback_prefers_lot_extract_basis_pair_moisture_including_zero_and_color_zero_independently()
+    {
+        var previous = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = new CultureInfo("ru-RU");
+
+            var canonicalB = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+            var canonicalA = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+            var refId = Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc");
+
+            // 1. DryBasis 80% with lot moisture 5% -> 76% AsIs; lot moisture wins over ref moisture 4.5%; lot color 0 wins over ref color 3.4
+            var uMoisture5 = CreateMaltWithRef(
+                canonicalAtUseId: canonicalA,
+                currentCanonicalId: canonicalB,
+                extract: null,
+                extractBasis: null,
+                moisture: 5m,
+                color: 0m,
+                refId: refId,
+                refRev: 2,
+                refExtract: 80m,
+                refExtractBasis: "DryBasis",
+                refMoisture: 4.5m,
+                refColor: 3.4m
+            );
+            var spy5 = new SpyRecipeCalculator();
+            var res5 = BrewSessionActualForecastCalculator.Compute(
+                CreateSource([uMoisture5]),
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
+                spy5
+            );
+            var f5 = Assert.Single(spy5.LastSummaryRequest!.Fermentables);
+            Assert.Equal(80m, f5.ExtractPercent);
+            Assert.Equal(ExtractBasis.DryBasis, f5.ExtractBasis);
+            Assert.Equal(5m, f5.MoisturePercent);
+            Assert.Equal(0m, f5.ColorEbc);
+            // 80% * (1 - 0.05) = 76% AsIs
+            var extractAssumption5 = Assert.Single(
+                res5.Assumptions,
+                a => a.Key == $"Extract:{uMoisture5.UsageId}"
+            );
+            Assert.Equal("CanonicalReference", extractAssumption5.Source);
+            Assert.Equal("80% (DryBasis)", extractAssumption5.Value);
+            Assert.Contains(
+                $"CanonicalIngredientId={canonicalB:D}",
+                extractAssumption5.Notes,
+                StringComparison.Ordinal
+            );
+            Assert.Contains(
+                $"ReferenceId={refId:D}",
+                extractAssumption5.Notes,
+                StringComparison.Ordinal
+            );
+            Assert.Contains(
+                "ReferenceRevision=2",
+                extractAssumption5.Notes,
+                StringComparison.Ordinal
+            );
+            Assert.DoesNotContain(res5.Assumptions, a => a.Key == $"Moisture:{uMoisture5.UsageId}");
+            Assert.DoesNotContain(res5.Assumptions, a => a.Key == $"Color:{uMoisture5.UsageId}");
+
+            // 2. DryBasis 80% with lot moisture 0% -> 80% AsIs; known zero moisture wins over ref moisture
+            var uMoisture0 = uMoisture5 with
+            {
+                UsageId = Guid.NewGuid(),
+                MoisturePercent = 0m,
+            };
+            var spy0 = new SpyRecipeCalculator();
+            var res0 = BrewSessionActualForecastCalculator.Compute(
+                CreateSource([uMoisture0]),
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
+                spy0
+            );
+            var f0 = Assert.Single(spy0.LastSummaryRequest!.Fermentables);
+            Assert.Equal(0m, f0.MoisturePercent);
+            Assert.True(res0.PredictedIntoFermenterMl > res5.PredictedIntoFermenterMl);
+            Assert.True(res0.OgAtOriginalVolumeSg > res5.OgAtOriginalVolumeSg);
+            Assert.DoesNotContain(res0.Assumptions, a => a.Key == $"Moisture:{uMoisture0.UsageId}");
+            // Compare exact OG/volume equivalence: 80% dry at 5% == 76% AsIs, 80% dry at 0% == 80% AsIs
+            var uAsIs76 = CreateMaltWithRef(
+                canonicalAtUseId: canonicalA,
+                currentCanonicalId: canonicalB,
+                extract: 76m,
+                extractBasis: "AsIs",
+                moisture: null,
+                color: 0m,
+                refId: null,
+                refRev: null,
+                refExtract: null,
+                refExtractBasis: null,
+                refMoisture: null,
+                refColor: null
+            );
+            var resAsIs76 = BrewSessionActualForecastCalculator.Compute(
+                CreateSource([uAsIs76]),
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
+                this.calculator
+            );
+            Assert.Equal(resAsIs76.PredictedIntoFermenterMl, res5.PredictedIntoFermenterMl);
+            Assert.Equal(resAsIs76.OgAtOriginalVolumeSg, res5.OgAtOriginalVolumeSg);
+            var uAsIs80 = uAsIs76 with { UsageId = Guid.NewGuid(), ExtractPercent = 80m };
+            var resAsIs80 = BrewSessionActualForecastCalculator.Compute(
+                CreateSource([uAsIs80]),
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
+                this.calculator
+            );
+            Assert.Equal(resAsIs80.PredictedIntoFermenterMl, res0.PredictedIntoFermenterMl);
+            Assert.Equal(resAsIs80.OgAtOriginalVolumeSg, res0.OgAtOriginalVolumeSg);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
+    }
+
+    [Fact]
+    public void Reference_fallback_uses_ref_moisture_and_color_with_provenance_and_never_mixes_basis_or_assumes_zero_moisture()
+    {
+        var previous = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = new CultureInfo("ru-RU");
+
+            var canonicalB = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+            var canonicalA = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+            var refId = Guid.Parse("dddddddd-dddd-dddd-dddd-dddddddddddd");
+
+            // 1. Late-mapped Pilsner: 81.25% DryBasis at 4.5% ref moisture => 77.59375% AsIs, ref color 3.4 used when lot color null
+            var uRefAll = CreateMaltWithRef(
+                canonicalAtUseId: null,
+                currentCanonicalId: canonicalB,
+                extract: null,
+                extractBasis: null,
+                moisture: null,
+                color: null,
+                refId: refId,
+                refRev: 2,
+                refExtract: 81.25m,
+                refExtractBasis: "DryBasis",
+                refMoisture: 4.5m,
+                refColor: 3.4m
+            );
+            var spyAll = new SpyRecipeCalculator();
+            var resAll = BrewSessionActualForecastCalculator.Compute(
+                CreateSource([uRefAll]),
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
+                spyAll
+            );
+            var fAll = Assert.Single(spyAll.LastSummaryRequest!.Fermentables);
+            Assert.Equal(81.25m, fAll.ExtractPercent);
+            Assert.Equal(ExtractBasis.DryBasis, fAll.ExtractBasis);
+            Assert.Equal(4.5m, fAll.MoisturePercent);
+            Assert.Equal(3.4m, fAll.ColorEbc);
+
+            var expectedAsIs = 81.25m * (1m - 4.5m / 100m); // 77.59375m
+            Assert.Equal(77.59375m, expectedAsIs);
+            var resExpectedAsIs = BrewSessionActualForecastCalculator.Compute(
+                CreateSource([
+                    CreateMaltWithRef(
+                        canonicalAtUseId: null,
+                        currentCanonicalId: canonicalB,
+                        extract: expectedAsIs,
+                        extractBasis: "AsIs",
+                        moisture: null,
+                        color: 3.4m,
+                        refId: null,
+                        refRev: null,
+                        refExtract: null,
+                        refExtractBasis: null,
+                        refMoisture: null,
+                        refColor: null
+                    ),
+                ]),
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
+                this.calculator
+            );
+            Assert.Equal(resExpectedAsIs.TargetOgSg, resAll.TargetOgSg);
+            Assert.Equal(resExpectedAsIs.PredictedColorEbc, resAll.PredictedColorEbc);
+
+            var extA = Assert.Single(
+                resAll.Assumptions,
+                a => a.Key == $"Extract:{uRefAll.UsageId}"
+            );
+            Assert.Equal("CanonicalReference", extA.Source);
+            Assert.Equal("81.25% (DryBasis)", extA.Value);
+            Assert.Contains(
+                $"CanonicalIngredientId={canonicalB:D}",
+                extA.Notes,
+                StringComparison.Ordinal
+            );
+            Assert.Contains($"ReferenceId={refId:D}", extA.Notes, StringComparison.Ordinal);
+            Assert.Contains("ReferenceRevision=2", extA.Notes, StringComparison.Ordinal);
+
+            var moistA = Assert.Single(
+                resAll.Assumptions,
+                a => a.Key == $"Moisture:{uRefAll.UsageId}"
+            );
+            Assert.Equal("CanonicalReference", moistA.Source);
+            Assert.Equal("4.5%", moistA.Value);
+            Assert.Contains(
+                $"CanonicalIngredientId={canonicalB:D}",
+                moistA.Notes,
+                StringComparison.Ordinal
+            );
+            Assert.Contains($"ReferenceId={refId:D}", moistA.Notes, StringComparison.Ordinal);
+            Assert.Contains("ReferenceRevision=2", moistA.Notes, StringComparison.Ordinal);
+
+            var colorA = Assert.Single(
+                resAll.Assumptions,
+                a => a.Key == $"Color:{uRefAll.UsageId}"
+            );
+            Assert.Equal("CanonicalReference", colorA.Source);
+            Assert.Equal("3.4 EBC", colorA.Value);
+            Assert.Contains(
+                $"CanonicalIngredientId={canonicalB:D}",
+                colorA.Notes,
+                StringComparison.Ordinal
+            );
+            Assert.Contains($"ReferenceId={refId:D}", colorA.Notes, StringComparison.Ordinal);
+            Assert.Contains("ReferenceRevision=2", colorA.Notes, StringComparison.Ordinal);
+
+            // 2. Unknown lot basis is NOT AsIs and MUST NOT borrow ref basis or ref moisture
+            var uUnknownBasis = CreateMaltWithRef(
+                canonicalAtUseId: canonicalA,
+                currentCanonicalId: canonicalB,
+                extract: 80m,
+                extractBasis: null,
+                moisture: null,
+                color: 4m,
+                refId: refId,
+                refRev: 2,
+                refExtract: 81.25m,
+                refExtractBasis: "DryBasis",
+                refMoisture: 4.5m,
+                refColor: 3.4m
+            );
+            var spyUnknown = new SpyRecipeCalculator();
+            var resUnknown = BrewSessionActualForecastCalculator.Compute(
+                CreateSource([uUnknownBasis]),
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
+                spyUnknown
+            );
+            var fUnknown = Assert.Single(spyUnknown.LastSummaryRequest!.Fermentables);
+            Assert.Equal(80m, fUnknown.ExtractPercent);
+            Assert.Null(fUnknown.ExtractBasis);
+            Assert.Null(fUnknown.MoisturePercent);
+            Assert.DoesNotContain(resUnknown.Assumptions, a => a.Source == "CanonicalReference");
+            Assert.Contains(DiagnosticCodes.MissingFermentableExtractBasis, resUnknown.Diagnostics);
+
+            // 3. Stray lot ExtractBasis with null lot ExtractPercent MUST NOT mix with ref ExtractPercent
+            var uStrayBasis = CreateMaltWithRef(
+                canonicalAtUseId: null,
+                currentCanonicalId: canonicalB,
+                extract: null,
+                extractBasis: "DryBasis",
+                moisture: null,
+                color: 4m,
+                refId: refId,
+                refRev: 1,
+                refExtract: 78.5m,
+                refExtractBasis: "AsIs",
+                refMoisture: 4.0m,
+                refColor: 4.2m
+            );
+            var spyStray = new SpyRecipeCalculator();
+            var resStray = BrewSessionActualForecastCalculator.Compute(
+                CreateSource([uStrayBasis]),
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
+                spyStray
+            );
+            var fStray = Assert.Single(spyStray.LastSummaryRequest!.Fermentables);
+            Assert.Equal(78.5m, fStray.ExtractPercent);
+            Assert.Equal(ExtractBasis.AsIs, fStray.ExtractBasis);
+            Assert.DoesNotContain(
+                resStray.Assumptions,
+                a => a.Key == $"Moisture:{uStrayBasis.UsageId}"
+            );
+
+            // 4. DryBasis without lot or ref moisture NEVER assumes zero moisture
+            var uNoMoist = CreateMaltWithRef(
+                canonicalAtUseId: null,
+                currentCanonicalId: canonicalB,
+                extract: null,
+                extractBasis: null,
+                moisture: null,
+                color: 4m,
+                refId: refId,
+                refRev: 3,
+                refExtract: 80m,
+                refExtractBasis: "DryBasis",
+                refMoisture: null,
+                refColor: 4m
+            );
+            var spyNoMoist = new SpyRecipeCalculator();
+            var resNoMoist = BrewSessionActualForecastCalculator.Compute(
+                CreateSource([uNoMoist]),
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
+                spyNoMoist
+            );
+            var fNoMoist = Assert.Single(spyNoMoist.LastSummaryRequest!.Fermentables);
+            Assert.Null(fNoMoist.MoisturePercent);
+            Assert.Contains(DiagnosticCodes.MissingFermentableMoisture, resNoMoist.Diagnostics);
+            Assert.DoesNotContain(
+                resNoMoist.Assumptions,
+                a => a.Key == $"Moisture:{uNoMoist.UsageId}"
+            );
+
+            // 5. Excluded zero-mass usage emits NO CanonicalReference assumption
+            var uZeroMass = CreateMaltWithRef(
+                canonicalAtUseId: null,
+                currentCanonicalId: canonicalB,
+                extract: null,
+                extractBasis: null,
+                moisture: null,
+                color: null,
+                refId: refId,
+                refRev: 2,
+                refExtract: 81.25m,
+                refExtractBasis: "DryBasis",
+                refMoisture: 4.5m,
+                refColor: 3.4m
+            ) with
+            {
+                Amount = 0m,
+            };
+            var resZeroMass = BrewSessionActualForecastCalculator.Compute(
+                CreateSource([uZeroMass]),
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
+                this.calculator
+            );
+            Assert.DoesNotContain(resZeroMass.Assumptions, a => a.Source == "CanonicalReference");
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
+    }
+
+    [Fact]
+    public void Previous_forecast_remains_unchanged_after_simulated_remap()
+    {
+        var canonicalA = Guid.Parse("11111111-0000-0000-0000-00000000000a");
+        var canonicalB = Guid.Parse("22222222-0000-0000-0000-00000000000b");
+        var refA = Guid.Parse("33333333-0000-0000-0000-00000000000a");
+        var refB = Guid.Parse("44444444-0000-0000-0000-00000000000b");
+
+        var beforeUsage = CreateMaltWithRef(
+            canonicalAtUseId: canonicalA,
+            currentCanonicalId: canonicalA,
+            extract: null,
+            extractBasis: null,
+            moisture: null,
+            color: 0m,
+            refId: refA,
+            refRev: 1,
+            refExtract: 78.5m,
+            refExtractBasis: "AsIs",
+            refMoisture: 4.0m,
+            refColor: 4.2m
+        );
+        var beforeForecast = BrewSessionActualForecastCalculator.Compute(
+            CreateSource([beforeUsage]),
+            new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
+            this.calculator
+        );
+        var capturedBeforeOg = beforeForecast.OgAtOriginalVolumeSg;
+        var capturedBeforeVol = beforeForecast.PredictedIntoFermenterMl;
+        var capturedBeforeNotes = Assert
+            .Single(beforeForecast.Assumptions, a => a.Key == $"Extract:{beforeUsage.UsageId}")
+            .Notes;
+
+        var afterUsage = CreateMaltWithRef(
+            canonicalAtUseId: canonicalA,
+            currentCanonicalId: canonicalB,
+            extract: null,
+            extractBasis: null,
+            moisture: null,
+            color: 0m,
+            refId: refB,
+            refRev: 2,
+            refExtract: 81.25m,
+            refExtractBasis: "DryBasis",
+            refMoisture: 4.5m,
+            refColor: 3.4m
+        ) with
+        {
+            UsageId = beforeUsage.UsageId,
+        };
+        var afterForecast = BrewSessionActualForecastCalculator.Compute(
+            CreateSource([afterUsage]),
+            new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
+            this.calculator
+        );
+
+        Assert.Equal(capturedBeforeOg, beforeForecast.OgAtOriginalVolumeSg);
+        Assert.Equal(capturedBeforeVol, beforeForecast.PredictedIntoFermenterMl);
+        Assert.Equal(
+            capturedBeforeNotes,
+            Assert
+                .Single(beforeForecast.Assumptions, a => a.Key == $"Extract:{beforeUsage.UsageId}")
+                .Notes
+        );
+        Assert.NotEqual(beforeForecast.OgAtOriginalVolumeSg, afterForecast.OgAtOriginalVolumeSg);
+        Assert.NotEqual(
+            beforeForecast.PredictedIntoFermenterMl,
+            afterForecast.PredictedIntoFermenterMl
+        );
+        Assert.Equal(canonicalA, afterUsage.CanonicalAtUseId);
+        Assert.Contains(
+            $"CanonicalIngredientId={canonicalB:D}",
+            Assert
+                .Single(afterForecast.Assumptions, a => a.Key == $"Extract:{afterUsage.UsageId}")
+                .Notes,
+            StringComparison.Ordinal
+        );
+    }
+
+    private static BrewSessionForecastUsageInput CreateMaltWithRef(
+        Guid? canonicalAtUseId,
+        Guid? currentCanonicalId,
+        decimal? extract,
+        string? extractBasis,
+        decimal? moisture,
+        decimal? color,
+        Guid? refId,
+        int? refRev,
+        decimal? refExtract,
+        string? refExtractBasis,
+        decimal? refMoisture,
+        decimal? refColor
+    ) =>
+        new(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            "Pilsner Malt",
+            canonicalAtUseId,
+            4000m,
+            "g",
+            "Malt",
+            "Grain",
+            null,
+            color,
+            extract,
+            extractBasis,
+            moisture,
+            null,
+            refExtract,
+            refExtractBasis,
+            refColor,
+            "Mash",
+            3600,
+            null,
+            null,
+            null,
+            CurrentCanonicalIngredientId: currentCanonicalId,
+            ReferenceId: refId,
+            ReferenceRevisionNumber: refRev,
+            ReferenceMoisturePercent: refMoisture
+        );
+
     private static BrewSessionForecastUsageInput CreateMaltUsage() =>
         new(
             Guid.NewGuid(),

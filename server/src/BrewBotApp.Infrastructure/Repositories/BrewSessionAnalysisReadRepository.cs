@@ -113,6 +113,7 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
                 x.Usage.PlanIngredientId,
                 RevisionId = x.Revision.Id,
                 x.Revision.OriginalName,
+                CurrentCanonicalIngredientId = x.Usage.CanonicalIngredientId,
                 x.Revision.CanonicalAtUseId,
                 x.Revision.Amount,
                 x.Revision.Unit,
@@ -173,44 +174,33 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
 
         var refIdsNeeded = usages
             .Where(u =>
-                u.CanonicalAtUseId.HasValue
+                (u.CurrentCanonicalIngredientId ?? u.CanonicalAtUseId).HasValue
+                && IsReferencableFermentableKind(u.IngredientKind)
                 && (
-                    string.Equals(u.IngredientKind, "Malt", StringComparison.Ordinal)
-                    || string.Equals(u.IngredientKind, "Adjunct", StringComparison.Ordinal)
+                    !u.ExtractPercent.HasValue
+                    || !u.ColorEbc.HasValue
+                    || (
+                        string.Equals(u.ExtractBasis, "DryBasis", StringComparison.Ordinal)
+                        && !u.MoisturePercent.HasValue
+                    )
                 )
-                && (!u.ExtractPercent.HasValue || !u.ColorEbc.HasValue)
             )
-            .Select(u => u.CanonicalAtUseId!.Value)
+            .Select(u => (u.CurrentCanonicalIngredientId ?? u.CanonicalAtUseId)!.Value)
             .Distinct()
             .ToArray();
 
-        var refsByCanonical =
-            new Dictionary<
-                Guid,
-                (decimal? ExtractPercent, string? ExtractBasis, decimal? ColorEbc)
-            >();
+        var refsByCanonical = new Dictionary<Guid, LatestReferenceProjection>();
         if (refIdsNeeded.Length > 0)
         {
-            var refs = await this
-                .unitOfWork.GetTable<IngredientReferenceRow>()
-                .AsNoTracking()
-                .Where(r => refIdsNeeded.Contains(r.CanonicalIngredientId))
-                .Select(r => new
-                {
-                    r.CanonicalIngredientId,
-                    r.ExtractPercent,
-                    r.ExtractBasis,
-                    r.ColorEbc,
-                })
+            var refs = await BuildLatestReferencesQuery(
+                    this.unitOfWork.GetTable<IngredientReferenceRow>(),
+                    refIdsNeeded
+                )
                 .ToListAsync(cancellationToken);
 
             foreach (var r in refs)
             {
-                refsByCanonical[r.CanonicalIngredientId] = (
-                    r.ExtractPercent,
-                    r.ExtractBasis,
-                    r.ColorEbc
-                );
+                refsByCanonical.TryAdd(r.CanonicalIngredientId, r);
             }
         }
 
@@ -230,17 +220,11 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
                 );
             }
 
-            decimal? refExtract = null;
-            string? refExtractBasis = null;
-            decimal? refColor = null;
-            if (
-                u.CanonicalAtUseId.HasValue
-                && refsByCanonical.TryGetValue(u.CanonicalAtUseId.Value, out var refVals)
-            )
+            var effectiveCanonicalId = u.CurrentCanonicalIngredientId ?? u.CanonicalAtUseId;
+            LatestReferenceProjection? refVals = null;
+            if (effectiveCanonicalId.HasValue && IsReferencableFermentableKind(u.IngredientKind))
             {
-                refExtract = refVals.ExtractPercent;
-                refExtractBasis = refVals.ExtractBasis;
-                refColor = refVals.ColorEbc;
+                refsByCanonical.TryGetValue(effectiveCanonicalId.Value, out refVals);
             }
 
             forecastUsages.Add(
@@ -260,14 +244,18 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
                     u.ExtractBasis,
                     u.MoisturePercent,
                     u.DensityGPerMl,
-                    refExtract,
-                    refExtractBasis,
-                    refColor,
+                    refVals?.ExtractPercent,
+                    refVals?.ExtractBasis,
+                    refVals?.ColorEbc,
                     planStage,
                     plannedDuration,
                     PlannedRelativeOffsetSeconds: null,
                     wpTemp,
-                    PlannedTotalBoilDurationSeconds: null
+                    PlannedTotalBoilDurationSeconds: null,
+                    CurrentCanonicalIngredientId: u.CurrentCanonicalIngredientId,
+                    ReferenceId: refVals?.Id,
+                    ReferenceRevisionNumber: refVals?.RevisionNumber,
+                    ReferenceMoisturePercent: refVals?.MoisturePercent
                 )
             );
         }
@@ -575,4 +563,46 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
             throw new ArgumentException("BrewSession ID cannot be empty.", nameof(sessionId));
         }
     }
+
+    internal sealed record LatestReferenceProjection(
+        Guid Id,
+        Guid CanonicalIngredientId,
+        int RevisionNumber,
+        decimal? ExtractPercent,
+        string? ExtractBasis,
+        decimal? MoisturePercent,
+        decimal? ColorEbc
+    );
+
+    private static bool IsReferencableFermentableKind(string? ingredientKind) =>
+        string.Equals(ingredientKind, "Malt", StringComparison.Ordinal)
+        || string.Equals(ingredientKind, "Adjunct", StringComparison.Ordinal);
+
+    internal static IQueryable<LatestReferenceProjection> BuildLatestReferencesQuery(
+        IQueryable<IngredientReferenceRow> source,
+        Guid[] canonicalIds
+    ) =>
+        source
+            .AsNoTracking()
+            .Where(r => canonicalIds.Contains(r.CanonicalIngredientId))
+            .Where(r =>
+                r.Id
+                == source
+                    .AsNoTracking()
+                    .Where(inner => inner.CanonicalIngredientId == r.CanonicalIngredientId)
+                    .OrderByDescending(inner => inner.RevisionNumber)
+                    .ThenByDescending(inner => inner.EffectiveFrom)
+                    .ThenBy(inner => inner.Id)
+                    .Select(inner => inner.Id)
+                    .First()
+            )
+            .Select(r => new LatestReferenceProjection(
+                r.Id,
+                r.CanonicalIngredientId,
+                r.RevisionNumber,
+                r.ExtractPercent,
+                r.ExtractBasis,
+                r.MoisturePercent,
+                r.ColorEbc
+            ));
 }

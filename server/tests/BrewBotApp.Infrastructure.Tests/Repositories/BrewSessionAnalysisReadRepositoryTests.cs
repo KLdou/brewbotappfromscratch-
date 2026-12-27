@@ -701,6 +701,339 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
     }
 
     [Fact]
+    public async Task LoadForecastSourceAsync_selects_latest_reference_for_current_mapping_without_stale_historical_fallback_and_batches_once()
+    {
+        var canonicalA = Guid.Parse("aaaaaaaa-0000-0000-0000-000000000001");
+        var canonicalB = Guid.Parse("bbbbbbbb-0000-0000-0000-000000000002");
+        var canonicalNoRef = Guid.Parse("cccccccc-0000-0000-0000-000000000003");
+        var canonicalTie = Guid.Parse("dddddddd-0000-0000-0000-000000000004");
+        var opId = Guid.NewGuid();
+
+        var innerUow = new RepositoryTestUnitOfWork();
+        var uow = new CountingUnitOfWork(innerUow);
+
+        innerUow.RegisterTable([
+            new BrewSessionRow
+            {
+                Id = sessionId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                Status = "Brewing",
+                StartedAt = t0,
+                ConcurrencyVersion = 1L,
+            },
+        ]);
+        innerUow.RegisterTable([
+            new BrewPlanRevisionRow
+            {
+                Id = revId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                RevisionNumber = 1,
+                NameSnapshot = "Reference Plan",
+                TargetVolumeMl = 25000m,
+                TargetVolumeBasis = "IntoFermenter",
+                TargetOgBrix = 12.0m,
+                EfficiencyPercent = 75m,
+                EfficiencyBasis = "IntoFermenter",
+            },
+        ]);
+        innerUow.RegisterTable(Array.Empty<BrewPlanIngredientRow>());
+        innerUow.RegisterTable(Array.Empty<BrewPlanStepRow>());
+        innerUow.RegisterTable(Array.Empty<BrewMeasurementSelectionRow>());
+        innerUow.RegisterTable(Array.Empty<BrewMeasurementRow>());
+        innerUow.RegisterTable(Array.Empty<MeasurementRevisionRow>());
+
+        var uRemappedB = Guid.NewGuid();
+        var rRemappedB = Guid.NewGuid();
+        var uRemappedNoRef = Guid.NewGuid();
+        var rRemappedNoRef = Guid.NewGuid();
+        var uLateMapped = Guid.NewGuid();
+        var rLateMapped = Guid.NewGuid();
+        var uOriginalOnly = Guid.NewGuid();
+        var rOriginalOnly = Guid.NewGuid();
+        var uUnmapped = Guid.NewGuid();
+        var rUnmapped = Guid.NewGuid();
+        var uDryMissingMoisture = Guid.NewGuid();
+        var rDryMissingMoisture = Guid.NewGuid();
+        var uVoid = Guid.NewGuid();
+        var rVoid = Guid.NewGuid();
+        var uHop = Guid.NewGuid();
+        var rHop = Guid.NewGuid();
+
+        innerUow.RegisterTable([
+            MakeUsageRow(uRemappedB, rRemappedB, canonicalB, t0.AddMinutes(1)),
+            MakeUsageRow(uRemappedNoRef, rRemappedNoRef, canonicalNoRef, t0.AddMinutes(2)),
+            MakeUsageRow(uLateMapped, rLateMapped, canonicalB, t0.AddMinutes(3)),
+            MakeUsageRow(uOriginalOnly, rOriginalOnly, null, t0.AddMinutes(4)),
+            MakeUsageRow(uUnmapped, rUnmapped, null, t0.AddMinutes(5)),
+            MakeUsageRow(uDryMissingMoisture, rDryMissingMoisture, canonicalTie, t0.AddMinutes(6)),
+            MakeUsageRow(uVoid, rVoid, canonicalB, t0.AddMinutes(7)),
+            MakeUsageRow(uHop, rHop, canonicalB, t0.AddMinutes(8)),
+        ]);
+
+        innerUow.RegisterTable([
+            MakeUsageRev(
+                rRemappedB,
+                uRemappedB,
+                canonicalA,
+                opId,
+                "Remapped A->B",
+                t0.AddMinutes(1)
+            ),
+            MakeUsageRev(
+                rRemappedNoRef,
+                uRemappedNoRef,
+                canonicalA,
+                opId,
+                "Remapped A->NoRef",
+                t0.AddMinutes(2)
+            ),
+            MakeUsageRev(
+                rLateMapped,
+                uLateMapped,
+                null,
+                opId,
+                "Late mapped null->B",
+                t0.AddMinutes(3)
+            ),
+            MakeUsageRev(
+                rOriginalOnly,
+                uOriginalOnly,
+                canonicalA,
+                opId,
+                "Original-only A",
+                t0.AddMinutes(4)
+            ),
+            MakeUsageRev(rUnmapped, uUnmapped, null, opId, "Unmapped", t0.AddMinutes(5)),
+            MakeUsageRev(
+                rDryMissingMoisture,
+                uDryMissingMoisture,
+                canonicalTie,
+                opId,
+                "Dry lot missing moisture",
+                t0.AddMinutes(6),
+                extract: 80m,
+                extractBasis: "DryBasis",
+                moisture: null,
+                color: 4m
+            ),
+            MakeUsageRev(rVoid, uVoid, canonicalA, opId, "Voided", t0.AddMinutes(7), isVoid: true),
+            MakeUsageRev(rHop, uHop, canonicalA, opId, "Hop", t0.AddMinutes(8), kind: "Hop"),
+        ]);
+
+        var refA = Guid.Parse("00000001-0000-0000-0000-00000000000a");
+        var refBRev1 = Guid.Parse("00000001-0000-0000-0000-0000000000b1");
+        var refBRev2Older = Guid.Parse("00000001-0000-0000-0000-0000000000b2");
+        var refBRev2Winner = Guid.Parse("00000001-0000-0000-0000-0000000000b3");
+        var refTieLowId = Guid.Parse("00000001-0000-0000-0000-0000000000d1");
+        var refTieHighId = Guid.Parse("00000001-0000-0000-0000-0000000000d2");
+
+        // Shuffled order to prove deterministic RevisionNumber DESC, EffectiveFrom DESC, Id ASC
+        innerUow.RegisterTable([
+            new IngredientReferenceRow
+            {
+                Id = refBRev2Older,
+                CanonicalIngredientId = canonicalB,
+                RevisionNumber = 2,
+                EffectiveFrom = t0.AddDays(1),
+                ExtractPercent = 79m,
+                ExtractBasis = "AsIs",
+                MoisturePercent = 3m,
+                ColorEbc = 5m,
+            },
+            new IngredientReferenceRow
+            {
+                Id = refTieHighId,
+                CanonicalIngredientId = canonicalTie,
+                RevisionNumber = 3,
+                EffectiveFrom = t0.AddDays(5),
+                ExtractPercent = 77m,
+                ExtractBasis = "DryBasis",
+                MoisturePercent = 9m,
+                ColorEbc = 7m,
+            },
+            new IngredientReferenceRow
+            {
+                Id = refBRev1,
+                CanonicalIngredientId = canonicalB,
+                RevisionNumber = 1,
+                EffectiveFrom = t0.AddDays(10),
+                ExtractPercent = 78.5m,
+                ExtractBasis = "AsIs",
+                MoisturePercent = 4m,
+                ColorEbc = 4.2m,
+            },
+            new IngredientReferenceRow
+            {
+                Id = refA,
+                CanonicalIngredientId = canonicalA,
+                RevisionNumber = 1,
+                EffectiveFrom = t0,
+                ExtractPercent = 70m,
+                ExtractBasis = "AsIs",
+                MoisturePercent = 6m,
+                ColorEbc = 10m,
+            },
+            new IngredientReferenceRow
+            {
+                Id = refTieLowId,
+                CanonicalIngredientId = canonicalTie,
+                RevisionNumber = 3,
+                EffectiveFrom = t0.AddDays(5),
+                ExtractPercent = 82m,
+                ExtractBasis = "DryBasis",
+                MoisturePercent = 4.5m,
+                ColorEbc = 3m,
+            },
+            new IngredientReferenceRow
+            {
+                Id = refBRev2Winner,
+                CanonicalIngredientId = canonicalB,
+                RevisionNumber = 2,
+                EffectiveFrom = t0.AddDays(2),
+                ExtractPercent = 81.25m,
+                ExtractBasis = "DryBasis",
+                MoisturePercent = 4.5m,
+                ColorEbc = 3.4m,
+            },
+        ]);
+
+        var repo = new BrewSessionAnalysisReadRepository(uow);
+        uow.ResetReferenceQueryCount();
+        var res = await repo.LoadForecastSourceAsync(ownerId, sessionId, false);
+        Assert.True(res.IsSuccess);
+        Assert.Equal(1, uow.ReferenceQueryCount);
+
+        var byId = res.Value!.Usages.ToDictionary(u => u.UsageId);
+        Assert.False(byId.ContainsKey(uVoid));
+
+        // Current B beats historical A, historical A preserved
+        var remappedB = byId[uRemappedB];
+        Assert.Equal(canonicalA, remappedB.CanonicalAtUseId);
+        Assert.Equal(canonicalB, remappedB.CurrentCanonicalIngredientId);
+        Assert.Equal(refBRev2Winner, remappedB.ReferenceId);
+        Assert.Equal(2, remappedB.ReferenceRevisionNumber);
+        Assert.Equal(81.25m, remappedB.ReferenceExtractPercent);
+        Assert.Equal("DryBasis", remappedB.ReferenceExtractBasis);
+        Assert.Equal(4.5m, remappedB.ReferenceMoisturePercent);
+        Assert.Equal(3.4m, remappedB.ReferenceColorEbc);
+
+        // Current B with NO reference MUST NOT fall back to stale A reference
+        var remappedNoRef = byId[uRemappedNoRef];
+        Assert.Equal(canonicalA, remappedNoRef.CanonicalAtUseId);
+        Assert.Equal(canonicalNoRef, remappedNoRef.CurrentCanonicalIngredientId);
+        Assert.Null(remappedNoRef.ReferenceId);
+        Assert.Null(remappedNoRef.ReferenceRevisionNumber);
+        Assert.Null(remappedNoRef.ReferenceExtractPercent);
+        Assert.Null(remappedNoRef.ReferenceMoisturePercent);
+        Assert.Null(remappedNoRef.ReferenceColorEbc);
+
+        // Late-mapped null->B resolves B
+        var late = byId[uLateMapped];
+        Assert.Null(late.CanonicalAtUseId);
+        Assert.Equal(canonicalB, late.CurrentCanonicalIngredientId);
+        Assert.Equal(refBRev2Winner, late.ReferenceId);
+
+        // Original-only (current null, atUse A) resolves A
+        var origOnly = byId[uOriginalOnly];
+        Assert.Equal(canonicalA, origOnly.CanonicalAtUseId);
+        Assert.Null(origOnly.CurrentCanonicalIngredientId);
+        Assert.Equal(refA, origOnly.ReferenceId);
+        Assert.Equal(70m, origOnly.ReferenceExtractPercent);
+
+        // Unmapped resolves nothing
+        var unmapped = byId[uUnmapped];
+        Assert.Null(unmapped.CanonicalAtUseId);
+        Assert.Null(unmapped.CurrentCanonicalIngredientId);
+        Assert.Null(unmapped.ReferenceId);
+
+        // DryBasis lot missing moisture triggers reference lookup; tie on rev+effectiveFrom broken by Id ASC
+        var dryMissing = byId[uDryMissingMoisture];
+        Assert.Equal(refTieLowId, dryMissing.ReferenceId);
+        Assert.Equal(3, dryMissing.ReferenceRevisionNumber);
+        Assert.Equal(4.5m, dryMissing.ReferenceMoisturePercent);
+
+        // Hop never receives malt reference enrichment
+        var hop = byId[uHop];
+        Assert.Null(hop.ReferenceId);
+        Assert.Null(hop.ReferenceExtractPercent);
+        Assert.Null(hop.ReferenceMoisturePercent);
+        Assert.Null(hop.ReferenceColorEbc);
+
+        // Verify EF SQL translation of batched latest-reference query
+        var options = new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql("Host=localhost;Database=unused_sql_test;Username=u")
+            .Options;
+        await using var db = new BrewBotDbContext(options);
+        var sqlRefs = BrewSessionAnalysisReadRepository
+            .BuildLatestReferencesQuery(
+                db.Set<IngredientReferenceRow>(),
+                [canonicalA, canonicalB, canonicalTie]
+            )
+            .ToQueryString();
+        Assert.Contains("ingredient_reference", sqlRefs, StringComparison.Ordinal);
+        Assert.Contains("revision_number", sqlRefs, StringComparison.Ordinal);
+        Assert.Contains("effective_from", sqlRefs, StringComparison.Ordinal);
+    }
+
+    private static BrewIngredientUsageRow MakeUsageRow(
+        Guid usageId,
+        Guid currentRevId,
+        Guid? currentCanonicalId,
+        DateTimeOffset createdAt
+    ) =>
+        new()
+        {
+            Id = usageId,
+            UserId = ownerId,
+            BrewSessionId = sessionId,
+            BrewPlanId = planId,
+            PlanRevisionId = revId,
+            StockMode = "Tracked",
+            CanonicalIngredientId = currentCanonicalId,
+            CurrentRevisionId = currentRevId,
+            ConcurrencyVersion = 1L,
+            CreatedAt = createdAt,
+        };
+
+    private static BrewUsageRevisionRow MakeUsageRev(
+        Guid revId,
+        Guid usageId,
+        Guid? canonicalAtUseId,
+        Guid opId,
+        string name,
+        DateTimeOffset createdAt,
+        string kind = "Malt",
+        decimal? extract = null,
+        string? extractBasis = null,
+        decimal? moisture = null,
+        decimal? color = null,
+        bool isVoid = false
+    ) =>
+        new()
+        {
+            Id = revId,
+            UserId = ownerId,
+            UsageId = usageId,
+            BrewSessionId = sessionId,
+            RevisionNumber = 1,
+            OperationId = opId,
+            OriginalName = name,
+            CanonicalAtUseId = canonicalAtUseId,
+            Amount = isVoid ? 0m : 1000m,
+            Unit = "g",
+            IngredientKind = kind,
+            ExtractPercent = extract,
+            ExtractBasis = extractBasis,
+            MoisturePercent = moisture,
+            ColorEbc = color,
+            IsVoid = isVoid,
+            CreatedAt = createdAt,
+        };
+
+    [Fact]
     public async Task LoadForecastSourceAsync_rejects_void_incompatible_foreign_revision_and_duplicate_selections_with_diagnostics()
     {
         var innerUow = new RepositoryTestUnitOfWork();
@@ -1405,8 +1738,11 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
     private sealed class CountingUnitOfWork(RepositoryTestUnitOfWork inner) : IUnitOfWork
     {
         public int MeasurementSelectionQueryCount { get; private set; }
+        public int ReferenceQueryCount { get; private set; }
 
         public void ResetMeasurementQueryCount() => this.MeasurementSelectionQueryCount = 0;
+
+        public void ResetReferenceQueryCount() => this.ReferenceQueryCount = 0;
 
         public IRepository<T> GetRepository<T>()
             where T : class => inner.GetRepository<T>();
@@ -1417,6 +1753,10 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
             if (typeof(T) == typeof(BrewMeasurementSelectionRow))
             {
                 this.MeasurementSelectionQueryCount++;
+            }
+            else if (typeof(T) == typeof(IngredientReferenceRow))
+            {
+                this.ReferenceQueryCount++;
             }
 
             return inner.GetTable<T>();
