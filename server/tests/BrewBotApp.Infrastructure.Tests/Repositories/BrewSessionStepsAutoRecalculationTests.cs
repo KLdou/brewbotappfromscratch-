@@ -941,6 +941,171 @@ public sealed class BrewSessionStepsAutoRecalculationTests
         Assert.Equal("Dirty foreign change", foreignSession.Name);
     }
 
+    [Theory]
+    [InlineData("Brewing")]
+    [InlineData("Cancelled")]
+    public async Task CorrectStepTimingAsync_with_disabled_AutoDetectChanges_rejects_clean_tracker_before_transaction_and_succeeds_after_reenable(
+        string sessionStatus
+    )
+    {
+        var boilStart = new DateTimeOffset(2026, 12, 21, 11, 0, 0, TimeSpan.Zero);
+        var hopAt = new DateTimeOffset(2026, 12, 21, 11, 10, 0, TimeSpan.Zero);
+        var initialEnd = new DateTimeOffset(2026, 12, 21, 11, 30, 0, TimeSpan.Zero);
+        var extendedEnd = new DateTimeOffset(2026, 12, 21, 11, 40, 0, TimeSpan.Zero);
+
+        var session = CreateStandardSession(
+            status: "Brewing",
+            concurrencyVersion: 4L,
+            boilStepId: boilStepId,
+            hopOccurredAt: hopAt
+        );
+        session.Steps.Add(
+            CreateStep(
+                boilStepId,
+                planBoilStepId,
+                "Boil",
+                position: 0,
+                status: "Active",
+                concurrencyVersion: 2L,
+                actualStartAt: boilStart
+            )
+        );
+        using var db = CreateDummyDbContext(baseNow);
+        var repo = CreateRealRepo(session, dbOverride: db);
+
+        // Seed valid prior ActualResult and CurrentCalculationId with default AutoDetectChangesEnabled = true.
+        var compBoil = await repo.CompleteStepAsync(
+            ownerId,
+            new PreparedCompleteBrewSessionStep(
+                $"autodetect-seed-{sessionStatus}",
+                validHash,
+                sessionId,
+                boilStepId,
+                4L,
+                2L,
+                initialEnd,
+                null,
+                null
+            )
+        );
+        Assert.True(compBoil.IsSuccess, $"Unexpected seed error: {compBoil.Error}");
+        var priorCalcId = session.Sessions[0].CurrentCalculationId!.Value;
+        var priorCalc = Assert.Single(session.Calculations);
+        Assert.Equal(priorCalcId, priorCalc.Id);
+        Assert.Equal("ActualResult", priorCalc.Scope);
+        var priorIbu = priorCalc.Ibu!.Value;
+
+        if (string.Equals(sessionStatus, "Cancelled", StringComparison.Ordinal))
+        {
+            session.Sessions[0].Status = "Cancelled";
+            session.Sessions[0].CancelledAt = baseNow;
+        }
+
+        // Attach an unrelated clean entity; tracker must remain clean and unchanged on rejection.
+        var unrelatedSession = new BrewSessionRow
+        {
+            Id = Guid.NewGuid(),
+            UserId = ownerId,
+            BrewPlanId = Guid.NewGuid(),
+            PlanRevisionId = Guid.NewGuid(),
+            Name = "Unrelated Clean",
+            Status = "Brewing",
+            CreatedAt = baseNow,
+            UpdatedAt = baseNow,
+            ConcurrencyVersion = 1L,
+        };
+        db.Attach(unrelatedSession);
+        Assert.False(db.ChangeTracker.HasChanges());
+        Assert.Single(db.ChangeTracker.Entries());
+
+        var beforeWorking = session.CaptureSnapshot();
+        var beforeDurable = session.ReadDurableSnapshot();
+        var beginsBefore = session.BeginCount;
+        var flushesBefore = session.FlushCount;
+        var commitsBefore = session.CommitCount;
+        var rollbacksBefore = session.RollbackCount;
+        var priorSessionVersion = session.Sessions[0].ConcurrencyVersion;
+        var priorStepVersion = session.Steps.Single(s => s.Id == boilStepId).ConcurrencyVersion;
+
+        var correctCmd = new PreparedCorrectBrewSessionStepTiming(
+            $"autodetect-correct-{sessionStatus}",
+            validHash,
+            sessionId,
+            boilStepId,
+            priorSessionVersion,
+            priorStepVersion,
+            default,
+            BrewSessionFieldPatch<DateTimeOffset>.Of(extendedEnd),
+            "Extend boil end"
+        );
+
+        db.ChangeTracker.AutoDetectChangesEnabled = false;
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            repo.CorrectStepTimingAsync(ownerId, correctCmd)
+        );
+        Assert.Contains("AutoDetectChangesEnabled", ex.Message, StringComparison.Ordinal);
+        Assert.False(db.ChangeTracker.AutoDetectChangesEnabled);
+        Assert.Equal(beginsBefore, session.BeginCount);
+        Assert.Equal(flushesBefore, session.FlushCount);
+        Assert.Equal(commitsBefore, session.CommitCount);
+        Assert.Equal(rollbacksBefore, session.RollbackCount);
+        StepRecalculationTestStore.AssertSnapshotsEqual(beforeWorking, session.CaptureSnapshot());
+        StepRecalculationTestStore.AssertSnapshotsEqual(
+            beforeDurable,
+            session.ReadDurableSnapshot()
+        );
+        Assert.Equal(priorCalcId, session.Sessions[0].CurrentCalculationId);
+        Assert.Equal(priorSessionVersion, session.Sessions[0].ConcurrencyVersion);
+        Assert.Equal(
+            priorStepVersion,
+            session.Steps.Single(s => s.Id == boilStepId).ConcurrencyVersion
+        );
+        Assert.Equal(initialEnd, session.Steps.Single(s => s.Id == boilStepId).ActualEndAt);
+
+        var entryAfterReject = Assert.Single(db.ChangeTracker.Entries());
+        Assert.Same(unrelatedSession, entryAfterReject.Entity);
+        Assert.Equal(EntityState.Unchanged, entryAfterReject.State);
+        Assert.False(db.ChangeTracker.HasChanges());
+
+        // Re-enable explicitly and retry the exact same valid command on the same UoW.
+        db.ChangeTracker.AutoDetectChangesEnabled = true;
+        var retry = await repo.CorrectStepTimingAsync(ownerId, correctCmd);
+        Assert.True(retry.IsSuccess, $"Unexpected retry error: {retry.Error}");
+        Assert.Equal(commitsBefore + 1, session.CommitCount);
+        Assert.Equal(priorSessionVersion + 1L, session.Sessions[0].ConcurrencyVersion);
+
+        var updatedStep = session.Steps.Single(s => s.Id == boilStepId);
+        Assert.Equal(priorStepVersion + 1L, updatedStep.ConcurrencyVersion);
+        Assert.Equal(boilStart, updatedStep.ActualStartAt);
+        Assert.Equal(extendedEnd, updatedStep.ActualEndAt);
+
+        if (string.Equals(sessionStatus, "Brewing", StringComparison.Ordinal))
+        {
+            Assert.Equal(beforeWorking.Calculations.Length + 1, session.Calculations.Count);
+            var newCalcId = session.Sessions[0].CurrentCalculationId;
+            Assert.NotNull(newCalcId);
+            Assert.NotEqual(priorCalcId, newCalcId.Value);
+            var newCalc = session.Calculations.Single(c => c.Id == newCalcId.Value);
+            Assert.Equal("ActualResult", newCalc.Scope);
+            Assert.Equal(priorSessionVersion + 1L, newCalc.SessionVersion);
+            Assert.True(newCalc.Ibu > priorIbu);
+        }
+        else
+        {
+            Assert.Equal(beforeWorking.Calculations.Length, session.Calculations.Count);
+            Assert.Null(session.Sessions[0].CurrentCalculationId);
+        }
+
+        var durableAfterRetry = session.ReadDurableSnapshot();
+        var durableSession = durableAfterRetry.Sessions.Single(s => s.Id == sessionId);
+        Assert.Equal(priorSessionVersion + 1L, durableSession.ConcurrencyVersion);
+        Assert.Equal(session.Sessions[0].CurrentCalculationId, durableSession.CurrentCalculationId);
+
+        var entryAfterRetry = Assert.Single(db.ChangeTracker.Entries());
+        Assert.Same(unrelatedSession, entryAfterRetry.Entity);
+        Assert.Equal(EntityState.Unchanged, entryAfterRetry.State);
+    }
+
     [Fact]
     public async Task StartSessionAsync_shortfall_preview_rolls_back_cleanly_without_flush_or_commit()
     {
