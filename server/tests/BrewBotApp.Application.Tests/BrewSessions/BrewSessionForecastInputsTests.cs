@@ -46,6 +46,8 @@ public sealed class BrewSessionForecastInputsTests
 
             Assert.True(result.IsSuccess);
             var forecast = result.Value!;
+            Assert.Equal(1, spyCalc.SummaryCallCount);
+            Assert.Equal(0, spyCalc.BitternessCallCount);
             Assert.Equal(25000.5m, spyCalc.LastSummaryRequest!.PreBoilVolumeMl);
             Assert.Null(spyCalc.LastSummaryRequest.BoilGravitySg);
             Assert.Null(spyCalc.LastSummaryRequest.BoilGravityBrix);
@@ -1363,6 +1365,280 @@ public sealed class BrewSessionForecastInputsTests
         Assert.Empty(restored.ExcludedUsageIds);
     }
 
+    [Fact]
+    public async Task Hops_only_forecast_calculates_independent_bitterness_for_sg_brix_and_rager()
+    {
+        var hop = CreateHopUsage();
+        var independentCalc = new BrewRecipeAndBatchCalculator();
+        var expectedHopInput = new HopAdditionInput(
+            hop.UsageId.ToString("D"),
+            hop.OriginalName,
+            MassG: 30m,
+            AlphaAcidPercent: 6.5m,
+            BoilTime: TimeSpan.FromMinutes(60),
+            HopForm: HopForm.Pellet
+        );
+
+        var expectedSgTinseth = independentCalc
+            .CalculateBitterness(
+                new BitternessRequest(
+                    BatchVolumeMl: 20000m,
+                    HopAdditions: [expectedHopInput],
+                    BoilGravitySg: 1.050m,
+                    IbuMethod: IbuMethod.Tinseth
+                )
+            )
+            .Data!.TotalIbu.Value;
+        var expectedBrixTinseth = independentCalc
+            .CalculateBitterness(
+                new BitternessRequest(
+                    BatchVolumeMl: 20000m,
+                    HopAdditions: [expectedHopInput],
+                    BoilGravityBrix: 12.4m,
+                    IbuMethod: IbuMethod.Tinseth
+                )
+            )
+            .Data!.TotalIbu.Value;
+        var expectedSgRager = independentCalc
+            .CalculateBitterness(
+                new BitternessRequest(
+                    BatchVolumeMl: 20000m,
+                    HopAdditions: [expectedHopInput],
+                    BoilGravitySg: 1.050m,
+                    IbuMethod: IbuMethod.Rager
+                )
+            )
+            .Data!.TotalIbu.Value;
+
+        var cases = new (
+            BrewSessionActualForecastQuery Query,
+            decimal ExpectedIbu,
+            string ExpectedMethod
+        )[]
+        {
+            (
+                new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.050m),
+                expectedSgTinseth!.Value,
+                "Tinseth"
+            ),
+            (
+                new BrewSessionActualForecastQuery(sessionId, BoilGravityBrix: 12.4m),
+                expectedBrixTinseth!.Value,
+                "Tinseth"
+            ),
+            (
+                new BrewSessionActualForecastQuery(
+                    sessionId,
+                    BoilGravitySg: 1.050m,
+                    IbuMethod: "Rager"
+                ),
+                expectedSgRager!.Value,
+                "Rager"
+            ),
+        };
+
+        foreach (var (query, expectedIbu, expectedMethod) in cases)
+        {
+            var spy = new SpyRecipeCalculator();
+            var sut = CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(CreateSource([hop], yeastAttenuation: 76m)),
+                spy
+            );
+
+            var res = await sut.ForecastActualCompositionAsync(query);
+            Assert.True(res.IsSuccess);
+            var forecast = res.Value!;
+
+            Assert.True(expectedIbu > 0m);
+            Assert.Equal(expectedIbu, forecast.PredictedIbu);
+            Assert.Equal(expectedMethod, forecast.IbuMethod);
+            Assert.False(forecast.IsBitternessIncomplete);
+            Assert.Empty(forecast.ExcludedUsageIds);
+            Assert.DoesNotContain(DiagnosticCodes.EmptyCollection, forecast.Diagnostics);
+            Assert.Null(forecast.PredictedIntoFermenterMl);
+            Assert.Null(forecast.PredictedPostBoilMl);
+            Assert.Null(forecast.VolumeDeltaFromPlanMl);
+            Assert.Null(forecast.TargetOgSg);
+            Assert.Null(forecast.TargetOgBrix);
+            Assert.Null(forecast.OgAtOriginalVolumeSg);
+            Assert.Null(forecast.OgAtOriginalVolumeBrix);
+            Assert.Null(forecast.PredictedFgSg);
+            Assert.Null(forecast.PredictedFgBrix);
+            Assert.Null(forecast.PredictedAbvPercent);
+            Assert.Null(forecast.PredictedColorEbc);
+            Assert.Contains(
+                forecast.Assumptions,
+                a => a.Key == $"HopTiming:{hop.UsageId}" && a.Value == "Boil 3600 s"
+            );
+            Assert.Equal(0, spy.SummaryCallCount);
+            Assert.Equal(1, spy.BitternessCallCount);
+            Assert.Equal(20000m, spy.LastBitternessRequest!.BatchVolumeMl);
+        }
+    }
+
+    [Fact]
+    public async Task Hops_only_forecast_preserves_selected_gravity_and_explicit_override_precedence()
+    {
+        var hop = CreateHopUsage();
+        var measId = Guid.Parse("55555555-5555-5555-5555-555555555571");
+        var mRevId = Guid.Parse("66666666-6666-6666-6666-666666666671");
+        var selectedGravity = new BrewSessionForecastMeasurement(
+            measId,
+            mRevId,
+            new BrewMeasurementCorrectionInput(
+                mRevId,
+                "Density",
+                RawValue: 1.040m,
+                RawUnit: "SG",
+                Method: "Hydrometer",
+                Stage: "PreBoil",
+                FermentationContext: "BeforeAlcohol",
+                TemperatureC: 60m,
+                InstrumentOffset: 0m,
+                InstrumentOffsetUnit: "SG",
+                CalibrationTemperatureC: 20m,
+                WortCorrectionFactor: null
+            )
+        );
+        var corrService = new BrewMeasurementCorrectionService(
+            new MeasurementCorrectionCalculator(),
+            new UnitConversionCalculator()
+        );
+        var correctedSg = corrService
+            .ComputeCorrection(selectedGravity.Input)
+            .CorrectedValue!.Value;
+        Assert.True(correctedSg > 1.040m);
+
+        var independentCalc = new BrewRecipeAndBatchCalculator();
+        var expectedHop = new HopAdditionInput(
+            hop.UsageId.ToString("D"),
+            hop.OriginalName,
+            30m,
+            6.5m,
+            TimeSpan.FromMinutes(60),
+            HopForm.Pellet
+        );
+        var expectedSelectedIbu = independentCalc
+            .CalculateBitterness(
+                new BitternessRequest(20000m, [expectedHop], BoilGravitySg: correctedSg)
+            )
+            .Data!.TotalIbu.Value;
+        var expectedExplicitIbu = independentCalc
+            .CalculateBitterness(
+                new BitternessRequest(20000m, [expectedHop], BoilGravitySg: 1.060m)
+            )
+            .Data!.TotalIbu.Value;
+
+        var source = CreateSource([hop], yeastAttenuation: 76m) with
+        {
+            SelectedPreBoilGravity = selectedGravity,
+        };
+
+        var selectedSpy = new SpyRecipeCalculator();
+        var selectedRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(source),
+                selectedSpy,
+                corrService
+            )
+            .ForecastActualCompositionAsync(new BrewSessionActualForecastQuery(sessionId));
+        Assert.True(selectedRes.IsSuccess);
+        Assert.Equal(expectedSelectedIbu, selectedRes.Value!.PredictedIbu);
+        Assert.False(selectedRes.Value.IsBitternessIncomplete);
+        Assert.DoesNotContain(DiagnosticCodes.EmptyCollection, selectedRes.Value.Diagnostics);
+        Assert.Contains(
+            selectedRes.Value.Assumptions,
+            a => a.Key == "BoilGravitySg" && a.Source == "SelectedMeasurement"
+        );
+        Assert.Equal(0, selectedSpy.SummaryCallCount);
+        Assert.Equal(1, selectedSpy.BitternessCallCount);
+        Assert.Equal(correctedSg, selectedSpy.LastBitternessRequest!.BoilGravitySg);
+
+        var explicitSpy = new SpyRecipeCalculator();
+        var explicitRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(source),
+                explicitSpy,
+                corrService
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.060m)
+            );
+        Assert.True(explicitRes.IsSuccess);
+        Assert.Equal(expectedExplicitIbu, explicitRes.Value!.PredictedIbu);
+        Assert.False(explicitRes.Value.IsBitternessIncomplete);
+        Assert.DoesNotContain(DiagnosticCodes.EmptyCollection, explicitRes.Value.Diagnostics);
+        Assert.Contains(
+            explicitRes.Value.Assumptions,
+            a => a.Key == "BoilGravitySg" && a.Source == "ExplicitInput"
+        );
+        Assert.Equal(0, explicitSpy.SummaryCallCount);
+        Assert.Equal(1, explicitSpy.BitternessCallCount);
+        Assert.Equal(1.060m, explicitSpy.LastBitternessRequest!.BoilGravitySg);
+    }
+
+    [Fact]
+    public async Task Hops_only_forecast_without_gravity_or_with_only_pre_boil_volume_reports_missing_boil_gravity()
+    {
+        var hop = CreateHopUsage();
+        var queries = new[]
+        {
+            new BrewSessionActualForecastQuery(sessionId),
+            new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
+        };
+
+        foreach (var query in queries)
+        {
+            var spy = new SpyRecipeCalculator();
+            var res = await CreateSut(
+                    ownerId,
+                    new SpyAnalysisReadRepo(CreateSource([hop], yeastAttenuation: 76m)),
+                    spy
+                )
+                .ForecastActualCompositionAsync(query);
+
+            Assert.True(res.IsSuccess);
+            var forecast = res.Value!;
+            Assert.Null(forecast.PredictedIbu);
+            Assert.True(forecast.IsBitternessIncomplete);
+            Assert.Contains(DiagnosticCodes.MissingBoilGravity, forecast.Diagnostics);
+            Assert.DoesNotContain(DiagnosticCodes.EmptyCollection, forecast.Diagnostics);
+            Assert.DoesNotContain(forecast.Assumptions, a => a.Key == "DerivedBoilGravitySg");
+            Assert.Equal(0, spy.SummaryCallCount);
+            Assert.Equal(1, spy.BitternessCallCount);
+        }
+    }
+
+    [Fact]
+    public async Task Hops_only_forecast_with_missing_alpha_acid_alongside_good_hop_withholds_partial_ibu()
+    {
+        var goodHop = CreateHopUsage();
+        var missingAaHop = CreateHopUsage() with { AlphaAcidPercent = null };
+
+        var spy = new SpyRecipeCalculator();
+        var res = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource([goodHop, missingAaHop], yeastAttenuation: 76m)
+                ),
+                spy
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.050m)
+            );
+
+        Assert.True(res.IsSuccess);
+        var forecast = res.Value!;
+        Assert.Null(forecast.PredictedIbu);
+        Assert.True(forecast.IsBitternessIncomplete);
+        Assert.Single(forecast.ExcludedUsageIds, id => id == missingAaHop.UsageId);
+        Assert.Contains($"UnknownHopAlphaAcid:{missingAaHop.UsageId}", forecast.Diagnostics);
+        Assert.DoesNotContain(DiagnosticCodes.EmptyCollection, forecast.Diagnostics);
+        Assert.Equal(0, spy.SummaryCallCount);
+        Assert.Equal(1, spy.BitternessCallCount);
+    }
+
     private static BrewSessionForecastUsageInput CreateMaltUsage(decimal amountG) =>
         new(
             Guid.NewGuid(),
@@ -1519,7 +1795,10 @@ public sealed class BrewSessionForecastInputsTests
     {
         private readonly BrewRecipeAndBatchCalculator inner = new();
 
+        public int SummaryCallCount { get; private set; }
+        public int BitternessCallCount { get; private set; }
         public RecipeSummaryRequest? LastSummaryRequest { get; private set; }
+        public BitternessRequest? LastBitternessRequest { get; private set; }
 
         public CalculationResult<OriginalGravityData> CalculateOriginalGravity(
             OriginalGravityRequest request
@@ -1529,8 +1808,12 @@ public sealed class BrewSessionForecastInputsTests
             BatchRecalculationRequest request
         ) => this.inner.RecalculateBatchForGrainBillChange(request);
 
-        public CalculationResult<BitternessData> CalculateBitterness(BitternessRequest request) =>
-            this.inner.CalculateBitterness(request);
+        public CalculationResult<BitternessData> CalculateBitterness(BitternessRequest request)
+        {
+            this.BitternessCallCount++;
+            this.LastBitternessRequest = request;
+            return this.inner.CalculateBitterness(request);
+        }
 
         public CalculationResult<ColorData> CalculateColor(ColorRequest request) =>
             this.inner.CalculateColor(request);
@@ -1557,6 +1840,7 @@ public sealed class BrewSessionForecastInputsTests
             RecipeSummaryRequest request
         )
         {
+            this.SummaryCallCount++;
             this.LastSummaryRequest = request;
             return this.inner.CalculateRecipeSummary(request);
         }

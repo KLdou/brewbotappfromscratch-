@@ -497,95 +497,96 @@ public static class BrewSessionActualForecastCalculator
 
                 AppendAppliedInputAssumptions(query, source, resolvedInputs, assumptions);
 
-                var summary = recipeCalculator.CalculateRecipeSummary(
-                    new RecipeSummaryRequest(
-                        TargetVolumeMl: summaryVolumeMl.Value,
-                        Fermentables: fermentables,
-                        HopAdditions: hops,
-                        EfficiencyPercent: effectiveEff,
-                        EfficiencyBasis: effBasisEnum,
-                        EfficiencySource: effAssumptionSource,
-                        KettleLossMl: kettleLossMl,
-                        BoilGravitySg: resolvedInputs.BoilGravitySg,
-                        BoilGravityBrix: resolvedInputs.BoilGravityBrix,
-                        PreBoilVolumeMl: hasSkippedFermentableMass
-                            ? null
-                            : resolvedInputs.PreBoilVolumeMl,
-                        YeastApparentAttenuationPercent: effectiveAttenuation,
-                        IbuMethod: ibuMethodEnum
-                    )
-                );
-
-                AppendAssumptions(
-                    summary.Assumptions,
-                    assumptions,
-                    skipParameterName: recordedAttenuationAssumption
-                        ? "YeastApparentAttenuationPercent"
-                        : null
-                );
-                AppendDiagnosticCodes(summary.Errors, diagnostics);
-                AppendDiagnosticCodes(summary.MissingInputs, diagnostics);
-                AppendDiagnosticCodes(summary.Warnings, diagnostics);
-
-                if (summary.Data is { } summaryData)
+                if (fermentables.Count > 0)
                 {
-                    if (summaryData.Color is not null)
-                    {
-                        predictedColor = GetKnownMetric(summaryData.Color.Ebc);
-                    }
+                    var summary = recipeCalculator.CalculateRecipeSummary(
+                        new RecipeSummaryRequest(
+                            TargetVolumeMl: summaryVolumeMl.Value,
+                            Fermentables: fermentables,
+                            HopAdditions: hops,
+                            EfficiencyPercent: effectiveEff,
+                            EfficiencyBasis: effBasisEnum,
+                            EfficiencySource: effAssumptionSource,
+                            KettleLossMl: kettleLossMl,
+                            BoilGravitySg: resolvedInputs.BoilGravitySg,
+                            BoilGravityBrix: resolvedInputs.BoilGravityBrix,
+                            PreBoilVolumeMl: hasSkippedFermentableMass
+                                ? null
+                                : resolvedInputs.PreBoilVolumeMl,
+                            YeastApparentAttenuationPercent: effectiveAttenuation,
+                            IbuMethod: ibuMethodEnum
+                        )
+                    );
 
-                    if (summaryData.Bitterness is { } bitterness)
+                    AppendAssumptions(
+                        summary.Assumptions,
+                        assumptions,
+                        skipParameterName: recordedAttenuationAssumption
+                            ? "YeastApparentAttenuationPercent"
+                            : null
+                    );
+                    AppendDiagnosticCodes(summary.Errors, diagnostics);
+                    AppendDiagnosticCodes(summary.MissingInputs, diagnostics);
+                    AppendDiagnosticCodes(summary.Warnings, diagnostics);
+
+                    if (summary.Data is { } summaryData)
                     {
-                        var hasExcludedBitternessHops = false;
-                        foreach (var exId in bitterness.ExcludedHopIds)
+                        if (summaryData.Color is not null)
                         {
-                            hasExcludedBitternessHops = true;
-                            if (
-                                Guid.TryParse(exId, out var parsed)
-                                && actualUsageIds.Contains(parsed)
-                            )
-                            {
-                                AddUniqueId(excludedIds, parsed);
-                            }
+                            predictedColor = GetKnownMetric(summaryData.Color.Ebc);
                         }
 
+                        predictedIbu = ApplyBitternessResult(
+                            summaryData.Bitterness,
+                            actualUsageIds,
+                            excludedIds,
+                            hasRelevantHops,
+                            ref isBitternessIncomplete
+                        );
+
+                        var hasCalculatedOriginalGravity =
+                            !hasSkippedFermentableMass
+                            && summaryData.OriginalGravity?.OriginalGravitySg.Status
+                                == MetricStatus.Calculated;
                         if (
-                            hasRelevantHops
-                            && (
-                                hasExcludedBitternessHops
-                                || bitterness.TotalIbu.Status != MetricStatus.Calculated
-                            )
+                            hasCalculatedOriginalGravity
+                            && summaryData.FermentationAndAlcohol is { } fa
                         )
                         {
-                            isBitternessIncomplete = true;
-                        }
-
-                        if (!isBitternessIncomplete)
-                        {
-                            predictedIbu = GetKnownMetric(bitterness.TotalIbu);
+                            predictedFgSg = GetKnownMetric(fa.PredictedFinalGravitySg);
+                            predictedFgBrix = GetKnownMetric(fa.PredictedFinalGravityBrix);
+                            predictedAbv = GetKnownMetric(fa.AbvPercent);
                         }
                     }
                     else if (hasRelevantHops)
                     {
                         isBitternessIncomplete = true;
                     }
-
-                    var hasCalculatedOriginalGravity =
-                        !hasSkippedFermentableMass
-                        && summaryData.OriginalGravity?.OriginalGravitySg.Status
-                            == MetricStatus.Calculated;
-                    if (
-                        hasCalculatedOriginalGravity && summaryData.FermentationAndAlcohol is { } fa
-                    )
-                    {
-                        predictedFgSg = GetKnownMetric(fa.PredictedFinalGravitySg);
-                        predictedFgBrix = GetKnownMetric(fa.PredictedFinalGravityBrix);
-                        predictedAbv = GetKnownMetric(fa.AbvPercent);
-                    }
                 }
-                else if (hasRelevantHops)
+                else
                 {
-                    isBitternessIncomplete = true;
+                    var bitternessResult = recipeCalculator.CalculateBitterness(
+                        new BitternessRequest(
+                            BatchVolumeMl: summaryVolumeMl.Value,
+                            HopAdditions: hops,
+                            BoilGravitySg: resolvedInputs.BoilGravitySg,
+                            BoilGravityBrix: resolvedInputs.BoilGravityBrix,
+                            IbuMethod: ibuMethodEnum
+                        )
+                    );
+
+                    AppendAssumptions(bitternessResult.Assumptions, assumptions);
+                    AppendDiagnosticCodes(bitternessResult.Errors, diagnostics);
+                    AppendDiagnosticCodes(bitternessResult.MissingInputs, diagnostics);
+                    AppendDiagnosticCodes(bitternessResult.Warnings, diagnostics);
+
+                    predictedIbu = ApplyBitternessResult(
+                        bitternessResult.Data,
+                        actualUsageIds,
+                        excludedIds,
+                        hasRelevantHops,
+                        ref isBitternessIncomplete
+                    );
                 }
             }
             else
@@ -1182,6 +1183,45 @@ public static class BrewSessionActualForecastCalculator
                 target.Add(diagnostic.Code);
             }
         }
+    }
+
+    private static decimal? ApplyBitternessResult(
+        BitternessData? bitterness,
+        HashSet<Guid> actualUsageIds,
+        List<Guid> excludedIds,
+        bool hasRelevantHops,
+        ref bool isBitternessIncomplete
+    )
+    {
+        if (bitterness is null)
+        {
+            if (hasRelevantHops)
+            {
+                isBitternessIncomplete = true;
+            }
+
+            return null;
+        }
+
+        var hasExcludedBitternessHops = false;
+        foreach (var exId in bitterness.ExcludedHopIds)
+        {
+            hasExcludedBitternessHops = true;
+            if (Guid.TryParse(exId, out var parsed) && actualUsageIds.Contains(parsed))
+            {
+                AddUniqueId(excludedIds, parsed);
+            }
+        }
+
+        if (
+            hasRelevantHops
+            && (hasExcludedBitternessHops || bitterness.TotalIbu.Status != MetricStatus.Calculated)
+        )
+        {
+            isBitternessIncomplete = true;
+        }
+
+        return !isBitternessIncomplete ? GetKnownMetric(bitterness.TotalIbu) : null;
     }
 
     private static decimal? GetKnownMetric(CalculatedMetric<decimal> metric) =>

@@ -192,8 +192,9 @@ public sealed class BrewSessionForecastVolumeTests
             new BrewSessionActualForecastQuery(sessionId),
             spyOk
         );
-        Assert.Equal(1, spyOk.SummaryCallCount);
-        Assert.Equal(20000m, spyOk.LastSummaryRequest!.TargetVolumeMl);
+        Assert.Equal(0, spyOk.SummaryCallCount);
+        Assert.Equal(1, spyOk.BitternessCallCount);
+        Assert.Equal(20000m, spyOk.LastBitternessRequest!.BatchVolumeMl);
 
         var spyUnsafe = new SpyCalc();
         var unsafeSrc = CreateSource(
@@ -209,6 +210,7 @@ public sealed class BrewSessionForecastVolumeTests
             spyUnsafe
         );
         Assert.Equal(0, spyUnsafe.SummaryCallCount);
+        Assert.Equal(0, spyUnsafe.BitternessCallCount);
         Assert.Contains("SummaryVolumeUnavailable", unsafeRes.Diagnostics);
     }
 
@@ -496,8 +498,10 @@ public sealed class BrewSessionForecastVolumeTests
         private readonly BrewRecipeAndBatchCalculator inner = new();
 
         public int SummaryCallCount { get; private set; }
+        public int BitternessCallCount { get; private set; }
         public BatchRecalculationRequest? LastBatchRequest { get; private set; }
         public RecipeSummaryRequest? LastSummaryRequest { get; private set; }
+        public BitternessRequest? LastBitternessRequest { get; private set; }
 
         public CalculationResult<OriginalGravityData> CalculateOriginalGravity(
             OriginalGravityRequest request
@@ -511,8 +515,12 @@ public sealed class BrewSessionForecastVolumeTests
             return this.inner.RecalculateBatchForGrainBillChange(request);
         }
 
-        public CalculationResult<BitternessData> CalculateBitterness(BitternessRequest request) =>
-            this.inner.CalculateBitterness(request);
+        public CalculationResult<BitternessData> CalculateBitterness(BitternessRequest request)
+        {
+            this.BitternessCallCount++;
+            this.LastBitternessRequest = request;
+            return this.inner.CalculateBitterness(request);
+        }
 
         public CalculationResult<ColorData> CalculateColor(ColorRequest request) =>
             this.inner.CalculateColor(request);
