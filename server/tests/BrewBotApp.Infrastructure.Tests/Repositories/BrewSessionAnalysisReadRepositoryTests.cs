@@ -129,6 +129,18 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
                 )
                 .Count
         );
+
+        var sqlSessionVersion = BrewSessionAnalysisReadRepository
+            .BuildSessionConcurrencyVersionQuery(
+                db.Set<BrewSessionRow>(),
+                ownerId,
+                sessionId,
+                includeArchived: false
+            )
+            .ToQueryString();
+        Assert.Contains("brew_session", sqlSessionVersion, StringComparison.Ordinal);
+        Assert.Contains("concurrency_version", sqlSessionVersion, StringComparison.Ordinal);
+        Assert.Contains("archived_at", sqlSessionVersion, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -3808,6 +3820,632 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
         Assert.Equal(81.5m, resolved[uFallback].PlannedWhirlpoolTemperatureC);
     }
 
+    [Fact]
+    public async Task LoadForecastSourceAsync_retries_once_when_usage_and_measurement_commit_mid_read_and_never_mixes_u1_g2()
+    {
+        var op1 = Guid.NewGuid();
+        var op2 = Guid.NewGuid();
+        var op3 = Guid.NewGuid();
+        var u1Id = Guid.NewGuid();
+        var u1RevId = Guid.NewGuid();
+        var u2RevId = Guid.NewGuid();
+        var m1Id = Guid.NewGuid();
+        var g1RevId = Guid.NewGuid();
+        var m2Id = Guid.NewGuid();
+        var g2RevId = Guid.NewGuid();
+
+        var session = new BrewSessionRow
+        {
+            Id = sessionId,
+            UserId = ownerId,
+            BrewPlanId = planId,
+            PlanRevisionId = revId,
+            Status = "Brewing",
+            StartedAt = t0,
+            ConcurrencyVersion = 1L,
+        };
+        var sessions = new List<BrewSessionRow> { session };
+        var usages = new List<BrewIngredientUsageRow>
+        {
+            new()
+            {
+                Id = u1Id,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                CurrentRevisionId = u1RevId,
+                ConcurrencyVersion = 1L,
+            },
+        };
+        var usageRevs = new List<BrewUsageRevisionRow>
+        {
+            new()
+            {
+                Id = u1RevId,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                UsageId = u1Id,
+                RevisionNumber = 1,
+                OperationId = op1,
+                OriginalName = "Pilsner Malt",
+                Amount = 4.0m,
+                Unit = "kg",
+                IngredientKind = "Malt",
+                ExtractPercent = 80m,
+                ExtractBasis = "AsIs",
+                ColorEbc = 4m,
+                IsVoid = false,
+                OccurredAt = t0,
+                CreatedAt = t0,
+            },
+        };
+        var measurements = new List<BrewMeasurementRow>
+        {
+            new()
+            {
+                Id = m1Id,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                Kind = "Density",
+                CurrentRevisionId = g1RevId,
+                ConcurrencyVersion = 1L,
+            },
+        };
+        var measurementRevs = new List<MeasurementRevisionRow>
+        {
+            MakeRev(
+                g1RevId,
+                ownerId,
+                sessionId,
+                m1Id,
+                1,
+                op1,
+                1.040m,
+                "SG",
+                "PreBoil",
+                "Hydrometer",
+                "BeforeAlcohol",
+                isVoid: false,
+                t0,
+                timePrecision: "Instant"
+            ),
+        };
+        var selection = new BrewMeasurementSelectionRow
+        {
+            Id = Guid.NewGuid(),
+            UserId = ownerId,
+            BrewSessionId = sessionId,
+            Role = "PreBoilGravity",
+            MeasurementId = m1Id,
+            OperationId = op1,
+            ConcurrencyVersion = 1L,
+        };
+        var selections = new List<BrewMeasurementSelectionRow> { selection };
+
+        var innerUow = CreateConsistencyInnerUow(
+            sessions,
+            usages,
+            usageRevs,
+            measurements,
+            measurementRevs,
+            selections
+        );
+
+        var simulated = false;
+        var uow = new CountingUnitOfWork(
+            innerUow,
+            onMeasurementQuery: () =>
+            {
+                if (simulated)
+                {
+                    return;
+                }
+
+                simulated = true;
+                // Simulate committed U2 (usage revision + session version bump 1 -> 2)
+                usageRevs.Add(
+                    new BrewUsageRevisionRow
+                    {
+                        Id = u2RevId,
+                        UserId = ownerId,
+                        BrewSessionId = sessionId,
+                        UsageId = u1Id,
+                        RevisionNumber = 2,
+                        OperationId = op2,
+                        OriginalName = "Pilsner Malt",
+                        Amount = 5.5m,
+                        Unit = "kg",
+                        IngredientKind = "Malt",
+                        ExtractPercent = 80m,
+                        ExtractBasis = "AsIs",
+                        ColorEbc = 4m,
+                        IsVoid = false,
+                        OccurredAt = t0.AddMinutes(1),
+                        CreatedAt = t0.AddMinutes(1),
+                    }
+                );
+                usages[0].CurrentRevisionId = u2RevId;
+                usages[0].ConcurrencyVersion = 2L;
+                session.ConcurrencyVersion = 2L;
+                innerUow.RegisterTable(usageRevs);
+
+                // Simulate committed G2 (new measurement + selection + session version bump 2 -> 3)
+                measurements.Add(
+                    new BrewMeasurementRow
+                    {
+                        Id = m2Id,
+                        UserId = ownerId,
+                        BrewSessionId = sessionId,
+                        Kind = "Density",
+                        CurrentRevisionId = g2RevId,
+                        ConcurrencyVersion = 1L,
+                    }
+                );
+                measurementRevs.Add(
+                    MakeRev(
+                        g2RevId,
+                        ownerId,
+                        sessionId,
+                        m2Id,
+                        1,
+                        op3,
+                        1.052m,
+                        "SG",
+                        "PreBoil",
+                        "Hydrometer",
+                        "BeforeAlcohol",
+                        isVoid: false,
+                        t0.AddMinutes(2),
+                        timePrecision: "Instant"
+                    )
+                );
+                selection.MeasurementId = m2Id;
+                selection.OperationId = op3;
+                selection.ConcurrencyVersion = 2L;
+                session.ConcurrencyVersion = 3L;
+                innerUow.RegisterTable(measurements);
+                innerUow.RegisterTable(measurementRevs);
+            }
+        );
+
+        var repo = new BrewSessionAnalysisReadRepository(uow);
+        var res = await repo.LoadForecastSourceAsync(ownerId, sessionId, includeArchived: false);
+
+        Assert.True(res.IsSuccess);
+        Assert.Equal(2, uow.MeasurementSelectionQueryCount);
+        Assert.Equal(0, uow.WriteCount);
+
+        var usage = Assert.Single(res.Value!.Usages);
+        Assert.Equal(u1Id, usage.UsageId);
+        Assert.Equal(u2RevId, usage.RevisionId);
+        Assert.Equal(5.5m, usage.Amount);
+
+        var grav = res.Value.SelectedPreBoilGravity;
+        Assert.NotNull(grav);
+        Assert.Equal(m2Id, grav!.MeasurementId);
+        Assert.Equal(g2RevId, grav.RevisionId);
+        Assert.Equal(1.052m, grav.Input.RawValue);
+        Assert.Equal("SG", grav.Input.RawUnit);
+    }
+
+    [Fact]
+    public async Task LoadForecastSourceAsync_fails_invalid_data_after_two_attempts_when_session_keeps_changing()
+    {
+        var op1 = Guid.NewGuid();
+        var u1Id = Guid.NewGuid();
+        var u1RevId = Guid.NewGuid();
+        var m1Id = Guid.NewGuid();
+        var g1RevId = Guid.NewGuid();
+
+        var session = new BrewSessionRow
+        {
+            Id = sessionId,
+            UserId = ownerId,
+            BrewPlanId = planId,
+            PlanRevisionId = revId,
+            Status = "Brewing",
+            StartedAt = t0,
+            ConcurrencyVersion = 1L,
+        };
+        var innerUow = CreateConsistencyInnerUow(
+            [session],
+            [
+                new BrewIngredientUsageRow
+                {
+                    Id = u1Id,
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    CurrentRevisionId = u1RevId,
+                    ConcurrencyVersion = 1L,
+                },
+            ],
+            [
+                new BrewUsageRevisionRow
+                {
+                    Id = u1RevId,
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    UsageId = u1Id,
+                    RevisionNumber = 1,
+                    OperationId = op1,
+                    OriginalName = "Pilsner Malt",
+                    Amount = 4.0m,
+                    Unit = "kg",
+                    IngredientKind = "Malt",
+                    IsVoid = false,
+                    OccurredAt = t0,
+                    CreatedAt = t0,
+                },
+            ],
+            [
+                new BrewMeasurementRow
+                {
+                    Id = m1Id,
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    Kind = "Density",
+                    CurrentRevisionId = g1RevId,
+                    ConcurrencyVersion = 1L,
+                },
+            ],
+            [
+                MakeRev(
+                    g1RevId,
+                    ownerId,
+                    sessionId,
+                    m1Id,
+                    1,
+                    op1,
+                    1.040m,
+                    "SG",
+                    "PreBoil",
+                    "Hydrometer",
+                    "BeforeAlcohol",
+                    isVoid: false,
+                    t0,
+                    timePrecision: "Instant"
+                ),
+            ],
+            [
+                new BrewMeasurementSelectionRow
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    Role = "PreBoilGravity",
+                    MeasurementId = m1Id,
+                    OperationId = op1,
+                    ConcurrencyVersion = 1L,
+                },
+            ]
+        );
+
+        var uow = new CountingUnitOfWork(
+            innerUow,
+            onMeasurementQuery: () => session.ConcurrencyVersion++
+        );
+
+        var repo = new BrewSessionAnalysisReadRepository(uow);
+        var res = await repo.LoadForecastSourceAsync(ownerId, sessionId, includeArchived: false);
+
+        Assert.False(res.IsSuccess);
+        Assert.Equal(new QueryError(QueryFailureKind.InvalidData, "BrewSessionId"), res.Error);
+        Assert.Null(res.Value);
+        Assert.Equal(2, uow.MeasurementSelectionQueryCount);
+        Assert.Equal(0, uow.WriteCount);
+    }
+
+    [Fact]
+    public async Task LoadForecastSourceAsync_returns_not_found_when_session_archived_or_deleted_mid_read()
+    {
+        // Case 1: Session archived mid-read with includeArchived = false (even with version bump).
+        var archiveSession = new BrewSessionRow
+        {
+            Id = sessionId,
+            UserId = ownerId,
+            BrewPlanId = planId,
+            PlanRevisionId = revId,
+            Status = "Brewing",
+            StartedAt = t0,
+            ConcurrencyVersion = 1L,
+        };
+        var archiveInner = CreateConsistencyInnerUow([archiveSession], [], [], [], [], []);
+        var archiveUow = new CountingUnitOfWork(
+            archiveInner,
+            onMeasurementQuery: () =>
+            {
+                archiveSession.ArchivedAt = t0.AddMinutes(5);
+                archiveSession.ConcurrencyVersion = 2L;
+            }
+        );
+
+        var archiveRes = await new BrewSessionAnalysisReadRepository(
+            archiveUow
+        ).LoadForecastSourceAsync(ownerId, sessionId, includeArchived: false);
+        Assert.False(archiveRes.IsSuccess);
+        Assert.Equal(new QueryError(QueryFailureKind.NotFound, "BrewSessionId"), archiveRes.Error);
+        Assert.Null(archiveRes.Value);
+        Assert.Equal(1, archiveUow.MeasurementSelectionQueryCount);
+        Assert.Equal(0, archiveUow.WriteCount);
+
+        // Case 2: Session deleted mid-read.
+        var deleteSessions = new List<BrewSessionRow>
+        {
+            new()
+            {
+                Id = sessionId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                Status = "Brewing",
+                StartedAt = t0,
+                ConcurrencyVersion = 1L,
+            },
+        };
+        var deleteInner = CreateConsistencyInnerUow(deleteSessions, [], [], [], [], []);
+        var deleteUow = new CountingUnitOfWork(
+            deleteInner,
+            onMeasurementQuery: () =>
+            {
+                deleteSessions.Clear();
+                deleteInner.RegisterTable(deleteSessions);
+            }
+        );
+
+        var deleteRes = await new BrewSessionAnalysisReadRepository(
+            deleteUow
+        ).LoadForecastSourceAsync(ownerId, sessionId, includeArchived: true);
+        Assert.False(deleteRes.IsSuccess);
+        Assert.Equal(new QueryError(QueryFailureKind.NotFound, "BrewSessionId"), deleteRes.Error);
+        Assert.Null(deleteRes.Value);
+        Assert.Equal(1, deleteUow.MeasurementSelectionQueryCount);
+        Assert.Equal(0, deleteUow.WriteCount);
+    }
+
+    [Fact]
+    public async Task LoadForecastSourceAsync_stable_path_executes_measurements_once_and_ignores_foreign_session_changes()
+    {
+        var op1 = Guid.NewGuid();
+        var u1Id = Guid.NewGuid();
+        var u1RevId = Guid.NewGuid();
+        var m1Id = Guid.NewGuid();
+        var g1RevId = Guid.NewGuid();
+        var foreignSessionId = Guid.NewGuid();
+        var foreignSession = new BrewSessionRow
+        {
+            Id = foreignSessionId,
+            UserId = otherOwnerId,
+            BrewPlanId = planId,
+            PlanRevisionId = revId,
+            Status = "Brewing",
+            StartedAt = t0,
+            ConcurrencyVersion = 1L,
+        };
+        var foreignUsageId = Guid.NewGuid();
+        var foreignRevId = Guid.NewGuid();
+        var usages = new List<BrewIngredientUsageRow>
+        {
+            new()
+            {
+                Id = u1Id,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                CurrentRevisionId = u1RevId,
+                ConcurrencyVersion = 1L,
+            },
+        };
+        var usageRevs = new List<BrewUsageRevisionRow>
+        {
+            new()
+            {
+                Id = u1RevId,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                UsageId = u1Id,
+                RevisionNumber = 1,
+                OperationId = op1,
+                OriginalName = "Pilsner Malt",
+                Amount = 4.0m,
+                Unit = "kg",
+                IngredientKind = "Malt",
+                IsVoid = false,
+                OccurredAt = t0,
+                CreatedAt = t0,
+            },
+        };
+        var innerUow = CreateConsistencyInnerUow(
+            [
+                new BrewSessionRow
+                {
+                    Id = sessionId,
+                    UserId = ownerId,
+                    BrewPlanId = planId,
+                    PlanRevisionId = revId,
+                    Status = "Brewing",
+                    StartedAt = t0,
+                    ConcurrencyVersion = 1L,
+                },
+                foreignSession,
+            ],
+            usages,
+            usageRevs,
+            [
+                new BrewMeasurementRow
+                {
+                    Id = m1Id,
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    Kind = "Density",
+                    CurrentRevisionId = g1RevId,
+                    ConcurrencyVersion = 1L,
+                },
+            ],
+            [
+                MakeRev(
+                    g1RevId,
+                    ownerId,
+                    sessionId,
+                    m1Id,
+                    1,
+                    op1,
+                    1.040m,
+                    "SG",
+                    "PreBoil",
+                    "Hydrometer",
+                    "BeforeAlcohol",
+                    isVoid: false,
+                    t0,
+                    timePrecision: "Instant"
+                ),
+            ],
+            [
+                new BrewMeasurementSelectionRow
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    Role = "PreBoilGravity",
+                    MeasurementId = m1Id,
+                    OperationId = op1,
+                    ConcurrencyVersion = 1L,
+                },
+            ]
+        );
+
+        var foreignUow = new CountingUnitOfWork(innerUow);
+        var foreignRes = await new BrewSessionAnalysisReadRepository(
+            foreignUow
+        ).LoadForecastSourceAsync(otherOwnerId, sessionId, includeArchived: true);
+        Assert.False(foreignRes.IsSuccess);
+        Assert.Equal(new QueryError(QueryFailureKind.NotFound, "BrewSessionId"), foreignRes.Error);
+        Assert.Equal(0, foreignUow.MeasurementSelectionQueryCount);
+        Assert.Equal(0, foreignUow.WriteCount);
+
+        var uow = new CountingUnitOfWork(
+            innerUow,
+            onMeasurementQuery: () =>
+            {
+                foreignSession.ConcurrencyVersion++;
+                usages.Add(
+                    new BrewIngredientUsageRow
+                    {
+                        Id = foreignUsageId,
+                        UserId = otherOwnerId,
+                        BrewSessionId = sessionId,
+                        CurrentRevisionId = foreignRevId,
+                        ConcurrencyVersion = 1L,
+                    }
+                );
+                usageRevs.Add(
+                    new BrewUsageRevisionRow
+                    {
+                        Id = foreignRevId,
+                        UserId = otherOwnerId,
+                        BrewSessionId = sessionId,
+                        UsageId = foreignUsageId,
+                        RevisionNumber = 1,
+                        OperationId = Guid.NewGuid(),
+                        OriginalName = "Foreign Malt",
+                        Amount = 99m,
+                        Unit = "kg",
+                        IngredientKind = "Malt",
+                        IsVoid = false,
+                        OccurredAt = t0,
+                        CreatedAt = t0,
+                    }
+                );
+                innerUow.RegisterTable(usages);
+                innerUow.RegisterTable(usageRevs);
+            }
+        );
+
+        var res = await new BrewSessionAnalysisReadRepository(uow).LoadForecastSourceAsync(
+            ownerId,
+            sessionId,
+            includeArchived: false
+        );
+        Assert.True(res.IsSuccess);
+        Assert.Equal(1, uow.MeasurementSelectionQueryCount);
+        Assert.Equal(0, uow.WriteCount);
+        var usage = Assert.Single(res.Value!.Usages);
+        Assert.Equal(u1Id, usage.UsageId);
+        Assert.Equal(4.0m, usage.Amount);
+        Assert.Equal(m1Id, res.Value.SelectedPreBoilGravity!.MeasurementId);
+        Assert.Equal(g1RevId, res.Value.SelectedPreBoilGravity.RevisionId);
+        Assert.Equal(1.040m, res.Value.SelectedPreBoilGravity.Input.RawValue);
+    }
+
+    [Fact]
+    public async Task LoadForecastSourceAsync_preserves_cancellation_when_version_changes_mid_read()
+    {
+        var session = new BrewSessionRow
+        {
+            Id = sessionId,
+            UserId = ownerId,
+            BrewPlanId = planId,
+            PlanRevisionId = revId,
+            Status = "Brewing",
+            StartedAt = t0,
+            ConcurrencyVersion = 1L,
+        };
+        var innerUow = CreateConsistencyInnerUow([session], [], [], [], [], []);
+        using var cts = new CancellationTokenSource();
+        var uow = new CountingUnitOfWork(
+            innerUow,
+            onMeasurementQuery: () =>
+            {
+                session.ConcurrencyVersion = 2L;
+                cts.Cancel();
+            }
+        );
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            new BrewSessionAnalysisReadRepository(uow).LoadForecastSourceAsync(
+                ownerId,
+                sessionId,
+                includeArchived: false,
+                cts.Token
+            )
+        );
+        Assert.Equal(1, uow.MeasurementSelectionQueryCount);
+        Assert.Equal(0, uow.WriteCount);
+    }
+
+    private static RepositoryTestUnitOfWork CreateConsistencyInnerUow(
+        List<BrewSessionRow> sessions,
+        List<BrewIngredientUsageRow> usages,
+        List<BrewUsageRevisionRow> usageRevs,
+        List<BrewMeasurementRow> measurements,
+        List<MeasurementRevisionRow> measurementRevs,
+        List<BrewMeasurementSelectionRow> selections
+    )
+    {
+        var innerUow = new RepositoryTestUnitOfWork();
+        innerUow.RegisterTable(sessions);
+        innerUow.RegisterTable([
+            new BrewPlanRevisionRow
+            {
+                Id = revId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                RevisionNumber = 1,
+                NameSnapshot = "Consistency Plan",
+                TargetVolumeMl = 20000m,
+                TargetVolumeBasis = "IntoFermenter",
+                EfficiencyPercent = 75m,
+                EfficiencyBasis = "IntoFermenter",
+            },
+        ]);
+        innerUow.RegisterTable(Array.Empty<BrewPlanIngredientRow>());
+        innerUow.RegisterTable(Array.Empty<BrewPlanStepRow>());
+        innerUow.RegisterTable(usages);
+        innerUow.RegisterTable(usageRevs);
+        innerUow.RegisterTable(Array.Empty<IngredientReferenceRow>());
+        innerUow.RegisterTable(measurements);
+        innerUow.RegisterTable(measurementRevs);
+        innerUow.RegisterTable(selections);
+        return innerUow;
+    }
+
     private static BrewPlanIngredientRow MakePlanIngredient(
         Guid id,
         Guid userId,
@@ -3906,10 +4544,14 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
             CreatedAt = observedAt,
         };
 
-    private sealed class CountingUnitOfWork(RepositoryTestUnitOfWork inner) : IUnitOfWork
+    private sealed class CountingUnitOfWork(
+        RepositoryTestUnitOfWork inner,
+        Action? onMeasurementQuery = null
+    ) : IUnitOfWork
     {
         public int MeasurementSelectionQueryCount { get; private set; }
         public int ReferenceQueryCount { get; private set; }
+        public int WriteCount { get; private set; }
 
         public void ResetMeasurementQueryCount() => this.MeasurementSelectionQueryCount = 0;
 
@@ -3929,7 +4571,11 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
             {
                 return inner
                     .GetTable<T>()
-                    .AsTestAsyncQueryable(() => this.MeasurementSelectionQueryCount++);
+                    .AsTestAsyncQueryable(() =>
+                    {
+                        this.MeasurementSelectionQueryCount++;
+                        onMeasurementQuery?.Invoke();
+                    });
             }
 
             if (typeof(T) == typeof(IngredientReferenceRow))
@@ -3941,23 +4587,46 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
         }
 
         public void Add<T>(T entity)
-            where T : class => inner.Add(entity);
+            where T : class
+        {
+            this.WriteCount++;
+            inner.Add(entity);
+        }
 
         public void AddRange<T>(IEnumerable<T> entities)
-            where T : class => inner.AddRange(entities);
+            where T : class
+        {
+            this.WriteCount++;
+            inner.AddRange(entities);
+        }
 
         public void Remove<T>(T entity)
-            where T : class => inner.Remove(entity);
+            where T : class
+        {
+            this.WriteCount++;
+            inner.Remove(entity);
+        }
 
         public void RemoveRange<T>(IEnumerable<T> entities)
-            where T : class => inner.RemoveRange(entities);
+            where T : class
+        {
+            this.WriteCount++;
+            inner.RemoveRange(entities);
+        }
 
-        public Task SaveChangesAsync(CancellationToken cancellationToken = default) =>
-            inner.SaveChangesAsync(cancellationToken);
+        public Task SaveChangesAsync(CancellationToken cancellationToken = default)
+        {
+            this.WriteCount++;
+            return inner.SaveChangesAsync(cancellationToken);
+        }
 
         public Task<IUnitOfWorkTransaction> BeginTransactionAsync(
             CancellationToken cancellationToken = default
-        ) => inner.BeginTransactionAsync(cancellationToken);
+        )
+        {
+            this.WriteCount++;
+            return inner.BeginTransactionAsync(cancellationToken);
+        }
 
         public Task<T> ExecuteAsync<T>(
             Func<IUnitOfWorkScope, CancellationToken, Task<T>> action,

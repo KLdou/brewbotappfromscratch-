@@ -30,6 +30,48 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
         cancellationToken.ThrowIfCancellationRequested();
         ValidateArgs(ownerId, brewSessionId);
 
+        const int maxAttempts = 2;
+        for (var attempt = 0; attempt < maxAttempts; attempt++)
+        {
+            var (result, shouldRetry) = await this.LoadForecastSourceAttemptAsync(
+                ownerId,
+                brewSessionId,
+                includeArchived,
+                cancellationToken
+            );
+            if (!shouldRetry)
+            {
+                return result!;
+            }
+        }
+
+        return QueryResult<BrewSessionForecastSourceContext>.Failure(
+            new QueryError(QueryFailureKind.InvalidData, "BrewSessionId")
+        );
+    }
+
+    internal static IQueryable<long?> BuildSessionConcurrencyVersionQuery(
+        IQueryable<BrewSessionRow> source,
+        Guid ownerId,
+        Guid brewSessionId,
+        bool includeArchived
+    ) =>
+        source
+            .AsNoTracking()
+            .Where(s => s.UserId == ownerId && s.Id == brewSessionId)
+            .Where(s => includeArchived || s.ArchivedAt == null)
+            .Select(s => (long?)s.ConcurrencyVersion);
+
+    private async Task<(
+        QueryResult<BrewSessionForecastSourceContext>? Result,
+        bool ShouldRetry
+    )> LoadForecastSourceAttemptAsync(
+        Guid ownerId,
+        Guid brewSessionId,
+        bool includeArchived,
+        CancellationToken cancellationToken
+    )
+    {
         var session = await this
             .unitOfWork.GetTable<BrewSessionRow>()
             .AsNoTracking()
@@ -41,13 +83,17 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
                 s.Status,
                 s.BrewPlanId,
                 s.PlanRevisionId,
+                s.ConcurrencyVersion,
             })
             .SingleOrDefaultAsync(cancellationToken);
 
         if (session is null)
         {
-            return QueryResult<BrewSessionForecastSourceContext>.Failure(
-                new QueryError(QueryFailureKind.NotFound, "BrewSessionId")
+            return (
+                QueryResult<BrewSessionForecastSourceContext>.Failure(
+                    new QueryError(QueryFailureKind.NotFound, "BrewSessionId")
+                ),
+                false
             );
         }
 
@@ -76,8 +122,11 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
 
         if (revision is null)
         {
-            return QueryResult<BrewSessionForecastSourceContext>.Failure(
-                new QueryError(QueryFailureKind.InvalidData, "PlanRevisionId")
+            return (
+                QueryResult<BrewSessionForecastSourceContext>.Failure(
+                    new QueryError(QueryFailureKind.InvalidData, "PlanRevisionId")
+                ),
+                false
             );
         }
 
@@ -280,29 +329,55 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
         var (selectedPreBoilGravity, selectedPreBoilVolume, measurementDiagnostics) =
             await this.LoadPreBoilMeasurementsAsync(ownerId, session.Id, cancellationToken);
 
-        return QueryResult<BrewSessionForecastSourceContext>.Success(
-            new BrewSessionForecastSourceContext(
+        var currentSessionVersion = await BuildSessionConcurrencyVersionQuery(
+                this.unitOfWork.GetTable<BrewSessionRow>(),
+                ownerId,
                 session.Id,
-                session.Status,
-                session.BrewPlanId,
-                session.PlanRevisionId,
-                revision.NameSnapshot,
-                revision.TargetVolumeMl,
-                revision.TargetVolumeBasis,
-                revision.TargetOgBrix,
-                revision.TargetFgBrix,
-                revision.TargetIbu,
-                revision.TargetColorEbc,
-                revision.TargetAbvPercent,
-                revision.EfficiencyPercent,
-                revision.EfficiencyBasis,
-                PlanKettleLossMl: null,
-                YeastApparentAttenuationPercent: null,
-                forecastUsages,
-                SelectedPreBoilGravity: selectedPreBoilGravity,
-                SelectedPreBoilVolume: selectedPreBoilVolume,
-                MeasurementDiagnostics: measurementDiagnostics
+                includeArchived
             )
+            .SingleOrDefaultAsync(cancellationToken);
+
+        if (!currentSessionVersion.HasValue)
+        {
+            return (
+                QueryResult<BrewSessionForecastSourceContext>.Failure(
+                    new QueryError(QueryFailureKind.NotFound, "BrewSessionId")
+                ),
+                false
+            );
+        }
+
+        if (currentSessionVersion.Value != session.ConcurrencyVersion)
+        {
+            return (null, true);
+        }
+
+        return (
+            QueryResult<BrewSessionForecastSourceContext>.Success(
+                new BrewSessionForecastSourceContext(
+                    session.Id,
+                    session.Status,
+                    session.BrewPlanId,
+                    session.PlanRevisionId,
+                    revision.NameSnapshot,
+                    revision.TargetVolumeMl,
+                    revision.TargetVolumeBasis,
+                    revision.TargetOgBrix,
+                    revision.TargetFgBrix,
+                    revision.TargetIbu,
+                    revision.TargetColorEbc,
+                    revision.TargetAbvPercent,
+                    revision.EfficiencyPercent,
+                    revision.EfficiencyBasis,
+                    PlanKettleLossMl: null,
+                    YeastApparentAttenuationPercent: null,
+                    forecastUsages,
+                    SelectedPreBoilGravity: selectedPreBoilGravity,
+                    SelectedPreBoilVolume: selectedPreBoilVolume,
+                    MeasurementDiagnostics: measurementDiagnostics
+                )
+            ),
+            false
         );
     }
 
