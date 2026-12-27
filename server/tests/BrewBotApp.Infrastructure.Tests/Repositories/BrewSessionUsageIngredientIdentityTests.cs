@@ -325,6 +325,208 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         Assert.Empty(session.Allocations);
     }
 
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("foreign-owner")]
+    [InlineData("other-plan")]
+    [InlineData("previous-revision")]
+    public async Task AssumedAvailable_rejects_seeded_foreign_or_stale_revision_PlanIngredientId_and_accepts_own_frozen_line(
+        string lineScenario
+    )
+    {
+        var foreignOwnerPlanId = Guid.Parse("77777777-7777-7777-7777-777777777791");
+        var foreignOwnerPlanRevId = Guid.Parse("66666666-6666-6666-6666-666666666691");
+        var otherPlanId = Guid.Parse("77777777-7777-7777-7777-777777777792");
+        var otherPlanRevId = Guid.Parse("66666666-6666-6666-6666-666666666692");
+        var previousPlanRevId = Guid.Parse("66666666-6666-6666-6666-666666666690");
+
+        var session = CreateStandardSession("Brewing", concurrencyVersion: 1L);
+        session.CanonicalIngredients.Add(
+            new CanonicalIngredientRow
+            {
+                Id = canonicalSaltId,
+                CanonicalKey = "gypsum",
+                Kind = "WaterAddition",
+                Name = "Gypsum",
+                Aliases = [],
+                DefaultStockMode = "AssumedAvailable",
+            }
+        );
+
+        void SeedPlanLine(Guid id, Guid lineOwnerId, Guid linePlanId, Guid lineRevId) =>
+            session.PlanIngredients.Add(
+                new BrewPlanIngredientRow
+                {
+                    Id = id,
+                    UserId = lineOwnerId,
+                    BrewPlanId = linePlanId,
+                    PlanRevisionId = lineRevId,
+                    CanonicalIngredientId = canonicalSaltId,
+                    OriginalName = "Gypsum",
+                    Amount = 5m,
+                    Unit = "g",
+                    StockMode = "AssumedAvailable",
+                    Stage = "Mash",
+                }
+            );
+
+        if (lineScenario == "foreign-owner")
+        {
+            session.Plans.Add(
+                new BrewPlanRow
+                {
+                    Id = foreignOwnerPlanId,
+                    UserId = otherOwnerId,
+                    SourceRecipeVersionId = Guid.NewGuid(),
+                    SourceRecipeName = "Other Owner Plan",
+                    SchedulePrecision = "Date",
+                    CurrentRevisionId = foreignOwnerPlanRevId,
+                    FrozenRevisionId = foreignOwnerPlanRevId,
+                    Name = "Other Owner Plan",
+                    Status = "Started",
+                    CreatedAt = baseNow.AddDays(-5),
+                    UpdatedAt = baseNow.AddDays(-5),
+                    ConcurrencyVersion = 1L,
+                }
+            );
+            session.PlanRevisions.Add(
+                new BrewPlanRevisionRow
+                {
+                    Id = foreignOwnerPlanRevId,
+                    UserId = otherOwnerId,
+                    BrewPlanId = foreignOwnerPlanId,
+                    SourceRecipeVersionId = Guid.NewGuid(),
+                    RevisionNumber = 1,
+                    NameSnapshot = "Other Owner Plan",
+                    TargetVolumeMl = 20_000m,
+                    CreatedAt = baseNow.AddDays(-5),
+                }
+            );
+            SeedPlanLine(foreignPlanIngId, otherOwnerId, foreignOwnerPlanId, foreignOwnerPlanRevId);
+            var seeded = Assert.Single(session.PlanIngredients, l => l.Id == foreignPlanIngId);
+            Assert.Equal(otherOwnerId, seeded.UserId);
+            Assert.Equal(foreignOwnerPlanId, seeded.BrewPlanId);
+            Assert.Equal(foreignOwnerPlanRevId, seeded.PlanRevisionId);
+        }
+        else if (lineScenario == "other-plan")
+        {
+            session.Plans.Add(
+                new BrewPlanRow
+                {
+                    Id = otherPlanId,
+                    UserId = ownerId,
+                    SourceRecipeVersionId = Guid.NewGuid(),
+                    SourceRecipeName = "Same Owner Other Plan",
+                    SchedulePrecision = "Date",
+                    CurrentRevisionId = otherPlanRevId,
+                    FrozenRevisionId = otherPlanRevId,
+                    Name = "Same Owner Other Plan",
+                    Status = "Started",
+                    CreatedAt = baseNow.AddDays(-5),
+                    UpdatedAt = baseNow.AddDays(-5),
+                    ConcurrencyVersion = 1L,
+                }
+            );
+            session.PlanRevisions.Add(
+                new BrewPlanRevisionRow
+                {
+                    Id = otherPlanRevId,
+                    UserId = ownerId,
+                    BrewPlanId = otherPlanId,
+                    SourceRecipeVersionId = Guid.NewGuid(),
+                    RevisionNumber = 1,
+                    NameSnapshot = "Same Owner Other Plan",
+                    TargetVolumeMl = 20_000m,
+                    CreatedAt = baseNow.AddDays(-5),
+                }
+            );
+            SeedPlanLine(foreignPlanIngId, ownerId, otherPlanId, otherPlanRevId);
+            var seeded = Assert.Single(session.PlanIngredients, l => l.Id == foreignPlanIngId);
+            Assert.Equal(ownerId, seeded.UserId);
+            Assert.NotEqual(planId, seeded.BrewPlanId);
+            Assert.Equal(otherPlanId, seeded.BrewPlanId);
+        }
+        else if (lineScenario == "previous-revision")
+        {
+            var frozenRevision = Assert.Single(session.PlanRevisions, r => r.Id == planRevisionId);
+            frozenRevision.RevisionNumber = 2;
+            session.PlanRevisions.Add(
+                new BrewPlanRevisionRow
+                {
+                    Id = previousPlanRevId,
+                    UserId = ownerId,
+                    BrewPlanId = planId,
+                    SourceRecipeVersionId = frozenRevision.SourceRecipeVersionId,
+                    RevisionNumber = 1,
+                    NameSnapshot = "Previous Revision Plan",
+                    TargetVolumeMl = 20_000m,
+                    CreatedAt = baseNow.AddDays(-6),
+                }
+            );
+            SeedPlanLine(foreignPlanIngId, ownerId, planId, previousPlanRevId);
+            var seeded = Assert.Single(session.PlanIngredients, l => l.Id == foreignPlanIngId);
+            Assert.Equal(ownerId, seeded.UserId);
+            Assert.Equal(planId, seeded.BrewPlanId);
+            Assert.NotEqual(planRevisionId, seeded.PlanRevisionId);
+            Assert.Equal(previousPlanRevId, seeded.PlanRevisionId);
+        }
+        else
+        {
+            Assert.DoesNotContain(session.PlanIngredients, l => l.Id == foreignPlanIngId);
+        }
+
+        // Seed own frozen line for positive control with the same valid inputs
+        SeedPlanLine(saltPlanIngId, ownerId, planId, planRevisionId);
+
+        using var db = CreateDummyDbContext(baseNow);
+        var repo = CreateRealRepo(session, dbOverride: db);
+
+        var baseCmd = CreateRecordCmd(
+            $"assumed-line-reject-{lineScenario}",
+            expectedSessionVersion: 1L,
+            stockMode: "AssumedAvailable",
+            inventoryItemId: null,
+            canonicalIngredientId: canonicalSaltId,
+            originalName: "Gypsum",
+            amount: 5m
+        ) with
+        {
+            PlanIngredientId = foreignPlanIngId,
+            IngredientKind = "WaterAddition",
+        };
+
+        var rejected = await repo.RecordIngredientUsageAsync(ownerId, baseCmd);
+        Assert.False(rejected.IsSuccess);
+        Assert.Equal(CommandFailureKind.NotFound, rejected.Error?.Kind);
+        Assert.Equal("PlanIngredientId", rejected.Error?.Field);
+        Assert.Equal(1L, session.Sessions[0].ConcurrencyVersion);
+        Assert.Empty(session.Operations);
+        Assert.Empty(session.Usages);
+        Assert.Empty(session.UsageRevisions);
+        Assert.Empty(session.Transactions);
+        Assert.Empty(session.Allocations);
+        Assert.Empty(session.Audits);
+        Assert.Empty(session.Events);
+        Assert.Empty(session.Calculations);
+
+        // Positive control: own frozen line with the same valid inputs succeeds
+        var accepted = await repo.RecordIngredientUsageAsync(
+            ownerId,
+            baseCmd with
+            {
+                IdempotencyKey = $"assumed-line-ok-{lineScenario}",
+                PlanIngredientId = saltPlanIngId,
+            }
+        );
+        Assert.True(accepted.IsSuccess, $"Expected own frozen line to succeed: {accepted.Error}");
+        Assert.Equal(BrewIngredientUsageOperationStatus.Committed, accepted.Value!.Status);
+        Assert.Equal(saltPlanIngId, accepted.Value.Usage!.PlanIngredientId);
+        Assert.Equal(canonicalSaltId, accepted.Value.Usage.CanonicalAtUseId);
+        Assert.Equal(2L, session.Sessions[0].ConcurrencyVersion);
+        Assert.Empty(session.Transactions);
+        Assert.Empty(session.Allocations);
+    }
+
     [Fact]
     public async Task Package_replacement_uses_replacement_properties_including_nulls_without_inheriting_old_package_while_ordinary_edit_retains_A()
     {
@@ -405,7 +607,8 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
             )
         );
         Assert.True(recA.IsSuccess, $"Record A failed: {recA.Error}");
-        var usageAId = recA.Value!.Usage!.UsageId;
+        Assert.Equal("MassFraction", recA.Value!.Usage!.ConcentrationBasis);
+        var usageAId = recA.Value.Usage.UsageId;
         var calcAfterA = session.Calculations.Single(c =>
             c.Id == session.Sessions[0].CurrentCalculationId
         );
@@ -591,5 +794,135 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         );
         Assert.Null(swapExplicitNull.Value!.Usage!.AlphaAcidPercent);
         Assert.Contains(swapExplicitNull.Value.Warnings, w => w.Code == "UnknownHopAlphaAcid");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Package_replacement_isolates_alpha_acid_loss_from_known_hop_form_in_auto_recalculation(
+        bool provideExplicitAlphaAcid
+    )
+    {
+        var session = CreateStandardSession("Brewing", concurrencyVersion: 1L);
+        session.CanonicalIngredients.Add(
+            new CanonicalIngredientRow
+            {
+                Id = canonicalHopBId,
+                CanonicalKey = "mystery-hop-b",
+                Kind = "Hop",
+                Name = "Mystery Hop B",
+                Aliases = [],
+                DefaultStockMode = "Tracked",
+            }
+        );
+
+        var pkgA = session.Packages.Single(p => p.Id == package1Id);
+        pkgA.Form = "WholeLeaf";
+        pkgA.AlphaAcidPercent = 12m;
+
+        // Package B keeps the SAME known WholeLeaf form; only AA is null.
+        var pkgBKnownFormId = Guid.Parse("cccccccc-cccc-cccc-cccc-ccccccccccc4");
+        session.Packages.Add(
+            new InventoryItemRow
+            {
+                Id = pkgBKnownFormId,
+                UserId = ownerId,
+                OriginalName = "Known-Form Hop B",
+                CanonicalIngredientId = canonicalHopBId,
+                InitialAmount = 200m,
+                CurrentAmount = 200m,
+                InitialUnit = "g",
+                IngredientKind = "Hop",
+                Form = "WholeLeaf",
+                AlphaAcidPercent = null,
+                PackageState = "Open",
+                ConcurrencyVersion = 1L,
+            }
+        );
+
+        using var db = CreateDummyDbContext(baseNow);
+        var repo = CreateRealRepo(session, dbOverride: db);
+
+        // 1. Record 30g of Hop A (WholeLeaf, 12% AA) -> 41.52 IBU
+        var recA = await repo.RecordIngredientUsageAsync(
+            ownerId,
+            CreateRecordCmd(
+                $"aa-iso-rec-a-{provideExplicitAlphaAcid}",
+                expectedSessionVersion: 1L,
+                stockMode: "Tracked",
+                inventoryItemId: package1Id,
+                originalName: null,
+                amount: 30m,
+                occurredAt: boilStart
+            )
+        );
+        Assert.True(recA.IsSuccess, $"Record A failed: {recA.Error}");
+        var usageA = recA.Value!.Usage!;
+        Assert.Equal("WholeLeaf", usageA.Form);
+        Assert.Equal(12m, usageA.AlphaAcidPercent);
+        var calcAfterA = session.Calculations.Single(c =>
+            c.Id == session.Sessions[0].CurrentCalculationId
+        );
+        Assert.Equal(41.52m, calcAfterA.Ibu);
+
+        // 2. Replace A -> B keeping identical form, mass, and timing; isolate AA only.
+        var replaceCmd = CreateCorrectCmd(
+            $"aa-iso-swap-b-{provideExplicitAlphaAcid}",
+            usageA.UsageId,
+            expectedSessionVersion: 2L,
+            replacementPackageId: pkgBKnownFormId
+        );
+        if (provideExplicitAlphaAcid)
+        {
+            replaceCmd = replaceCmd with
+            {
+                AlphaAcidPercent = BrewSessionFieldPatch<decimal?>.Of(12m),
+                Reason = "Known AA override",
+            };
+        }
+
+        var swapB = await repo.CorrectIngredientUsageAsync(ownerId, replaceCmd);
+        Assert.True(swapB.IsSuccess, $"Swap A->B failed: {swapB.Error}");
+        var usageB = swapB.Value!.Usage!;
+        Assert.Equal(pkgBKnownFormId, usageB.InventoryItemId);
+        Assert.Equal("WholeLeaf", usageB.Form);
+        Assert.Equal(30m, usageB.Amount);
+        Assert.Equal(boilStart, usageB.OccurredAt);
+
+        var calcAfterB = session.Calculations.Single(c =>
+            c.Id == session.Sessions[0].CurrentCalculationId
+        );
+        var usageInputB = Assert.Single(
+            session.CalculationUsageInputs,
+            ui => ui.CalculationId == calcAfterB.Id
+        );
+        Assert.Equal(usageB.RevisionId, usageInputB.UsageRevisionId);
+        Assert.DoesNotContain(
+            calcAfterB.MissingInputCodes,
+            code => code.StartsWith("USAGE_HOP_FORM_UNKNOWN", StringComparison.Ordinal)
+        );
+
+        if (provideExplicitAlphaAcid)
+        {
+            Assert.Equal(12m, usageB.AlphaAcidPercent);
+            Assert.Equal(12m, usageInputB.EffectiveAlphaAcidPercent);
+            Assert.Equal("Snapshot", usageInputB.EffectiveAlphaAcidPercentSource);
+            Assert.DoesNotContain(
+                calcAfterB.MissingInputCodes,
+                code => code.StartsWith("USAGE_ALPHA_ACID_MISSING", StringComparison.Ordinal)
+            );
+            Assert.Equal(41.52m, calcAfterB.Ibu);
+        }
+        else
+        {
+            Assert.Null(usageB.AlphaAcidPercent);
+            Assert.Null(usageInputB.EffectiveAlphaAcidPercent);
+            Assert.Equal("Unknown", usageInputB.EffectiveAlphaAcidPercentSource);
+            Assert.Contains(
+                $"USAGE_ALPHA_ACID_MISSING:{usageB.UsageId:D}",
+                calcAfterB.MissingInputCodes
+            );
+            Assert.Null(calcAfterB.Ibu);
+        }
     }
 }
