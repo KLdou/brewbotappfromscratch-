@@ -29,6 +29,7 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
     private readonly ReadDatabaseManifest manifestA;
     private readonly ReadDatabaseManifest manifestB;
     private readonly ReadDatabaseRegistryEntry entryA;
+    private readonly ReadDatabaseIdentity liveA;
     private readonly byte[] bytesA;
 
     public SessionAnalysisGetMaintenanceTests()
@@ -66,6 +67,7 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
             null
         );
         ReadDatabaseRegistry.SaveEntry(this.paths.RegistryDirectory, this.entryA);
+        this.liveA = ToIdentity(this.entryA);
         this.bytesA = BuildSettingsBytes(
             this.entryA.DatabaseName,
             this.entryA.Generation,
@@ -90,7 +92,8 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
     [Fact]
     public async Task Provisions_new_generation_wires_server_guard_preserves_a_and_clears_own_marker()
     {
-        var reader = new FakeReader(this.paths.RegistryDirectory);
+        var entryB = NewEntryB(this.manifestB, genB1, 201, 202, nonceB1, "srv-main");
+        var reader = new FakeReader(this.liveA, ToIdentity(entryB));
         SessionAnalysisProvisionRequest? captured = null;
         var aBefore = File.ReadAllBytes(this.paths.ActiveSettingsPathA);
 
@@ -102,25 +105,7 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
             (request, _) =>
             {
                 captured = request;
-                var entryB = NewEntryB(this.manifestB, genB1, 201, 202, nonceB1, "srv-main");
-                ReadDatabaseRegistry.SaveEntry(this.paths.RegistryDirectory, entryB);
-                request.OnReadyBeforePublish(entryB);
-                Assert.True(File.Exists(this.paths.RecoveryStatePath));
-                Directory.CreateDirectory(this.paths.TargetDirectoryB);
-                File.WriteAllBytes(
-                    this.paths.TargetSettingsPathB,
-                    BuildSettingsBytes(
-                        entryB.DatabaseName,
-                        entryB.Generation,
-                        entryB.ReaderRoleName,
-                        entryB.DatabaseOid,
-                        entryB.ReaderRoleOid,
-                        entryB.ServerIdentity,
-                        entryB.OwnershipNonce,
-                        SessionAnalysisGetGuard.TargetProfileId
-                    )
-                );
-                return Task.FromResult(ToIdentity(entryB));
+                return Task.FromResult(this.PublishReadyEntryB(request, entryB));
             },
             getEnvVar: (_, _) => null,
             validateGitIgnoredAndUntracked: (_, _) => { },
@@ -140,12 +125,29 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
         Assert.Equal(this.paths.RegistryDirectory, captured.RegistryDirectory);
         Assert.False(File.Exists(this.paths.RecoveryStatePath));
         Assert.Equal(aBefore, File.ReadAllBytes(this.paths.ActiveSettingsPathA));
-        Assert.Contains(
-            this.entryA.Generation,
-            reader.ValidatedGenerations,
-            StringComparer.Ordinal
+        Assert.Equal(
+            [
+                new FakeReaderCall(
+                    this.entryA.Generation,
+                    SessionAnalysisGetGuard.PredecessorProfileId,
+                    this.manifestA.SchemaSha256,
+                    this.manifestA.FixtureSha256
+                ),
+                new FakeReaderCall(
+                    entryB.Generation,
+                    SessionAnalysisGetGuard.TargetProfileId,
+                    this.manifestB.SchemaSha256,
+                    this.manifestB.FixtureSha256
+                ),
+                new FakeReaderCall(
+                    this.entryA.Generation,
+                    SessionAnalysisGetGuard.PredecessorProfileId,
+                    this.manifestA.SchemaSha256,
+                    this.manifestA.FixtureSha256
+                ),
+            ],
+            reader.Calls
         );
-        Assert.True(reader.ValidatedGenerations.Count(g => g == this.entryA.Generation) >= 2);
     }
 
     [Fact]
@@ -167,11 +169,12 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
         File.WriteAllBytes(this.paths.TargetSettingsPathB, bBytes);
 
         var provisioned = false;
+        var reader = new FakeReader(this.liveA, ToIdentity(entryB));
         Task<SessionAnalysisGetPrepareResult> PrepareAsync() =>
             SessionAnalysisGetMaintenance.PrepareAsync(
                 this.paths,
                 "./.env",
-                new FakeReader(this.paths.RegistryDirectory),
+                reader,
                 new SessionAnalysisGetSeed(),
                 (_, _) =>
                 {
@@ -188,6 +191,23 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
         Assert.False(provisioned);
         Assert.True(result.ReusedExisting);
         Assert.Equal(entryB.Generation, result.Generation);
+        Assert.Equal(
+            [
+                new FakeReaderCall(
+                    this.entryA.Generation,
+                    SessionAnalysisGetGuard.PredecessorProfileId,
+                    this.manifestA.SchemaSha256,
+                    this.manifestA.FixtureSha256
+                ),
+                new FakeReaderCall(
+                    entryB.Generation,
+                    SessionAnalysisGetGuard.TargetProfileId,
+                    this.manifestB.SchemaSha256,
+                    this.manifestB.FixtureSha256
+                ),
+            ],
+            reader.Calls
+        );
 
         ReadDatabaseRegistry.SaveEntry(
             this.paths.RegistryDirectory,
@@ -201,7 +221,7 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
     }
 
     [Fact]
-    public async Task Refuses_existing_b_on_different_server_or_colliding_oid()
+    public async Task Refuses_existing_b_on_different_server()
     {
         var diffServer = NewEntryB(
             this.manifestB,
@@ -213,57 +233,150 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
         );
         ReadDatabaseRegistry.SaveEntry(this.paths.RegistryDirectory, diffServer);
         Directory.CreateDirectory(this.paths.TargetDirectoryB);
-        File.WriteAllBytes(
-            this.paths.TargetSettingsPathB,
-            BuildSettingsBytes(
-                diffServer.DatabaseName,
-                diffServer.Generation,
-                diffServer.ReaderRoleName,
-                diffServer.DatabaseOid,
-                diffServer.ReaderRoleOid,
-                diffServer.ServerIdentity,
-                diffServer.OwnershipNonce,
-                SessionAnalysisGetGuard.TargetProfileId
-            )
+        var bBytes = BuildSettingsBytes(
+            diffServer.DatabaseName,
+            diffServer.Generation,
+            diffServer.ReaderRoleName,
+            diffServer.DatabaseOid,
+            diffServer.ReaderRoleOid,
+            diffServer.ServerIdentity,
+            diffServer.OwnershipNonce,
+            SessionAnalysisGetGuard.TargetProfileId
         );
+        File.WriteAllBytes(this.paths.TargetSettingsPathB, bBytes);
+
+        var aBefore = File.ReadAllBytes(this.paths.ActiveSettingsPathA);
+        var registryBefore = SnapshotDirectoryFiles(this.paths.RegistryDirectory);
+        var provisioned = false;
 
         var ex = await Assert.ThrowsAsync<ActualResultGetOperationException>(() =>
             SessionAnalysisGetMaintenance.PrepareAsync(
                 this.paths,
                 "./.env",
-                new FakeReader(this.paths.RegistryDirectory),
+                new FakeReader(this.liveA, ToIdentity(diffServer)),
                 new SessionAnalysisGetSeed(),
-                (_, _) => throw new InvalidOperationException("Must not provision."),
+                (_, _) =>
+                {
+                    provisioned = true;
+                    throw new InvalidOperationException("Must not provision.");
+                },
                 getEnvVar: (_, _) => null,
                 validateGitIgnoredAndUntracked: (_, _) => { },
                 loadEffectiveReader: path => ReadTestDatabaseSettings.FromSources(null, null, path),
                 getAssemblyMigrations: () => SessionAnalysisGetGuard.TargetMigrations
             )
         );
+        Assert.False(provisioned);
+        Assert.Equal(SessionAnalysisGetCommands.PrepareCommand, ex.Operation);
+        Assert.Equal("validate-existing-b", ex.Stage);
         Assert.Equal("ServerIdentityMismatch", ex.FailureKind);
+        Assert.Equal(aBefore, File.ReadAllBytes(this.paths.ActiveSettingsPathA));
+        Assert.Equal(bBytes, File.ReadAllBytes(this.paths.TargetSettingsPathB));
+        Assert.Equal(registryBefore, SnapshotDirectoryFiles(this.paths.RegistryDirectory));
+        Assert.False(File.Exists(this.paths.RecoveryStatePath));
     }
 
-    [Fact]
-    public async Task Partial_publication_retains_recovery_marker_and_blocks_retry()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Refuses_existing_b_on_same_server_oid_collision(bool collideDatabaseOid)
     {
+        var dbOid = collideDatabaseOid ? this.entryA.DatabaseOid : 401u;
+        var roleOid = collideDatabaseOid ? 402u : this.entryA.ReaderRoleOid;
+        var colliding = NewEntryB(
+            this.manifestB,
+            genBWrongSrv,
+            dbOid,
+            roleOid,
+            nonceBWrongSrv,
+            "srv-main"
+        );
+        ReadDatabaseRegistry.SaveEntry(this.paths.RegistryDirectory, colliding);
+        Directory.CreateDirectory(this.paths.TargetDirectoryB);
+        var bBytes = BuildSettingsBytes(
+            colliding.DatabaseName,
+            colliding.Generation,
+            colliding.ReaderRoleName,
+            colliding.DatabaseOid,
+            colliding.ReaderRoleOid,
+            colliding.ServerIdentity,
+            colliding.OwnershipNonce,
+            SessionAnalysisGetGuard.TargetProfileId
+        );
+        File.WriteAllBytes(this.paths.TargetSettingsPathB, bBytes);
+
+        var aBefore = File.ReadAllBytes(this.paths.ActiveSettingsPathA);
+        var registryBefore = SnapshotDirectoryFiles(this.paths.RegistryDirectory);
+        var provisioned = false;
+
         var ex = await Assert.ThrowsAsync<ActualResultGetOperationException>(() =>
             SessionAnalysisGetMaintenance.PrepareAsync(
                 this.paths,
                 "./.env",
-                new FakeReader(this.paths.RegistryDirectory),
+                new FakeReader(this.liveA, ToIdentity(colliding)),
+                new SessionAnalysisGetSeed(),
+                (_, _) =>
+                {
+                    provisioned = true;
+                    throw new InvalidOperationException("Must not provision.");
+                },
+                getEnvVar: (_, _) => null,
+                validateGitIgnoredAndUntracked: (_, _) => { },
+                loadEffectiveReader: path => ReadTestDatabaseSettings.FromSources(null, null, path),
+                getAssemblyMigrations: () => SessionAnalysisGetGuard.TargetMigrations
+            )
+        );
+
+        Assert.False(provisioned);
+        Assert.Equal(SessionAnalysisGetCommands.PrepareCommand, ex.Operation);
+        Assert.Equal("validate-existing-b", ex.Stage);
+        Assert.Equal("GenerationIdentityCollision", ex.FailureKind);
+        Assert.Equal(aBefore, File.ReadAllBytes(this.paths.ActiveSettingsPathA));
+        Assert.Equal(bBytes, File.ReadAllBytes(this.paths.TargetSettingsPathB));
+        Assert.Equal(registryBefore, SnapshotDirectoryFiles(this.paths.RegistryDirectory));
+        Assert.False(File.Exists(this.paths.RecoveryStatePath));
+    }
+
+    [Theory]
+    [InlineData(false, "AclConfigured")]
+    [InlineData(true, "Ready")]
+    public async Task Interrupted_publication_retains_recovery_marker_and_blocks_retry(
+        bool persistReadyBeforeCrash,
+        string expectedStage
+    )
+    {
+        var entryB = NewEntryB(this.manifestB, genBPartial, 501, 502, nonceBPartial, "srv-main");
+        var priorA = ReadDatabaseRegistry.FindEntry(
+            this.paths.RegistryDirectory,
+            this.entryA.Generation
+        );
+        var aBefore = File.ReadAllBytes(this.paths.ActiveSettingsPathA);
+        var provisionCalls = 0;
+
+        var ex = await Assert.ThrowsAsync<ActualResultGetOperationException>(() =>
+            SessionAnalysisGetMaintenance.PrepareAsync(
+                this.paths,
+                "./.env",
+                new FakeReader(this.liveA, ToIdentity(entryB)),
                 new SessionAnalysisGetSeed(),
                 (request, _) =>
                 {
-                    var entryB = NewEntryB(
-                        this.manifestB,
-                        genBPartial,
-                        501,
-                        502,
-                        nonceBPartial,
-                        "srv-main"
-                    );
-                    ReadDatabaseRegistry.SaveEntry(this.paths.RegistryDirectory, entryB);
+                    provisionCalls++;
+                    var preReady = entryB with { Stage = "AclConfigured" };
+                    ReadDatabaseRegistry.SaveEntry(this.paths.RegistryDirectory, preReady);
                     request.OnReadyBeforePublish(entryB);
+                    Assert.True(File.Exists(this.paths.RecoveryStatePath));
+                    Assert.Equal(
+                        "AclConfigured",
+                        ReadDatabaseRegistry
+                            .FindEntry(this.paths.RegistryDirectory, genBPartial)
+                            ?.Stage
+                    );
+                    if (persistReadyBeforeCrash)
+                    {
+                        ReadDatabaseRegistry.SaveEntry(this.paths.RegistryDirectory, entryB);
+                    }
+
                     // Simulate interruption before writing B settings file
                     throw new IOException("simulated crash before publish");
                 },
@@ -274,24 +387,57 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
             )
         );
 
+        Assert.Equal(1, provisionCalls);
+        Assert.Equal(SessionAnalysisGetCommands.PrepareCommand, ex.Operation);
+        Assert.Equal("provision", ex.Stage);
         Assert.Equal("ProvisionFailed", ex.FailureKind);
-        Assert.True(File.Exists(this.paths.RecoveryStatePath));
-        Assert.NotNull(ReadDatabaseRegistry.FindEntry(this.paths.RegistryDirectory, genBPartial));
+        Assert.False(File.Exists(this.paths.TargetSettingsPathB));
+        Assert.Equal(aBefore, File.ReadAllBytes(this.paths.ActiveSettingsPathA));
+        Assert.Equal(
+            priorA,
+            ReadDatabaseRegistry.FindEntry(this.paths.RegistryDirectory, this.entryA.Generation)
+        );
+        Assert.Equal(
+            expectedStage,
+            ReadDatabaseRegistry.FindEntry(this.paths.RegistryDirectory, genBPartial)?.Stage
+        );
+
+        var marker = ActualResultGetRecovery.Load(this.paths.RecoveryStatePath);
+        Assert.NotNull(marker);
+        Assert.Equal(SessionAnalysisGetCommands.PrepareCommand, marker!.Operation);
+        Assert.Equal(ActualResultGetRecovery.PhasePrepareReadyUnpublished, marker.Phase);
+        Assert.Equal(this.entryA.Generation, marker.OldGeneration);
+        Assert.Equal(genBPartial, marker.NewGeneration);
+
+        var markerBytesBefore = File.ReadAllBytes(this.paths.RecoveryStatePath);
+        var registryBeforeRetry = SnapshotDirectoryFiles(this.paths.RegistryDirectory);
 
         var retryEx = await Assert.ThrowsAsync<ActualResultGetOperationException>(() =>
             SessionAnalysisGetMaintenance.PrepareAsync(
                 this.paths,
                 "./.env",
-                new FakeReader(this.paths.RegistryDirectory),
+                new FakeReader(this.liveA, ToIdentity(entryB)),
                 new SessionAnalysisGetSeed(),
-                (_, _) => throw new InvalidOperationException("Must not create duplicate DB."),
+                (_, _) =>
+                {
+                    provisionCalls++;
+                    throw new InvalidOperationException("Must not create duplicate DB.");
+                },
                 getEnvVar: (_, _) => null,
                 validateGitIgnoredAndUntracked: (_, _) => { },
                 loadEffectiveReader: path => ReadTestDatabaseSettings.FromSources(null, null, path),
                 getAssemblyMigrations: () => SessionAnalysisGetGuard.TargetMigrations
             )
         );
+
+        Assert.Equal(1, provisionCalls);
+        Assert.Equal(SessionAnalysisGetCommands.PrepareCommand, retryEx.Operation);
+        Assert.Equal("recovery", retryEx.Stage);
         Assert.Equal("UnresolvedRecoveryState", retryEx.FailureKind);
+        Assert.Equal(markerBytesBefore, File.ReadAllBytes(this.paths.RecoveryStatePath));
+        Assert.Equal(registryBeforeRetry, SnapshotDirectoryFiles(this.paths.RegistryDirectory));
+        Assert.False(File.Exists(this.paths.TargetSettingsPathB));
+        Assert.Equal(aBefore, File.ReadAllBytes(this.paths.ActiveSettingsPathA));
     }
 
     [Fact]
@@ -310,7 +456,7 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
                 SessionAnalysisGetMaintenance.PrepareAsync(
                     this.paths,
                     "./.env",
-                    new FakeReader(this.paths.RegistryDirectory),
+                    new FakeReader(this.liveA),
                     new SessionAnalysisGetSeed(),
                     (_, _) => throw new InvalidOperationException("Must not run under lock."),
                     getEnvVar: (_, _) => null,
@@ -325,40 +471,24 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
         }
 
         // Changed A bytes during prepare
+        var tamperedEntryB = NewEntryB(
+            this.manifestB,
+            genBTamper,
+            601,
+            602,
+            nonceBTamper,
+            "srv-main"
+        );
         var changedEx = await Assert.ThrowsAsync<ActualResultGetOperationException>(() =>
             SessionAnalysisGetMaintenance.PrepareAsync(
                 this.paths,
                 "./.env",
-                new FakeReader(this.paths.RegistryDirectory),
+                new FakeReader(this.liveA, ToIdentity(tamperedEntryB)),
                 new SessionAnalysisGetSeed(),
                 (request, _) =>
                 {
                     File.AppendAllText(this.paths.ActiveSettingsPathA, "# tampered\n");
-                    var entryB = NewEntryB(
-                        this.manifestB,
-                        genBTamper,
-                        601,
-                        602,
-                        nonceBTamper,
-                        "srv-main"
-                    );
-                    ReadDatabaseRegistry.SaveEntry(this.paths.RegistryDirectory, entryB);
-                    request.OnReadyBeforePublish(entryB);
-                    Directory.CreateDirectory(this.paths.TargetDirectoryB);
-                    File.WriteAllBytes(
-                        this.paths.TargetSettingsPathB,
-                        BuildSettingsBytes(
-                            entryB.DatabaseName,
-                            entryB.Generation,
-                            entryB.ReaderRoleName,
-                            entryB.DatabaseOid,
-                            entryB.ReaderRoleOid,
-                            entryB.ServerIdentity,
-                            entryB.OwnershipNonce,
-                            SessionAnalysisGetGuard.TargetProfileId
-                        )
-                    );
-                    return Task.FromResult(ToIdentity(entryB));
+                    return Task.FromResult(this.PublishReadyEntryB(request, tamperedEntryB));
                 },
                 getEnvVar: (_, _) => null,
                 validateGitIgnoredAndUntracked: (_, _) => { },
@@ -375,7 +505,7 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
             SessionAnalysisGetMaintenance.PrepareAsync(
                 this.paths,
                 "./.env",
-                new FakeReader(this.paths.RegistryDirectory),
+                new FakeReader(this.liveA),
                 new SessionAnalysisGetSeed(),
                 (_, _) => throw new InvalidOperationException("Must not run cancelled."),
                 getEnvVar: (_, _) => null,
@@ -416,7 +546,7 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
             SessionAnalysisGetMaintenance.PrepareAsync(
                 this.paths,
                 "./.env",
-                new FakeReader(this.paths.RegistryDirectory),
+                new FakeReader(this.liveA),
                 new SessionAnalysisGetSeed(),
                 (_, _) =>
                 {
@@ -467,32 +597,16 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
         var aBefore = File.ReadAllBytes(this.paths.ActiveSettingsPathA);
         var provisioned = false;
 
+        var entryB = NewEntryB(this.manifestB, genB1, 731, 732, nonceB1, "srv-main");
         var result = await SessionAnalysisGetMaintenance.PrepareAsync(
             this.paths,
             "./.env",
-            new FakeReader(this.paths.RegistryDirectory),
+            new FakeReader(this.liveA, ToIdentity(entryB)),
             new SessionAnalysisGetSeed(),
             (request, _) =>
             {
                 provisioned = true;
-                var entryB = NewEntryB(this.manifestB, genB1, 731, 732, nonceB1, "srv-main");
-                ReadDatabaseRegistry.SaveEntry(this.paths.RegistryDirectory, entryB);
-                request.OnReadyBeforePublish(entryB);
-                Directory.CreateDirectory(this.paths.TargetDirectoryB);
-                File.WriteAllBytes(
-                    this.paths.TargetSettingsPathB,
-                    BuildSettingsBytes(
-                        entryB.DatabaseName,
-                        entryB.Generation,
-                        entryB.ReaderRoleName,
-                        entryB.DatabaseOid,
-                        entryB.ReaderRoleOid,
-                        entryB.ServerIdentity,
-                        entryB.OwnershipNonce,
-                        SessionAnalysisGetGuard.TargetProfileId
-                    )
-                );
-                return Task.FromResult(ToIdentity(entryB));
+                return Task.FromResult(this.PublishReadyEntryB(request, entryB));
             },
             getEnvVar: (_, _) => null,
             validateGitIgnoredAndUntracked: (_, _) => { },
@@ -530,32 +644,16 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
 
         var provisioned = false;
 
+        var entryB = NewEntryB(this.manifestB, genB1, 751, 752, nonceB1, "srv-main");
         var result = await SessionAnalysisGetMaintenance.PrepareAsync(
             this.paths,
             "./.env",
-            new FakeReader(this.paths.RegistryDirectory),
+            new FakeReader(this.liveA, ToIdentity(entryB)),
             new SessionAnalysisGetSeed(),
             (request, _) =>
             {
                 provisioned = true;
-                var entryB = NewEntryB(this.manifestB, genB1, 751, 752, nonceB1, "srv-main");
-                ReadDatabaseRegistry.SaveEntry(this.paths.RegistryDirectory, entryB);
-                request.OnReadyBeforePublish(entryB);
-                Directory.CreateDirectory(this.paths.TargetDirectoryB);
-                File.WriteAllBytes(
-                    this.paths.TargetSettingsPathB,
-                    BuildSettingsBytes(
-                        entryB.DatabaseName,
-                        entryB.Generation,
-                        entryB.ReaderRoleName,
-                        entryB.DatabaseOid,
-                        entryB.ReaderRoleOid,
-                        entryB.ServerIdentity,
-                        entryB.OwnershipNonce,
-                        SessionAnalysisGetGuard.TargetProfileId
-                    )
-                );
-                return Task.FromResult(ToIdentity(entryB));
+                return Task.FromResult(this.PublishReadyEntryB(request, entryB));
             },
             getEnvVar: (_, _) => null,
             validateGitIgnoredAndUntracked: (_, _) => { },
@@ -582,7 +680,7 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
             SessionAnalysisGetMaintenance.PrepareAsync(
                 this.paths,
                 "./.env",
-                new FakeReader(this.paths.RegistryDirectory),
+                new FakeReader(this.liveA),
                 new SessionAnalysisGetSeed(),
                 (_, _) =>
                 {
@@ -619,7 +717,7 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
             SessionAnalysisGetMaintenance.PrepareAsync(
                 this.paths,
                 "./.env",
-                new FakeReader(this.paths.RegistryDirectory),
+                new FakeReader(this.liveA),
                 new SessionAnalysisGetSeed(),
                 (_, _) =>
                 {
@@ -661,7 +759,7 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
             SessionAnalysisGetMaintenance.PrepareAsync(
                 this.paths,
                 "./.env",
-                new FakeReader(this.paths.RegistryDirectory),
+                new FakeReader(this.liveA),
                 new SessionAnalysisGetSeed(),
                 (_, _) =>
                 {
@@ -716,7 +814,7 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
             SessionAnalysisGetMaintenance.PrepareAsync(
                 this.paths,
                 "./.env",
-                new FakeReader(this.paths.RegistryDirectory),
+                new FakeReader(this.liveA),
                 new SessionAnalysisGetSeed(),
                 (_, _) =>
                 {
@@ -786,7 +884,7 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
             SessionAnalysisGetMaintenance.PrepareAsync(
                 this.paths,
                 "./.env",
-                new FakeReader(this.paths.RegistryDirectory),
+                new FakeReader(this.liveA),
                 new SessionAnalysisGetSeed(),
                 (_, _) =>
                 {
@@ -848,32 +946,16 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
 
         var provisioned = false;
 
+        var entryB = NewEntryB(this.manifestB, genB1, 831, 832, nonceB1, "srv-main");
         var result = await SessionAnalysisGetMaintenance.PrepareAsync(
             this.paths,
             "./.env",
-            new FakeReader(this.paths.RegistryDirectory),
+            new FakeReader(this.liveA, ToIdentity(entryB)),
             new SessionAnalysisGetSeed(),
             (request, _) =>
             {
                 provisioned = true;
-                var entryB = NewEntryB(this.manifestB, genB1, 831, 832, nonceB1, "srv-main");
-                ReadDatabaseRegistry.SaveEntry(this.paths.RegistryDirectory, entryB);
-                request.OnReadyBeforePublish(entryB);
-                Directory.CreateDirectory(this.paths.TargetDirectoryB);
-                File.WriteAllBytes(
-                    this.paths.TargetSettingsPathB,
-                    BuildSettingsBytes(
-                        entryB.DatabaseName,
-                        entryB.Generation,
-                        entryB.ReaderRoleName,
-                        entryB.DatabaseOid,
-                        entryB.ReaderRoleOid,
-                        entryB.ServerIdentity,
-                        entryB.OwnershipNonce,
-                        SessionAnalysisGetGuard.TargetProfileId
-                    )
-                );
-                return Task.FromResult(ToIdentity(entryB));
+                return Task.FromResult(this.PublishReadyEntryB(request, entryB));
             },
             getEnvVar: (_, _) => null,
             validateGitIgnoredAndUntracked: (_, _) => { },
@@ -932,7 +1014,7 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
             SessionAnalysisGetMaintenance.PrepareAsync(
                 this.paths,
                 "./.env",
-                new FakeReader(this.paths.RegistryDirectory),
+                new FakeReader(this.liveA),
                 new SessionAnalysisGetSeed(),
                 (_, _) =>
                 {
@@ -999,32 +1081,16 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
         var validated = new List<(string Path, string Root)>();
         var provisioned = false;
 
+        var entryB = NewEntryB(this.manifestB, genB1, 841, 842, nonceB1, "srv-main");
         var result = await SessionAnalysisGetMaintenance.PrepareAsync(
             this.paths,
             "./.env",
-            new FakeReader(this.paths.RegistryDirectory),
+            new FakeReader(this.liveA, ToIdentity(entryB)),
             new SessionAnalysisGetSeed(),
             (request, _) =>
             {
                 provisioned = true;
-                var entryB = NewEntryB(this.manifestB, genB1, 841, 842, nonceB1, "srv-main");
-                ReadDatabaseRegistry.SaveEntry(this.paths.RegistryDirectory, entryB);
-                request.OnReadyBeforePublish(entryB);
-                Directory.CreateDirectory(this.paths.TargetDirectoryB);
-                File.WriteAllBytes(
-                    this.paths.TargetSettingsPathB,
-                    BuildSettingsBytes(
-                        entryB.DatabaseName,
-                        entryB.Generation,
-                        entryB.ReaderRoleName,
-                        entryB.DatabaseOid,
-                        entryB.ReaderRoleOid,
-                        entryB.ServerIdentity,
-                        entryB.OwnershipNonce,
-                        SessionAnalysisGetGuard.TargetProfileId
-                    )
-                );
-                return Task.FromResult(ToIdentity(entryB));
+                return Task.FromResult(this.PublishReadyEntryB(request, entryB));
             },
             getEnvVar: (_, _) => null,
             validateGitIgnoredAndUntracked: (path, root) => validated.Add((path, root)),
@@ -1037,6 +1103,215 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
         Assert.Equal(genB1, result.Generation);
         Assert.Contains((expectedLock, expectedRoot), validated);
         Assert.Contains((expectedRegistry, expectedRoot), validated);
+    }
+
+    [Theory]
+    [InlineData("DatabaseOid")]
+    [InlineData("OwnershipNonce")]
+    [InlineData("FixtureSha256")]
+    public async Task Rejects_prepare_when_live_a_identity_differs_from_registry(string field)
+    {
+        var mismatchedA = field switch
+        {
+            "DatabaseOid" => this.liveA with { DatabaseOid = 999 },
+            "OwnershipNonce" => this.liveA with { OwnershipNonce = "tampered-live-nonce" },
+            "FixtureSha256" => this.liveA with { FixtureSha256 = new string('f', 64) },
+            _ => throw new ArgumentOutOfRangeException(nameof(field)),
+        };
+        var aBefore = File.ReadAllBytes(this.paths.ActiveSettingsPathA);
+        var registryBefore = SnapshotDirectoryFiles(this.paths.RegistryDirectory);
+        var provisioned = false;
+
+        var ex = await Assert.ThrowsAsync<ActualResultGetOperationException>(() =>
+            SessionAnalysisGetMaintenance.PrepareAsync(
+                this.paths,
+                "./.env",
+                new FakeReader(mismatchedA),
+                new SessionAnalysisGetSeed(),
+                (_, _) =>
+                {
+                    provisioned = true;
+                    throw new InvalidOperationException("Must not provision.");
+                },
+                getEnvVar: (_, _) => null,
+                validateGitIgnoredAndUntracked: (_, _) => { },
+                loadEffectiveReader: path => ReadTestDatabaseSettings.FromSources(null, null, path),
+                getAssemblyMigrations: () => SessionAnalysisGetGuard.TargetMigrations
+            )
+        );
+
+        Assert.False(provisioned);
+        Assert.Equal(SessionAnalysisGetCommands.PrepareCommand, ex.Operation);
+        Assert.Equal("validate-a", ex.Stage);
+        Assert.Equal("LiveIdentityMismatch", ex.FailureKind);
+        Assert.Equal(aBefore, File.ReadAllBytes(this.paths.ActiveSettingsPathA));
+        Assert.False(File.Exists(this.paths.TargetSettingsPathB));
+        Assert.False(File.Exists(this.paths.RecoveryStatePath));
+        Assert.Equal(registryBefore, SnapshotDirectoryFiles(this.paths.RegistryDirectory));
+    }
+
+    [Theory]
+    [InlineData("ReaderRoleOid")]
+    [InlineData("ServerIdentity")]
+    [InlineData("SchemaSha256")]
+    public async Task Rejects_reuse_when_live_b_identity_differs_from_registry(string field)
+    {
+        var entryB = NewEntryB(this.manifestB, genBReuse, 301, 302, nonceBReuse, "srv-main");
+        ReadDatabaseRegistry.SaveEntry(this.paths.RegistryDirectory, entryB);
+        Directory.CreateDirectory(this.paths.TargetDirectoryB);
+        var bBytes = BuildSettingsBytes(
+            entryB.DatabaseName,
+            entryB.Generation,
+            entryB.ReaderRoleName,
+            entryB.DatabaseOid,
+            entryB.ReaderRoleOid,
+            entryB.ServerIdentity,
+            entryB.OwnershipNonce,
+            SessionAnalysisGetGuard.TargetProfileId
+        );
+        File.WriteAllBytes(this.paths.TargetSettingsPathB, bBytes);
+
+        var liveB = ToIdentity(entryB);
+        var mismatchedB = field switch
+        {
+            "ReaderRoleOid" => liveB with { ReaderRoleOid = 998 },
+            "ServerIdentity" => liveB with { ServerIdentity = "srv-tampered" },
+            "SchemaSha256" => liveB with { SchemaSha256 = new string('e', 64) },
+            _ => throw new ArgumentOutOfRangeException(nameof(field)),
+        };
+
+        var aBefore = File.ReadAllBytes(this.paths.ActiveSettingsPathA);
+        var registryBefore = SnapshotDirectoryFiles(this.paths.RegistryDirectory);
+        var provisioned = false;
+
+        var ex = await Assert.ThrowsAsync<ActualResultGetOperationException>(() =>
+            SessionAnalysisGetMaintenance.PrepareAsync(
+                this.paths,
+                "./.env",
+                new FakeReader(this.liveA, mismatchedB),
+                new SessionAnalysisGetSeed(),
+                (_, _) =>
+                {
+                    provisioned = true;
+                    throw new InvalidOperationException("Must not provision.");
+                },
+                getEnvVar: (_, _) => null,
+                validateGitIgnoredAndUntracked: (_, _) => { },
+                loadEffectiveReader: path => ReadTestDatabaseSettings.FromSources(null, null, path),
+                getAssemblyMigrations: () => SessionAnalysisGetGuard.TargetMigrations
+            )
+        );
+
+        Assert.False(provisioned);
+        Assert.Equal(SessionAnalysisGetCommands.PrepareCommand, ex.Operation);
+        Assert.Equal("validate-existing-b", ex.Stage);
+        Assert.Equal("LiveIdentityMismatch", ex.FailureKind);
+        Assert.Equal(aBefore, File.ReadAllBytes(this.paths.ActiveSettingsPathA));
+        Assert.Equal(bBytes, File.ReadAllBytes(this.paths.TargetSettingsPathB));
+        Assert.False(File.Exists(this.paths.RecoveryStatePath));
+        Assert.Equal(registryBefore, SnapshotDirectoryFiles(this.paths.RegistryDirectory));
+    }
+
+    [Fact]
+    public async Task Rejects_provisioned_b_when_live_b_identity_differs_from_registry()
+    {
+        var entryB = NewEntryB(this.manifestB, genB1, 851, 852, nonceB1, "srv-main");
+        var mismatchedLiveB = ToIdentity(entryB) with { DatabaseOid = 999 };
+        var aBefore = File.ReadAllBytes(this.paths.ActiveSettingsPathA);
+
+        var ex = await Assert.ThrowsAsync<ActualResultGetOperationException>(() =>
+            SessionAnalysisGetMaintenance.PrepareAsync(
+                this.paths,
+                "./.env",
+                new FakeReader(this.liveA, mismatchedLiveB),
+                new SessionAnalysisGetSeed(),
+                (request, _) => Task.FromResult(this.PublishReadyEntryB(request, entryB)),
+                getEnvVar: (_, _) => null,
+                validateGitIgnoredAndUntracked: (_, _) => { },
+                loadEffectiveReader: path => ReadTestDatabaseSettings.FromSources(null, null, path),
+                getAssemblyMigrations: () => SessionAnalysisGetGuard.TargetMigrations
+            )
+        );
+
+        Assert.Equal(SessionAnalysisGetCommands.PrepareCommand, ex.Operation);
+        Assert.Equal("verify-published-b", ex.Stage);
+        Assert.Equal("LiveIdentityMismatch", ex.FailureKind);
+        Assert.Equal(aBefore, File.ReadAllBytes(this.paths.ActiveSettingsPathA));
+        var marker = ActualResultGetRecovery.Load(this.paths.RecoveryStatePath);
+        Assert.NotNull(marker);
+        Assert.Equal(ActualResultGetRecovery.PhasePrepareReadyUnpublished, marker!.Phase);
+        Assert.Equal(genB1, marker.NewGeneration);
+    }
+
+    [Fact]
+    public async Task Rejects_prepare_when_revalidated_live_a_identity_changes()
+    {
+        var entryB = NewEntryB(this.manifestB, genB1, 861, 862, nonceB1, "srv-main");
+        var reader = new FakeReader(ToIdentity(entryB)).WithResponder(
+            this.entryA.Generation,
+            callIndex =>
+                callIndex == 0
+                    ? this.liveA
+                    : this.liveA with
+                    {
+                        OwnershipNonce = "tampered-live-nonce",
+                    }
+        );
+        var aBefore = File.ReadAllBytes(this.paths.ActiveSettingsPathA);
+
+        var ex = await Assert.ThrowsAsync<ActualResultGetOperationException>(() =>
+            SessionAnalysisGetMaintenance.PrepareAsync(
+                this.paths,
+                "./.env",
+                reader,
+                new SessionAnalysisGetSeed(),
+                (request, _) => Task.FromResult(this.PublishReadyEntryB(request, entryB)),
+                getEnvVar: (_, _) => null,
+                validateGitIgnoredAndUntracked: (_, _) => { },
+                loadEffectiveReader: path => ReadTestDatabaseSettings.FromSources(null, null, path),
+                getAssemblyMigrations: () => SessionAnalysisGetGuard.TargetMigrations
+            )
+        );
+
+        Assert.Equal(SessionAnalysisGetCommands.PrepareCommand, ex.Operation);
+        Assert.Equal("revalidate-a", ex.Stage);
+        Assert.Equal("LiveIdentityMismatch", ex.FailureKind);
+        Assert.Equal(aBefore, File.ReadAllBytes(this.paths.ActiveSettingsPathA));
+        var marker = ActualResultGetRecovery.Load(this.paths.RecoveryStatePath);
+        Assert.NotNull(marker);
+        Assert.Equal(ActualResultGetRecovery.PhasePrepareReadyUnpublished, marker!.Phase);
+        Assert.Equal(genB1, marker.NewGeneration);
+    }
+
+    private ReadDatabaseIdentity PublishReadyEntryB(
+        SessionAnalysisProvisionRequest request,
+        ReadDatabaseRegistryEntry entryB
+    )
+    {
+        var preReady = entryB with { Stage = "AclConfigured" };
+        ReadDatabaseRegistry.SaveEntry(this.paths.RegistryDirectory, preReady);
+        request.OnReadyBeforePublish(entryB);
+        Assert.True(File.Exists(this.paths.RecoveryStatePath));
+        Assert.Equal(
+            "AclConfigured",
+            ReadDatabaseRegistry.FindEntry(this.paths.RegistryDirectory, entryB.Generation)?.Stage
+        );
+        ReadDatabaseRegistry.SaveEntry(this.paths.RegistryDirectory, entryB);
+        Directory.CreateDirectory(this.paths.TargetDirectoryB);
+        File.WriteAllBytes(
+            this.paths.TargetSettingsPathB,
+            BuildSettingsBytes(
+                entryB.DatabaseName,
+                entryB.Generation,
+                entryB.ReaderRoleName,
+                entryB.DatabaseOid,
+                entryB.ReaderRoleOid,
+                entryB.ServerIdentity,
+                entryB.OwnershipNonce,
+                SessionAnalysisGetGuard.TargetProfileId
+            )
+        );
+        return ToIdentity(entryB);
     }
 
     private static ReadDatabaseRegistryEntry NewEntryB(
@@ -1122,9 +1397,38 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
                 + $"BREWBOT_TEST_READ_FIXTURE_PROFILE=\"{profileId}\"\n"
         );
 
-    private sealed class FakeReader(string registryDirectory) : IActualResultGetReader
+    private sealed record FakeReaderCall(
+        string Generation,
+        string FixtureProfileId,
+        string SchemaSha256,
+        string FixtureSha256
+    );
+
+    private sealed class FakeReader : IActualResultGetReader
     {
-        public List<string> ValidatedGenerations { get; } = [];
+        private readonly Dictionary<string, Func<int, ReadDatabaseIdentity>> responders = new(
+            StringComparer.Ordinal
+        );
+        private readonly Dictionary<string, int> callCounts = new(StringComparer.Ordinal);
+
+        public FakeReader(params ReadDatabaseIdentity[] identities)
+        {
+            foreach (var identity in identities)
+            {
+                this.responders[identity.Generation] = _ => identity;
+            }
+        }
+
+        public List<FakeReaderCall> Calls { get; } = [];
+
+        public FakeReader WithResponder(
+            string generation,
+            Func<int, ReadDatabaseIdentity> responder
+        )
+        {
+            this.responders[generation] = responder;
+            return this;
+        }
 
         public Task<ReadDatabaseIdentity> ValidateAsync(
             ReadTestDatabaseSettings settings,
@@ -1133,11 +1437,24 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
         )
         {
             cancellationToken.ThrowIfCancellationRequested();
-            this.ValidatedGenerations.Add(settings.Generation);
-            var entry =
-                ReadDatabaseRegistry.FindEntry(registryDirectory, settings.Generation)
-                ?? throw new InvalidOperationException("Missing registry entry in fake reader.");
-            return Task.FromResult(ToIdentity(entry));
+            this.Calls.Add(
+                new FakeReaderCall(
+                    settings.Generation,
+                    settings.FixtureProfileId,
+                    expectedManifest.SchemaSha256,
+                    expectedManifest.FixtureSha256
+                )
+            );
+            if (!this.responders.TryGetValue(settings.Generation, out var responder))
+            {
+                throw new InvalidOperationException(
+                    $"Unexpected generation in independent fake reader: {settings.Generation}"
+                );
+            }
+
+            this.callCounts.TryGetValue(settings.Generation, out var count);
+            this.callCounts[settings.Generation] = count + 1;
+            return Task.FromResult(responder(count));
         }
     }
 }
