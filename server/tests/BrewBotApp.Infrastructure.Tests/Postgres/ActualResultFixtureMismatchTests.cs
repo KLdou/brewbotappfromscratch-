@@ -6,6 +6,7 @@ public sealed class ActualResultFixtureMismatchTests
 {
     private const string invId = ReadFixtureProfiles.InventoryHistoryId;
     private const string actId = ReadFixtureProfiles.ActualResultsId;
+    private const string sessionAnalysisId = ReadFixtureProfiles.SessionAnalysisId;
 
     private static readonly ReadDatabaseManifest invManifest = ReadDatabaseManifest.Create(
         1,
@@ -415,6 +416,274 @@ public sealed class ActualResultFixtureMismatchTests
                     actId,
                     legacyManifest,
                     actualManifest,
+                    new InvalidOperationException(badMessage)
+                )
+            );
+        }
+    }
+
+    [Fact]
+    public void ResolveUnselectedProfile_maps_session_analysis_to_inventory_history()
+    {
+        Assert.Equal(
+            ReadFixtureProfiles.InventoryHistoryId,
+            ActualResultFixtureMismatch.ResolveUnselectedProfile(
+                ReadFixtureProfiles.SessionAnalysisId
+            )
+        );
+    }
+
+    [Theory]
+    [InlineData("SESSION-ANALYSIS-V1")]
+    [InlineData("Session-Analysis-V1")]
+    [InlineData(" session-analysis-v1")]
+    [InlineData("session-analysis-v1 ")]
+    public void ResolveUnselectedProfile_rejects_noncanonical_session_analysis_profile_ids(
+        string invalidProfileId
+    )
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            ActualResultFixtureMismatch.ResolveUnselectedProfile(invalidProfileId)
+        );
+    }
+
+    [Fact]
+    public void IsExpectedRefusal_accepts_exact_directional_schema_mismatch_for_session_analysis_against_inventory_history()
+    {
+        var sessionManifest = ReadFixtureProfiles.Resolve(sessionAnalysisId).LoadExpectedManifest();
+        var inventoryManifest = ReadFixtureProfiles.Resolve(invId).LoadExpectedManifest();
+        var schemaMismatch = new InvalidOperationException(
+            $"Structural schema hash mismatch: expected '{inventoryManifest.SchemaSha256}', live '{sessionManifest.SchemaSha256}'."
+        );
+
+        Assert.True(
+            ActualResultFixtureMismatch.IsExpectedRefusal(
+                sessionAnalysisId,
+                invId,
+                sessionManifest,
+                inventoryManifest,
+                schemaMismatch
+            )
+        );
+    }
+
+    [Fact]
+    public void IsExpectedRefusal_rejects_invalid_directions_profiles_manifests_exceptions_and_messages_for_session_analysis()
+    {
+        var sessionManifest = ReadFixtureProfiles.Resolve(sessionAnalysisId).LoadExpectedManifest();
+        var inventoryManifest = ReadFixtureProfiles.Resolve(invId).LoadExpectedManifest();
+        var actualManifest = ReadFixtureProfiles.Resolve(actId).LoadExpectedManifest();
+
+        var validSchemaMismatch = new InvalidOperationException(
+            $"Structural schema hash mismatch: expected '{inventoryManifest.SchemaSha256}', live '{sessionManifest.SchemaSha256}'."
+        );
+        var swappedSchemaMismatch = new InvalidOperationException(
+            $"Structural schema hash mismatch: expected '{sessionManifest.SchemaSha256}', live '{inventoryManifest.SchemaSha256}'."
+        );
+
+        // Swapped direction (inventory-history-v1 active, session-analysis-v1 candidate) is forbidden
+        Assert.False(
+            ActualResultFixtureMismatch.IsExpectedRefusal(
+                invId,
+                sessionAnalysisId,
+                inventoryManifest,
+                sessionManifest,
+                swappedSchemaMismatch
+            )
+        );
+        Assert.False(
+            ActualResultFixtureMismatch.IsExpectedPairRefusal(
+                sessionAnalysisId,
+                invId,
+                sessionManifest,
+                inventoryManifest,
+                validSchemaMismatch
+            )
+        );
+        Assert.False(
+            ActualResultFixtureMismatch.IsExpectedPairRefusal(
+                invId,
+                sessionAnalysisId,
+                inventoryManifest,
+                sessionManifest,
+                swappedSchemaMismatch
+            )
+        );
+
+        // Comparing session-analysis-v1 against actual-results-v1 or unrelated profiles is rejected
+        Assert.False(
+            ActualResultFixtureMismatch.IsExpectedRefusal(
+                sessionAnalysisId,
+                actId,
+                sessionManifest,
+                actualManifest,
+                validSchemaMismatch
+            )
+        );
+        Assert.False(
+            ActualResultFixtureMismatch.IsExpectedRefusal(
+                actId,
+                sessionAnalysisId,
+                actualManifest,
+                sessionManifest,
+                validSchemaMismatch
+            )
+        );
+        Assert.False(
+            ActualResultFixtureMismatch.IsExpectedRefusal(
+                sessionAnalysisId,
+                ReadFixtureProfiles.BaselineId,
+                sessionManifest,
+                ReadFixtureProfiles.Resolve(ReadFixtureProfiles.BaselineId).LoadExpectedManifest(),
+                validSchemaMismatch
+            )
+        );
+
+        // Case drift and unknown profile IDs are rejected
+        Assert.False(
+            ActualResultFixtureMismatch.IsExpectedRefusal(
+                sessionAnalysisId.ToUpperInvariant(),
+                invId,
+                sessionManifest,
+                inventoryManifest,
+                validSchemaMismatch
+            )
+        );
+        Assert.False(
+            ActualResultFixtureMismatch.IsExpectedRefusal(
+                sessionAnalysisId,
+                invId.ToUpperInvariant(),
+                sessionManifest,
+                inventoryManifest,
+                validSchemaMismatch
+            )
+        );
+        Assert.False(
+            ActualResultFixtureMismatch.IsExpectedRefusal(
+                "unknown-v1",
+                invId,
+                sessionManifest,
+                inventoryManifest,
+                validSchemaMismatch
+            )
+        );
+
+        // Swapped, modified, or null manifests are rejected (must match pinned manifests)
+        Assert.False(
+            ActualResultFixtureMismatch.IsExpectedRefusal(
+                sessionAnalysisId,
+                invId,
+                inventoryManifest,
+                sessionManifest,
+                validSchemaMismatch
+            )
+        );
+        Assert.False(
+            ActualResultFixtureMismatch.IsExpectedRefusal(
+                sessionAnalysisId,
+                invId,
+                sessionManifest with
+                {
+                    FixtureSha256 = new string('f', 64),
+                },
+                inventoryManifest,
+                validSchemaMismatch
+            )
+        );
+        Assert.False(
+            ActualResultFixtureMismatch.IsExpectedRefusal(
+                sessionAnalysisId,
+                invId,
+                sessionManifest,
+                inventoryManifest with
+                {
+                    SchemaSha256 = new string('e', 64),
+                },
+                validSchemaMismatch
+            )
+        );
+        Assert.False(
+            ActualResultFixtureMismatch.IsExpectedRefusal(
+                sessionAnalysisId,
+                invId,
+                sessionManifest,
+                invManifest,
+                validSchemaMismatch
+            )
+        );
+        Assert.False(
+            ActualResultFixtureMismatch.IsExpectedRefusal(
+                sessionAnalysisId,
+                invId,
+                null!,
+                inventoryManifest,
+                validSchemaMismatch
+            )
+        );
+        Assert.False(
+            ActualResultFixtureMismatch.IsExpectedRefusal(
+                sessionAnalysisId,
+                invId,
+                sessionManifest,
+                null!,
+                validSchemaMismatch
+            )
+        );
+
+        // Arbitrary exception types, subclasses, and null are rejected
+        Assert.False(
+            ActualResultFixtureMismatch.IsExpectedRefusal(
+                sessionAnalysisId,
+                invId,
+                sessionManifest,
+                inventoryManifest,
+                new Exception(validSchemaMismatch.Message)
+            )
+        );
+        Assert.False(
+            ActualResultFixtureMismatch.IsExpectedRefusal(
+                sessionAnalysisId,
+                invId,
+                sessionManifest,
+                inventoryManifest,
+                new CustomInvalidOperationException(validSchemaMismatch.Message)
+            )
+        );
+        Assert.False(
+            ActualResultFixtureMismatch.IsExpectedRefusal(
+                sessionAnalysisId,
+                invId,
+                sessionManifest,
+                inventoryManifest,
+                null
+            )
+        );
+
+        // Swapped hash, foreign hash, DML/ownership/privilege/drift/generic messages are rejected
+        foreach (
+            var badMessage in new[]
+            {
+                swappedSchemaMismatch.Message,
+                $"Structural schema hash mismatch: expected '{new string('f', 64)}', live '{sessionManifest.SchemaSha256}'.",
+                $"Structural schema hash mismatch: expected '{inventoryManifest.SchemaSha256}', live '{new string('f', 64)}'.",
+                "Some generic privileges error",
+                "Some generic drift detected",
+                "Reader role has invalid database/schema privileges (Connect=True, DbCreate=True, Temp=False, SchemaUsage=True, SchemaCreate=False, PublicCreate=False).",
+                "Reader role has mutation privileges or ownership on relation 'brew.brew_event'.",
+                "Reader role has invalid privileges on table 'brew_event' (SELECT=False, INSERT=False, UPDATE=False, DELETE=False, TRUNCATE=False).",
+                "Reader role has invalid privileges on table 'brew_event' (SELECT=False, INSERT=True, UPDATE=False, DELETE=False, TRUNCATE=False).",
+                "Reader role has invalid privileges on table 'app_user' (SELECT=False, INSERT=False, UPDATE=False, DELETE=False, TRUNCATE=False).",
+                "Persistent read database drift detected: Migrations count mismatch: expected 1, actual 2.",
+                $"Persistent read database drift detected: Fixture SHA256 mismatch: expected '{inventoryManifest.FixtureSha256}', actual '{sessionManifest.FixtureSha256}'.",
+            }
+        )
+        {
+            Assert.False(
+                ActualResultFixtureMismatch.IsExpectedRefusal(
+                    sessionAnalysisId,
+                    invId,
+                    sessionManifest,
+                    inventoryManifest,
                     new InvalidOperationException(badMessage)
                 )
             );

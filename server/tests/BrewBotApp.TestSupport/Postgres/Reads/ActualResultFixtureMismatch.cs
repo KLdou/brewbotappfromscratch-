@@ -1,7 +1,7 @@
 namespace BrewBotApp.TestSupport.Postgres.Reads;
 
 /// <summary>
-/// Test predicate verifying exact refusal reasons between inventory-history-v1 and actual-results-v1.
+/// Test predicate verifying exact refusal reasons for unselected read fixture profiles.
 /// </summary>
 public static class ActualResultFixtureMismatch
 {
@@ -20,6 +20,11 @@ public static class ActualResultFixtureMismatch
             string.Equals(
                 configuredProfileId,
                 ReadFixtureProfiles.ActualResultsId,
+                StringComparison.Ordinal
+            )
+            || string.Equals(
+                configuredProfileId,
+                ReadFixtureProfiles.SessionAnalysisId,
                 StringComparison.Ordinal
             )
         )
@@ -70,6 +75,22 @@ public static class ActualResultFixtureMismatch
         if (configuredManifest is null || unselectedManifest is null)
         {
             return false;
+        }
+
+        if (
+            string.Equals(
+                configuredProfileId,
+                ReadFixtureProfiles.SessionAnalysisId,
+                StringComparison.Ordinal
+            )
+        )
+        {
+            return IsExpectedSessionAnalysisRefusal(
+                unselectedProfileId,
+                configuredManifest,
+                unselectedManifest,
+                error.Message
+            );
         }
 
         if (
@@ -287,5 +308,58 @@ public static class ActualResultFixtureMismatch
         var expectedFixtureShaDrift =
             $"Persistent read database drift detected: Fixture SHA256 mismatch: expected '{unselectedManifest.FixtureSha256}', actual '{configuredManifest.FixtureSha256}'.";
         return string.Equals(message, expectedFixtureShaDrift, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsExpectedSessionAnalysisRefusal(
+        string unselectedProfileId,
+        ReadDatabaseManifest configuredManifest,
+        ReadDatabaseManifest unselectedManifest,
+        string? message
+    )
+    {
+        if (
+            !string.Equals(
+                unselectedProfileId,
+                ReadFixtureProfiles.InventoryHistoryId,
+                StringComparison.Ordinal
+            ) || string.IsNullOrWhiteSpace(message)
+        )
+        {
+            return false;
+        }
+
+        var pinnedConfigured = ReadFixtureProfiles
+            .Resolve(ReadFixtureProfiles.SessionAnalysisId)
+            .LoadExpectedManifest();
+        var pinnedUnselected = ReadFixtureProfiles
+            .Resolve(ReadFixtureProfiles.InventoryHistoryId)
+            .LoadExpectedManifest();
+        if (
+            !pinnedConfigured.Matches(configuredManifest, out _)
+            || !pinnedUnselected.Matches(unselectedManifest, out _)
+        )
+        {
+            return false;
+        }
+
+        if (
+            string.Equals(
+                pinnedConfigured.SchemaSha256,
+                pinnedUnselected.SchemaSha256,
+                StringComparison.OrdinalIgnoreCase
+            )
+            || string.Equals(
+                pinnedConfigured.FixtureSha256,
+                pinnedUnselected.FixtureSha256,
+                StringComparison.OrdinalIgnoreCase
+            )
+        )
+        {
+            return false;
+        }
+
+        var expectedSchemaMismatch =
+            $"Structural schema hash mismatch: expected '{pinnedUnselected.SchemaSha256}', live '{pinnedConfigured.SchemaSha256}'.";
+        return string.Equals(message, expectedSchemaMismatch, StringComparison.OrdinalIgnoreCase);
     }
 }
