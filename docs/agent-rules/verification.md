@@ -55,6 +55,21 @@ summary or `commands_stopped`. Integration selection and authorizations are unch
   projects concurrently with matching config/framework, `--no-build` and
   `-- RunConfiguration.MaxCpuCount=0 xUnit.MaxParallelThreads=0` (preserve collection locks; a
   smaller limit needs a diagnosed conflict). Do not inherit the legacy serial API exception.
+- **Standard offline step gate runner (`scripts/run-task-gates.ps1`):** use this shared script to
+  verify task phases (baseline/RED/focused and final style + build + focused + concurrent
+  `Application.Tests` / `Infrastructure.Tests`) instead of generating ad-hoc inline PowerShell
+  wrappers. Run from the repo root with a **new** directory for every attempt, e.g.:
+  - Baseline/RED/focused: `./scripts/run-task-gates.ps1 -OutDir .artifacts/my-task/baseline -Phase baseline -SkipStyle -SkipFull -FocusedFilter 'FullyQualifiedName~BrewSessionUsage'`.
+    `-SkipFull` requires a filter. Choose `-FocusedProject infra` (default), `app` or `both`;
+    both projects must independently match tests. A RED run must fail for the intended reason.
+  - Final: `./scripts/run-task-gates.ps1 -OutDir .artifacts/my-task/final -Phase final -Format`.
+    Add the assigned focus filter/project if needed. `-Format` edits files across the repo;
+    omit it for check-only style verification. Default configuration is Release.
+    Use `-SkipBuild` only for diagnostics with matching binaries, never for final evidence.
+  - Inspect the process exit code, `summary.json`, `env.txt`, `git-status.txt`, per-step
+    `.log`, `.exit`, `.elapsed` and named TRX under `-OutDir`. The runner validates test runs
+    via `scripts/TestRunEvidence.ps1`. A missing result or failed step is not a pass;
+    `tests_final_candidate` does not replace the handoff checks above.
 - Integration gates require real Npgsql/PostgreSQL (fail missing/invalid config; no in-memory
   fallback). Test-created DBs require exact ownership identity and a measured name <=63 bytes.
   Clean up each owned resource independently on success or failure, including runner cleanup
