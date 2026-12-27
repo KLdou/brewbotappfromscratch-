@@ -925,4 +925,182 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
             Assert.Null(calcAfterB.Ibu);
         }
     }
+
+    [Theory]
+    [InlineData(null, "unspecified", null)]
+    [InlineData("Adjunct", "unspecified", "Adjunct")]
+    [InlineData(null, "explicit-value", "Other")]
+    [InlineData("Adjunct", "explicit-value", "Other")]
+    [InlineData("Adjunct", "explicit-null", null)]
+    public async Task Package_replacement_selects_IngredientKind_by_patch_then_replacement_presence_including_nulls(
+        string? replacementKind,
+        string patchMode,
+        string? expectedKind
+    )
+    {
+        var session = CreateStandardSession("Brewing", concurrencyVersion: 1L);
+        session.CanonicalIngredients.Add(
+            new CanonicalIngredientRow
+            {
+                Id = canonicalHopBId,
+                CanonicalKey = "kind-var-b",
+                Kind = "Hop",
+                Name = "Kind Variation B",
+                Aliases = [],
+                DefaultStockMode = "Tracked",
+            }
+        );
+
+        var pkgA = session.Packages.Single(p => p.Id == package1Id);
+        pkgA.IngredientKind = "Hop";
+        pkgA.Form = "WholeLeaf";
+        pkgA.AlphaAcidPercent = 12m;
+
+        var pkgBId = Guid.Parse("cccccccc-cccc-cccc-cccc-ccccccccccc5");
+        session.Packages.Add(
+            new InventoryItemRow
+            {
+                Id = pkgBId,
+                UserId = ownerId,
+                OriginalName = "Package B",
+                CanonicalIngredientId = canonicalHopBId,
+                InitialAmount = 200m,
+                CurrentAmount = 200m,
+                InitialUnit = "g",
+                IngredientKind = replacementKind,
+                Form = "WholeLeaf",
+                AlphaAcidPercent = null,
+                PackageState = "Open",
+                ConcurrencyVersion = 1L,
+            }
+        );
+
+        using var db = CreateDummyDbContext(baseNow);
+        var repo = CreateRealRepo(session, dbOverride: db);
+
+        var recA = await repo.RecordIngredientUsageAsync(
+            ownerId,
+            CreateRecordCmd(
+                $"kind-rec-a-{replacementKind ?? "null"}-{patchMode}",
+                expectedSessionVersion: 1L,
+                stockMode: "Tracked",
+                inventoryItemId: package1Id,
+                originalName: null,
+                amount: 30m,
+                occurredAt: boilStart
+            )
+        );
+        Assert.True(recA.IsSuccess, $"Record A failed: {recA.Error}");
+        var usageA = recA.Value!.Usage!;
+        Assert.Equal("Hop", usageA.IngredientKind);
+        var revA1 = session.UsageRevisions.Single(r => r.Id == usageA.RevisionId);
+        Assert.Equal("Hop", revA1.IngredientKind);
+
+        var patch = patchMode switch
+        {
+            "unspecified" => BrewSessionFieldPatch<string?>.Unspecified,
+            "explicit-value" => BrewSessionFieldPatch<string?>.Of("Other"),
+            "explicit-null" => BrewSessionFieldPatch<string?>.Of(null),
+            _ => throw new ArgumentOutOfRangeException(nameof(patchMode), patchMode, null),
+        };
+
+        var swapCmd = CreateCorrectCmd(
+            $"kind-swap-b-{replacementKind ?? "null"}-{patchMode}",
+            usageA.UsageId,
+            expectedSessionVersion: 2L,
+            replacementPackageId: pkgBId
+        ) with
+        {
+            IngredientKind = patch,
+            Reason = $"IngredientKind {patchMode}",
+        };
+
+        var swapB = await repo.CorrectIngredientUsageAsync(ownerId, swapCmd);
+        Assert.True(swapB.IsSuccess, $"Swap A->B failed: {swapB.Error}");
+        var usageB = swapB.Value!.Usage!;
+        Assert.Equal(pkgBId, usageB.InventoryItemId);
+        Assert.Equal(expectedKind, usageB.IngredientKind);
+        Assert.Null(usageB.AlphaAcidPercent);
+
+        var revB = session.UsageRevisions.Single(r => r.Id == usageB.RevisionId);
+        Assert.Equal(expectedKind, revB.IngredientKind);
+        Assert.Null(revB.AlphaAcidPercent);
+
+        // Original revision of A stays immutable
+        Assert.Equal(
+            "Hop",
+            session.UsageRevisions.Single(r => r.Id == usageA.RevisionId).IngredientKind
+        );
+    }
+
+    [Fact]
+    public async Task Ordinary_edit_retains_revision_IngredientKind_when_stock_differs_and_explicit_null_clears_it()
+    {
+        var session = CreateStandardSession("Brewing", concurrencyVersion: 1L);
+        var pkgA = session.Packages.Single(p => p.Id == package1Id);
+        pkgA.IngredientKind = "Hop";
+        pkgA.Form = "WholeLeaf";
+        pkgA.AlphaAcidPercent = 12m;
+
+        using var db = CreateDummyDbContext(baseNow);
+        var repo = CreateRealRepo(session, dbOverride: db);
+
+        var recA = await repo.RecordIngredientUsageAsync(
+            ownerId,
+            CreateRecordCmd(
+                "kind-ord-rec-a",
+                expectedSessionVersion: 1L,
+                stockMode: "Tracked",
+                inventoryItemId: package1Id,
+                originalName: null,
+                amount: 30m,
+                occurredAt: boilStart
+            )
+        );
+        Assert.True(recA.IsSuccess, $"Record A failed: {recA.Error}");
+        var usageA = recA.Value!.Usage!;
+        Assert.Equal("Hop", usageA.IngredientKind);
+        Assert.Equal(
+            "Hop",
+            session.UsageRevisions.Single(r => r.Id == usageA.RevisionId).IngredientKind
+        );
+
+        // Mutate stock row after recording; ordinary unspecified edit must keep revision's "Hop"
+        pkgA.IngredientKind = "Malt";
+
+        var editUnspecified = await repo.CorrectIngredientUsageAsync(
+            ownerId,
+            CreateCorrectCmd("kind-ord-unspec", usageA.UsageId, expectedSessionVersion: 2L) with
+            {
+                Notes = BrewSessionFieldPatch<string?>.Of("Note only"),
+                Reason = "Update note without touching IngredientKind",
+            }
+        );
+        Assert.True(editUnspecified.IsSuccess, $"Ordinary edit failed: {editUnspecified.Error}");
+        var usageAfterUnspec = editUnspecified.Value!.Usage!;
+        Assert.Equal("Hop", usageAfterUnspec.IngredientKind);
+        Assert.Equal(
+            "Hop",
+            session.UsageRevisions.Single(r => r.Id == usageAfterUnspec.RevisionId).IngredientKind
+        );
+
+        // Explicit null clears known revision value on ordinary edit
+        var editExplicitNull = await repo.CorrectIngredientUsageAsync(
+            ownerId,
+            CreateCorrectCmd("kind-ord-null", usageA.UsageId, expectedSessionVersion: 3L) with
+            {
+                IngredientKind = BrewSessionFieldPatch<string?>.Of(null),
+                Reason = "Clear IngredientKind explicitly",
+            }
+        );
+        Assert.True(
+            editExplicitNull.IsSuccess,
+            $"Explicit null edit failed: {editExplicitNull.Error}"
+        );
+        var usageAfterNull = editExplicitNull.Value!.Usage!;
+        Assert.Null(usageAfterNull.IngredientKind);
+        Assert.Null(
+            session.UsageRevisions.Single(r => r.Id == usageAfterNull.RevisionId).IngredientKind
+        );
+    }
 }

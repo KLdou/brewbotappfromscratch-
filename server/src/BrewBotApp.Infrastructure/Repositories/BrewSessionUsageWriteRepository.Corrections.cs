@@ -358,60 +358,90 @@ public sealed partial class BrewSessionUsageWriteRepository
         }
 
         // Merge revision fields and validate DB constraints BEFORE projection/confirmation/writes
-        var isReplacement = replacementPackage is not null;
-        var mergedOriginalName = command.OriginalName.IsSpecified
-            ? command.OriginalName.Value!
-            : (isReplacement ? replacementPackage!.OriginalName : currentRev.OriginalName);
-        var mergedKind = command.IngredientKind.IsSpecified
-            ? command.IngredientKind.Value
-            : (isReplacement ? replacementPackage!.IngredientKind : currentRev.IngredientKind);
-        var mergedMfg = command.ManufacturerName.IsSpecified
-            ? command.ManufacturerName.Value
-            : (isReplacement ? replacementPackage!.ManufacturerName : currentRev.ManufacturerName);
-        var mergedCountry = command.CountryOfOrigin.IsSpecified
-            ? command.CountryOfOrigin.Value
-            : (isReplacement ? replacementPackage!.CountryOfOrigin : currentRev.CountryOfOrigin);
-        var mergedForm = command.Form.IsSpecified
-            ? command.Form.Value
-            : (isReplacement ? replacementPackage!.Form : currentRev.Form);
-        var mergedCropYear = command.CropYear.IsSpecified
-            ? command.CropYear.Value
-            : (isReplacement ? replacementPackage!.CropYear : currentRev.CropYear);
-        var mergedAa = command.AlphaAcidPercent.IsSpecified
-            ? command.AlphaAcidPercent.Value
-            : (isReplacement ? replacementPackage!.AlphaAcidPercent : currentRev.AlphaAcidPercent);
-        var mergedColor = command.ColorEbc.IsSpecified
-            ? command.ColorEbc.Value
-            : (isReplacement ? replacementPackage!.ColorEbc : currentRev.ColorEbc);
-        var mergedExtract = command.ExtractPercent.IsSpecified
-            ? command.ExtractPercent.Value
-            : (isReplacement ? replacementPackage!.ExtractPercent : currentRev.ExtractPercent);
-        var mergedExtractBasis = command.ExtractBasis.IsSpecified
-            ? command.ExtractBasis.Value
-            : (isReplacement ? replacementPackage!.ExtractBasis : currentRev.ExtractBasis);
-        var mergedMoisture = command.MoisturePercent.IsSpecified
-            ? command.MoisturePercent.Value
-            : (isReplacement ? replacementPackage!.MoisturePercent : currentRev.MoisturePercent);
-        var mergedConc = command.ConcentrationPercent.IsSpecified
-            ? command.ConcentrationPercent.Value
-            : (
-                isReplacement
-                    ? replacementPackage!.ConcentrationPercent
-                    : currentRev.ConcentrationPercent
-            );
-        var mergedConcBasis = command.ConcentrationBasis.IsSpecified
-            ? command.ConcentrationBasis.Value
-            : (
-                isReplacement
-                    ? replacementPackage!.ConcentrationBasis
-                    : currentRev.ConcentrationBasis
-            );
-        var mergedDensity = command.DensityGPerMl.IsSpecified
-            ? command.DensityGPerMl.Value
-            : (isReplacement ? replacementPackage!.DensityGPerMl : currentRev.DensityGPerMl);
-        var mergedGrainState = command.GrainState.IsSpecified
-            ? command.GrainState.Value
-            : (isReplacement ? replacementPackage!.GrainState : currentRev.GrainState);
+        T? ResolveUsageProperty<T>(
+            BrewSessionFieldPatch<T> patch,
+            T? replacementValue,
+            T? currentValue
+        ) =>
+            patch.IsSpecified
+                ? patch.Value
+                : (replacementPackage is not null ? replacementValue : currentValue);
+
+        var mergedOriginalName = ResolveUsageProperty(
+            command.OriginalName,
+            replacementPackage?.OriginalName,
+            currentRev.OriginalName
+        )!;
+        var mergedKind = ResolveUsageProperty(
+            command.IngredientKind,
+            replacementPackage?.IngredientKind,
+            currentRev.IngredientKind
+        );
+        var mergedMfg = ResolveUsageProperty(
+            command.ManufacturerName,
+            replacementPackage?.ManufacturerName,
+            currentRev.ManufacturerName
+        );
+        var mergedCountry = ResolveUsageProperty(
+            command.CountryOfOrigin,
+            replacementPackage?.CountryOfOrigin,
+            currentRev.CountryOfOrigin
+        );
+        var mergedForm = ResolveUsageProperty(
+            command.Form,
+            replacementPackage?.Form,
+            currentRev.Form
+        );
+        var mergedCropYear = ResolveUsageProperty(
+            command.CropYear,
+            replacementPackage?.CropYear,
+            currentRev.CropYear
+        );
+        var mergedAa = ResolveUsageProperty(
+            command.AlphaAcidPercent,
+            replacementPackage?.AlphaAcidPercent,
+            currentRev.AlphaAcidPercent
+        );
+        var mergedColor = ResolveUsageProperty(
+            command.ColorEbc,
+            replacementPackage?.ColorEbc,
+            currentRev.ColorEbc
+        );
+        var mergedExtract = ResolveUsageProperty(
+            command.ExtractPercent,
+            replacementPackage?.ExtractPercent,
+            currentRev.ExtractPercent
+        );
+        var mergedExtractBasis = ResolveUsageProperty(
+            command.ExtractBasis,
+            replacementPackage?.ExtractBasis,
+            currentRev.ExtractBasis
+        );
+        var mergedMoisture = ResolveUsageProperty(
+            command.MoisturePercent,
+            replacementPackage?.MoisturePercent,
+            currentRev.MoisturePercent
+        );
+        var mergedConc = ResolveUsageProperty(
+            command.ConcentrationPercent,
+            replacementPackage?.ConcentrationPercent,
+            currentRev.ConcentrationPercent
+        );
+        var mergedConcBasis = ResolveUsageProperty(
+            command.ConcentrationBasis,
+            replacementPackage?.ConcentrationBasis,
+            currentRev.ConcentrationBasis
+        );
+        var mergedDensity = ResolveUsageProperty(
+            command.DensityGPerMl,
+            replacementPackage?.DensityGPerMl,
+            currentRev.DensityGPerMl
+        );
+        var mergedGrainState = ResolveUsageProperty(
+            command.GrainState,
+            replacementPackage?.GrainState,
+            currentRev.GrainState
+        );
         var mergedOccurredAt = command.OccurredAt.IsSpecified
             ? command.OccurredAt.Value
             : currentRev.OccurredAt;
