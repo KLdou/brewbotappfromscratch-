@@ -74,7 +74,7 @@ repo-relative; follow Markdown links relative to their file.
 | --- | --- |
 | Pair mode only: assigning, receiving tasks, delegating, monitoring, accepting, continuing, committing or merging | [Handoff](docs/agent-rules/handoff.md) |
 | Planning, implementing, correcting or accepting behavior; writing tests; parallel prep | [Test first](docs/agent-rules/test-first.md) |
-| Designing or implementing a subsystem; changing domain, API, AI tools, UI or read contracts | [Architecture](docs/agent-rules/architecture.md) |
+| Designing or implementing a subsystem; changing client-facing Application commands (including validation or behavior), domain, API, AI tools, UI or read contracts | [Architecture](docs/agent-rules/architecture.md) |
 | Editing C#, DI, SDK or dependencies; formatting or committing C# | [C#](docs/agent-rules/csharp.md) |
 | EF queries, schema, migrations, SVG exports or legacy data transfer | [Database](docs/agent-rules/database.md) |
 | Selecting, running or reporting builds, tests or integration checks; managing test DBs | [Verification](docs/agent-rules/verification.md) |

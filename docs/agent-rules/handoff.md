@@ -1,7 +1,7 @@
 # Assignment and acceptance
 
-- Full policy: [docs/agent-collaboration.md](../agent-collaboration.md) and
-  [docs/agent-file-protocol.md](../agent-file-protocol.md).
+- Shared pair policy: [agent collaboration](../agent-collaboration.md). Only Antigravity file mode
+  uses the [file protocol](../agent-file-protocol.md); skip it for manual handoff and native Luna.
 - Codex owns architecture, plan approval, task selection, independent acceptance, and commits (may
   make trivial fixes directly). Prefer Antigravity/Gemini for implementation, discovery, drafts,
   audits and diagnosis. Luna (`gpt-6-luna`, `high` reasoning, isolated context) is the internal

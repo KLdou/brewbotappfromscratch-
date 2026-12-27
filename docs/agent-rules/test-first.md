@@ -14,7 +14,9 @@
   independently compares tests and implementation against requirements and selected persistence
   gates. Run gates independently; require fixes for gaps. RED never permits acceptance/merge. Use
   proportionate checks for docs/trivial edits.
-- Mock success is not proof of correct SQL or real PostgreSQL behavior.
+- A mock tests behavior in its model. `ToQueryString()` checks SQL translation. Neither proves
+  that PostgreSQL executed the query or returned the expected rows. For live checks, follow
+  [integration selection](verification.md#integration-selection-and-persistent-get-database).
 
 ## Parallel preparation
 
