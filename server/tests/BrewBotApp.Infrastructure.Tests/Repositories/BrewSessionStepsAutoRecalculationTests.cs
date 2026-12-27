@@ -984,6 +984,9 @@ public sealed class BrewSessionStepsAutoRecalculationTests
         )
         {
             Assert.False(db.ChangeTracker.HasChanges());
+            Assert.Equal(EntityState.Unchanged, db.Entry(session.Sessions[0]).State);
+            Assert.Equal(EntityState.Unchanged, db.Entry(target).State);
+            Assert.Equal(EntityState.Unchanged, db.Entry(maxStep).State);
             Assert.Equal(origSessionStatus, session.Sessions[0].Status);
             Assert.Equal(origSessionUpdated, session.Sessions[0].UpdatedAt);
             Assert.Equal(origSessionVersion, session.Sessions[0].ConcurrencyVersion);
@@ -1029,6 +1032,7 @@ public sealed class BrewSessionStepsAutoRecalculationTests
             step1.EstimatedEndAt = oldDepEnd;
             step1.UpdatedAt = oldUpdated;
             session.Steps.AddRange([step0, step1]);
+            session.TrackQueriedRows = true;
             var origSessionUpdated = session.Sessions[0].UpdatedAt;
             var tracker = new TrackingAutoRecalculator();
 
@@ -1123,6 +1127,7 @@ public sealed class BrewSessionStepsAutoRecalculationTests
             step1.EstimatedEndAt = oldDepEnd;
             step1.UpdatedAt = oldUpdated;
             session.Steps.AddRange([step0, step1]);
+            session.TrackQueriedRows = true;
             var origSessionUpdated = session.Sessions[0].UpdatedAt;
             var tracker = new TrackingAutoRecalculator();
 
@@ -1218,6 +1223,7 @@ public sealed class BrewSessionStepsAutoRecalculationTests
             step1.EstimatedEndAt = tOccur.AddSeconds(1200);
             step1.UpdatedAt = oldUpdated;
             session.Steps.AddRange([step0, step1]);
+            session.TrackQueriedRows = true;
             var origSessionUpdated = session.Sessions[0].UpdatedAt;
             var tracker = new TrackingAutoRecalculator();
 
@@ -1355,6 +1361,7 @@ public sealed class BrewSessionStepsAutoRecalculationTests
             step1.EstimatedEndAt = oldDepEnd;
             step1.UpdatedAt = oldUpdated;
             session.Steps.AddRange([step0, step1]);
+            session.TrackQueriedRows = true;
             var origSessionUpdated = session.Sessions[0].UpdatedAt;
             var tracker = new TrackingAutoRecalculator();
 
@@ -1431,6 +1438,304 @@ public sealed class BrewSessionStepsAutoRecalculationTests
             );
             Assert.Equal(long.MaxValue, step1.ConcurrencyVersion);
         }
+    }
+
+    [Fact]
+    public async Task SessionAndSteps_refresh_unchanged_tracked_rows_after_external_update_without_touching_unrelated_entries()
+    {
+        var extStart = baseNow.AddHours(-2);
+        var extEstStart = baseNow.AddHours(-3);
+        var extDepStart = baseNow.AddHours(-5);
+        var extDepEnd = extDepStart.AddSeconds(1200);
+        var otherOwnerId = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+        var otherSessionId = Guid.Parse("88888888-8888-8888-8888-888888888899");
+        var otherStepId = Guid.Parse("10000000-0000-0000-0000-000000000099");
+        var otherPlanId = Guid.Parse("77777777-7777-7777-7777-777777777799");
+
+        var session = CreateStandardSession("Brewing", 4L, boilStepId: null);
+        session.Sessions[0].Name = "Initial Batch";
+        var initialStep0 = CreateStep(mashStepId, planMashStepId, "Mash", 0, "Pending", 1L);
+        var initialStep1 = CreateStep(heatStepId, planHeatStepId, "Heat", 1, "Pending", 1L);
+        session.Steps.AddRange([initialStep0, initialStep1]);
+        session.EmulateIdentityResolution = true;
+
+        var otherSession = new BrewSessionRow
+        {
+            Id = otherSessionId,
+            UserId = otherOwnerId,
+            BrewPlanId = otherPlanId,
+            PlanRevisionId = planRevisionId,
+            Name = "Unrelated Batch",
+            Status = "Brewing",
+            StartedAt = baseNow.AddHours(-4),
+            CreatedAt = baseNow.AddHours(-4),
+            UpdatedAt = baseNow.AddHours(-1),
+            ConcurrencyVersion = 7L,
+        };
+        var otherStep = new BrewSessionStepRow
+        {
+            Id = otherStepId,
+            UserId = ownerId,
+            BrewSessionId = otherSessionId,
+            BrewPlanId = otherPlanId,
+            PlanRevisionId = planRevisionId,
+            Kind = "Timed",
+            NameSnapshot = "Unrelated Step",
+            Position = 0,
+            Status = "Pending",
+            CreatedAt = baseNow.AddHours(-3),
+            UpdatedAt = baseNow.AddHours(-1),
+            ConcurrencyVersion = 3L,
+        };
+        var otherPlan = new BrewPlanRow
+        {
+            Id = otherPlanId,
+            UserId = otherOwnerId,
+            SourceRecipeVersionId = Guid.NewGuid(),
+            SourceRecipeName = "Unrelated Recipe",
+            SchedulePrecision = "Date",
+            CurrentRevisionId = planRevisionId,
+            Name = "Unrelated Plan",
+            Status = "Started",
+            CreatedAt = baseNow.AddDays(-2),
+            UpdatedAt = baseNow.AddDays(-2),
+            ConcurrencyVersion = 2L,
+        };
+
+        using var db = CreateDummyDbContext(baseNow);
+        db.Attach(otherSession);
+        db.Attach(otherStep);
+        db.Attach(otherPlan);
+        var repo = CreateRealRepo(session, new TrackingAutoRecalculator(), db);
+
+        // 1. Clean conflict populates identity-resolved Unchanged snapshots for session + steps.
+        var initialConflict = await repo.StartStepAsync(
+            ownerId,
+            new PreparedStartBrewSessionStep(
+                "sr-seed-conflict",
+                validHash,
+                sessionId,
+                mashStepId,
+                4L,
+                99L,
+                extStart,
+                null
+            )
+        );
+        Assert.False(initialConflict.IsSuccess);
+        Assert.Equal(CommandFailureKind.Conflict, initialConflict.Error!.Kind);
+        Assert.Equal("ExpectedStepConcurrencyVersion", initialConflict.Error.Field);
+        Assert.Equal(1, session.RollbackCount);
+
+        var staleSessionTracked = db
+            .ChangeTracker.Entries<BrewSessionRow>()
+            .Single(e => e.Entity.Id == sessionId)
+            .Entity;
+        var staleStep0Tracked = db
+            .ChangeTracker.Entries<BrewSessionStepRow>()
+            .Single(e => e.Entity.Id == mashStepId)
+            .Entity;
+        var staleStep1Tracked = db
+            .ChangeTracker.Entries<BrewSessionStepRow>()
+            .Single(e => e.Entity.Id == heatStepId)
+            .Entity;
+
+        // 2. Simulate another scope advancing session & steps in backing store.
+        session.Sessions[0].ConcurrencyVersion = 5L;
+        session.Sessions[0].Name = "External Batch";
+        session.Steps[0].ConcurrencyVersion = 2L;
+        session.Steps[0].EstimatedStartAt = extEstStart;
+        session.Steps[0].Notes = "ext-note";
+        session.Steps[1].ConcurrencyVersion = 2L;
+        session.Steps[1].EstimatedStartAt = extDepStart;
+        session.Steps[1].EstimatedEndAt = extDepEnd;
+
+        var sessionQueriesBeforeMetaStale = session.SessionQueryCount;
+        var stepQueriesBeforeMetaStale = session.StepQueryCount;
+        var flushesBeforeMetaStale = session.FlushCount;
+
+        // 3. Metadata with stale expected version (4) must reject with ExpectedConcurrencyVersion without touching steps.
+        var staleMeta = await repo.UpdateSessionMetadataAsync(
+            ownerId,
+            new PreparedUpdateBrewSessionMetadata(
+                "sr-meta-stale",
+                validHash,
+                sessionId,
+                4L,
+                BrewSessionFieldPatch<string?>.Of("Should Fail"),
+                default,
+                default
+            )
+        );
+        Assert.False(staleMeta.IsSuccess);
+        Assert.Equal(CommandFailureKind.Conflict, staleMeta.Error!.Kind);
+        Assert.Equal("ExpectedConcurrencyVersion", staleMeta.Error.Field);
+        Assert.Equal(flushesBeforeMetaStale, session.FlushCount);
+        Assert.Equal(sessionQueriesBeforeMetaStale + 1, session.SessionQueryCount);
+        Assert.Equal(stepQueriesBeforeMetaStale, session.StepQueryCount);
+        Assert.Same(
+            staleStep0Tracked,
+            db.ChangeTracker.Entries<BrewSessionStepRow>()
+                .Single(e => e.Entity.Id == mashStepId)
+                .Entity
+        );
+        Assert.Same(
+            staleStep1Tracked,
+            db.ChangeTracker.Entries<BrewSessionStepRow>()
+                .Single(e => e.Entity.Id == heatStepId)
+                .Entity
+        );
+        Assert.Equal(EntityState.Unchanged, db.Entry(staleStep0Tracked).State);
+        Assert.Equal(EntityState.Unchanged, db.Entry(staleStep1Tracked).State);
+
+        // 4. Metadata with fresh version (5) succeeds, tracks fresh session, leaves unchanged steps & unrelated rows intact.
+        var freshMeta = await repo.UpdateSessionMetadataAsync(
+            ownerId,
+            new PreparedUpdateBrewSessionMetadata(
+                "sr-meta-fresh",
+                validHash,
+                sessionId,
+                5L,
+                BrewSessionFieldPatch<string?>.Of("Renamed After External"),
+                default,
+                default
+            )
+        );
+        Assert.True(freshMeta.IsSuccess, $"Unexpected error: {freshMeta.Error}");
+        Assert.Equal(6L, freshMeta.Value!.SessionConcurrencyVersion);
+        Assert.Equal("Renamed After External", session.Sessions[0].Name);
+        Assert.Equal(6L, session.Sessions[0].ConcurrencyVersion);
+        var freshSessionTracked = db
+            .ChangeTracker.Entries<BrewSessionRow>()
+            .Single(e => e.Entity.Id == sessionId)
+            .Entity;
+        Assert.Equal(6L, freshSessionTracked.ConcurrencyVersion);
+        Assert.NotSame(staleSessionTracked, freshSessionTracked);
+        Assert.Same(
+            staleStep0Tracked,
+            db.ChangeTracker.Entries<BrewSessionStepRow>()
+                .Single(e => e.Entity.Id == mashStepId)
+                .Entity
+        );
+        Assert.Same(
+            otherSession,
+            db.ChangeTracker.Entries<BrewSessionRow>()
+                .Single(e => e.Entity.Id == otherSessionId)
+                .Entity
+        );
+        Assert.Same(
+            otherStep,
+            db.ChangeTracker.Entries<BrewSessionStepRow>()
+                .Single(e => e.Entity.Id == otherStepId)
+                .Entity
+        );
+        Assert.Same(
+            otherPlan,
+            db.ChangeTracker.Entries<BrewPlanRow>().Single(e => e.Entity.Id == otherPlanId).Entity
+        );
+
+        // 5a. StartStep with stale session version (5) must reject with ExpectedSessionConcurrencyVersion.
+        var flushesBeforeStaleSession = session.FlushCount;
+        var staleStepSession = await repo.StartStepAsync(
+            ownerId,
+            new PreparedStartBrewSessionStep(
+                "sr-step-stale-session",
+                validHash,
+                sessionId,
+                mashStepId,
+                5L,
+                2L,
+                extStart,
+                null
+            )
+        );
+        Assert.False(staleStepSession.IsSuccess);
+        Assert.Equal(CommandFailureKind.Conflict, staleStepSession.Error!.Kind);
+        Assert.Equal("ExpectedSessionConcurrencyVersion", staleStepSession.Error.Field);
+        Assert.Equal(flushesBeforeStaleSession, session.FlushCount);
+
+        // 5b. StartStep with stale step version (1) must reject with ExpectedStepConcurrencyVersion.
+        var stepQueriesBeforeStale = session.StepQueryCount;
+        var flushesBeforeStaleStep = session.FlushCount;
+        var staleStep = await repo.StartStepAsync(
+            ownerId,
+            new PreparedStartBrewSessionStep(
+                "sr-step-stale",
+                validHash,
+                sessionId,
+                mashStepId,
+                6L,
+                1L,
+                extStart,
+                null
+            )
+        );
+        Assert.False(staleStep.IsSuccess);
+        Assert.Equal(CommandFailureKind.Conflict, staleStep.Error!.Kind);
+        Assert.Equal("ExpectedStepConcurrencyVersion", staleStep.Error.Field);
+        Assert.Equal(stepQueriesBeforeStale + 1, session.StepQueryCount);
+        Assert.Equal(flushesBeforeStaleStep, session.FlushCount);
+
+        // 6. StartStep with fresh versions (session 6, step 2) succeeds with fresh notes, versions & cascade.
+        var freshStep = await repo.StartStepAsync(
+            ownerId,
+            new PreparedStartBrewSessionStep(
+                "sr-step-fresh",
+                validHash,
+                sessionId,
+                mashStepId,
+                6L,
+                2L,
+                extStart,
+                null
+            )
+        );
+        Assert.True(freshStep.IsSuccess, $"Unexpected error: {freshStep.Error}");
+        Assert.Equal(7L, freshStep.Value!.SessionConcurrencyVersion);
+        Assert.Equal(3L, freshStep.Value.UpdatedStep.ConcurrencyVersion);
+        Assert.Equal("ext-note", freshStep.Value.UpdatedStep.Notes);
+        Assert.Equal(extEstStart, freshStep.Value.UpdatedStep.EstimatedStartAt);
+        var cascaded = freshStep.Value.Steps.Single(s => s.StepId == heatStepId);
+        Assert.Equal(3L, cascaded.ConcurrencyVersion);
+        Assert.Equal(extStart.AddSeconds(3600), cascaded.EstimatedStartAt);
+        Assert.Equal(extStart.AddSeconds(4800), cascaded.EstimatedEndAt);
+
+        var freshStep0Tracked = db
+            .ChangeTracker.Entries<BrewSessionStepRow>()
+            .Single(e => e.Entity.Id == mashStepId)
+            .Entity;
+        var freshStep1Tracked = db
+            .ChangeTracker.Entries<BrewSessionStepRow>()
+            .Single(e => e.Entity.Id == heatStepId)
+            .Entity;
+        Assert.Equal(3L, freshStep0Tracked.ConcurrencyVersion);
+        Assert.Equal(3L, freshStep1Tracked.ConcurrencyVersion);
+        Assert.NotSame(staleStep0Tracked, freshStep0Tracked);
+        Assert.Same(otherSession, db.Entry(otherSession).Entity);
+        Assert.Same(otherStep, db.Entry(otherStep).Entity);
+        Assert.Same(otherPlan, db.Entry(otherPlan).Entity);
+        Assert.Equal(EntityState.Unchanged, db.Entry(otherSession).State);
+        Assert.Equal(EntityState.Unchanged, db.Entry(otherStep).State);
+        Assert.Equal(EntityState.Unchanged, db.Entry(otherPlan).State);
+
+        // 7. Dirty context guard remains intact and does not detach modified rows.
+        otherSession.Name = "Dirty Unrelated";
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            repo.UpdateSessionMetadataAsync(
+                ownerId,
+                new PreparedUpdateBrewSessionMetadata(
+                    "sr-dirty-meta",
+                    validHash,
+                    sessionId,
+                    7L,
+                    BrewSessionFieldPatch<string?>.Of("Blocked"),
+                    default,
+                    default
+                )
+            )
+        );
+        Assert.Equal(EntityState.Modified, db.Entry(otherSession).State);
+        Assert.Equal("Dirty Unrelated", otherSession.Name);
     }
 
     private static StepsAutoRecalcTestSession CreateStandardSession(
@@ -1799,12 +2104,16 @@ public sealed class BrewSessionStepsAutoRecalculationTests
         public List<ConversationMessageRow> Messages { get; } = [];
 
         public bool HasQueryFault => false;
+        public bool EmulateIdentityResolution { get; set; }
+        public bool TrackQueriedRows { get; set; }
         public BrewBotDbContext? TrackedContext { get; set; }
         public bool HasPendingChanges => this.TrackedContext?.ChangeTracker.HasChanges() == true;
         public int BeginCount { get; private set; }
         public int FlushCount { get; private set; }
         public int CommitCount { get; private set; }
         public int RollbackCount { get; private set; }
+        public int SessionQueryCount { get; private set; }
+        public int StepQueryCount { get; private set; }
 
         public IQueryable<T> GetTable<T>()
             where T : class
@@ -1829,12 +2138,25 @@ public sealed class BrewSessionStepsAutoRecalculationTests
 
             if (typeof(T) == typeof(BrewSessionRow))
             {
-                return (IQueryable<T>)new TestAsyncEnumerable<BrewSessionRow>(this.Sessions);
+                this.SessionQueryCount++;
+                var source =
+                    this.EmulateIdentityResolution
+                        ? this.Sessions.Select(this.ResolveOrAttachSession).ToList()
+                    : this.TrackQueriedRows
+                        ? this.Sessions.Select(this.AttachIfDetachedSession).ToList()
+                    : this.Sessions;
+                return (IQueryable<T>)new TestAsyncEnumerable<BrewSessionRow>(source);
             }
 
             if (typeof(T) == typeof(BrewSessionStepRow))
             {
-                return (IQueryable<T>)new TestAsyncEnumerable<BrewSessionStepRow>(this.Steps);
+                this.StepQueryCount++;
+                var source =
+                    this.EmulateIdentityResolution
+                        ? this.Steps.Select(this.ResolveOrAttachStep).ToList()
+                    : this.TrackQueriedRows ? this.Steps.Select(this.AttachIfDetachedStep).ToList()
+                    : this.Steps;
+                return (IQueryable<T>)new TestAsyncEnumerable<BrewSessionStepRow>(source);
             }
 
             if (typeof(T) == typeof(BrewPlanRow))
@@ -2031,7 +2353,177 @@ public sealed class BrewSessionStepsAutoRecalculationTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             this.CommitCount++;
+            if (this.EmulateIdentityResolution && this.TrackedContext is not null)
+            {
+                this.TrackedContext.ChangeTracker.DetectChanges();
+                foreach (
+                    var entry in this
+                        .TrackedContext.ChangeTracker.Entries<BrewSessionRow>()
+                        .Where(e => e.State == EntityState.Modified)
+                )
+                {
+                    var target = this.Sessions.SingleOrDefault(s => s.Id == entry.Entity.Id);
+                    if (target is not null)
+                    {
+                        CopySessionFields(entry.Entity, target);
+                        target.ConcurrencyVersion = checked(target.ConcurrencyVersion + 1L);
+                        entry.Entity.ConcurrencyVersion = target.ConcurrencyVersion;
+                    }
+                }
+
+                foreach (
+                    var entry in this
+                        .TrackedContext.ChangeTracker.Entries<BrewSessionStepRow>()
+                        .Where(e => e.State == EntityState.Modified)
+                )
+                {
+                    var target = this.Steps.SingleOrDefault(s => s.Id == entry.Entity.Id);
+                    if (target is not null)
+                    {
+                        CopyStepFields(entry.Entity, target);
+                        target.ConcurrencyVersion = checked(target.ConcurrencyVersion + 1L);
+                        entry.Entity.ConcurrencyVersion = target.ConcurrencyVersion;
+                    }
+                }
+
+                this.TrackedContext.ChangeTracker.AcceptAllChanges();
+            }
+
             return Task.CompletedTask;
+        }
+
+        private BrewSessionRow AttachIfDetachedSession(BrewSessionRow row)
+        {
+            if (
+                this.TrackedContext is not null
+                && this.TrackedContext.Entry(row).State == EntityState.Detached
+            )
+            {
+                this.TrackedContext.Attach(row);
+            }
+
+            return row;
+        }
+
+        private BrewSessionStepRow AttachIfDetachedStep(BrewSessionStepRow row)
+        {
+            if (
+                this.TrackedContext is not null
+                && this.TrackedContext.Entry(row).State == EntityState.Detached
+            )
+            {
+                this.TrackedContext.Attach(row);
+            }
+
+            return row;
+        }
+
+        private BrewSessionRow ResolveOrAttachSession(BrewSessionRow backing)
+        {
+            if (this.TrackedContext is null)
+            {
+                return backing;
+            }
+
+            var tracked = this
+                .TrackedContext.ChangeTracker.Entries<BrewSessionRow>()
+                .FirstOrDefault(e => e.State != EntityState.Detached && e.Entity.Id == backing.Id);
+            if (tracked is not null)
+            {
+                return tracked.Entity;
+            }
+
+            var clone = new BrewSessionRow
+            {
+                Id = backing.Id,
+                UserId = backing.UserId,
+                BrewPlanId = backing.BrewPlanId,
+                PlanRevisionId = backing.PlanRevisionId,
+                Name = backing.Name,
+                Status = backing.Status,
+                StartedAt = backing.StartedAt,
+                CompletedAt = backing.CompletedAt,
+                CancelledAt = backing.CancelledAt,
+                InternalNotes = backing.InternalNotes,
+                PublicNotes = backing.PublicNotes,
+                BoilStepId = backing.BoilStepId,
+                CurrentCalculationId = backing.CurrentCalculationId,
+                ArchivedAt = backing.ArchivedAt,
+                CreatedAt = backing.CreatedAt,
+                UpdatedAt = backing.UpdatedAt,
+                ConcurrencyVersion = backing.ConcurrencyVersion,
+            };
+            this.TrackedContext.Attach(clone);
+            return clone;
+        }
+
+        private BrewSessionStepRow ResolveOrAttachStep(BrewSessionStepRow backing)
+        {
+            if (this.TrackedContext is null)
+            {
+                return backing;
+            }
+
+            var tracked = this
+                .TrackedContext.ChangeTracker.Entries<BrewSessionStepRow>()
+                .FirstOrDefault(e => e.State != EntityState.Detached && e.Entity.Id == backing.Id);
+            if (tracked is not null)
+            {
+                return tracked.Entity;
+            }
+
+            var clone = new BrewSessionStepRow
+            {
+                Id = backing.Id,
+                UserId = backing.UserId,
+                BrewSessionId = backing.BrewSessionId,
+                BrewPlanId = backing.BrewPlanId,
+                PlanRevisionId = backing.PlanRevisionId,
+                PlanStepId = backing.PlanStepId,
+                ParentStepId = backing.ParentStepId,
+                Kind = backing.Kind,
+                NameSnapshot = backing.NameSnapshot,
+                Position = backing.Position,
+                Status = backing.Status,
+                EstimatedStartAt = backing.EstimatedStartAt,
+                EstimatedEndAt = backing.EstimatedEndAt,
+                ActualStartAt = backing.ActualStartAt,
+                ActualEndAt = backing.ActualEndAt,
+                ConfirmedAt = backing.ConfirmedAt,
+                Notes = backing.Notes,
+                CreatedAt = backing.CreatedAt,
+                UpdatedAt = backing.UpdatedAt,
+                ConcurrencyVersion = backing.ConcurrencyVersion,
+            };
+            this.TrackedContext.Attach(clone);
+            return clone;
+        }
+
+        private static void CopySessionFields(BrewSessionRow from, BrewSessionRow to)
+        {
+            to.Name = from.Name;
+            to.Status = from.Status;
+            to.CompletedAt = from.CompletedAt;
+            to.CancelledAt = from.CancelledAt;
+            to.InternalNotes = from.InternalNotes;
+            to.PublicNotes = from.PublicNotes;
+            to.BoilStepId = from.BoilStepId;
+            to.CurrentCalculationId = from.CurrentCalculationId;
+            to.ArchivedAt = from.ArchivedAt;
+            to.UpdatedAt = from.UpdatedAt;
+            to.ConcurrencyVersion = from.ConcurrencyVersion;
+        }
+
+        private static void CopyStepFields(BrewSessionStepRow from, BrewSessionStepRow to)
+        {
+            to.Status = from.Status;
+            to.EstimatedStartAt = from.EstimatedStartAt;
+            to.EstimatedEndAt = from.EstimatedEndAt;
+            to.ActualStartAt = from.ActualStartAt;
+            to.ActualEndAt = from.ActualEndAt;
+            to.ConfirmedAt = from.ConfirmedAt;
+            to.Notes = from.Notes;
+            to.UpdatedAt = from.UpdatedAt;
         }
 
         public Task RollbackAsync(CancellationToken cancellationToken)

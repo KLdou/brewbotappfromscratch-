@@ -42,6 +42,47 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
         }
     }
 
+    private void DetachUnchangedSession(Guid ownerId, Guid brewSessionId)
+    {
+        var entries = this
+            .dbContext.ChangeTracker.Entries<BrewSessionRow>()
+            .Where(e =>
+                e.State == EntityState.Unchanged
+                && e.Entity.UserId == ownerId
+                && e.Entity.Id == brewSessionId
+            )
+            .ToList();
+
+        foreach (var entry in entries)
+        {
+            entry.State = EntityState.Detached;
+        }
+    }
+
+    private void DetachUnchangedSteps(
+        Guid ownerId,
+        Guid brewSessionId,
+        Guid brewPlanId,
+        Guid planRevisionId
+    )
+    {
+        var entries = this
+            .dbContext.ChangeTracker.Entries<BrewSessionStepRow>()
+            .Where(e =>
+                e.State == EntityState.Unchanged
+                && e.Entity.UserId == ownerId
+                && e.Entity.BrewSessionId == brewSessionId
+                && e.Entity.BrewPlanId == brewPlanId
+                && e.Entity.PlanRevisionId == planRevisionId
+            )
+            .ToList();
+
+        foreach (var entry in entries)
+        {
+            entry.State = EntityState.Detached;
+        }
+    }
+
     private async Task<(
         BrewSessionRow? Session,
         CommandError? Error
@@ -54,6 +95,8 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
         CancellationToken cancellationToken
     )
     {
+        this.DetachUnchangedSession(ownerId, brewSessionId);
+
         var session = await this
             .unitOfWork.GetTable<BrewSessionRow>()
             .SingleOrDefaultAsync(
@@ -282,8 +325,11 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
         Guid brewPlanId,
         Guid planRevisionId,
         CancellationToken cancellationToken
-    ) =>
-        this
+    )
+    {
+        this.DetachUnchangedSteps(ownerId, brewSessionId, brewPlanId, planRevisionId);
+
+        return this
             .unitOfWork.GetTable<BrewSessionStepRow>()
             .Where(s =>
                 s.UserId == ownerId
@@ -294,6 +340,7 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
             .OrderBy(s => s.Position)
             .ThenBy(s => s.Id)
             .ToListAsync(cancellationToken);
+    }
 
     private async Task<List<BrewSessionActualStep>> LoadStepsAsNoTrackingAsync(
         Guid ownerId,
