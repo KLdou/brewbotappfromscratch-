@@ -1036,7 +1036,7 @@ public static class BrewSessionActualForecastCalculator
     ) =>
         string.Create(
             CultureInfo.InvariantCulture,
-            $"MeasurementId={selected.MeasurementId:D}; RevisionId={selected.RevisionId:D}; Formula={outcome.FormulaKey}@{outcome.FormulaVersion}; Raw={selected.Input.RawValue:0.######} {selected.Input.RawUnit} ({selected.Input.Method})"
+            $"MeasurementId={selected.MeasurementId:D}; RevisionId={selected.RevisionId:D}; Formula={outcome.FormulaKey}@{outcome.FormulaVersion}; Raw={selected.Input.RawValue:0.############################} {selected.Input.RawUnit} ({selected.Input.Method})"
         );
 
     private static void AppendAppliedInputAssumptions(
