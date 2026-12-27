@@ -1745,6 +1745,157 @@ public sealed class BrewSessionForecastInputsTests
         }
     }
 
+    [Fact]
+    public async Task Excluded_usage_ids_preserve_first_seen_order_across_local_and_calculator_exclusions_without_plan_ids()
+    {
+        var validMalt = CreateMaltUsage(4000m) with
+        {
+            UsageId = Guid.Parse("f0000000-0000-0000-0000-000000000001"),
+            PlanIngredientId = Guid.Parse("a0000000-0000-0000-0000-000000000001"),
+        };
+        var skippedMassMalt = CreateMaltUsage(500m) with
+        {
+            UsageId = Guid.Parse("d0000000-0000-0000-0000-000000000002"),
+            PlanIngredientId = Guid.Parse("a0000000-0000-0000-0000-000000000002"),
+            Unit = "ml",
+            DensityGPerMl = null,
+        };
+        var validBoilHop = CreateHopUsage() with
+        {
+            UsageId = Guid.Parse("c0000000-0000-0000-0000-000000000003"),
+            PlanIngredientId = Guid.Parse("a0000000-0000-0000-0000-000000000003"),
+        };
+        var missingTimingHop = CreateHopUsage() with
+        {
+            UsageId = Guid.Parse("e0000000-0000-0000-0000-000000000004"),
+            PlanIngredientId = Guid.Parse("a0000000-0000-0000-0000-000000000004"),
+            PlannedDurationSeconds = null,
+            PlannedRelativeOffsetSeconds = null,
+            PlannedTotalBoilDurationSeconds = null,
+        };
+        var missingWpTempHop = CreateHopUsage() with
+        {
+            UsageId = Guid.Parse("b0000000-0000-0000-0000-000000000005"),
+            PlanIngredientId = Guid.Parse("a0000000-0000-0000-0000-000000000005"),
+            PlanStage = "Whirlpool",
+            PlannedDurationSeconds = 900,
+            PlannedRelativeOffsetSeconds = null,
+            PlannedWhirlpoolTemperatureC = null,
+        };
+        var missingAaHop = CreateHopUsage() with
+        {
+            UsageId = Guid.Parse("90000000-0000-0000-0000-000000000006"),
+            PlanIngredientId = Guid.Parse("a0000000-0000-0000-0000-000000000006"),
+            AlphaAcidPercent = null,
+        };
+        var missingMassHop = CreateHopUsage() with
+        {
+            UsageId = Guid.Parse("70000000-0000-0000-0000-000000000007"),
+            PlanIngredientId = Guid.Parse("a0000000-0000-0000-0000-000000000007"),
+            Unit = "ml",
+            DensityGPerMl = null,
+        };
+        var missingExtractMalt = CreateMaltUsage(500m) with
+        {
+            UsageId = Guid.Parse("80000000-0000-0000-0000-000000000008"),
+            PlanIngredientId = Guid.Parse("a0000000-0000-0000-0000-000000000008"),
+            ExtractPercent = null,
+            ReferenceExtractPercent = null,
+        };
+
+        var usages = new[]
+        {
+            validMalt,
+            skippedMassMalt,
+            validBoilHop,
+            missingTimingHop,
+            missingWpTempHop,
+            missingAaHop,
+            missingMassHop,
+            missingExtractMalt,
+        };
+        var source = CreateSource(usages, yeastAttenuation: 76m);
+        var spy = new SpyRecipeCalculator();
+        var res = await CreateSut(ownerId, new SpyAnalysisReadRepo(source), spy)
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.050m)
+            );
+
+        Assert.True(res.IsSuccess);
+        var forecast = res.Value!;
+
+        // Local loop exclusions in input order, then batch exclusions, then summary bitterness
+        // exclusions; missingWpTempHop is also returned by summary bitterness and must stay once
+        // at its first-seen local position.
+        var expectedExcluded = new[]
+        {
+            skippedMassMalt.UsageId,
+            missingTimingHop.UsageId,
+            missingWpTempHop.UsageId,
+            missingMassHop.UsageId,
+            missingExtractMalt.UsageId,
+            missingAaHop.UsageId,
+        };
+
+        Assert.Equal(expectedExcluded, forecast.ExcludedUsageIds);
+        Assert.DoesNotContain(validMalt.UsageId, forecast.ExcludedUsageIds);
+        Assert.DoesNotContain(validBoilHop.UsageId, forecast.ExcludedUsageIds);
+        foreach (var usage in usages)
+        {
+            Assert.DoesNotContain(usage.PlanIngredientId!.Value, forecast.ExcludedUsageIds);
+        }
+
+        Assert.True(forecast.IsBitternessIncomplete);
+        Assert.Null(forecast.PredictedIbu);
+        Assert.Contains($"MissingHopTiming:{missingTimingHop.UsageId}", forecast.Diagnostics);
+        Assert.Contains(DiagnosticCodes.MissingWhirlpoolTemperature, forecast.Diagnostics);
+        Assert.Contains($"MissingHopMass:{missingMassHop.UsageId}", forecast.Diagnostics);
+        Assert.Contains($"UnknownHopAlphaAcid:{missingAaHop.UsageId}", forecast.Diagnostics);
+        Assert.Equal(1, spy.SummaryCallCount);
+        Assert.Equal(0, spy.BitternessCallCount);
+    }
+
+    [Fact]
+    public async Task Excluded_usage_ids_for_10k_distinct_missing_mass_usages_preserve_exact_order()
+    {
+        const int count = 10_000;
+        var usages = new BrewSessionForecastUsageInput[count];
+        var expectedIds = new Guid[count];
+        var rng = new Random(42);
+        var guidBytes = new byte[16];
+
+        for (var i = 0; i < count; i++)
+        {
+            rng.NextBytes(guidBytes);
+            var usageId = new Guid(guidBytes);
+            expectedIds[i] = usageId;
+            usages[i] = CreateMaltUsage(500m) with
+            {
+                UsageId = usageId,
+                PlanIngredientId = Guid.NewGuid(),
+                Unit = "ml",
+                DensityGPerMl = null,
+            };
+        }
+
+        var spy = new SpyRecipeCalculator();
+        var res = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(CreateSource(usages, yeastAttenuation: 76m)),
+                spy
+            )
+            .ForecastActualCompositionAsync(new BrewSessionActualForecastQuery(sessionId));
+
+        Assert.True(res.IsSuccess);
+        var forecast = res.Value!;
+        Assert.Equal(count, forecast.ExcludedUsageIds.Count);
+        Assert.Equal(expectedIds, forecast.ExcludedUsageIds);
+        Assert.Equal(0, forecast.FermentableUsageCount);
+        Assert.Equal(0, forecast.HopUsageCount);
+        Assert.Equal(0, spy.SummaryCallCount);
+        Assert.Equal(0, spy.BitternessCallCount);
+    }
+
     private static BrewSessionForecastUsageInput CreateMaltUsage(decimal amountG) =>
         new(
             Guid.NewGuid(),

@@ -68,6 +68,7 @@ public static class BrewSessionActualForecastCalculator
         var assumptions = new List<BrewSessionForecastAssumption>();
         var diagnostics = new List<string>();
         var excludedIds = new List<Guid>();
+        var excludedIdSet = new HashSet<Guid>();
 
         if (source.MeasurementDiagnostics is { Count: > 0 })
         {
@@ -149,7 +150,7 @@ public static class BrewSessionActualForecastCalculator
                 if (!massG.HasValue || massG.Value <= 0m)
                 {
                     hasSkippedFermentableMass = true;
-                    AddUniqueId(excludedIds, usage.UsageId);
+                    AddUniqueId(excludedIds, excludedIdSet, usage.UsageId);
                     continue;
                 }
 
@@ -291,7 +292,7 @@ public static class BrewSessionActualForecastCalculator
                     hasRelevantHops = true;
                     isBitternessIncomplete = true;
                     diagnostics.Add($"UnresolvedHopStage:{usage.UsageId}");
-                    AddUniqueId(excludedIds, usage.UsageId);
+                    AddUniqueId(excludedIds, excludedIdSet, usage.UsageId);
                     continue;
                 }
 
@@ -301,7 +302,7 @@ public static class BrewSessionActualForecastCalculator
                 {
                     isBitternessIncomplete = true;
                     diagnostics.Add($"MissingHopMass:{usage.UsageId}");
-                    AddUniqueId(excludedIds, usage.UsageId);
+                    AddUniqueId(excludedIds, excludedIdSet, usage.UsageId);
                     continue;
                 }
 
@@ -318,7 +319,7 @@ public static class BrewSessionActualForecastCalculator
                     {
                         isBitternessIncomplete = true;
                         diagnostics.Add($"MissingHopTiming:{usage.UsageId}");
-                        AddUniqueId(excludedIds, usage.UsageId);
+                        AddUniqueId(excludedIds, excludedIdSet, usage.UsageId);
                         continue;
                     }
 
@@ -344,7 +345,7 @@ public static class BrewSessionActualForecastCalculator
                     {
                         isBitternessIncomplete = true;
                         diagnostics.Add(DiagnosticCodes.MissingWhirlpoolTemperature);
-                        AddUniqueId(excludedIds, usage.UsageId);
+                        AddUniqueId(excludedIds, excludedIdSet, usage.UsageId);
                     }
                     else if (
                         usage.PlannedWhirlpoolTemperatureC.Value < minWhirlpoolTemperatureC
@@ -353,7 +354,7 @@ public static class BrewSessionActualForecastCalculator
                     {
                         isBitternessIncomplete = true;
                         diagnostics.Add(DiagnosticCodes.OutOfRangeTemperature);
-                        AddUniqueId(excludedIds, usage.UsageId);
+                        AddUniqueId(excludedIds, excludedIdSet, usage.UsageId);
                         continue;
                     }
 
@@ -376,7 +377,7 @@ public static class BrewSessionActualForecastCalculator
                     {
                         isBitternessIncomplete = true;
                         diagnostics.Add($"MissingHopTiming:{usage.UsageId}");
-                        AddUniqueId(excludedIds, usage.UsageId);
+                        AddUniqueId(excludedIds, excludedIdSet, usage.UsageId);
                         continue;
                     }
 
@@ -462,7 +463,7 @@ public static class BrewSessionActualForecastCalculator
                 {
                     if (Guid.TryParse(exId, out var parsed) && actualUsageIds.Contains(parsed))
                     {
-                        AddUniqueId(excludedIds, parsed);
+                        AddUniqueId(excludedIds, excludedIdSet, parsed);
                     }
                 }
             }
@@ -540,6 +541,7 @@ public static class BrewSessionActualForecastCalculator
                             summaryData.Bitterness,
                             actualUsageIds,
                             excludedIds,
+                            excludedIdSet,
                             hasRelevantHops,
                             ref isBitternessIncomplete
                         );
@@ -584,6 +586,7 @@ public static class BrewSessionActualForecastCalculator
                         bitternessResult.Data,
                         actualUsageIds,
                         excludedIds,
+                        excludedIdSet,
                         hasRelevantHops,
                         ref isBitternessIncomplete
                     );
@@ -713,9 +716,9 @@ public static class BrewSessionActualForecastCalculator
         return null;
     }
 
-    private static void AddUniqueId(List<Guid> ids, Guid id)
+    private static void AddUniqueId(List<Guid> ids, HashSet<Guid> idSet, Guid id)
     {
-        if (!ids.Contains(id))
+        if (idSet.Add(id))
         {
             ids.Add(id);
         }
@@ -1189,6 +1192,7 @@ public static class BrewSessionActualForecastCalculator
         BitternessData? bitterness,
         HashSet<Guid> actualUsageIds,
         List<Guid> excludedIds,
+        HashSet<Guid> excludedIdSet,
         bool hasRelevantHops,
         ref bool isBitternessIncomplete
     )
@@ -1209,7 +1213,7 @@ public static class BrewSessionActualForecastCalculator
             hasExcludedBitternessHops = true;
             if (Guid.TryParse(exId, out var parsed) && actualUsageIds.Contains(parsed))
             {
-                AddUniqueId(excludedIds, parsed);
+                AddUniqueId(excludedIds, excludedIdSet, parsed);
             }
         }
 
