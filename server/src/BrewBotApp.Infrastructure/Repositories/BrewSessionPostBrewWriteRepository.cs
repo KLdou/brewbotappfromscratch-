@@ -314,60 +314,66 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
             );
         }
 
-        var modifiedStepIds = new HashSet<Guid>();
-        if (completeStep is not null)
+        if (
+            stepRows is not null
+            && planStepMap is not null
+            && (completeStep is not null || startStep is not null)
+        )
         {
-            completeStep.ActualStartAt ??= effectiveOccurredAt;
-            completeStep.ActualEndAt = effectiveOccurredAt;
-            completeStep.Status = stepStatusCompleted;
-            completeStep.ConfirmedAt = now;
-            completeStep.UpdatedAt = now;
-            modifiedStepIds.Add(completeStep.Id);
-        }
+            var plannedChanges = BuildPlannedStepChanges(
+                stepRows,
+                completeStep,
+                startStep,
+                planStepMap,
+                effectiveOccurredAt
+            );
 
-        if (startStep is not null)
-        {
-            startStep.ActualStartAt = effectiveOccurredAt;
-            startStep.Status = stepStatusActive;
-            startStep.EstimatedStartAt ??= effectiveOccurredAt;
             if (
-                startStep.PlanStepId.HasValue
-                && planStepMap!.TryGetValue(startStep.PlanStepId.Value, out var planTarget)
-                && planTarget.DurationSeconds.HasValue
+                stepRows.Any(step =>
+                    plannedChanges.ModifiedStepIds.Contains(step.Id)
+                    && step.ConcurrencyVersion == long.MaxValue
+                )
             )
             {
-                startStep.EstimatedEndAt = BrewSessionStepScheduler.AddSecondsOrNull(
-                    effectiveOccurredAt,
-                    planTarget.DurationSeconds.Value
+                return await RollbackCleanAndFailAsync<TransitionBrewSessionStageResult>(
+                    transaction,
+                    new CommandError(
+                        CommandFailureKind.Conflict,
+                        "ExpectedSessionConcurrencyVersion"
+                    ),
+                    cancellationToken
                 );
             }
-            else
+
+            if (completeStep is not null)
             {
-                startStep.EstimatedEndAt = null;
+                completeStep.ActualStartAt ??= effectiveOccurredAt;
+                completeStep.ActualEndAt = effectiveOccurredAt;
+                completeStep.EstimatedStartAt ??= completeStep.ActualStartAt;
+                completeStep.Status = stepStatusCompleted;
+                completeStep.ConfirmedAt = now;
+                completeStep.UpdatedAt = now;
             }
 
-            startStep.ConfirmedAt = now;
-            startStep.UpdatedAt = now;
-            modifiedStepIds.Add(startStep.Id);
-        }
-
-        if (stepRows is not null && planStepMap is not null && modifiedStepIds.Count > 0)
-        {
-            RecalculateAndApplyPendingCascade(stepRows, planStepMap, now, modifiedStepIds);
-            foreach (var step in stepRows.Where(s => modifiedStepIds.Contains(s.Id)))
+            if (startStep is not null)
             {
-                if (step.ConcurrencyVersion == long.MaxValue)
-                {
-                    return await RollbackCleanAndFailAsync<TransitionBrewSessionStageResult>(
-                        transaction,
-                        new CommandError(
-                            CommandFailureKind.Conflict,
-                            "ExpectedSessionConcurrencyVersion"
-                        ),
-                        cancellationToken
-                    );
-                }
+                startStep.ActualStartAt = effectiveOccurredAt;
+                startStep.Status = stepStatusActive;
+                startStep.EstimatedStartAt ??= effectiveOccurredAt;
+                startStep.EstimatedEndAt = plannedChanges.StartEstimatedEndAt;
+                startStep.ConfirmedAt = now;
+                startStep.UpdatedAt = now;
+            }
 
+            foreach (var update in plannedChanges.CascadeUpdates)
+            {
+                update.Row.EstimatedStartAt = update.EstimatedStartAt;
+                update.Row.EstimatedEndAt = update.EstimatedEndAt;
+                update.Row.UpdatedAt = now;
+            }
+
+            foreach (var step in stepRows.Where(s => plannedChanges.ModifiedStepIds.Contains(s.Id)))
+            {
                 this.AdvanceStepRowVersion(step);
             }
         }
@@ -1475,60 +1481,111 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
         return items.ToDictionary(s => s.PlanStepId);
     }
 
-    private static void RecalculateAndApplyPendingCascade(
+    private sealed record PlannedCascadeUpdate(
+        BrewSessionStepRow Row,
+        DateTimeOffset? EstimatedStartAt,
+        DateTimeOffset? EstimatedEndAt
+    );
+
+    private sealed record PlannedStepChanges(
+        HashSet<Guid> ModifiedStepIds,
+        List<PlannedCascadeUpdate> CascadeUpdates,
+        DateTimeOffset? StartEstimatedEndAt
+    );
+
+    private static PlannedStepChanges BuildPlannedStepChanges(
         List<BrewSessionStepRow> stepRows,
+        BrewSessionStepRow? completeStep,
+        BrewSessionStepRow? startStep,
         IReadOnlyDictionary<
             Guid,
             BrewSessionProgressReadRepository.PlanStepTargetProjection
         > planStepMap,
-        DateTimeOffset now,
-        HashSet<Guid> modifiedStepIds
+        DateTimeOffset effectiveOccurredAt
     )
     {
-        var nodes = stepRows
-            .Select(s =>
-            {
-                BrewSessionProgressReadRepository.PlanStepTargetProjection? target = null;
-                if (s.PlanStepId.HasValue)
-                {
-                    planStepMap.TryGetValue(s.PlanStepId.Value, out target);
-                }
+        var nodes = new BrewSessionStepScheduler.StepScheduleNode[stepRows.Count];
+        var modifiedStepIds = new HashSet<Guid>();
+        DateTimeOffset? startEstimatedEndAt = null;
 
-                return new BrewSessionStepScheduler.StepScheduleNode(
-                    s.Id,
-                    s.ParentStepId,
-                    s.Position,
-                    s.Status,
-                    target?.DurationSeconds,
-                    target?.RelativeOffsetSeconds,
-                    s.EstimatedStartAt,
-                    s.EstimatedEndAt,
-                    s.ActualStartAt,
-                    s.ActualEndAt
-                );
-            })
-            .ToArray();
+        for (var i = 0; i < stepRows.Count; i++)
+        {
+            var row = stepRows[i];
+            BrewSessionProgressReadRepository.PlanStepTargetProjection? target = null;
+            if (row.PlanStepId.HasValue)
+            {
+                planStepMap.TryGetValue(row.PlanStepId.Value, out target);
+            }
+
+            var status = row.Status;
+            var estimatedStartAt = row.EstimatedStartAt;
+            var estimatedEndAt = row.EstimatedEndAt;
+            var actualStartAt = row.ActualStartAt;
+            var actualEndAt = row.ActualEndAt;
+
+            if (completeStep is not null && row.Id == completeStep.Id)
+            {
+                actualStartAt ??= effectiveOccurredAt;
+                actualEndAt = effectiveOccurredAt;
+                estimatedStartAt ??= actualStartAt;
+                status = stepStatusCompleted;
+                modifiedStepIds.Add(row.Id);
+            }
+
+            if (startStep is not null && row.Id == startStep.Id)
+            {
+                actualStartAt = effectiveOccurredAt;
+                status = stepStatusActive;
+                estimatedStartAt ??= effectiveOccurredAt;
+                estimatedEndAt =
+                    target is not null && target.DurationSeconds.HasValue
+                        ? BrewSessionStepScheduler.AddSecondsOrNull(
+                            effectiveOccurredAt,
+                            target.DurationSeconds.Value
+                        )
+                        : null;
+                startEstimatedEndAt = estimatedEndAt;
+                modifiedStepIds.Add(row.Id);
+            }
+
+            nodes[i] = new BrewSessionStepScheduler.StepScheduleNode(
+                row.Id,
+                row.ParentStepId,
+                row.Position,
+                status,
+                target?.DurationSeconds,
+                target?.RelativeOffsetSeconds,
+                estimatedStartAt,
+                estimatedEndAt,
+                actualStartAt,
+                actualEndAt
+            );
+        }
 
         var estimates = BrewSessionStepScheduler.RecalculateDependentEstimates(nodes);
         var byId = estimates.ToDictionary(e => e.StepId);
+        var cascadeUpdates = new List<PlannedCascadeUpdate>();
 
-        foreach (var step in stepRows)
+        for (var i = 0; i < stepRows.Count; i++)
         {
+            var row = stepRows[i];
             if (
-                string.Equals(step.Status, stepStatusPending, StringComparison.Ordinal)
-                && byId.TryGetValue(step.Id, out var est)
+                string.Equals(nodes[i].Status, stepStatusPending, StringComparison.Ordinal)
+                && byId.TryGetValue(row.Id, out var est)
                 && (
-                    step.EstimatedStartAt != est.EstimatedStartAt
-                    || step.EstimatedEndAt != est.EstimatedEndAt
+                    row.EstimatedStartAt != est.EstimatedStartAt
+                    || row.EstimatedEndAt != est.EstimatedEndAt
                 )
             )
             {
-                step.EstimatedStartAt = est.EstimatedStartAt;
-                step.EstimatedEndAt = est.EstimatedEndAt;
-                step.UpdatedAt = now;
-                modifiedStepIds.Add(step.Id);
+                cascadeUpdates.Add(
+                    new PlannedCascadeUpdate(row, est.EstimatedStartAt, est.EstimatedEndAt)
+                );
+                modifiedStepIds.Add(row.Id);
             }
         }
+
+        return new PlannedStepChanges(modifiedStepIds, cascadeUpdates, startEstimatedEndAt);
     }
 
     private long AdvanceSessionRowVersion(BrewSessionRow row, long expectedVersion)

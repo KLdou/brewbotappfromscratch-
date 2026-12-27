@@ -688,6 +688,475 @@ public sealed class BrewSessionPostBrewAutoRecalculationTests
         Assert.Equal(cancelCalcId, cancelSession.Sessions[0].CurrentCalculationId);
     }
 
+    [Fact]
+    public async Task TransitionStageAsync_complete_step_fills_missing_estimated_start_and_preserves_existing_estimate()
+    {
+        var tEst = baseNow.AddHours(-3);
+        var tStart = baseNow.AddHours(-2);
+        var tOccur = baseNow.AddMinutes(-30);
+
+        // 1. Pending step with no ActualStartAt and no EstimatedStartAt -> fills EstimatedStartAt with effectiveOccurredAt.
+        var pendingSession = CreateStandardSession(
+            status: "Brewing",
+            concurrencyVersion: 1L,
+            boilStepId: null
+        );
+        var pendingStep = CreateStep(
+            boilStepId,
+            planBoilStepId,
+            "Boil",
+            position: 0,
+            status: "Pending",
+            concurrencyVersion: 1L
+        );
+        pendingStep.EstimatedStartAt = null;
+        pendingStep.EstimatedEndAt = null;
+        pendingStep.ActualStartAt = null;
+        pendingSession.Steps.Add(pendingStep);
+
+        using (var db = CreateDummyDbContext(baseNow))
+        {
+            var repo = CreateRealRepo(pendingSession, new TrackingAutoRecalculator(), db);
+            var res = await repo.TransitionStageAsync(
+                ownerId,
+                new PreparedTransitionBrewSessionStage(
+                    "pb-step-est-pending",
+                    validHash,
+                    sessionId,
+                    1L,
+                    "Fermenting",
+                    "PrimaryFermentation",
+                    null,
+                    tOccur,
+                    null,
+                    null,
+                    StartStepId: null,
+                    CompleteStepId: pendingStep.Id,
+                    FillEquipmentId: null,
+                    FillPlanEquipmentId: null,
+                    FillRole: null,
+                    Notes: null
+                )
+            );
+            Assert.True(res.IsSuccess, $"Unexpected error: {res.Error}");
+            Assert.Equal(tOccur, pendingStep.ActualStartAt);
+            Assert.Equal(tOccur, pendingStep.ActualEndAt);
+            Assert.Equal(tOccur, pendingStep.EstimatedStartAt);
+            Assert.Equal(2L, pendingStep.ConcurrencyVersion);
+        }
+
+        // 2. Active step where ActualStartAt != OccurredAt and EstimatedStartAt is null -> fills with existing ActualStartAt.
+        var activeSession = CreateStandardSession(
+            status: "Brewing",
+            concurrencyVersion: 1L,
+            boilStepId: null
+        );
+        var activeStep = CreateStep(
+            boilStepId,
+            planBoilStepId,
+            "Boil",
+            position: 0,
+            status: "Active",
+            concurrencyVersion: 2L,
+            actualStartAt: tStart
+        );
+        activeStep.EstimatedStartAt = null;
+        activeStep.EstimatedEndAt = null;
+        activeSession.Steps.Add(activeStep);
+
+        using (var db = CreateDummyDbContext(baseNow))
+        {
+            var repo = CreateRealRepo(activeSession, new TrackingAutoRecalculator(), db);
+            var res = await repo.TransitionStageAsync(
+                ownerId,
+                new PreparedTransitionBrewSessionStage(
+                    "pb-step-est-active",
+                    validHash,
+                    sessionId,
+                    1L,
+                    "Fermenting",
+                    "PrimaryFermentation",
+                    null,
+                    tOccur,
+                    null,
+                    null,
+                    StartStepId: null,
+                    CompleteStepId: activeStep.Id,
+                    FillEquipmentId: null,
+                    FillPlanEquipmentId: null,
+                    FillRole: null,
+                    Notes: null
+                )
+            );
+            Assert.True(res.IsSuccess, $"Unexpected error: {res.Error}");
+            Assert.Equal(tStart, activeStep.ActualStartAt);
+            Assert.Equal(tOccur, activeStep.ActualEndAt);
+            Assert.Equal(tStart, activeStep.EstimatedStartAt);
+            Assert.Equal(3L, activeStep.ConcurrencyVersion);
+        }
+
+        // 3. Active step with existing EstimatedStartAt -> preserves existing estimate.
+        var existingSession = CreateStandardSession(
+            status: "Brewing",
+            concurrencyVersion: 1L,
+            boilStepId: null
+        );
+        var existingStep = CreateStep(
+            boilStepId,
+            planBoilStepId,
+            "Boil",
+            position: 0,
+            status: "Active",
+            concurrencyVersion: 2L,
+            actualStartAt: tStart
+        );
+        existingStep.EstimatedStartAt = tEst;
+        existingStep.EstimatedEndAt = tEst.AddHours(1);
+        existingSession.Steps.Add(existingStep);
+
+        using (var db = CreateDummyDbContext(baseNow))
+        {
+            var repo = CreateRealRepo(existingSession, new TrackingAutoRecalculator(), db);
+            var res = await repo.TransitionStageAsync(
+                ownerId,
+                new PreparedTransitionBrewSessionStage(
+                    "pb-step-est-keep",
+                    validHash,
+                    sessionId,
+                    1L,
+                    "Fermenting",
+                    "PrimaryFermentation",
+                    null,
+                    tOccur,
+                    null,
+                    null,
+                    StartStepId: null,
+                    CompleteStepId: existingStep.Id,
+                    FillEquipmentId: null,
+                    FillPlanEquipmentId: null,
+                    FillRole: null,
+                    Notes: null
+                )
+            );
+            Assert.True(res.IsSuccess, $"Unexpected error: {res.Error}");
+            Assert.Equal(tStart, existingStep.ActualStartAt);
+            Assert.Equal(tOccur, existingStep.ActualEndAt);
+            Assert.Equal(tEst, existingStep.EstimatedStartAt);
+            Assert.Equal(tEst.AddHours(1), existingStep.EstimatedEndAt);
+            Assert.Equal(3L, existingStep.ConcurrencyVersion);
+        }
+    }
+
+    [Fact]
+    public async Task TransitionStageAsync_rejects_changing_dependent_at_max_version_without_mutating_rows()
+    {
+        var tStart = baseNow.AddHours(-2);
+        var tOccur = baseNow.AddMinutes(-20);
+        var oldUpdated = baseNow.AddHours(-1);
+        var oldDepStart = baseNow.AddHours(-3);
+        var oldDepEnd = oldDepStart.AddSeconds(900);
+
+        var session = CreateStandardSession(
+            status: "Brewing",
+            concurrencyVersion: 3L,
+            boilStepId: null
+        );
+        var step0 = CreateStep(
+            boilStepId,
+            planBoilStepId,
+            "Boil",
+            position: 0,
+            status: "Active",
+            concurrencyVersion: 2L,
+            actualStartAt: tStart
+        );
+        step0.EstimatedStartAt = null;
+        step0.EstimatedEndAt = null;
+        step0.UpdatedAt = oldUpdated;
+        var step1 = CreateStep(
+            nonBoilStepId,
+            planNonBoilStepId,
+            "Whirlpool",
+            position: 1,
+            status: "Pending",
+            concurrencyVersion: long.MaxValue
+        );
+        step1.EstimatedStartAt = oldDepStart;
+        step1.EstimatedEndAt = oldDepEnd;
+        step1.UpdatedAt = oldUpdated;
+        session.Steps.AddRange([step0, step1]);
+
+        var origSessionStatus = session.Sessions[0].Status;
+        var origSessionUpdated = session.Sessions[0].UpdatedAt;
+        var origSessionVersion = session.Sessions[0].ConcurrencyVersion;
+        var recalc = new TrackingAutoRecalculator();
+
+        using var db = CreateDummyDbContext(baseNow);
+        db.Attach(session.Sessions[0]);
+        db.AttachRange(step0, step1);
+        var repo = CreateRealRepo(session, recalc, db);
+
+        var res = await repo.TransitionStageAsync(
+            ownerId,
+            new PreparedTransitionBrewSessionStage(
+                "pb-step-dep-max",
+                validHash,
+                sessionId,
+                3L,
+                "Fermenting",
+                "PrimaryFermentation",
+                null,
+                tOccur,
+                null,
+                null,
+                StartStepId: null,
+                CompleteStepId: step0.Id,
+                FillEquipmentId: null,
+                FillPlanEquipmentId: null,
+                FillRole: null,
+                Notes: null
+            )
+        );
+
+        Assert.False(res.IsSuccess);
+        Assert.Equal(CommandFailureKind.Conflict, res.Error!.Kind);
+        Assert.Equal("ExpectedSessionConcurrencyVersion", res.Error.Field);
+        Assert.False(db.ChangeTracker.HasChanges());
+
+        Assert.Equal(origSessionStatus, session.Sessions[0].Status);
+        Assert.Equal(origSessionUpdated, session.Sessions[0].UpdatedAt);
+        Assert.Equal(origSessionVersion, session.Sessions[0].ConcurrencyVersion);
+
+        Assert.Equal("Active", step0.Status);
+        Assert.Equal(tStart, step0.ActualStartAt);
+        Assert.Null(step0.ActualEndAt);
+        Assert.Null(step0.EstimatedStartAt);
+        Assert.Null(step0.EstimatedEndAt);
+        Assert.Null(step0.ConfirmedAt);
+        Assert.Equal(oldUpdated, step0.UpdatedAt);
+        Assert.Equal(2L, step0.ConcurrencyVersion);
+
+        Assert.Equal("Pending", step1.Status);
+        Assert.Null(step1.ActualStartAt);
+        Assert.Null(step1.ActualEndAt);
+        Assert.Equal(oldDepStart, step1.EstimatedStartAt);
+        Assert.Equal(oldDepEnd, step1.EstimatedEndAt);
+        Assert.Null(step1.ConfirmedAt);
+        Assert.Equal(oldUpdated, step1.UpdatedAt);
+        Assert.Equal(long.MaxValue, step1.ConcurrencyVersion);
+
+        Assert.Empty(session.Operations);
+        Assert.Empty(session.Audits);
+        Assert.Empty(session.Events);
+        Assert.Empty(session.Calculations);
+        Assert.Empty(session.EquipmentUses);
+        Assert.Equal(0, recalc.CallCount);
+        Assert.Equal(0, session.FlushCount);
+        Assert.Equal(0, session.CommitCount);
+        Assert.Equal(1, session.RollbackCount);
+    }
+
+    [Fact]
+    public async Task TransitionStageAsync_allows_unchanged_max_dependent_and_replays_combined_complete_and_start_cascade()
+    {
+        var tStart = baseNow.AddHours(-2);
+        var tOccur = baseNow.AddMinutes(-20);
+        var oldUpdated = baseNow.AddHours(-1);
+
+        // 1. Unchanged dependent at long.MaxValue succeeds without touching it.
+        var unchangedSession = CreateStandardSession(
+            status: "Brewing",
+            concurrencyVersion: 3L,
+            boilStepId: null
+        );
+        var activeStep = CreateStep(
+            boilStepId,
+            planBoilStepId,
+            "Boil",
+            position: 0,
+            status: "Active",
+            concurrencyVersion: 2L,
+            actualStartAt: tStart
+        );
+        activeStep.EstimatedStartAt = null;
+        activeStep.EstimatedEndAt = null;
+        var unchangedMaxDep = CreateStep(
+            nonBoilStepId,
+            planNonBoilStepId,
+            "Whirlpool",
+            position: 1,
+            status: "Pending",
+            concurrencyVersion: long.MaxValue
+        );
+        unchangedMaxDep.EstimatedStartAt = tOccur;
+        unchangedMaxDep.EstimatedEndAt = tOccur.AddSeconds(900);
+        unchangedMaxDep.UpdatedAt = oldUpdated;
+        unchangedSession.Steps.AddRange([activeStep, unchangedMaxDep]);
+
+        using (var db = CreateDummyDbContext(baseNow))
+        {
+            db.Attach(unchangedSession.Sessions[0]);
+            db.AttachRange(activeStep, unchangedMaxDep);
+            var repo = CreateRealRepo(unchangedSession, new TrackingAutoRecalculator(), db);
+            var res = await repo.TransitionStageAsync(
+                ownerId,
+                new PreparedTransitionBrewSessionStage(
+                    "pb-step-dep-unchanged-max",
+                    validHash,
+                    sessionId,
+                    3L,
+                    "Fermenting",
+                    "PrimaryFermentation",
+                    null,
+                    tOccur,
+                    null,
+                    null,
+                    StartStepId: null,
+                    CompleteStepId: activeStep.Id,
+                    FillEquipmentId: null,
+                    FillPlanEquipmentId: null,
+                    FillRole: null,
+                    Notes: null
+                )
+            );
+            Assert.True(res.IsSuccess, $"Unexpected error: {res.Error}");
+            Assert.Equal(3L, activeStep.ConcurrencyVersion);
+            Assert.Equal(tStart, activeStep.EstimatedStartAt);
+            Assert.Equal(long.MaxValue, unchangedMaxDep.ConcurrencyVersion);
+            Assert.Equal(oldUpdated, unchangedMaxDep.UpdatedAt);
+        }
+
+        // 2. Combined complete + start + cascading dependent succeeds and replays cleanly.
+        var planChillStepId = Guid.Parse("20000000-0000-0000-0000-000000000003");
+        var chillStepId = Guid.Parse("10000000-0000-0000-0000-000000000003");
+        var combinedSession = CreateStandardSession(
+            status: "Brewing",
+            concurrencyVersion: 1L,
+            boilStepId: null
+        );
+        combinedSession.PlanSteps.Add(
+            new BrewPlanStepRow
+            {
+                Id = planChillStepId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = planRevisionId,
+                Kind = "Timed",
+                Name = "Chill",
+                Position = 2,
+                DurationSeconds = 1200,
+            }
+        );
+        var step0 = CreateStep(
+            boilStepId,
+            planBoilStepId,
+            "Boil",
+            position: 0,
+            status: "Pending",
+            concurrencyVersion: 1L
+        );
+        step0.EstimatedStartAt = null;
+        step0.EstimatedEndAt = null;
+        var step1 = CreateStep(
+            nonBoilStepId,
+            planNonBoilStepId,
+            "Whirlpool",
+            position: 1,
+            status: "Pending",
+            concurrencyVersion: 1L
+        );
+        step1.EstimatedStartAt = null;
+        step1.EstimatedEndAt = null;
+        var step2 = CreateStep(
+            chillStepId,
+            planChillStepId,
+            "Chill",
+            position: 2,
+            status: "Pending",
+            concurrencyVersion: 1L
+        );
+        step2.EstimatedStartAt = null;
+        step2.EstimatedEndAt = null;
+        combinedSession.Steps.AddRange([step0, step1, step2]);
+
+        var combinedCmd = new PreparedTransitionBrewSessionStage(
+            "pb-step-combined-cascade",
+            validHash,
+            sessionId,
+            1L,
+            "Fermenting",
+            "PrimaryFermentation",
+            null,
+            tOccur,
+            null,
+            null,
+            StartStepId: step1.Id,
+            CompleteStepId: step0.Id,
+            FillEquipmentId: null,
+            FillPlanEquipmentId: null,
+            FillRole: null,
+            Notes: null
+        );
+
+        using (var db = CreateDummyDbContext(baseNow))
+        {
+            db.Attach(combinedSession.Sessions[0]);
+            db.AttachRange(step0, step1, step2);
+            var repo = CreateRealRepo(combinedSession, new TrackingAutoRecalculator(), db);
+
+            var first = await repo.TransitionStageAsync(ownerId, combinedCmd);
+            Assert.True(first.IsSuccess, $"Unexpected error: {first.Error}");
+            Assert.False(first.Value!.WasReplayed);
+
+            Assert.Equal("Completed", step0.Status);
+            Assert.Equal(tOccur, step0.ActualStartAt);
+            Assert.Equal(tOccur, step0.ActualEndAt);
+            Assert.Equal(tOccur, step0.EstimatedStartAt);
+            Assert.Equal(2L, step0.ConcurrencyVersion);
+
+            Assert.Equal("Active", step1.Status);
+            Assert.Equal(tOccur, step1.ActualStartAt);
+            Assert.Equal(tOccur, step1.EstimatedStartAt);
+            Assert.Equal(tOccur.AddSeconds(900), step1.EstimatedEndAt);
+            Assert.Equal(2L, step1.ConcurrencyVersion);
+
+            Assert.Equal("Pending", step2.Status);
+            Assert.Equal(tOccur.AddSeconds(900), step2.EstimatedStartAt);
+            Assert.Equal(tOccur.AddSeconds(2100), step2.EstimatedEndAt);
+            Assert.Equal(2L, step2.ConcurrencyVersion);
+
+            var opCount = combinedSession.Operations.Count;
+            var auditCount = combinedSession.Audits.Count;
+            var eventCount = combinedSession.Events.Count;
+
+            using var replayDb = CreateDummyDbContext(baseNow);
+            var replayRepo = CreateRealRepo(
+                combinedSession,
+                new TrackingAutoRecalculator(),
+                replayDb
+            );
+            var replay = await replayRepo.TransitionStageAsync(ownerId, combinedCmd);
+            Assert.True(replay.IsSuccess, $"Unexpected error: {replay.Error}");
+            Assert.True(replay.Value!.WasReplayed);
+            Assert.Equal(first.Value.OperationId, replay.Value.OperationId);
+            Assert.Equal(
+                first.Value.SessionConcurrencyVersion,
+                replay.Value.SessionConcurrencyVersion
+            );
+            Assert.Equal(
+                first.Value.CompletedStep!.EstimatedStartAt,
+                replay.Value.CompletedStep!.EstimatedStartAt
+            );
+            Assert.Equal(
+                first.Value.StartedStep!.EstimatedEndAt,
+                replay.Value.StartedStep!.EstimatedEndAt
+            );
+            Assert.Equal(opCount, combinedSession.Operations.Count);
+            Assert.Equal(auditCount, combinedSession.Audits.Count);
+            Assert.Equal(eventCount, combinedSession.Events.Count);
+        }
+    }
+
     private static PostBrewAutoRecalcTestSession CreateStandardSession(
         string status,
         long concurrencyVersion,
