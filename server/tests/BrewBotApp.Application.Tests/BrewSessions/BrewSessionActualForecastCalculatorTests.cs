@@ -295,6 +295,218 @@ public sealed class BrewSessionActualForecastCalculatorTests
         }
     }
 
+    [Theory]
+    [InlineData("101")]
+    [InlineData("-0.01")]
+    public void Out_of_range_whirlpool_temperature_isolates_hop_and_preserves_independent_metrics(
+        string tempText
+    )
+    {
+        var previous = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = new CultureInfo("ru-RU");
+            var tempC = decimal.Parse(tempText, CultureInfo.InvariantCulture);
+
+            var malt = CreateMaltUsage();
+            var control = BrewSessionActualForecastCalculator.Compute(
+                CreateSource([malt]),
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
+                this.calculator
+            );
+            Assert.NotNull(control.PredictedIntoFermenterMl);
+            Assert.NotNull(control.PredictedColorEbc);
+            Assert.NotNull(control.PredictedFgSg);
+            Assert.NotNull(control.PredictedFgBrix);
+            Assert.NotNull(control.PredictedAbvPercent);
+
+            var invalidWp = CreateHopUsage(
+                stage: "Whirlpool",
+                alphaAcid: 10m,
+                durationSeconds: 1200,
+                whirlpoolTempC: tempC
+            );
+            var spy = new SpyRecipeCalculator();
+            var forecast = BrewSessionActualForecastCalculator.Compute(
+                CreateSource([malt, invalidWp]),
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
+                spy
+            );
+
+            Assert.Equal(control.PredictedIntoFermenterMl, forecast.PredictedIntoFermenterMl);
+            Assert.Equal(control.PredictedPostBoilMl, forecast.PredictedPostBoilMl);
+            Assert.Equal(control.PredictedColorEbc, forecast.PredictedColorEbc);
+            Assert.Equal(control.PredictedFgSg, forecast.PredictedFgSg);
+            Assert.Equal(control.PredictedFgBrix, forecast.PredictedFgBrix);
+            Assert.Equal(control.PredictedAbvPercent, forecast.PredictedAbvPercent);
+
+            Assert.Empty(spy.LastSummaryRequest!.HopAdditions);
+            Assert.True(forecast.IsBitternessIncomplete);
+            Assert.Null(forecast.PredictedIbu);
+            Assert.Contains(DiagnosticCodes.OutOfRangeTemperature, forecast.Diagnostics);
+            Assert.Equal([invalidWp.UsageId], forecast.ExcludedUsageIds);
+
+            var timingAssumption = Assert.Single(
+                forecast.Assumptions,
+                a => a.Key == $"HopTiming:{invalidWp.UsageId}"
+            );
+            Assert.Equal("BrewPlanSnapshot", timingAssumption.Source);
+            Assert.Equal($"Whirlpool 1200 s at {tempText} C", timingAssumption.Value);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
+    }
+
+    [Fact]
+    public void Invalid_whirlpool_temperature_alongside_valid_hot_hop_hides_partial_ibu_and_preserves_independent_metrics()
+    {
+        var malt = CreateMaltUsage();
+        var validBoilHop = CreateHopUsage(stage: "Boil", alphaAcid: 8m, durationSeconds: 600);
+        var invalidWp = CreateHopUsage(
+            stage: "Whirlpool",
+            alphaAcid: 10m,
+            durationSeconds: 1200,
+            whirlpoolTempC: 101m
+        );
+
+        var control = BrewSessionActualForecastCalculator.Compute(
+            CreateSource([malt]),
+            new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
+            this.calculator
+        );
+        var validOnly = BrewSessionActualForecastCalculator.Compute(
+            CreateSource([malt, validBoilHop]),
+            new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
+            this.calculator
+        );
+        Assert.False(validOnly.IsBitternessIncomplete);
+        Assert.True(validOnly.PredictedIbu is > 0m);
+
+        var spy = new SpyRecipeCalculator();
+        var mixed = BrewSessionActualForecastCalculator.Compute(
+            CreateSource([malt, validBoilHop, invalidWp]),
+            new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
+            spy
+        );
+
+        Assert.Equal(control.PredictedIntoFermenterMl, mixed.PredictedIntoFermenterMl);
+        Assert.Equal(control.PredictedColorEbc, mixed.PredictedColorEbc);
+        Assert.Equal(control.PredictedFgSg, mixed.PredictedFgSg);
+        Assert.Equal(control.PredictedFgBrix, mixed.PredictedFgBrix);
+        Assert.Equal(control.PredictedAbvPercent, mixed.PredictedAbvPercent);
+
+        var forwardedHop = Assert.Single(spy.LastSummaryRequest!.HopAdditions);
+        Assert.Equal(validBoilHop.UsageId.ToString("D"), forwardedHop.Id);
+        Assert.True(mixed.IsBitternessIncomplete);
+        Assert.Null(mixed.PredictedIbu);
+        Assert.Contains(DiagnosticCodes.OutOfRangeTemperature, mixed.Diagnostics);
+        Assert.Equal([invalidWp.UsageId], mixed.ExcludedUsageIds);
+    }
+
+    [Theory]
+    [InlineData("0", false)]
+    [InlineData("80", true)]
+    [InlineData("100", true)]
+    public void Valid_whirlpool_temperature_endpoints_and_ordinary_timing_forward_unchanged(
+        string tempText,
+        bool expectPositiveIbu
+    )
+    {
+        var tempC = decimal.Parse(tempText, CultureInfo.InvariantCulture);
+        var malt = CreateMaltUsage();
+        var wp = CreateHopUsage(
+            stage: "Whirlpool",
+            alphaAcid: 10m,
+            durationSeconds: 1200,
+            whirlpoolTempC: tempC
+        );
+        var spy = new SpyRecipeCalculator();
+
+        var forecast = BrewSessionActualForecastCalculator.Compute(
+            CreateSource([malt, wp]),
+            new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
+            spy
+        );
+
+        var forwarded = Assert.Single(spy.LastSummaryRequest!.HopAdditions);
+        Assert.Equal(tempC, forwarded.WhirlpoolTemperatureC);
+        Assert.Equal(TimeSpan.FromSeconds(1200), forwarded.WhirlpoolTime);
+        Assert.False(forecast.IsBitternessIncomplete);
+        Assert.Empty(forecast.ExcludedUsageIds);
+        Assert.DoesNotContain(DiagnosticCodes.OutOfRangeTemperature, forecast.Diagnostics);
+        if (expectPositiveIbu)
+        {
+            Assert.True(forecast.PredictedIbu is > 0m);
+        }
+        else
+        {
+            Assert.Equal(0m, forecast.PredictedIbu);
+            Assert.Contains(DiagnosticCodes.LowWhirlpoolTemperatureWarning, forecast.Diagnostics);
+        }
+    }
+
+    [Fact]
+    public void Whirlpool_hop_timing_assumption_preserves_full_decimal_precision_invariantly_at_39_9999999c()
+    {
+        var previous = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = new CultureInfo("ru-RU");
+
+            const decimal tempC = 39.9999999m;
+            var malt = CreateMaltUsage();
+            var wp = CreateHopUsage(
+                stage: "Whirlpool",
+                alphaAcid: 10m,
+                durationSeconds: 1200,
+                whirlpoolTempC: tempC
+            );
+            var spy = new SpyRecipeCalculator();
+
+            var forecast = BrewSessionActualForecastCalculator.Compute(
+                CreateSource([malt, wp]),
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
+                spy
+            );
+
+            var forwarded = Assert.Single(spy.LastSummaryRequest!.HopAdditions);
+            Assert.Equal(tempC, forwarded.WhirlpoolTemperatureC);
+            Assert.False(forecast.IsBitternessIncomplete);
+            Assert.Equal(0m, forecast.PredictedIbu);
+            Assert.Contains(DiagnosticCodes.LowWhirlpoolTemperatureWarning, forecast.Diagnostics);
+
+            var timingAssumption = Assert.Single(
+                forecast.Assumptions,
+                a => a.Key == $"HopTiming:{wp.UsageId}"
+            );
+            Assert.Equal("BrewPlanSnapshot", timingAssumption.Source);
+            Assert.Equal("Whirlpool 1200 s at 39.9999999 C", timingAssumption.Value);
+
+            var wpTrailingZeros = CreateHopUsage(
+                stage: "Whirlpool",
+                alphaAcid: 10m,
+                durationSeconds: 1200,
+                whirlpoolTempC: 78.500m
+            );
+            var resTrailingZeros = BrewSessionActualForecastCalculator.Compute(
+                CreateSource([malt, wpTrailingZeros]),
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
+                this.calculator
+            );
+            var trailingAssumption = Assert.Single(
+                resTrailingZeros.Assumptions,
+                a => a.Key == $"HopTiming:{wpTrailingZeros.UsageId}"
+            );
+            Assert.Equal("Whirlpool 1200 s at 78.5 C", trailingAssumption.Value);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
+    }
+
     [Fact]
     public void Mixed_boil_and_cold_side_hops_compute_only_boil_ibu_without_incomplete_flag()
     {

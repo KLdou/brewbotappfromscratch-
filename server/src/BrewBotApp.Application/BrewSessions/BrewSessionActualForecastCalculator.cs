@@ -320,7 +320,7 @@ public static class BrewSessionActualForecastCalculator
                     var wpValue = usage.PlannedWhirlpoolTemperatureC.HasValue
                         ? string.Create(
                             CultureInfo.InvariantCulture,
-                            $"Whirlpool {resolvedSeconds.Value} s at {usage.PlannedWhirlpoolTemperatureC.Value:0.######} C"
+                            $"Whirlpool {resolvedSeconds.Value} s at {usage.PlannedWhirlpoolTemperatureC.Value:0.############################} C"
                         )
                         : string.Create(
                             CultureInfo.InvariantCulture,
@@ -340,6 +340,16 @@ public static class BrewSessionActualForecastCalculator
                         isBitternessIncomplete = true;
                         diagnostics.Add(DiagnosticCodes.MissingWhirlpoolTemperature);
                         AddUniqueId(excludedIds, usage.UsageId);
+                    }
+                    else if (
+                        usage.PlannedWhirlpoolTemperatureC.Value < minWhirlpoolTemperatureC
+                        || usage.PlannedWhirlpoolTemperatureC.Value > maxWhirlpoolTemperatureC
+                    )
+                    {
+                        isBitternessIncomplete = true;
+                        diagnostics.Add(DiagnosticCodes.OutOfRangeTemperature);
+                        AddUniqueId(excludedIds, usage.UsageId);
+                        continue;
                     }
 
                     hops.Add(
@@ -687,6 +697,8 @@ public static class BrewSessionActualForecastCalculator
     private const decimal maxBoilGravityBrix = 50m;
     private const decimal minPreBoilVolumeMl = 0.000001m;
     private const decimal maxPreBoilVolumeMl = 999_999_999_999.999999m;
+    private const decimal minWhirlpoolTemperatureC = 0m;
+    private const decimal maxWhirlpoolTemperatureC = 100m;
 
     private sealed record ResolvedPreBoilInputs(
         decimal? BoilGravitySg,
