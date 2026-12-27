@@ -34,7 +34,11 @@ internal sealed class BrewActualResultCommandTestSession : IUnitOfWorkSession
     public int CommitCount { get; private set; }
     public int RollbackCount { get; private set; }
     public Action<Type>? OnTableAccess { get; set; }
+    public Action? OnBegin { get; set; }
     public Action<int>? OnFlush { get; set; }
+    public Action<int>? OnFlushSucceeded { get; set; }
+    public Action? OnCommit { get; set; }
+    public Action? OnRollback { get; set; }
 
     public IQueryable<T> GetTable<T>()
         where T : class
@@ -183,6 +187,7 @@ internal sealed class BrewActualResultCommandTestSession : IUnitOfWorkSession
     public Task BeginAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        this.OnBegin?.Invoke();
         return Task.CompletedTask;
     }
 
@@ -197,6 +202,7 @@ internal sealed class BrewActualResultCommandTestSession : IUnitOfWorkSession
 
         this.HasPendingChanges = false;
         this.OnFlush?.Invoke(this.flushCalls);
+        this.OnFlushSucceeded?.Invoke(this.flushCalls);
         return Task.CompletedTask;
     }
 
@@ -204,6 +210,7 @@ internal sealed class BrewActualResultCommandTestSession : IUnitOfWorkSession
     {
         cancellationToken.ThrowIfCancellationRequested();
         this.CommitCount++;
+        this.OnCommit?.Invoke();
         return Task.CompletedTask;
     }
 
@@ -211,6 +218,7 @@ internal sealed class BrewActualResultCommandTestSession : IUnitOfWorkSession
     {
         this.RollbackCount++;
         this.HasPendingChanges = false;
+        this.OnRollback?.Invoke();
         return Task.CompletedTask;
     }
 

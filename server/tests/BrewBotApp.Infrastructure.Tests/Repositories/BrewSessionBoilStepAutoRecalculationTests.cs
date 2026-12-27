@@ -202,21 +202,29 @@ public sealed class BrewSessionBoilStepAutoRecalculationTests
                 actualEndAt: baseNow.AddHours(-2)
             )
         );
+        var store = new BoilDurableStore(session);
+        store.SeedDurableBaseline();
+        var baseline = store.ReadDurableSnapshot();
+
         var failure = new CommandError(CommandFailureKind.InvalidData, "BrewPlanId");
-        var failingRecalculator = new BrewActualResultAutoRecalculator(
-            new EfUnitOfWork(
-                new BrewActualResultCommandTestSession(),
-                new BrewSessionBoilStepTestData.FixedTimeProvider(baseNow)
-            ),
-            BrewSessionBoilStepTestData.CreateDummyDbContext(baseNow),
-            new FailingWriter(failure)
+        var clock = new BrewSessionBoilStepTestData.FixedTimeProvider(baseNow);
+        var uow = new EfUnitOfWork(session, clock);
+        using var db = BrewSessionBoilStepTestData.CreateDummyDbContext(baseNow);
+        var spy = new BoilSpyWriter(
+            inner: null,
+            failure,
+            () => session.FlushCount,
+            () => store.TentativeSnapshot
+        );
+        var recalc = new BrewActualResultAutoRecalculator(uow, db, spy);
+        var repo = new BrewSessionBoilStepWriteRepository(
+            uow,
+            db,
+            new UnavailableBrewSessionBoilStepConfirmationContext(),
+            recalc,
+            clock
         );
 
-        var repo = CreateRepo(
-            session,
-            new UnavailableBrewSessionBoilStepConfirmationContext(),
-            recalcOverride: failingRecalculator
-        );
         var res = await repo.ChangeBoilStepAsync(
             ownerId,
             BrewSessionBoilStepTestData.PrepareChange(
@@ -231,10 +239,256 @@ public sealed class BrewSessionBoilStepAutoRecalculationTests
 
         Assert.False(res.IsSuccess);
         Assert.Equal(failure, res.Error);
+        Assert.Equal(1, spy.CallCount);
+        Assert.Equal(1, spy.FlushCountAtEntry.Single());
+        Assert.Equal(1, session.FlushCount);
         Assert.Equal(0, session.CommitCount);
         Assert.Equal(1, session.RollbackCount);
+        Assert.Null(store.TentativeSnapshot);
+
+        var tentative = spy.TentativeAtEntry.Single();
+        Assert.NotNull(tentative);
+        var tentativeSession = Assert.Single(tentative.Sessions);
+        Assert.Equal(5L, tentativeSession.ConcurrencyVersion);
+        Assert.Equal(BrewSessionBoilStepTestData.StepAId, tentativeSession.BoilStepId);
+        Assert.Null(tentativeSession.CurrentCalculationId);
+        var tentativeOp = Assert.Single(tentative.Operations);
+        Assert.Equal("boil-auto-fail", tentativeOp.IdempotencyKey);
+        Assert.Equal("BrewSessionBoilStepChange", tentativeOp.Kind);
+        Assert.Equal("Committed", tentativeOp.Status);
+        Assert.Equal(sessionId, tentativeOp.TargetSessionId);
+        var tentativeAudit = Assert.Single(tentative.Audits);
+        Assert.Equal(tentativeOp.Id, tentativeAudit.OperationId);
+        Assert.Equal("BrewSession", tentativeAudit.EntityKind);
+        Assert.Equal(sessionId, tentativeAudit.EntityId);
+        Assert.Equal("BrewSessionBoilStepChange", tentativeAudit.Action);
+        var tentativeEvent = Assert.Single(tentative.Events);
+        Assert.Equal(tentativeOp.Id, tentativeEvent.OperationId);
+        Assert.Equal("BoilStepSelectionChanged", tentativeEvent.Kind);
+        Assert.Equal(BrewSessionBoilStepTestData.StepAId, tentativeEvent.StepId);
+
         var audit = Assert.Single(session.Audits);
         Assert.Throws<ObjectDisposedException>(() => audit.Details!.RootElement.GetRawText());
+
+        var durable = store.ReadDurableSnapshot();
+        Assert.Empty(durable.Audits);
+        AssertSnapshotsEqual(baseline, durable);
+    }
+
+    [Fact]
+    public async Task Final_pointer_flush_failure_on_confirmed_replace_rolls_back_to_previous_boil_selection()
+    {
+        var session = CreateStandardSession();
+        var store = new BoilDurableStore(session);
+        var confirmation = new BrewSessionBoilStepTestData.TestBoilStepConfirmationContext();
+        var stepAStart = baseNow.AddHours(-3);
+        var stepAEnd = baseNow.AddHours(-2);
+        var stepBStart = baseNow.AddHours(-3);
+        var stepBEnd = baseNow.AddHours(-2).AddMinutes(-30);
+
+        session.Steps.Add(
+            BrewSessionBoilStepTestData.CreateStep(
+                BrewSessionBoilStepTestData.StepAId,
+                kind: "Timed",
+                nameSnapshot: "Boil A",
+                status: "Completed",
+                concurrencyVersion: 2L,
+                actualStartAt: stepAStart,
+                actualEndAt: stepAEnd
+            )
+        );
+        session.Steps.Add(
+            BrewSessionBoilStepTestData.CreateStep(
+                BrewSessionBoilStepTestData.StepBId,
+                kind: "Timed",
+                nameSnapshot: "Boil B",
+                status: "Completed",
+                concurrencyVersion: 3L,
+                actualStartAt: stepBStart,
+                actualEndAt: stepBEnd
+            )
+        );
+
+        var expectedMeasurementInputs = session
+            .Selections.Join(
+                session.Measurements,
+                sel => sel.MeasurementId,
+                m => m.Id,
+                (sel, m) => (Role: sel.Role, RevisionId: m.CurrentRevisionId!.Value)
+            )
+            .OrderBy(x => x.Role, StringComparer.Ordinal)
+            .ToArray();
+        var expectedUsageRevisionId = Assert.Single(session.UsageRevisions).Id;
+
+        store.SeedDurableBaseline();
+
+        var clock = new BrewSessionBoilStepTestData.FixedTimeProvider(baseNow);
+        var uow = new EfUnitOfWork(session, clock);
+        using var db = BrewSessionBoilStepTestData.CreateDummyDbContext(baseNow);
+        var recalc = BrewSessionBoilStepTestData.CreateRealAutoRecalculator(uow, db);
+        var repo = new BrewSessionBoilStepWriteRepository(uow, db, confirmation, recalc, clock);
+
+        // 1. First Set A commits cleanly and establishes durable baseline A.
+        var setA = await repo.ChangeBoilStepAsync(
+            ownerId,
+            BrewSessionBoilStepTestData.PrepareChange(
+                "boil-ptr-set-a",
+                sessionId,
+                4L,
+                "Set",
+                BrewSessionBoilStepTestData.StepAId,
+                2L
+            )
+        );
+
+        Assert.True(setA.IsSuccess && setA.Value!.Committed);
+        Assert.Equal(1, session.CommitCount);
+        Assert.Equal(0, session.RollbackCount);
+        Assert.Null(store.TentativeSnapshot);
+
+        var baselineA = store.ReadDurableSnapshot();
+        var sessionA = Assert.Single(baselineA.Sessions);
+        Assert.Equal(5L, sessionA.ConcurrencyVersion);
+        Assert.Equal(BrewSessionBoilStepTestData.StepAId, sessionA.BoilStepId);
+        Assert.NotNull(sessionA.CurrentCalculationId);
+        var calcAId = sessionA.CurrentCalculationId.Value;
+
+        var calcA = Assert.Single(baselineA.Calculations);
+        Assert.Equal(calcAId, calcA.Id);
+        Assert.Equal("ActualResult", calcA.Scope);
+        Assert.Equal(5L, calcA.SessionVersion);
+        Assert.Equal(41.52m, calcA.Ibu);
+        Assert.Equal(5.32m, calcA.AbvPercent);
+        Assert.Equal(BrewSessionBoilStepTestData.StepAId, calcA.BoilStepId);
+        Assert.Equal(2L, calcA.BoilStepVersion);
+        Assert.Equal("Completed", calcA.BoilStepStatus);
+        Assert.Equal(stepAStart, calcA.BoilStartedAt);
+        Assert.Equal(stepAEnd, calcA.BoilEndedAt);
+
+        var calcAMeasurementInputs = baselineA
+            .CalculationMeasurementInputs.Where(mi => mi.CalculationId == calcAId)
+            .Select(mi => (Role: mi.Role!, RevisionId: mi.MeasurementRevisionId))
+            .OrderBy(x => x.Role, StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(expectedMeasurementInputs, calcAMeasurementInputs);
+        var calcAUsageInput = Assert.Single(
+            baselineA.CalculationUsageInputs,
+            ui => ui.CalculationId == calcAId
+        );
+        Assert.Equal(expectedUsageRevisionId, calcAUsageInput.UsageRevisionId);
+
+        // 2. Preview Replace A -> B (rolls back without flushing or altering durable baseline A).
+        var prevB = await repo.ChangeBoilStepAsync(
+            ownerId,
+            BrewSessionBoilStepTestData.PrepareChange(
+                "boil-ptr-rep-b",
+                sessionId,
+                5L,
+                "Set",
+                BrewSessionBoilStepTestData.StepBId,
+                3L
+            )
+        );
+        Assert.True(prevB.IsSuccess && !prevB.Value!.Committed && prevB.Value.Preview is not null);
+        Assert.Null(store.TentativeSnapshot);
+        AssertSnapshotsEqual(baselineA, store.ReadDurableSnapshot());
+
+        var flushesAfterPreview = session.FlushCount;
+        var commitsAfterPreview = session.CommitCount;
+        var rollbacksAfterPreview = session.RollbackCount;
+        var auditsAfterPreview = session.Audits.Count;
+
+        // 3. Confirmed Replace A -> B fails on the final pointer flush (flush +3 after preview).
+        confirmation.Current = BrewSessionBoilStepTestData.CreateConfirmation(
+            ownerId,
+            "boil-ptr-rep-b",
+            sessionId,
+            BrewSessionBoilStepTestData.StepBId,
+            prevB.Value.Preview.PreviewHash,
+            prevB.Value.Preview.IssuedAtUtc,
+            prevB.Value.Preview.ExpiresAtUtc,
+            baseNow,
+            callbackDigest: Enumerable.Repeat((byte)0x53, 32).ToArray()
+        );
+
+        var pointerFlushFailure = new InvalidOperationException(
+            "Simulated boil calculation pointer flush failure."
+        );
+        BoilDurableSnapshot? tentativeBeforePointerFailure = null;
+        session.OnFlush = flushNum =>
+        {
+            if (flushNum == flushesAfterPreview + 3)
+            {
+                tentativeBeforePointerFailure = store.TentativeSnapshot;
+                throw pointerFlushFailure;
+            }
+        };
+
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            repo.ChangeBoilStepAsync(
+                ownerId,
+                BrewSessionBoilStepTestData.PrepareChange(
+                    "boil-ptr-rep-b",
+                    sessionId,
+                    5L,
+                    "Set",
+                    BrewSessionBoilStepTestData.StepBId,
+                    3L,
+                    prevB.Value.Preview.PreviewHash
+                )
+            )
+        );
+
+        Assert.Same(pointerFlushFailure, thrown);
+        Assert.Equal(flushesAfterPreview + 3, session.FlushCount);
+        Assert.Equal(commitsAfterPreview, session.CommitCount);
+        Assert.Equal(rollbacksAfterPreview + 1, session.RollbackCount);
+        Assert.Null(store.TentativeSnapshot);
+
+        Assert.NotNull(tentativeBeforePointerFailure);
+        var tentativeSession = Assert.Single(tentativeBeforePointerFailure.Sessions);
+        Assert.Equal(6L, tentativeSession.ConcurrencyVersion);
+        Assert.Equal(BrewSessionBoilStepTestData.StepBId, tentativeSession.BoilStepId);
+        Assert.Equal(calcAId, tentativeSession.CurrentCalculationId);
+
+        Assert.Equal(2, tentativeBeforePointerFailure.Calculations.Length);
+        var tentativeCalcB = Assert.Single(
+            tentativeBeforePointerFailure.Calculations,
+            c => c.Id != calcAId
+        );
+        Assert.Equal("ActualResult", tentativeCalcB.Scope);
+        Assert.Equal(6L, tentativeCalcB.SessionVersion);
+        Assert.Equal(BrewSessionBoilStepTestData.StepBId, tentativeCalcB.BoilStepId);
+        Assert.Equal(3L, tentativeCalcB.BoilStepVersion);
+        Assert.Equal("Completed", tentativeCalcB.BoilStepStatus);
+        Assert.Equal(stepBStart, tentativeCalcB.BoilStartedAt);
+        Assert.Equal(stepBEnd, tentativeCalcB.BoilEndedAt);
+
+        var tentativeCalcBMeasurementInputs = tentativeBeforePointerFailure
+            .CalculationMeasurementInputs.Where(mi => mi.CalculationId == tentativeCalcB.Id)
+            .Select(mi => (Role: mi.Role!, RevisionId: mi.MeasurementRevisionId))
+            .OrderBy(x => x.Role, StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(expectedMeasurementInputs, tentativeCalcBMeasurementInputs);
+        var tentativeCalcBUsageInput = Assert.Single(
+            tentativeBeforePointerFailure.CalculationUsageInputs,
+            ui => ui.CalculationId == tentativeCalcB.Id
+        );
+        Assert.Equal(expectedUsageRevisionId, tentativeCalcBUsageInput.UsageRevisionId);
+
+        var tentativeOpB = Assert.Single(
+            tentativeBeforePointerFailure.Operations,
+            o => string.Equals(o.IdempotencyKey, "boil-ptr-rep-b", StringComparison.Ordinal)
+        );
+        Assert.Single(tentativeBeforePointerFailure.Audits, a => a.OperationId == tentativeOpB.Id);
+        Assert.Single(tentativeBeforePointerFailure.Events, e => e.OperationId == tentativeOpB.Id);
+
+        Assert.Equal(auditsAfterPreview + 1, session.Audits.Count);
+        var auditB = Assert.Single(session.Audits, a => a.OperationId == tentativeOpB.Id);
+        Assert.Throws<ObjectDisposedException>(() => auditB.Details!.RootElement.GetRawText());
+
+        var durableAfterRollback = store.ReadDurableSnapshot();
+        AssertSnapshotsEqual(baselineA, durableAfterRollback);
     }
 
     private static BrewActualResultCommandTestSession CreateStandardSession()
@@ -467,11 +721,268 @@ public sealed class BrewSessionBoilStepAutoRecalculationTests
         return new BrewSessionBoilStepWriteRepository(uow, db, confirmation, recalc, clock);
     }
 
-    private sealed class FailingWriter(CommandError error) : IBrewActualResultWriter
+    private static BoilDurableSnapshot CaptureRawSnapshot(
+        BrewActualResultCommandTestSession session
+    ) =>
+        new(
+            session
+                .Sessions.Select(s => new SessionSnap(
+                    s.Id,
+                    s.Status,
+                    s.ConcurrencyVersion,
+                    s.BoilStepId,
+                    s.CurrentCalculationId,
+                    s.UpdatedAt
+                ))
+                .ToArray(),
+            session
+                .Operations.Select(o => new OpSnap(
+                    o.Id,
+                    o.IdempotencyKey,
+                    o.Kind,
+                    o.Status,
+                    o.TargetSessionId
+                ))
+                .ToArray(),
+            session
+                .Audits.Select(a => new AuditSnap(
+                    a.Id,
+                    a.OperationId,
+                    a.EntityKind,
+                    a.EntityId,
+                    a.Action
+                ))
+                .ToArray(),
+            session
+                .Events.Select(e => new EventSnap(
+                    e.Id,
+                    e.OperationId,
+                    e.Kind,
+                    e.StepId,
+                    e.Description
+                ))
+                .ToArray(),
+            session
+                .MeasurementCorrections.Select(c => new MeasurementCorrSnap(
+                    c.Id,
+                    c.MeasurementRevisionId,
+                    c.State,
+                    c.CorrectedValue,
+                    c.CorrectedUnit
+                ))
+                .ToArray(),
+            session
+                .Calculations.Select(c => new CalcSnap(
+                    c.Id,
+                    c.Scope,
+                    c.SessionVersion,
+                    c.BoilStepId,
+                    c.BoilStepVersion,
+                    c.BoilStepStatus,
+                    c.BoilStartedAt,
+                    c.BoilEndedAt,
+                    c.Ibu,
+                    c.AbvPercent,
+                    [.. c.MissingInputCodes]
+                ))
+                .ToArray(),
+            session
+                .CalculationMeasurementInputs.Select(mi => new CalcMeasurementInputSnap(
+                    mi.CalculationId,
+                    mi.MeasurementRevisionId,
+                    mi.CorrectionId,
+                    mi.Role
+                ))
+                .ToArray(),
+            session
+                .CalculationUsageInputs.Select(ui => new CalcUsageInputSnap(
+                    ui.CalculationId,
+                    ui.UsageRevisionId
+                ))
+                .ToArray()
+        );
+
+    private static void AssertSnapshotsEqual(
+        BoilDurableSnapshot expected,
+        BoilDurableSnapshot actual
+    )
     {
+        Assert.Equal(expected.Sessions, actual.Sessions);
+        Assert.Equal(expected.Operations, actual.Operations);
+        Assert.Equal(expected.Audits, actual.Audits);
+        Assert.Equal(expected.Events, actual.Events);
+        Assert.Equal(expected.MeasurementCorrections, actual.MeasurementCorrections);
+        Assert.Equal(expected.Calculations.Length, actual.Calculations.Length);
+        for (var i = 0; i < expected.Calculations.Length; i++)
+        {
+            var e = expected.Calculations[i];
+            var a = actual.Calculations[i];
+            Assert.Equal(e.Id, a.Id);
+            Assert.Equal(e.Scope, a.Scope);
+            Assert.Equal(e.SessionVersion, a.SessionVersion);
+            Assert.Equal(e.BoilStepId, a.BoilStepId);
+            Assert.Equal(e.BoilStepVersion, a.BoilStepVersion);
+            Assert.Equal(e.BoilStepStatus, a.BoilStepStatus);
+            Assert.Equal(e.BoilStartedAt, a.BoilStartedAt);
+            Assert.Equal(e.BoilEndedAt, a.BoilEndedAt);
+            Assert.Equal(e.Ibu, a.Ibu);
+            Assert.Equal(e.AbvPercent, a.AbvPercent);
+            Assert.Equal(e.MissingInputCodes, a.MissingInputCodes);
+        }
+
+        Assert.Equal(expected.CalculationMeasurementInputs, actual.CalculationMeasurementInputs);
+        Assert.Equal(expected.CalculationUsageInputs, actual.CalculationUsageInputs);
+    }
+
+    private sealed record SessionSnap(
+        Guid Id,
+        string Status,
+        long ConcurrencyVersion,
+        Guid? BoilStepId,
+        Guid? CurrentCalculationId,
+        DateTimeOffset UpdatedAt
+    );
+
+    private sealed record OpSnap(
+        Guid Id,
+        string IdempotencyKey,
+        string Kind,
+        string Status,
+        Guid? TargetSessionId
+    );
+
+    private sealed record AuditSnap(
+        Guid Id,
+        Guid OperationId,
+        string EntityKind,
+        Guid EntityId,
+        string Action
+    );
+
+    private sealed record EventSnap(
+        Guid Id,
+        Guid OperationId,
+        string Kind,
+        Guid? StepId,
+        string Description
+    );
+
+    private sealed record MeasurementCorrSnap(
+        Guid Id,
+        Guid MeasurementRevisionId,
+        string State,
+        decimal? CorrectedValue,
+        string? CorrectedUnit
+    );
+
+    private sealed record CalcSnap(
+        Guid Id,
+        string Scope,
+        long? SessionVersion,
+        Guid? BoilStepId,
+        long? BoilStepVersion,
+        string? BoilStepStatus,
+        DateTimeOffset? BoilStartedAt,
+        DateTimeOffset? BoilEndedAt,
+        decimal? Ibu,
+        decimal? AbvPercent,
+        string[] MissingInputCodes
+    );
+
+    private sealed record CalcMeasurementInputSnap(
+        Guid CalculationId,
+        Guid MeasurementRevisionId,
+        Guid? CorrectionId,
+        string? Role
+    );
+
+    private sealed record CalcUsageInputSnap(Guid CalculationId, Guid UsageRevisionId);
+
+    // Snapshot arrays hold fresh scalar record copies (not immutable collections)
+    // with no references to mutable tracked rows or disposable JsonDocuments.
+    private sealed record BoilDurableSnapshot(
+        SessionSnap[] Sessions,
+        OpSnap[] Operations,
+        AuditSnap[] Audits,
+        EventSnap[] Events,
+        MeasurementCorrSnap[] MeasurementCorrections,
+        CalcSnap[] Calculations,
+        CalcMeasurementInputSnap[] CalculationMeasurementInputs,
+        CalcUsageInputSnap[] CalculationUsageInputs
+    );
+
+    private sealed class BoilDurableStore
+    {
+        private readonly BrewActualResultCommandTestSession session;
+        private BoilDurableSnapshot? durableSnapshot;
+
+        public BoilDurableStore(BrewActualResultCommandTestSession session)
+        {
+            this.session = session;
+            this.session.OnBegin = () =>
+            {
+                this.durableSnapshot ??= CaptureRawSnapshot(this.session);
+                this.TentativeSnapshot = null;
+            };
+            this.session.OnFlushSucceeded = _ =>
+            {
+                this.TentativeSnapshot = CaptureRawSnapshot(this.session);
+            };
+            this.session.OnCommit = () =>
+            {
+                if (this.TentativeSnapshot is not null)
+                {
+                    this.durableSnapshot = this.TentativeSnapshot;
+                }
+
+                this.TentativeSnapshot = null;
+            };
+            this.session.OnRollback = () =>
+            {
+                this.TentativeSnapshot = null;
+            };
+        }
+
+        public BoilDurableSnapshot? TentativeSnapshot { get; private set; }
+
+        public void SeedDurableBaseline()
+        {
+            this.durableSnapshot = CaptureRawSnapshot(this.session);
+            this.TentativeSnapshot = null;
+        }
+
+        public BoilDurableSnapshot ReadDurableSnapshot() =>
+            this.durableSnapshot
+            ?? throw new InvalidOperationException("Durable baseline was not seeded.");
+    }
+
+    private sealed class BoilSpyWriter(
+        IBrewActualResultWriter? inner,
+        CommandError? failWith,
+        Func<int> flushCountReader,
+        Func<BoilDurableSnapshot?> tentativeReader
+    ) : IBrewActualResultWriter
+    {
+        public int CallCount { get; private set; }
+        public List<int> FlushCountAtEntry { get; } = [];
+        public List<BoilDurableSnapshot?> TentativeAtEntry { get; } = [];
+
         public Task<CommandResult<BrewActualResultWriteReceipt>> StageAsync(
             BrewActualResultWriteContext context,
             CancellationToken cancellationToken = default
-        ) => Task.FromResult(CommandResult<BrewActualResultWriteReceipt>.Failure(error));
+        )
+        {
+            this.CallCount++;
+            this.FlushCountAtEntry.Add(flushCountReader());
+            this.TentativeAtEntry.Add(tentativeReader());
+            if (failWith is not null)
+            {
+                return Task.FromResult(
+                    CommandResult<BrewActualResultWriteReceipt>.Failure(failWith)
+                );
+            }
+
+            return inner!.StageAsync(context, cancellationToken);
+        }
     }
 }
