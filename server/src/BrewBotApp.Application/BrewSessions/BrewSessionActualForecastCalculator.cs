@@ -432,7 +432,11 @@ public static class BrewSessionActualForecastCalculator
                 )
             );
 
-            AppendAssumptions(batchRecalc.Assumptions, assumptions);
+            AppendAssumptions(
+                batchRecalc.Assumptions,
+                assumptions,
+                skipParameterName: isMashExtractionMissingLoss ? "MashExtractionVolumeBasis" : null
+            );
             AppendDiagnosticCodes(batchRecalc.Errors, diagnostics);
             AppendDiagnosticCodes(batchRecalc.MissingInputs, diagnostics);
             AppendDiagnosticCodes(batchRecalc.Warnings, diagnostics);

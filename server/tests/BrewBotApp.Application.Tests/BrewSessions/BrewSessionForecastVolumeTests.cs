@@ -239,6 +239,57 @@ public sealed class BrewSessionForecastVolumeTests
         Assert.Equal(0, spy.SummaryCallCount);
         Assert.Null(spy.LastBatchRequest!.OriginalTargetVolumeMl);
         Assert.Contains("MashExtractionRequiresKettleLossForFermenterVolume", res.Diagnostics);
+        Assert.DoesNotContain(res.Assumptions, a => a.Key == "MashExtractionVolumeBasis");
+        Assert.DoesNotContain(
+            res.Assumptions,
+            a =>
+                a.Value.Contains(
+                    "PredictedIntoFermenterMl equals post-boil",
+                    StringComparison.Ordinal
+                )
+                || (
+                    a.Notes is not null
+                    && a.Notes.Contains(
+                        "PredictedIntoFermenterMl equals post-boil",
+                        StringComparison.Ordinal
+                    )
+                )
+        );
+        Assert.NotEmpty(res.Assumptions);
+        Assert.Contains(
+            res.Assumptions,
+            a => a.Key.Contains("Efficiency", StringComparison.Ordinal)
+        );
+    }
+
+    [Fact]
+    public void MashExtraction_with_explicit_zero_kettle_loss_computes_fermenter_volume_and_runs_summary()
+    {
+        var spy = new SpyCalc();
+        var src = CreateSource(
+            targetVolumeMl: 20000m,
+            targetVolumeBasis: "IntoFermenter",
+            planEfficiencyBasis: "MashExtraction",
+            planKettleLossMl: 0m,
+            usages: [CreateMaltUsage(4000m)]
+        );
+
+        var res = BrewSessionActualForecastCalculator.Compute(
+            src,
+            new BrewSessionActualForecastQuery(sessionId),
+            spy
+        );
+
+        Assert.NotNull(res.PredictedPostBoilMl);
+        Assert.NotNull(res.PredictedIntoFermenterMl);
+        Assert.Equal(res.PredictedPostBoilMl, res.PredictedIntoFermenterMl);
+        Assert.Equal(1, spy.SummaryCallCount);
+        Assert.Equal(res.PredictedIntoFermenterMl, spy.LastSummaryRequest!.TargetVolumeMl);
+        Assert.DoesNotContain(
+            "MashExtractionRequiresKettleLossForFermenterVolume",
+            res.Diagnostics
+        );
+        Assert.DoesNotContain(res.Assumptions, a => a.Key == "MashExtractionVolumeBasis");
     }
 
     [Fact]
