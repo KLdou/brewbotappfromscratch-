@@ -26,7 +26,10 @@ file-mode launch command for this session establishes pair mode. If the mode is 
 - **Verification & frozen RED tests:** Run exact assigned gates, diagnose failures, and mark
   completion only from evidence. Apply the targeted integration policy over older gates. Derive
   executor-authored tests independently and record behavioral RED before GREEN. Keep Codex-provided
-  frozen tests unchanged; add tests for uncovered requirements.
+  frozen tests unchanged; add tests for uncovered requirements. Include a Boolean
+  [tests_final](docs/agent-rules/verification.md#gemini-final-test-handoff) in the report and
+  file-mode `result`. Set it true only for passing tests on unchanged final inputs. Retain
+  per-run logs, exit codes and TRX for Codex; identify their paths in the report.
 - **File mode:** Activate only after explicit user opt-in in this IDE session. A file does not
   start a model turn. Before editing, independently validate and claim a fresh `READY` addressed
   to Gemini matching session, worktree, task ID and sequence (no extra user prompt needed). Only

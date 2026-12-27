@@ -5,11 +5,10 @@
 - Reviews: start with `git status --short` and `git diff --stat`; scope patches to named files;
   omit `artifacts/`, `.artifacts/`, `bin/`, `obj/` from routine patches; review intentional tooling
   changes separately; cover every changed hunk in slices.
-- Run code review **while tests execute**, not after waiting for them to finish. In pair mode,
-  start only after the implementer confirms all commands and writes stopped and Codex takes
-  review ownership (`REVIEWING` in file mode). Scope the change, run the required build, then
-  launch independent test batches and use their runtime to review the diff, new files, tests
-  and contracts. Keep the tested source unchanged; do not start a competing build.
+- In pair mode start review only after confirmed stop and transfer of review ownership
+  (`REVIEWING` in file mode). [Reuse verified Gemini results](verification.md#gemini-final-test-handoff).
+  When Codex needs to run tests, review the diff, new files, tests and contracts **while
+  tests execute**. Keep the tested source unchanged; do not start a competing build.
 - Finish both review and verification before acceptance. Check each runner's exit code and
   current evidence per [verification](verification.md). If a change is needed, wait for runners
   to stop before editing or handing back, then review and reverify the affected changes.

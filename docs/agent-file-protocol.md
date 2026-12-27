@@ -46,7 +46,7 @@ Gemini waits; a missing file never authorizes self-selecting a task.
 | `worktree` | Exact agreed absolute path of the new project |
 | `plan_path`, `task`, `report_path` | Absolute paths of current plan/report and exact step |
 | `prompt` | Full bounded assignment; preserved until acceptance finishes |
-| `result` | `null` until handoff; then `outcome`, `message`, `report_path`, `commands_stopped` |
+| `result` | `null` until handoff; then `outcome`, `message`, `report_path`, `commands_stopped`, `tests_final` |
 | `review` | `null` or Codex evidence/reasons, acceptance, and commit hash after commit |
 | `resume_state` | `null` or prior phase when `PAUSED`/`BLOCKED` |
 | `reason` | `null` or persisted pause/blocker reason |
@@ -56,6 +56,12 @@ Gemini waits; a missing file never authorizes self-selecting a task.
 
 For `result`: `outcome` = `completed` / `incomplete` / `blocked`; `commands_stopped` = `true` only
 after all task commands/writes actually stopped. `report_path` matches the assigned path exactly.
+Gemini sets `result.tests_final` to JSON `true` only for successful tests on unchanged final
+inputs; otherwise `false`. Codex reads the actual mailbox result, not just the monitor summary.
+Missing (older senders) or non-Boolean values do not enable
+[reuse of verified results](agent-rules/verification.md#gemini-final-test-handoff).
+In PowerShell check `$result.tests_final -is [bool] -and $result.tests_final` after checking
+that the field exists; casting a nonempty string such as `"false"` to Boolean is unsafe.
 Reports state incomplete results honestly; `RESULT` is not acceptance. Credentials, connection
 strings, and tokens are prohibited.
 
@@ -221,7 +227,9 @@ in `resume_state` and records `reason`. If a pause/blocker is already saved, do 
 with another pause. On a stop request, Codex never seizes source files from a running Gemini: wait
 for confirmed stop; until then, review, edits, and reassignment are forbidden.
 
-On restart, check `STOP`, `session.json`, and `mailbox.json` first, then:
+On restart, check `STOP`, `session.json`, and `mailbox.json` first. Then refresh changed
+instructions in `AGENTS.md`, `GEMINI.md`, this protocol and the applicable
+agent rules before acting on the saved state. Do not rely on a prior session's result format.
 
 - `READY`: Gemini claims only with a confirmed choice for the current working session; Codex waits.
 - `RUNNING`: Codex waits; Gemini resumes the same `task_id` after confirming the prior Gemini
@@ -247,7 +255,7 @@ In the Codex chat, after choosing Antigravity for the working session:
 Enable file mode as Codex in D:\Projects\brewbotappfromscratch.
 Read AGENTS.md, GEMINI.md, and docs/agent-rules/handoff.md (plus docs/agent-collaboration.md and docs/agent-file-protocol.md when needed).
 Use only this project's .agent-exchange, preserving the current task/status and working-session choice.
-On RESULT, independently accept the result and run gates; after full acceptance, commit and record the hash.
+On RESULT, review the diff and evidence; reuse verified tests_final=true runs. After acceptance, commit and record the hash.
 While implementation/corrections run, draft the next plan from accepted commits while keeping the monitor active.
 After acceptance and commit, reconcile the plan, check ExternalReview, and immediately publish the next READY. Do not wait for "continue".
 Use DONE when authorized tasks in the current workstream are exhausted. Corrections are capped at 3 rounds.
@@ -264,7 +272,7 @@ Read AGENTS.md and GEMINI.md (plus docs/agent-collaboration.md and docs/agent-fi
 Use only this project's .agent-exchange, preserving the current task and status.
 On READY, claim exactly the assigned task; on RUNNING, resume it after recovery reconciliation.
 Execute only the assigned step, all gates, and a concise report; stop all task commands/writes.
-Publish a short RESULT with the absolute report path, then run scripts/wait-agent-mailbox.ps1 per the scripted-wait contract until a fresh READY.
+Publish RESULT with the absolute report path and Boolean result.tests_final, then run scripts/wait-agent-mailbox.ps1 per the scripted-wait contract until a fresh READY.
 Do not commit or launch agent CLI/API. If the IDE cannot keep waiting, report it explicitly.
 ```
 

@@ -12,6 +12,27 @@
   Same limits for report extracts. Use `?` for unknowns. Diagnose further failures by name without
   dumping logs/TRX.
 
+## Gemini final test handoff
+
+Gemini reports `tests_final=true` only when the assigned final tests ran successfully
+after the last relevant edit, with no subsequent change to code, tests, build inputs,
+configuration or fixtures. Writing the report or mailbox does not invalidate a run.
+Use false for untested, incomplete or uncertain results. Reassess on each correction;
+never carry the flag over from another result.
+
+After confirmed stop, Codex reviews the actual diff, tests and retained evidence for the
+current task and round. For a completed Gemini handoff with Boolean true, **do not rebuild
+or rerun passing batches by default**. Match the selected projects, filters, configuration
+and final build to the assignment and changed files; check each runner against
+[capture and reporting](#capture-and-reporting). Record which results Gemini ran and Codex
+reviewed separately from any Codex runs. Independent acceptance is still required.
+
+For a specific concern, missing or stale evidence, or later edits, run only the affected
+tests (rebuild if needed), fix minor test issues after taking review ownership, or request
+a bounded correction from Gemini. Recheck changed tests and affected behavior before
+acceptance. Without a valid flag use normal verification; never infer it from a green
+summary or `commands_stopped`. Integration selection and authorizations are unchanged.
+
 ## Integration selection and persistent GET database
 
 - Targeted integration policy (`docs/decisions/2026-10-11-targeted-integration-tests.md`): during

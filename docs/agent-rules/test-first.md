@@ -12,7 +12,8 @@
 - Green tests are not the task: never hard-code fixtures, bypass behavior, weaken/skip/delete
   assertions, or change expectations just for GREEN. Report spec contradictions to Codex. Codex
   independently compares tests and implementation against requirements and selected persistence
-  gates. Run gates independently; require fixes for gaps. RED never permits acceptance/merge. Use
+  gates. [Review Gemini's final evidence](verification.md#gemini-final-test-handoff) instead of
+  duplicating verified tests; require fixes for gaps. RED never permits acceptance/merge. Use
   proportionate checks for docs/trivial edits.
 - A mock tests behavior in its model. `ToQueryString()` checks SQL translation. Neither proves
   that PostgreSQL executed the query or returned the expected rows. For live checks, follow

@@ -55,6 +55,8 @@
   docs/tooling never permits touching or reading partial task source.
 - During implementation, Codex leaves shared config, `HEAD` and the live assignment untouched.
   Codex runs no shared builds or RED runs until the implementer confirms all writes and commands stopped.
+- For Gemini handoffs with `tests_final=true`, [review the evidence](docs/agent-rules/verification.md#gemini-final-test-handoff)
+  instead of repeating passed tests. Run only targeted checks for gaps or changes.
 
 ## External code reviews
 

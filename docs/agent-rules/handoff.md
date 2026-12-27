@@ -16,6 +16,8 @@
   Codex reviews the actual diff and TRX). Report task, changed files, exact commands/results,
   limitations, cleanup and confirmed stop of commands/writes. Return only the report path and a
   ~5-10 line summary in chat. Checkboxes are not proof.
+- Request Gemini's [tests_final flag and evidence](verification.md#gemini-final-test-handoff)
+  in every round. Verify them before deciding which tests, if any, Codex needs to run.
 
 ## Transport
 

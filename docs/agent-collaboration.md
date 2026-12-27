@@ -230,9 +230,12 @@ accepted contract, and run RED. A draft is not RED. Assign topic 2 only after to
 independent acceptance, gates, cleanup, and focused commit. Only one implementation assignment is
 active at a time; prep does not expand authorized scope.
 
-After confirmed stop, Codex verifies the fresh task ID, report and scope, then starts independent
-gates. [Review the actual diff and new files during the test run](agent-rules/review-and-cleanup.md#diff-review),
-including test quality, independence from implementation and compliance with plans/contracts.
+After confirmed stop, Codex verifies the fresh task ID, report, scope and retained evidence.
+For [Gemini's tests_final=true](agent-rules/verification.md#gemini-final-test-handoff), review
+passing batches without repeating them. Run targeted tests for specific doubts or changes.
+[Review the actual diff and new files](agent-rules/review-and-cleanup.md#diff-review), including
+test quality, independence from implementation and compliance with plans/contracts. Do this
+while any necessary tests run.
 Acceptance requires both completed review and verified results for every selected batch.
 Checked boxes or "all green" claims are not acceptance. PostgreSQL gates require real PostgreSQL;
 in-memory fallbacks do not count. Follow CPU/build/test/cleanup rules from
