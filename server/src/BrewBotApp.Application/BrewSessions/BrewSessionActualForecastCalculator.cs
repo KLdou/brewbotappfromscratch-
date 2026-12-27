@@ -696,7 +696,7 @@ public static class BrewSessionActualForecastCalculator
                     "TargetVolumeNormalizedToIntoFermenter",
                     string.Create(
                         CultureInfo.InvariantCulture,
-                        $"Converted {targetVolumeMl.Value:0.######} ml PostBoil to {converted:0.######} ml IntoFermenter by subtracting {kettleLossMl.Value:0.######} ml KettleLossMl."
+                        $"Converted {targetVolumeMl.Value:0.############################} ml PostBoil to {converted:0.############################} ml IntoFermenter by subtracting {kettleLossMl.Value:0.############################} ml KettleLossMl."
                     ),
                     kettleLossSource ?? "Unknown",
                     $"PostBoil -> IntoFermenter ({kettleLossSource})"
@@ -1056,7 +1056,7 @@ public static class BrewSessionActualForecastCalculator
                     "BoilGravitySg",
                     string.Create(
                         CultureInfo.InvariantCulture,
-                        $"{query.BoilGravitySg.Value:0.######} SG"
+                        $"{query.BoilGravitySg.Value:0.############################} SG"
                     ),
                     "ExplicitInput",
                     query.PreBoilVolumeMl.HasValue
@@ -1073,7 +1073,7 @@ public static class BrewSessionActualForecastCalculator
                     "BoilGravityBrix",
                     string.Create(
                         CultureInfo.InvariantCulture,
-                        $"{query.BoilGravityBrix.Value:0.######} °Brix"
+                        $"{query.BoilGravityBrix.Value:0.############################} °Brix"
                     ),
                     "ExplicitInput",
                     query.PreBoilVolumeMl.HasValue

@@ -412,6 +412,49 @@ public sealed class BrewSessionForecastVolumeTests
         Assert.Equal(result.PredictedIntoFermenterMl.Value, spy.LastSummaryRequest!.TargetVolumeMl);
     }
 
+    [Fact]
+    public void PostBoil_normalization_assumption_preserves_full_decimal_precision_invariantly()
+    {
+        var previous = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = new CultureInfo("ru-RU");
+
+            var spy = new SpyCalc();
+            var src = CreateSource(
+                targetVolumeMl: 22000m,
+                targetVolumeBasis: "PostBoil",
+                planEfficiencyBasis: "IntoFermenter",
+                planKettleLossMl: 2000m,
+                usages: [CreateMaltUsage(4000m)]
+            );
+
+            var res = BrewSessionActualForecastCalculator.Compute(
+                src,
+                new BrewSessionActualForecastQuery(sessionId, KettleLossMlOverride: 1500.0000004m),
+                spy
+            );
+
+            var assumption = Assert.Single(
+                res.Assumptions,
+                a => a.Key == "TargetVolumeNormalizedToIntoFermenter"
+            );
+            Assert.Equal(
+                "Converted 22000 ml PostBoil to 20499.9999996 ml IntoFermenter by subtracting 1500.0000004 ml KettleLossMl.",
+                assumption.Value
+            );
+            Assert.Equal("ExplicitInput", assumption.Source);
+            Assert.DoesNotContain(",", assumption.Value, StringComparison.Ordinal);
+            Assert.NotNull(spy.LastBatchRequest);
+            Assert.Equal(20499.9999996m, spy.LastBatchRequest.OriginalTargetVolumeMl);
+            Assert.Equal(1500.0000004m, spy.LastBatchRequest.KettleLossMl);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
+    }
+
     private static BrewSessionForecastUsageInput CreateMaltUsage(decimal amountG) =>
         new(
             Guid.NewGuid(),

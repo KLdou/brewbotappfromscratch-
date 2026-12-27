@@ -1639,6 +1639,112 @@ public sealed class BrewSessionForecastInputsTests
         Assert.Equal(1, spy.BitternessCallCount);
     }
 
+    [Fact]
+    public async Task Explicit_gravity_assumptions_preserve_full_decimal_precision_and_compact_zeros_invariantly()
+    {
+        var previous = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = new CultureInfo("ru-RU");
+
+            var malt = CreateMaltUsage(4500m);
+            var hop = CreateHopUsage();
+            var source = CreateSource([malt, hop], yeastAttenuation: 76m);
+
+            var sgCases = new (decimal InputSg, string ExpectedValue)[]
+            {
+                (1.0500001m, "1.0500001 SG"),
+                (1.0500004m, "1.0500004 SG"),
+                (1.0500m, "1.05 SG"),
+            };
+
+            string? firstSgText = null;
+            string? secondSgText = null;
+            foreach (var (inputSg, expectedValue) in sgCases)
+            {
+                var spy = new SpyRecipeCalculator();
+                var res = await CreateSut(ownerId, new SpyAnalysisReadRepo(source), spy)
+                    .ForecastActualCompositionAsync(
+                        new BrewSessionActualForecastQuery(
+                            sessionId,
+                            BoilGravitySg: inputSg,
+                            PreBoilVolumeMl: 25000m
+                        )
+                    );
+
+                Assert.True(res.IsSuccess);
+                Assert.Equal(1, spy.SummaryCallCount);
+                Assert.Equal(0, spy.BitternessCallCount);
+                Assert.Equal(inputSg, spy.LastSummaryRequest!.BoilGravitySg);
+                Assert.Null(spy.LastSummaryRequest.BoilGravityBrix);
+
+                var sgAssumption = Assert.Single(
+                    res.Value!.Assumptions,
+                    a => a.Key == "BoilGravitySg"
+                );
+                Assert.Equal(expectedValue, sgAssumption.Value);
+                Assert.Equal("ExplicitInput", sgAssumption.Source);
+                Assert.Equal(
+                    "Explicit boil gravity takes precedence over PreBoilVolumeMl derivation",
+                    sgAssumption.Notes
+                );
+                Assert.DoesNotContain(",", sgAssumption.Value, StringComparison.Ordinal);
+
+                if (inputSg == 1.0500001m)
+                {
+                    firstSgText = sgAssumption.Value;
+                }
+                else if (inputSg == 1.0500004m)
+                {
+                    secondSgText = sgAssumption.Value;
+                }
+            }
+
+            Assert.NotEqual(firstSgText, secondSgText);
+
+            var brixCases = new (decimal InputBrix, string ExpectedValue)[]
+            {
+                (12.3456789m, "12.3456789 °Brix"),
+                (12.5000m, "12.5 °Brix"),
+            };
+
+            foreach (var (inputBrix, expectedValue) in brixCases)
+            {
+                var spy = new SpyRecipeCalculator();
+                var res = await CreateSut(ownerId, new SpyAnalysisReadRepo(source), spy)
+                    .ForecastActualCompositionAsync(
+                        new BrewSessionActualForecastQuery(
+                            sessionId,
+                            BoilGravityBrix: inputBrix,
+                            PreBoilVolumeMl: 25000m
+                        )
+                    );
+
+                Assert.True(res.IsSuccess);
+                Assert.Equal(1, spy.SummaryCallCount);
+                Assert.Equal(0, spy.BitternessCallCount);
+                Assert.Equal(inputBrix, spy.LastSummaryRequest!.BoilGravityBrix);
+                Assert.Null(spy.LastSummaryRequest.BoilGravitySg);
+
+                var brixAssumption = Assert.Single(
+                    res.Value!.Assumptions,
+                    a => a.Key == "BoilGravityBrix"
+                );
+                Assert.Equal(expectedValue, brixAssumption.Value);
+                Assert.Equal("ExplicitInput", brixAssumption.Source);
+                Assert.Equal(
+                    "Explicit boil gravity takes precedence over PreBoilVolumeMl derivation",
+                    brixAssumption.Notes
+                );
+                Assert.DoesNotContain(",", brixAssumption.Value, StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
+    }
+
     private static BrewSessionForecastUsageInput CreateMaltUsage(decimal amountG) =>
         new(
             Guid.NewGuid(),
