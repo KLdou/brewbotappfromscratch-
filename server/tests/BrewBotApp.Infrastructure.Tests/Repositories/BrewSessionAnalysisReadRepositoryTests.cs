@@ -119,7 +119,114 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
         Assert.Contains("measurement_revision", sqlPreBoilMeasurements, StringComparison.Ordinal);
         Assert.Contains("PreBoilGravity", sqlPreBoilMeasurements, StringComparison.Ordinal);
         Assert.Contains("PreBoilVolume", sqlPreBoilMeasurements, StringComparison.Ordinal);
-        Assert.Contains("LEFT JOIN", sqlPreBoilMeasurements, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(
+            2,
+            System
+                .Text.RegularExpressions.Regex.Matches(
+                    sqlPreBoilMeasurements,
+                    @"\bLEFT\s+JOIN\b",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase
+                )
+                .Count
+        );
+    }
+
+    [Fact]
+    public async Task CountingUnitOfWork_counts_async_measurement_executions_not_table_access_and_preserves_cancellation()
+    {
+        var innerUow = new RepositoryTestUnitOfWork();
+        innerUow.RegisterTable([
+            new BrewMeasurementSelectionRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                Role = "PreBoilGravity",
+                MeasurementId = Guid.NewGuid(),
+                OperationId = Guid.NewGuid(),
+                ConcurrencyVersion = 1L,
+            },
+        ]);
+        innerUow.RegisterTable([
+            new BrewMeasurementRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                Kind = "Density",
+                ConcurrencyVersion = 1L,
+            },
+        ]);
+        innerUow.RegisterTable([
+            MakeRev(
+                Guid.NewGuid(),
+                ownerId,
+                sessionId,
+                Guid.NewGuid(),
+                1,
+                Guid.NewGuid(),
+                1.045m,
+                "SG",
+                "PreBoil",
+                "Hydrometer",
+                "BeforeAlcohol",
+                isVoid: false,
+                t0,
+                timePrecision: "Instant"
+            ),
+        ]);
+
+        var uow = new CountingUnitOfWork(innerUow);
+
+        // Obtaining and composing a measurement query must NOT count as execution.
+        var projected = uow.GetTable<BrewMeasurementSelectionRow>()
+            .Where(s => s.UserId == ownerId)
+            .Select(s => s.Id);
+        Assert.Equal(0, uow.MeasurementSelectionQueryCount);
+
+        // Enumerating the same projected query twice via ToListAsync must count 2.
+        var first = await projected.ToListAsync();
+        var second = await projected.ToListAsync();
+        Assert.Single(first);
+        Assert.Single(second);
+        Assert.Equal(2, uow.MeasurementSelectionQueryCount);
+
+        // Non-generic CreateQuery must propagate the observer.
+        var nonGenericProjected =
+            (IQueryable<Guid>)projected.Provider.CreateQuery(projected.Expression);
+        Assert.Equal(2, uow.MeasurementSelectionQueryCount);
+        var viaNonGeneric = await nonGenericProjected.ToListAsync();
+        Assert.Single(viaNonGeneric);
+        Assert.Equal(3, uow.MeasurementSelectionQueryCount);
+
+        // Independent async scalar and list queries on BrewMeasurementRow and MeasurementRevisionRow must count.
+        var measQuery = uow.GetTable<BrewMeasurementRow>().Where(m => m.UserId == ownerId);
+        var revQuery = uow.GetTable<MeasurementRevisionRow>().Where(r => r.UserId == ownerId);
+        Assert.Equal(3, uow.MeasurementSelectionQueryCount);
+
+        Assert.Equal(1, await measQuery.CountAsync());
+        Assert.Equal(4, uow.MeasurementSelectionQueryCount);
+        Assert.Single(await measQuery.ToListAsync());
+        Assert.Equal(5, uow.MeasurementSelectionQueryCount);
+
+        Assert.Equal(1, await revQuery.CountAsync());
+        Assert.Equal(6, uow.MeasurementSelectionQueryCount);
+        Assert.Single(await revQuery.ToListAsync());
+        Assert.Equal(7, uow.MeasurementSelectionQueryCount);
+
+        // Canceled executions must throw and not increment the counter.
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            projected.ToListAsync(cts.Token)
+        );
+        await Assert.ThrowsAsync<OperationCanceledException>(() => measQuery.CountAsync(cts.Token));
+        Assert.Equal(7, uow.MeasurementSelectionQueryCount);
+
+        // Default unobserved TestAsyncQueryable remains usable and isolated.
+        var unobserved = new[] { 1, 2, 3 }.AsTestAsyncQueryable().Where(x => x > 1);
+        Assert.Equal(2, await unobserved.CountAsync());
+        Assert.Equal(7, uow.MeasurementSelectionQueryCount);
     }
 
     [Fact]
@@ -3432,11 +3539,18 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
         public IQueryable<T> GetTable<T>()
             where T : class
         {
-            if (typeof(T) == typeof(BrewMeasurementSelectionRow))
+            if (
+                typeof(T) == typeof(BrewMeasurementSelectionRow)
+                || typeof(T) == typeof(BrewMeasurementRow)
+                || typeof(T) == typeof(MeasurementRevisionRow)
+            )
             {
-                this.MeasurementSelectionQueryCount++;
+                return inner
+                    .GetTable<T>()
+                    .AsTestAsyncQueryable(() => this.MeasurementSelectionQueryCount++);
             }
-            else if (typeof(T) == typeof(IngredientReferenceRow))
+
+            if (typeof(T) == typeof(IngredientReferenceRow))
             {
                 this.ReferenceQueryCount++;
             }

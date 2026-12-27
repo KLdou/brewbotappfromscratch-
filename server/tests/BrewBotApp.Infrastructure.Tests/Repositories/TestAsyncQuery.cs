@@ -10,20 +10,45 @@ public static class TestAsyncQuery
         ArgumentNullException.ThrowIfNull(source);
         return new TestAsyncEnumerable<T>(source);
     }
+
+    public static IQueryable<T> AsTestAsyncQueryable<T>(
+        this IEnumerable<T> source,
+        Action? onExecute
+    )
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        return new TestAsyncEnumerable<T>(source, onExecute);
+    }
 }
 
 internal class TestAsyncEnumerable<T> : EnumerableQuery<T>, IAsyncEnumerable<T>, IQueryable<T>
 {
+    private readonly Action? onExecute;
+
     public TestAsyncEnumerable(IEnumerable<T> enumerable)
-        : base(enumerable) { }
+        : this(enumerable, onExecute: null) { }
+
+    public TestAsyncEnumerable(IEnumerable<T> enumerable, Action? onExecute)
+        : base(enumerable)
+    {
+        this.onExecute = onExecute;
+    }
 
     public TestAsyncEnumerable(Expression expression)
-        : base(expression) { }
+        : this(expression, onExecute: null) { }
 
-    IQueryProvider IQueryable.Provider => new TestAsyncQueryProvider<T>(this);
+    public TestAsyncEnumerable(Expression expression, Action? onExecute)
+        : base(expression)
+    {
+        this.onExecute = onExecute;
+    }
+
+    IQueryProvider IQueryable.Provider => new TestAsyncQueryProvider<T>(this, this.onExecute);
 
     public IAsyncEnumerator<T> GetAsyncEnumerator(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        this.onExecute?.Invoke();
         return new TestAsyncEnumerator<T>(this.AsEnumerable().GetEnumerator(), cancellationToken);
     }
 }
@@ -57,10 +82,15 @@ internal class TestAsyncEnumerator<T> : IAsyncEnumerator<T>
 internal class TestAsyncQueryProvider<TEntity> : IAsyncQueryProvider
 {
     private readonly IQueryProvider inner;
+    private readonly Action? onExecute;
 
     public TestAsyncQueryProvider(IQueryProvider inner)
+        : this(inner, onExecute: null) { }
+
+    public TestAsyncQueryProvider(IQueryProvider inner, Action? onExecute)
     {
         this.inner = inner;
+        this.onExecute = onExecute;
     }
 
     public IQueryable CreateQuery(Expression expression)
@@ -70,13 +100,14 @@ internal class TestAsyncQueryProvider<TEntity> : IAsyncQueryProvider
         return (IQueryable)
             Activator.CreateInstance(
                 typeof(TestAsyncEnumerable<>).MakeGenericType(elementType),
-                expression
+                expression,
+                this.onExecute
             )!;
     }
 
     public IQueryable<TElement> CreateQuery<TElement>(Expression expression)
     {
-        return new TestAsyncEnumerable<TElement>(expression);
+        return new TestAsyncEnumerable<TElement>(expression, this.onExecute);
     }
 
     public object? Execute(Expression expression)
@@ -95,6 +126,7 @@ internal class TestAsyncQueryProvider<TEntity> : IAsyncQueryProvider
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
+        this.onExecute?.Invoke();
 
         Type resultType = typeof(TResult);
         if (resultType.IsGenericType && resultType.GetGenericTypeDefinition() == typeof(Task<>))
