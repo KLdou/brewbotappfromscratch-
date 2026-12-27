@@ -109,6 +109,7 @@ internal sealed class BrewSessionBoilStepTestSession : IUnitOfWorkSession
     public int RollbackCount { get; private set; }
     public Action? OnMessageTableAccess { get; set; }
     public Action<Type>? OnTableAccess { get; set; }
+    public Action<int>? OnFlush { get; set; }
     public DurableStoreSnapshot DurableState =>
         this.committedSnapshot ?? this.CaptureCurrentState();
 
@@ -276,6 +277,7 @@ internal sealed class BrewSessionBoilStepTestSession : IUnitOfWorkSession
     {
         cancellationToken.ThrowIfCancellationRequested();
         this.flushCalls++;
+        this.OnFlush?.Invoke(this.flushCalls);
         if (this.FlushFailure is not null && this.flushCalls == this.FlushFailureAt)
         {
             throw this.FlushFailure;

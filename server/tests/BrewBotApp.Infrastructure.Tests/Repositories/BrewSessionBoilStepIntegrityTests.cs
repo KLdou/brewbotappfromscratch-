@@ -385,56 +385,18 @@ public sealed class BrewSessionBoilStepIntegrityTests
     public async Task ChangeBoilStepAsync_before_commit_failure_after_flush_leaves_durable_state_unchanged_and_commit_failure_throws_CommitOutcomeUnknownException()
     {
         // 1. Before-commit failure after real Phase 1 flush (FlushFailureAt = 2 during auto-recalc Phase 2)
-        //    must leave durable session pointer/version/selection, calculations/inputs, operations/events/audits unchanged.
+        //    must capture staged calculation/input/audit facts and restore all visible fake tables after rollback.
+        await AssertFlushFailureRollsBackStagedMutationAsync(
+            idempotencyKey: "tx-fail-phase2",
+            flushFailureAt: 2,
+            expectNewPointerAtFault: false,
+            faultMessage: "simulated phase-2 flush fault"
+        );
+
+        // 2. Successful control advances visible state with matching nonempty calculation inputs and pointer
         {
-            var session = new BrewSessionBoilStepTestSession
-            {
-                FlushFailureAt = 2,
-                FlushFailure = new InvalidOperationException("simulated phase-2 flush fault"),
-            };
-            session.Sessions.Add(
-                CreateSession(
-                    concurrencyVersion: 4L,
-                    boilStepId: null,
-                    currentCalculationId: CalcId,
-                    updatedAt: BaseNow.AddMinutes(-30)
-                )
-            );
-            session.Steps.Add(CreateStep(StepAId, concurrencyVersion: 2L));
-            session.RecordInitialDurableState();
-            var before = session.DurableState;
-            var repo = CreateRepo(session);
-
-            await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                repo.ChangeBoilStepAsync(
-                    OwnerId,
-                    PrepareChange("tx-fail-phase2", SessionId, 4L, "Set", StepAId, 2L)
-                )
-            );
-
-            Assert.Equal(2, session.FlushCount);
-            Assert.Equal(0, session.CommitCount);
-            Assert.Equal(1, session.RollbackCount);
-
-            var after = session.DurableState;
-            Assert.Equal(before.Sessions, after.Sessions);
-            Assert.Equal(before.Operations.Count, after.Operations.Count);
-            Assert.Equal(before.Audits.Count, after.Audits.Count);
-            Assert.Equal(before.Events.Count, after.Events.Count);
-            Assert.Equal(before.Calculations.Count, after.Calculations.Count);
-            Assert.Equal(
-                before.CalculationMeasurementInputs.Count,
-                after.CalculationMeasurementInputs.Count
-            );
-            Assert.Equal(before.CalculationUsageInputs.Count, after.CalculationUsageInputs.Count);
-            Assert.Equal(before.Selections.Count, after.Selections.Count);
-            Assert.Null(session.Sessions[0].BoilStepId);
-            Assert.Equal(CalcId, session.Sessions[0].CurrentCalculationId);
-            Assert.Equal(4L, session.Sessions[0].ConcurrencyVersion);
-        }
-
-        // 2. Successful control advances durable state (not just counters)
-        {
+            var stepAStart = BaseNow.AddHours(-3);
+            var stepAEnd = BaseNow.AddHours(-2);
             var session = new BrewSessionBoilStepTestSession();
             session.Sessions.Add(
                 CreateSession(
@@ -444,9 +406,16 @@ public sealed class BrewSessionBoilStepIntegrityTests
                     updatedAt: BaseNow.AddMinutes(-30)
                 )
             );
-            session.Steps.Add(CreateStep(StepAId, concurrencyVersion: 2L));
-            session.RecordInitialDurableState();
-            var before = session.DurableState;
+            session.Steps.Add(
+                CreateStep(
+                    StepAId,
+                    concurrencyVersion: 2L,
+                    actualStartAt: stepAStart,
+                    actualEndAt: stepAEnd
+                )
+            );
+            var seeded = BrewSessionBoilStepRollbackProbe.SeedMatchingCalculationInputs(session);
+            var before = BrewSessionBoilStepRollbackProbe.Capture(session);
             var repo = CreateRepo(session);
 
             var ok = await repo.ChangeBoilStepAsync(
@@ -454,17 +423,22 @@ public sealed class BrewSessionBoilStepIntegrityTests
                 PrepareChange("tx-ok-control", SessionId, 4L, "Set", StepAId, 2L)
             );
             Assert.True(ok.IsSuccess, $"Unexpected error: {ok.Error}");
+            // 1: domain flush, 2: calc/inputs flush, 3: pointer flush, 4: EfUnitOfWork pre-commit flush
+            Assert.Equal(4, session.FlushCount);
             Assert.Equal(1, session.CommitCount);
+            Assert.Equal(0, session.RollbackCount);
 
-            var after = session.DurableState;
-            var durableSession = Assert.Single(after.Sessions);
-            Assert.Equal(StepAId, durableSession.BoilStepId);
-            Assert.Equal(5L, durableSession.ConcurrencyVersion);
-            Assert.NotEqual(CalcId, durableSession.CurrentCalculationId);
-            Assert.Equal(before.Operations.Count + 1, after.Operations.Count);
-            Assert.Equal(before.Audits.Count + 1, after.Audits.Count);
-            Assert.Equal(before.Events.Count + 1, after.Events.Count);
-            Assert.Equal(before.Calculations.Count + 1, after.Calculations.Count);
+            var after = BrewSessionBoilStepRollbackProbe.Capture(session);
+            AssertStagedOrCommittedMutation(
+                before,
+                after,
+                seeded,
+                idempotencyKey: "tx-ok-control",
+                stepAStart: stepAStart,
+                stepAEnd: stepAEnd,
+                expectNewPointer: true
+            );
+            Assert.Equal(before.Selections, after.Selections);
         }
 
         // 3. Exception at CommitAsync through real EfUnitOfWork -> CommitOutcomeUnknownException, no retry, no false certainty of rollback
@@ -494,5 +468,176 @@ public sealed class BrewSessionBoilStepIntegrityTests
             Assert.Equal(0, session.CommitCount);
             Assert.Equal(0, session.RollbackCount); // no false certainty of rollback
         }
+    }
+
+    [Fact]
+    public async Task ChangeBoilStepAsync_final_pointer_flush_failure_restores_previous_rows_and_pointer() =>
+        await AssertFlushFailureRollsBackStagedMutationAsync(
+            idempotencyKey: "tx-fail-phase3-pointer",
+            flushFailureAt: 3,
+            expectNewPointerAtFault: true,
+            faultMessage: "simulated final pointer flush fault"
+        );
+
+    private static async Task AssertFlushFailureRollsBackStagedMutationAsync(
+        string idempotencyKey,
+        int flushFailureAt,
+        bool expectNewPointerAtFault,
+        string faultMessage
+    )
+    {
+        var stepAStart = BaseNow.AddHours(-3);
+        var stepAEnd = BaseNow.AddHours(-2);
+        var expectedFault = new InvalidOperationException(faultMessage);
+        BrewSessionBoilStepRollbackProbe.VisibleStateSnapshot? stagedAtFault = null;
+
+        var session = new BrewSessionBoilStepTestSession
+        {
+            FlushFailureAt = flushFailureAt,
+            FlushFailure = expectedFault,
+        };
+        session.OnFlush = flush =>
+        {
+            if (flush == flushFailureAt)
+            {
+                stagedAtFault = BrewSessionBoilStepRollbackProbe.Capture(session);
+            }
+        };
+        session.Sessions.Add(
+            CreateSession(
+                concurrencyVersion: 4L,
+                boilStepId: null,
+                currentCalculationId: CalcId,
+                updatedAt: BaseNow.AddMinutes(-30)
+            )
+        );
+        session.Steps.Add(
+            CreateStep(
+                StepAId,
+                concurrencyVersion: 2L,
+                actualStartAt: stepAStart,
+                actualEndAt: stepAEnd
+            )
+        );
+        var seeded = BrewSessionBoilStepRollbackProbe.SeedMatchingCalculationInputs(session);
+        var before = BrewSessionBoilStepRollbackProbe.Capture(session);
+        var repo = CreateRepo(session);
+
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            repo.ChangeBoilStepAsync(
+                OwnerId,
+                PrepareChange(idempotencyKey, SessionId, 4L, "Set", StepAId, 2L)
+            )
+        );
+
+        Assert.Same(expectedFault, thrown);
+        Assert.Equal(flushFailureAt, session.FlushCount);
+        Assert.Equal(0, session.CommitCount);
+        Assert.Equal(1, session.RollbackCount);
+
+        Assert.NotNull(stagedAtFault);
+        AssertStagedOrCommittedMutation(
+            before,
+            stagedAtFault,
+            seeded,
+            idempotencyKey,
+            stepAStart,
+            stepAEnd,
+            expectNewPointer: expectNewPointerAtFault
+        );
+
+        var after = BrewSessionBoilStepRollbackProbe.Capture(session);
+        BrewSessionBoilStepRollbackProbe.AssertEqual(before, after);
+    }
+
+    private static void AssertStagedOrCommittedMutation(
+        BrewSessionBoilStepRollbackProbe.VisibleStateSnapshot before,
+        BrewSessionBoilStepRollbackProbe.VisibleStateSnapshot current,
+        BrewSessionBoilStepRollbackProbe.SeededInputs seeded,
+        string idempotencyKey,
+        DateTimeOffset stepAStart,
+        DateTimeOffset stepAEnd,
+        bool expectNewPointer
+    )
+    {
+        Assert.Equal(before.Operations.Length + 1, current.Operations.Length);
+        Assert.Equal(before.Audits.Length + 1, current.Audits.Length);
+        Assert.Equal(before.Events.Length + 1, current.Events.Length);
+        Assert.Equal(before.Calculations.Length + 1, current.Calculations.Length);
+        Assert.Equal(
+            before.CalculationMeasurementInputs.Length + seeded.ExpectedMeasurementInputs.Count,
+            current.CalculationMeasurementInputs.Length
+        );
+        Assert.Equal(
+            before.CalculationUsageInputs.Length + 1,
+            current.CalculationUsageInputs.Length
+        );
+        Assert.Equal(before.Selections, current.Selections);
+
+        var newOp = Assert.Single(
+            current.Operations,
+            o => string.Equals(o.IdempotencyKey, idempotencyKey, StringComparison.Ordinal)
+        );
+        Assert.Equal("BrewSessionBoilStepChange", newOp.Kind);
+        Assert.Equal("Committed", newOp.Status);
+        Assert.Equal(SessionId, newOp.TargetSessionId);
+
+        var newEvent = Assert.Single(current.Events, e => e.OperationId == newOp.Id);
+        Assert.Equal(SessionId, newEvent.BrewSessionId);
+        Assert.Equal("BoilStepSelectionChanged", newEvent.Kind);
+        Assert.Equal(StepAId, newEvent.StepId);
+
+        var newAudit = Assert.Single(current.Audits, a => a.OperationId == newOp.Id);
+        Assert.Equal("BrewSession", newAudit.EntityKind);
+        Assert.Equal(SessionId, newAudit.EntityId);
+        Assert.Equal("BrewSessionBoilStepChange", newAudit.Action);
+        Assert.NotNull(newAudit.DetailsJson);
+        using (var auditDoc = JsonDocument.Parse(newAudit.DetailsJson))
+        {
+            var root = auditDoc.RootElement;
+            Assert.Equal("Set", root.GetProperty("action").GetString());
+            Assert.Equal(SessionId, root.GetProperty("brewSessionId").GetGuid());
+            Assert.Equal(StepAId, root.GetProperty("stepId").GetGuid());
+            Assert.Equal(4L, root.GetProperty("expectedSessionConcurrencyVersion").GetInt64());
+            Assert.Equal(5L, root.GetProperty("sessionConcurrencyVersion").GetInt64());
+            Assert.Equal(2L, root.GetProperty("expectedStepConcurrencyVersion").GetInt64());
+            Assert.Equal(CalcId, root.GetProperty("previousCurrentCalculationId").GetGuid());
+            Assert.False(root.GetProperty("wasConfirmed").GetBoolean());
+            Assert.Equal(
+                StepAId,
+                root.GetProperty("currentSelection").GetProperty("stepId").GetGuid()
+            );
+        }
+
+        var newCalc = Assert.Single(current.Calculations, c => c.Id != CalcId);
+        Assert.Equal("ActualResult", newCalc.Scope);
+        Assert.Equal(5L, newCalc.SessionVersion);
+        Assert.Equal(StepAId, newCalc.BoilStepId);
+        Assert.Equal(2L, newCalc.BoilStepVersion);
+        Assert.Equal("Completed", newCalc.BoilStepStatus);
+        Assert.Equal(stepAStart, newCalc.BoilStartedAt);
+        Assert.Equal(stepAEnd, newCalc.BoilEndedAt);
+        Assert.Equal(41.52m, newCalc.Ibu);
+        Assert.Equal(5.32m, newCalc.AbvPercent);
+
+        var calcMeasurementInputs = current
+            .CalculationMeasurementInputs.Where(mi => mi.CalculationId == newCalc.Id)
+            .Select(mi => (Role: mi.Role!, RevisionId: mi.MeasurementRevisionId))
+            .OrderBy(x => x.Role, StringComparer.Ordinal)
+            .ToArray();
+        Assert.NotEmpty(calcMeasurementInputs);
+        Assert.Equal(seeded.ExpectedMeasurementInputs, calcMeasurementInputs);
+
+        var calcUsageInput = Assert.Single(
+            current.CalculationUsageInputs,
+            ui => ui.CalculationId == newCalc.Id
+        );
+        Assert.Equal(seeded.ExpectedUsageRevisionId, calcUsageInput.UsageRevisionId);
+
+        var currentSession = Assert.Single(current.Sessions);
+        Assert.Equal(StepAId, currentSession.BoilStepId);
+        Assert.Equal(5L, currentSession.ConcurrencyVersion);
+        Assert.Equal(BaseNow, currentSession.UpdatedAt);
+        Assert.Equal(expectNewPointer ? newCalc.Id : CalcId, currentSession.CurrentCalculationId);
     }
 }
