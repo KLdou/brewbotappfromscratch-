@@ -1,9 +1,16 @@
+using BrewBotApp.Application.BrewMeasurements;
 using BrewBotApp.Application.BrewSessions.Models.Commands;
 using BrewBotApp.Application.BrewSessions.Models.Results;
 using BrewBotApp.Application.Common.Commands;
+using BrewBotApp.BrewingCalculations.Measurements;
+using BrewBotApp.BrewingCalculations.Recipes;
+using BrewBotApp.BrewingCalculations.Units;
+using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
+using BrewBotApp.Infrastructure.Repositories;
+using Microsoft.EntityFrameworkCore;
 
 namespace BrewBotApp.Infrastructure.Tests.Repositories;
 
@@ -850,5 +857,228 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         Assert.False(termBad.IsSuccess);
         Assert.Equal(CommandFailureKind.InvalidData, termBad.Error!.Kind);
         Assert.Empty(termSession.Operations);
+    }
+
+    [Fact]
+    public async Task Association_rejects_tracked_Unchanged_session_when_second_fresh_read_advances_version_and_allows_matched_version_control()
+    {
+        static (
+            UsageAutoRecalcTestSession Session,
+            FreshSessionReadUnitOfWorkSession Decorated,
+            BrewSessionUsageWriteRepository Repo,
+            SpyWriter Spy,
+            PreparedAssociateBrewUsageTransaction Command
+        ) SetupTrackedAssociation(BrewBotDbContext db, long freshVersion, string idempotencyKey)
+        {
+            const long trackedVersion = 1L;
+            var session = CreateStandardSession("Brewing", concurrencyVersion: trackedVersion);
+            var trackedSessionRow = session.Sessions.Single(s => s.Id == sessionId);
+            db.Attach(trackedSessionRow);
+            Assert.Equal(EntityState.Unchanged, db.Entry(trackedSessionRow).State);
+
+            var txId = Guid.NewGuid();
+            session.Transactions.Add(
+                new InventoryTransactionRow
+                {
+                    Id = txId,
+                    UserId = ownerId,
+                    InventoryItemId = package1Id,
+                    OperationId = Guid.NewGuid(),
+                    LineNumber = 0,
+                    Kind = "ManualAdjustment",
+                    AmountDelta = -20m,
+                    OccurredAt = boilStart,
+                    CreatedAt = boilStart,
+                }
+            );
+
+            // Separate row returned on the second BrewSessionRow query (VerifySessionNotStaleAsync):
+            // identical owner/id/plan/revision/status/archive, differing only in ConcurrencyVersion.
+            var freshSessionRow = new BrewSessionRow
+            {
+                Id = trackedSessionRow.Id,
+                UserId = trackedSessionRow.UserId,
+                BrewPlanId = trackedSessionRow.BrewPlanId,
+                PlanRevisionId = trackedSessionRow.PlanRevisionId,
+                Name = trackedSessionRow.Name,
+                Status = trackedSessionRow.Status,
+                StartedAt = trackedSessionRow.StartedAt,
+                BoilStepId = trackedSessionRow.BoilStepId,
+                ArchivedAt = trackedSessionRow.ArchivedAt,
+                CreatedAt = trackedSessionRow.CreatedAt,
+                UpdatedAt = trackedSessionRow.UpdatedAt,
+                ConcurrencyVersion = freshVersion,
+            };
+
+            var decorated = new FreshSessionReadUnitOfWorkSession(
+                session,
+                db,
+                trackedSessionRow,
+                freshSessionRow
+            );
+            var clock = new FixedTimeProvider(baseNow);
+            var uow = new EfUnitOfWork(decorated, clock);
+            session.TrackedContext = db;
+            var writer = new BrewActualResultWriter(
+                uow,
+                new BrewActualResultCalculator(
+                    new BrewMeasurementCorrectionService(
+                        new MeasurementCorrectionCalculator(),
+                        new UnitConversionCalculator()
+                    ),
+                    new MeasurementCorrectionCalculator(),
+                    new BrewRecipeAndBatchCalculator()
+                )
+            );
+            var spy = new SpyWriter(writer, failWith: null, session: session);
+            var recalc = new BrewActualResultAutoRecalculator(uow, db, spy);
+            var repo = new BrewSessionUsageWriteRepository(uow, db, recalc, clock);
+
+            var cmd = new PreparedAssociateBrewUsageTransaction(
+                idempotencyKey,
+                validHash,
+                sessionId,
+                trackedVersion,
+                txId,
+                15m,
+                planIngId,
+                "Added at boil start",
+                ConfirmAssociation: true,
+                ConfirmTerminalSessionMutation: false,
+                OutsidePlan: false
+            );
+
+            return (session, decorated, repo, spy, cmd);
+        }
+
+        // 1. Stale tracked Unchanged session: request matches tracked version N (1),
+        //    but second fresh read returns N+1 (2) with identical owner/id/plan/revision/status/archive.
+        using (var dbStale = CreateDummyDbContext(baseNow))
+        {
+            var (session, decorated, repo, spy, cmd) = SetupTrackedAssociation(
+                dbStale,
+                freshVersion: 2L,
+                idempotencyKey: "assoc-stale-tracker-conflict"
+            );
+            var baseline = session.ReadDurableSnapshot();
+
+            var res = await repo.AssociateStandaloneTransactionAsync(ownerId, cmd);
+
+            Assert.False(res.IsSuccess);
+            Assert.Equal(CommandFailureKind.Conflict, res.Error!.Kind);
+            Assert.Equal("ExpectedSessionConcurrencyVersion", res.Error.Field);
+            Assert.Equal(2, decorated.SessionQueryCount);
+            Assert.Equal(0, decorated.AddCount);
+            Assert.Equal(1, session.RollbackCount);
+            Assert.Equal(0, session.FlushCount);
+            Assert.Equal(0, session.CommitCount);
+            Assert.Equal(0, spy.CallCount);
+            Assert.Null(session.TentativeSnapshot);
+            AssertSnapshotsEqual(baseline, session.ReadDurableSnapshot());
+        }
+
+        // 2. Matched-N control on an independent identical setup: second fresh read returns N (1),
+        //    so execution passes VerifySessionNotStaleAsync and commits the valid association.
+        using (var dbControl = CreateDummyDbContext(baseNow))
+        {
+            var (session, decorated, repo, spy, cmd) = SetupTrackedAssociation(
+                dbControl,
+                freshVersion: 1L,
+                idempotencyKey: "assoc-stale-tracker-control"
+            );
+
+            var res = await repo.AssociateStandaloneTransactionAsync(ownerId, cmd);
+
+            Assert.True(res.IsSuccess, $"Matched-N control failed: {res.Error}");
+            Assert.Equal(BrewIngredientUsageOperationStatus.Committed, res.Value!.Status);
+            Assert.True(decorated.SessionQueryCount >= 2);
+            Assert.Equal(1, session.CommitCount);
+            Assert.Equal(0, session.RollbackCount);
+            Assert.Equal(1, spy.CallCount);
+            Assert.Equal(2L, res.Value.SessionConcurrencyVersion);
+            Assert.Single(session.Usages);
+            Assert.Single(session.Allocations);
+        }
+    }
+
+    private sealed class FreshSessionReadUnitOfWorkSession(
+        UsageAutoRecalcTestSession inner,
+        BrewBotDbContext dbContext,
+        BrewSessionRow trackedSessionRow,
+        BrewSessionRow secondSessionReadRow
+    ) : IUnitOfWorkSession
+    {
+        public bool HasQueryFault => inner.HasQueryFault;
+
+        public bool HasPendingChanges => inner.HasPendingChanges;
+
+        public int SessionQueryCount { get; private set; }
+
+        public int AddCount { get; private set; }
+
+        public IQueryable<T> GetTable<T>()
+            where T : class
+        {
+            if (typeof(T) == typeof(BrewSessionRow))
+            {
+                this.SessionQueryCount++;
+                if (this.SessionQueryCount == 2)
+                {
+                    return (IQueryable<T>)
+                        new TestAsyncEnumerable<BrewSessionRow>([secondSessionReadRow]);
+                }
+            }
+
+            return inner.GetTable<T>();
+        }
+
+        public void Add<T>(T entity)
+            where T : class
+        {
+            this.AddCount++;
+            inner.Add(entity);
+        }
+
+        public void AddRange<T>(IReadOnlyCollection<T> entities)
+            where T : class
+        {
+            this.AddCount += entities.Count;
+            inner.AddRange(entities);
+        }
+
+        public void Remove<T>(T entity)
+            where T : class => inner.Remove(entity);
+
+        public void RemoveRange<T>(IReadOnlyCollection<T> entities)
+            where T : class => inner.RemoveRange(entities);
+
+        public Task BeginAsync(CancellationToken cancellationToken) =>
+            inner.BeginAsync(cancellationToken);
+
+        public Task FlushAsync(CancellationToken cancellationToken)
+        {
+            // Simulate BrewBotDbContext.SaveChangesAsync incrementing ConcurrencyVersion
+            // and accepting changes for the attached modified BrewSessionRow
+            // (not real EF SQL/concurrency proof).
+            var entry = dbContext.Entry(trackedSessionRow);
+            if (entry.State == EntityState.Modified)
+            {
+                trackedSessionRow.ConcurrencyVersion++;
+                dbContext.ChangeTracker.AcceptAllChanges();
+            }
+
+            return inner.FlushAsync(cancellationToken);
+        }
+
+        public Task CommitAsync(CancellationToken cancellationToken) =>
+            inner.CommitAsync(cancellationToken);
+
+        public Task RollbackAsync(CancellationToken cancellationToken) =>
+            inner.RollbackAsync(cancellationToken);
+
+        public Task DisposeTransactionAsync(CancellationToken cancellationToken) =>
+            inner.DisposeTransactionAsync(cancellationToken);
+
+        public ValueTask DisposeAsync() => inner.DisposeAsync();
     }
 }
