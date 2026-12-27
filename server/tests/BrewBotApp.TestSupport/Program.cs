@@ -92,127 +92,20 @@ internal static class Program
                     BrewPlanReadFixtureUpdater.CreateForTransition
                 );
             }
-            if (
-                args.Length >= 1
-                && (args[0] == "generate-manifest" || args[0] == "--generate-manifest")
-            )
+            if (ManifestGenerationCommand.IsGenerateManifestInvocation(args))
             {
-                string? targetPath = null;
-                string? profileId = null;
-                var targetProvided = false;
-                for (var index = 1; index < args.Length; index++)
+                var result = ManifestGenerationCommand.Execute(args);
+                if (!string.IsNullOrEmpty(result.StandardOutput))
                 {
-                    if (args[index] == "--fixture-profile")
-                    {
-                        if (
-                            profileId is not null
-                            || index + 1 >= args.Length
-                            || args[index + 1].StartsWith("--")
-                        )
-                        {
-                            throw new InvalidOperationException(
-                                "Manifest generator arguments are invalid."
-                            );
-                        }
-                        profileId = args[++index];
-                    }
-                    else if (args[index].StartsWith("--") || targetProvided)
-                    {
-                        throw new InvalidOperationException(
-                            "Manifest generator arguments are invalid."
-                        );
-                    }
-                    else
-                    {
-                        targetPath = args[index];
-                        targetProvided = true;
-                    }
+                    Console.WriteLine(result.StandardOutput);
                 }
-                var profile = ReadFixtureProfiles.Resolve(profileId);
-                var expectedFileName = ReadFixtureProfiles.GetManifestFileName(profile.Id);
-                var targetFileName = targetPath is null ? null : Path.GetFileName(targetPath);
-                if (
-                    targetProvided
-                    && profile.Id != ReadFixtureProfiles.BaselineId
-                    && !string.Equals(targetFileName, expectedFileName, StringComparison.Ordinal)
-                )
+
+                if (!string.IsNullOrEmpty(result.StandardError))
                 {
-                    throw new InvalidOperationException(
-                        "Manifest target filename does not match the selected profile."
-                    );
+                    Console.Error.WriteLine(result.StandardError);
                 }
-                var effectiveTargetPath = targetPath is null
-                    ? Path.GetFullPath(
-                        Path.Combine(
-                            AppContext.BaseDirectory,
-                            "../../../Fixtures/Reads",
-                            expectedFileName
-                        )
-                    )
-                    : Path.GetFullPath(targetPath);
-                var effectiveTargetFileName = Path.GetFileName(effectiveTargetPath);
-                string[] protectedManifestFileNames =
-                [
-                    "read-fixtures.manifest.json",
-                    "brew-plan-fixtures.manifest.json",
-                    "equipment-fixtures.predecessor.manifest.json",
-                    "brew-plan-fixtures.pre-resources.manifest.json",
-                    "brew-plan-resources-fixtures.manifest.json",
-                    "brew-plan-resources-fixtures.pre-session-detail.manifest.json",
-                    "brew-session-detail-fixtures.manifest.json",
-                    "brew-session-detail-fixtures.pre-measurement.manifest.json",
-                    "brew-measurement-fixtures.manifest.json",
-                    "brew-measurement-fixtures.pre-inventory-history.manifest.json",
-                    "inventory-history-fixtures.manifest.json",
-                    "actual-results-fixtures.manifest.json",
-                    "session-analysis-fixtures.manifest.json",
-                ];
-                if (
-                    targetProvided
-                    && protectedManifestFileNames.Any(fileName =>
-                        string.Equals(
-                            effectiveTargetFileName,
-                            fileName,
-                            StringComparison.OrdinalIgnoreCase
-                        )
-                        && !string.Equals(
-                            effectiveTargetFileName,
-                            expectedFileName,
-                            StringComparison.Ordinal
-                        )
-                    )
-                )
-                {
-                    throw new InvalidOperationException(
-                        "Protected fixture manifest targets cannot be overwritten."
-                    );
-                }
-                var manifest = ReadFixtureProfiles.GenerateExpectedManifest(profile.Id);
-                if (
-                    string.Equals(
-                        profile.Id,
-                        ReadFixtureProfiles.ActualResultsId,
-                        StringComparison.Ordinal
-                    )
-                    || string.Equals(
-                        profile.Id,
-                        ReadFixtureProfiles.SessionAnalysisId,
-                        StringComparison.Ordinal
-                    )
-                )
-                {
-                    File.WriteAllText(
-                        effectiveTargetPath,
-                        manifest.ToCrlfJson(),
-                        new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)
-                    );
-                }
-                else
-                {
-                    File.WriteAllText(effectiveTargetPath, manifest.ToJson());
-                }
-                Console.WriteLine($"Manifest generated: {effectiveTargetPath}");
-                return 0;
+
+                return result.ExitCode;
             }
             Console.Error.WriteLine(
                 "Usage: BrewBotApp.TestSupport.dll cleanup [--report path]|prepare-get-database --settings-file path [--refresh]|prepare-actual-results-get --env-file ./.env|prepare-session-analysis-get --env-file ./.env|select-actual-results-get activate|select-actual-results-get rollback|update-equipment-get-fixtures --settings-file path --env-file path --previous-manifest path --evidence-directory path [--registry-dir path] [--recover]|update-brew-plan-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|update-brew-plan-resources-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|update-brew-session-detail-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|update-brew-measurement-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|update-inventory-history-get-fixtures --settings-file path --env-file path --evidence-directory path [--registry-dir path] [--recover]|hold-maintenance-gate identity|hold-lease|hold-allocation stage"

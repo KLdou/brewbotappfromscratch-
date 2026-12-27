@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using BrewBotApp.TestSupport;
 using BrewBotApp.TestSupport.Postgres.Reads;
 
 namespace BrewBotApp.Infrastructure.Tests.Postgres;
@@ -205,6 +206,88 @@ public sealed class ReadFixtureSourceDriftTests
         Assert.Equal(16, ReadDatabaseManifest.FromJson(File.ReadAllText(target)).Tables.Count);
     }
 
+    [Fact]
+    public async Task Generate_manifest_cli_smoke_refuses_protected_target_and_preserves_marker()
+    {
+        using var mirror = new SourceMirror();
+        var target = Path.Combine(mirror.Directory, "brew-plan-fixtures.manifest.json");
+        const string marker = "owned cli smoke protected marker";
+        File.WriteAllText(target, marker);
+
+        var result = await mirror.Generate(target, ReadFixtureProfiles.BaselineId);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains(
+            "PostgreSQL test-support command failed (InvalidOperationException).",
+            result.Output,
+            StringComparison.Ordinal
+        );
+        Assert.Equal(marker, File.ReadAllText(target));
+    }
+
+    [Fact]
+    public void In_process_manifest_generator_preserves_command_forms_relative_paths_encoding_and_argument_errors()
+    {
+        using var workDir = new IsolatedWorkingDirectory();
+
+        // Both command forms with relative path against workingDirectory (no CWD mutation)
+        var baselineResult = ManifestGenerationCommand.Execute(
+            [
+                "--generate-manifest",
+                "custom-relative.json",
+                "--fixture-profile",
+                ReadFixtureProfiles.BaselineId,
+            ],
+            workDir.Directory
+        );
+        Assert.Equal(0, baselineResult.ExitCode);
+        var baselinePath = Path.Combine(workDir.Directory, "custom-relative.json");
+        Assert.Equal($"Manifest generated: {baselinePath}", baselineResult.StandardOutput);
+        Assert.Equal(string.Empty, baselineResult.StandardError);
+        Assert.Equal(
+            16,
+            ReadDatabaseManifest.FromJson(File.ReadAllText(baselinePath)).Tables.Count
+        );
+
+        // CRLF + UTF-8 without BOM for ActualResults profile
+        var actualResult = ManifestGenerationCommand.Execute(
+            [
+                "generate-manifest",
+                "actual-results-fixtures.manifest.json",
+                "--fixture-profile",
+                ReadFixtureProfiles.ActualResultsId,
+            ],
+            workDir.Directory
+        );
+        Assert.Equal(0, actualResult.ExitCode);
+        var actualPath = Path.Combine(workDir.Directory, "actual-results-fixtures.manifest.json");
+        var actualBytes = File.ReadAllBytes(actualPath);
+        Assert.False(
+            actualBytes.Length >= 3
+                && actualBytes[0] == 0xEF
+                && actualBytes[1] == 0xBB
+                && actualBytes[2] == 0xBF
+        );
+        var actualText = File.ReadAllText(actualPath);
+        Assert.Contains("\r\n", actualText, StringComparison.Ordinal);
+
+        // Invalid argument forms fail closed without creating files
+        var badArgs = ManifestGenerationCommand.Execute(
+            ["generate-manifest", "--unknown-flag"],
+            workDir.Directory
+        );
+        Assert.Equal(1, badArgs.ExitCode);
+        Assert.Equal(string.Empty, badArgs.StandardOutput);
+        Assert.Equal(
+            "PostgreSQL test-support command failed (InvalidOperationException).",
+            badArgs.StandardError
+        );
+        Assert.Equal(
+            [Path.GetFullPath(actualPath), Path.GetFullPath(baselinePath)],
+            Directory.GetFiles(workDir.Directory).OrderBy(p => p, StringComparer.Ordinal).ToArray()
+        );
+    }
+
     [Theory]
     [InlineData("brew-plan-v1", "arbitrary-manifest.json")]
     [InlineData("brew-plan-v1", "BREW-PLAN-FIXTURES.MANIFEST.JSON")]
@@ -255,17 +338,21 @@ public sealed class ReadFixtureSourceDriftTests
     [InlineData("session-analysis-v1", "arbitrary-manifest.json")]
     [InlineData("session-analysis-v1", "SESSION-ANALYSIS-FIXTURES.MANIFEST.JSON")]
     [InlineData("session-analysis-v1", "actual-results-fixtures.manifest.json")]
-    public async Task Nonbaseline_generator_requires_exact_selected_profile_filename(
+    public void Nonbaseline_generator_requires_exact_selected_profile_filename(
         string profileId,
         string fileName
     )
     {
-        using var mirror = new SourceMirror();
-        var target = Path.Combine(mirror.Directory, fileName);
+        using var workDir = new IsolatedWorkingDirectory();
+        var target = Path.Combine(workDir.Directory, fileName);
         File.WriteAllText(target, "owned explicit output marker");
-        var result = await mirror.Generate(target, profileId);
-        Assert.NotEqual(0, result.ExitCode);
+        var result = ManifestGenerationCommand.Execute(
+            ["generate-manifest", target, "--fixture-profile", profileId],
+            workDir.Directory
+        );
+        Assert.Equal(1, result.ExitCode);
         Assert.Equal("owned explicit output marker", File.ReadAllText(target));
+        Assert.Equal([Path.GetFullPath(target)], Directory.GetFiles(workDir.Directory));
     }
 
     [Theory]
@@ -290,16 +377,20 @@ public sealed class ReadFixtureSourceDriftTests
     [InlineData("ACTUAL-RESULTS-FIXTURES.MANIFEST.JSON")]
     [InlineData("session-analysis-fixtures.manifest.json")]
     [InlineData("SESSION-ANALYSIS-FIXTURES.MANIFEST.JSON")]
-    public async Task Baseline_generator_cannot_overwrite_protected_assets_using_filename_casing(
+    public void Baseline_generator_cannot_overwrite_protected_assets_using_filename_casing(
         string fileName
     )
     {
-        using var mirror = new SourceMirror();
-        var target = Path.Combine(mirror.Directory, fileName);
+        using var workDir = new IsolatedWorkingDirectory();
+        var target = Path.Combine(workDir.Directory, fileName);
         File.WriteAllText(target, "owned protected asset marker");
-        var result = await mirror.Generate(target, ReadFixtureProfiles.BaselineId);
-        Assert.NotEqual(0, result.ExitCode);
+        var result = ManifestGenerationCommand.Execute(
+            ["generate-manifest", target, "--fixture-profile", ReadFixtureProfiles.BaselineId],
+            workDir.Directory
+        );
+        Assert.Equal(1, result.ExitCode);
         Assert.Equal("owned protected asset marker", File.ReadAllText(target));
+        Assert.Equal([Path.GetFullPath(target)], Directory.GetFiles(workDir.Directory));
     }
 
     [Theory]
@@ -408,22 +499,31 @@ public sealed class ReadFixtureSourceDriftTests
         "session-analysis-fixtures.manifest.json",
         "SESSION-ANALYSIS-FIXTURES.MANIFEST.JSON "
     )]
-    public async Task Baseline_generator_refuses_canonical_and_windows_normalized_protected_targets(
+    public void Baseline_generator_refuses_canonical_and_windows_normalized_protected_targets(
         string canonicalFileName,
         string requestedFileName
     )
     {
-        using var mirror = new SourceMirror();
-        var canonicalPath = Path.Combine(mirror.Directory, canonicalFileName);
-        var requestedPath = Path.Combine(mirror.Directory, requestedFileName);
+        using var workDir = new IsolatedWorkingDirectory();
+        var canonicalPath = Path.Combine(workDir.Directory, canonicalFileName);
+        var requestedPath = Path.Combine(workDir.Directory, requestedFileName);
         var markerBytes = "owned protected asset marker\n"u8.ToArray();
         File.WriteAllBytes(canonicalPath, markerBytes);
 
-        var result = await mirror.Generate(requestedPath, ReadFixtureProfiles.BaselineId);
+        var result = ManifestGenerationCommand.Execute(
+            [
+                "generate-manifest",
+                requestedPath,
+                "--fixture-profile",
+                ReadFixtureProfiles.BaselineId,
+            ],
+            workDir.Directory
+        );
 
         if (OperatingSystem.IsWindows() || requestedFileName == canonicalFileName)
         {
-            Assert.NotEqual(0, result.ExitCode);
+            Assert.Equal(1, result.ExitCode);
+            Assert.Equal([Path.GetFullPath(canonicalPath)], Directory.GetFiles(workDir.Directory));
         }
         else
         {
@@ -433,6 +533,7 @@ public sealed class ReadFixtureSourceDriftTests
                 ReadDatabaseManifest.FromJson(File.ReadAllText(requestedPath)).Tables.Count
             );
         }
+
         Assert.Equal(markerBytes, File.ReadAllBytes(canonicalPath));
     }
 
@@ -449,24 +550,28 @@ public sealed class ReadFixtureSourceDriftTests
     [InlineData("session-analysis-v1", "session-analysis-fixtures.manifest.json.")]
     [InlineData("session-analysis-v1", "session-analysis-fixtures.manifest.json ")]
     [InlineData("session-analysis-v1", "SESSION-ANALYSIS-FIXTURES.MANIFEST.JSON.")]
-    public async Task Candidate_generator_refuses_windows_normalized_target_and_preserves_canonical_file(
+    public void Candidate_generator_refuses_windows_normalized_target_and_preserves_canonical_file(
         string profileId,
         string requestedFileName
     )
     {
-        using var mirror = new SourceMirror();
+        using var workDir = new IsolatedWorkingDirectory();
         var canonicalPath = Path.Combine(
-            mirror.Directory,
+            workDir.Directory,
             ReadFixtureProfiles.GetManifestFileName(profileId)
         );
-        var requestedPath = Path.Combine(mirror.Directory, requestedFileName);
+        var requestedPath = Path.Combine(workDir.Directory, requestedFileName);
         var markerBytes = "owned candidate asset marker\n"u8.ToArray();
         File.WriteAllBytes(canonicalPath, markerBytes);
 
-        var result = await mirror.Generate(requestedPath, profileId);
+        var result = ManifestGenerationCommand.Execute(
+            ["generate-manifest", requestedPath, "--fixture-profile", profileId],
+            workDir.Directory
+        );
 
-        Assert.NotEqual(0, result.ExitCode);
+        Assert.Equal(1, result.ExitCode);
         Assert.Equal(markerBytes, File.ReadAllBytes(canonicalPath));
+        Assert.Equal([Path.GetFullPath(canonicalPath)], Directory.GetFiles(workDir.Directory));
     }
 
     [Theory]
@@ -611,6 +716,79 @@ public sealed class ReadFixtureSourceDriftTests
         );
         Assert.DoesNotContain("FileNotFoundException", stale.Output, StringComparison.Ordinal);
         Assert.DoesNotContain("unsupported", stale.Output, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private sealed class IsolatedWorkingDirectory : IDisposable
+    {
+        public IsolatedWorkingDirectory()
+        {
+            var root = FindRepositoryRoot();
+            this.Directory = Path.GetFullPath(
+                Path.Combine(
+                    root,
+                    ".artifacts",
+                    "read-fixture-profiles",
+                    "codex-regressions",
+                    Guid.NewGuid().ToString("N")
+                )
+            );
+            System.IO.Directory.CreateDirectory(this.Directory);
+        }
+
+        public string Directory { get; }
+
+        public void Dispose()
+        {
+            var expectedParent = Path.Combine(
+                FindRepositoryRoot(),
+                ".artifacts/read-fixture-profiles/codex-regressions"
+            );
+            var actual = Path.GetFullPath(this.Directory);
+            if (
+                !actual.StartsWith(
+                    Path.GetFullPath(expectedParent) + Path.DirectorySeparatorChar,
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
+            {
+                throw new InvalidOperationException(
+                    "Cleanup path is outside the owned regression directory."
+                );
+            }
+
+            if (
+                System
+                    .IO.Directory.EnumerateFileSystemEntries(
+                        actual,
+                        "*",
+                        SearchOption.AllDirectories
+                    )
+                    .Any(path => (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            )
+            {
+                throw new InvalidOperationException(
+                    "Owned regression directory contains an unexpected reparse point."
+                );
+            }
+
+            System.IO.Directory.Delete(actual, recursive: true);
+        }
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        var cursor = new DirectoryInfo(AppContext.BaseDirectory);
+        while (cursor is not null)
+        {
+            if (File.Exists(Path.Combine(cursor.FullName, "server/BrewBotApp.slnx")))
+            {
+                return cursor.FullName;
+            }
+
+            cursor = cursor.Parent;
+        }
+
+        throw new InvalidOperationException("Repository root missing.");
     }
 
     private sealed class SourceMirror : IDisposable
@@ -761,20 +939,6 @@ public sealed class ReadFixtureSourceDriftTests
                 );
             }
             System.IO.Directory.Delete(actual, recursive: true);
-        }
-
-        private static string FindRepositoryRoot()
-        {
-            var cursor = new DirectoryInfo(AppContext.BaseDirectory);
-            while (cursor is not null)
-            {
-                if (File.Exists(Path.Combine(cursor.FullName, "server/BrewBotApp.slnx")))
-                {
-                    return cursor.FullName;
-                }
-                cursor = cursor.Parent;
-            }
-            throw new InvalidOperationException("Repository root missing.");
         }
 
         private static void CopyDirectory(string source, string destination)
