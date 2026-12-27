@@ -41,7 +41,7 @@ public static class SessionAnalysisGetCommands
         {
             await errWriter.WriteLineAsync(
                 ActualResultGetOperationException.FormatSafeDiagnostic(
-                    ex.Operation,
+                    PrepareCommand,
                     ex.Stage,
                     ex.FailureKind,
                     ex.SqlState

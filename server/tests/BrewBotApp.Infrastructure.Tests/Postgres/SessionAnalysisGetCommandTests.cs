@@ -135,6 +135,64 @@ public sealed class SessionAnalysisGetCommandTests
         Assert.Empty(stdout.ToString());
     }
 
+    [Theory]
+    [InlineData("actual-results-get", "paths", "PathNotGitIgnored", "28P01")]
+    [InlineData("prepare-actual-results-get", "validate-a", "LiveIdentityMismatch", "42501")]
+    public async Task Foreign_operation_label_is_rewritten_to_prepare_command_preserving_diagnostic_fields(
+        string foreignOperation,
+        string stage,
+        string failureKind,
+        string sqlState
+    )
+    {
+        const string innerSecret = "super-secret-inner-detail-456";
+        var innerEx = new PostgresException(
+            $"FATAL: leaked detail {innerSecret}",
+            "FATAL",
+            "FATAL",
+            sqlState
+        );
+        var opEx = new ActualResultGetOperationException(
+            foreignOperation,
+            stage,
+            failureKind,
+            sqlState,
+            innerEx
+        );
+
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+
+        var exit = await SessionAnalysisGetCommands.RunPrepareAsync(
+            [SessionAnalysisGetCommands.PrepareCommand, "--env-file", "./.env"],
+            (_, _) => Task.FromException<SessionAnalysisGetPrepareResult>(opEx),
+            stdout,
+            stderr
+        );
+
+        Assert.Equal(1, exit);
+        Assert.Empty(stdout.ToString());
+        var expected = ActualResultGetOperationException.FormatSafeDiagnostic(
+            SessionAnalysisGetCommands.PrepareCommand,
+            stage,
+            failureKind,
+            sqlState
+        );
+        var error = stderr.ToString().TrimEnd('\r', '\n');
+        Assert.Equal(expected, error);
+        Assert.Contains(
+            $"operation={SessionAnalysisGetCommands.PrepareCommand}",
+            error,
+            StringComparison.Ordinal
+        );
+        Assert.Contains($"stage={stage}", error, StringComparison.Ordinal);
+        Assert.Contains($"failure={failureKind}", error, StringComparison.Ordinal);
+        Assert.Contains($"sqlstate={sqlState}", error, StringComparison.Ordinal);
+        Assert.DoesNotContain(foreignOperation, error, StringComparison.Ordinal);
+        Assert.DoesNotContain(innerSecret, error, StringComparison.Ordinal);
+        Assert.DoesNotContain("leaked detail", error, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Unexpected_exception_output_redacts_raw_message_and_secrets()
     {
