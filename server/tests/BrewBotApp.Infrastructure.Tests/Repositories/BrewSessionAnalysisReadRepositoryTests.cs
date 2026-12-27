@@ -230,6 +230,388 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
     }
 
     [Fact]
+    public async Task LoadForecastSourceAsync_resolves_shared_plan_ingredient_timing_consistently_and_reflects_step_changes_between_calls()
+    {
+        var uow = new RepositoryTestUnitOfWork();
+        var piLateValid = Guid.NewGuid();
+        var piAllInvalid = Guid.NewGuid();
+        var piMissingSteps = Guid.NewGuid();
+        var piUnused = Guid.NewGuid();
+        var parentBoilId = Guid.NewGuid();
+
+        var uLate1 = Guid.NewGuid();
+        var uLate2 = Guid.NewGuid();
+        var uLate3 = Guid.NewGuid();
+        var uInv1 = Guid.NewGuid();
+        var uInv2 = Guid.NewGuid();
+        var uMiss1 = Guid.NewGuid();
+        var uMiss2 = Guid.NewGuid();
+        var revLate1 = Guid.NewGuid();
+        var revLate2 = Guid.NewGuid();
+        var revLate3 = Guid.NewGuid();
+        var revInv1 = Guid.NewGuid();
+        var revInv2 = Guid.NewGuid();
+        var revMiss1 = Guid.NewGuid();
+        var revMiss2 = Guid.NewGuid();
+
+        uow.RegisterTable([
+            new BrewSessionRow
+            {
+                Id = sessionId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                Status = "Brewing",
+                StartedAt = t0,
+                ConcurrencyVersion = 1L,
+            },
+        ]);
+        uow.RegisterTable([
+            new BrewPlanRevisionRow
+            {
+                Id = revId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                RevisionNumber = 1,
+                NameSnapshot = "Timing Index Plan",
+                TargetVolumeMl = 20000m,
+                TargetVolumeBasis = "IntoFermenter",
+                EfficiencyPercent = 75m,
+                EfficiencyBasis = "IntoFermenter",
+            },
+        ]);
+        uow.RegisterTable([
+            new BrewPlanIngredientRow
+            {
+                Id = piLateValid,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                IngredientKind = "Hop",
+                OriginalName = "Late Valid Hop",
+                Amount = 20m,
+                Unit = "g",
+                Stage = "Whirlpool",
+            },
+            new BrewPlanIngredientRow
+            {
+                Id = piAllInvalid,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                IngredientKind = "Hop",
+                OriginalName = "All Invalid Hop",
+                Amount = 15m,
+                Unit = "g",
+                Stage = "Boil",
+            },
+            new BrewPlanIngredientRow
+            {
+                Id = piMissingSteps,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                IngredientKind = "Hop",
+                OriginalName = "No Steps Hop",
+                Amount = 10m,
+                Unit = "g",
+                Stage = "Boil",
+            },
+            new BrewPlanIngredientRow
+            {
+                Id = piUnused,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                IngredientKind = "Hop",
+                OriginalName = "Unused Hop",
+                Amount = 5m,
+                Unit = "g",
+                Stage = "Boil",
+            },
+        ]);
+        uow.RegisterTable([
+            MakePlanStep(
+                parentBoilId,
+                ownerId,
+                planId,
+                revId,
+                position: 1,
+                kind: "Timed",
+                name: "Boil",
+                parentId: null,
+                ingId: null,
+                duration: 3600,
+                offset: null,
+                minT: 99m,
+                maxT: 99m
+            ),
+            // piLateValid: invalid negative duration, invalid negative offset, invalid excess offset with bogus temp, then valid late step
+            MakePlanStep(
+                Guid.NewGuid(),
+                ownerId,
+                planId,
+                revId,
+                position: 10,
+                kind: "Action",
+                name: "NegDur",
+                parentId: parentBoilId,
+                ingId: piLateValid,
+                duration: -10,
+                offset: null,
+                minT: 91m,
+                maxT: 91m
+            ),
+            MakePlanStep(
+                Guid.NewGuid(),
+                ownerId,
+                planId,
+                revId,
+                position: 11,
+                kind: "Action",
+                name: "NegOff",
+                parentId: parentBoilId,
+                ingId: piLateValid,
+                duration: null,
+                offset: -5,
+                minT: 92m,
+                maxT: 92m
+            ),
+            MakePlanStep(
+                Guid.NewGuid(),
+                ownerId,
+                planId,
+                revId,
+                position: 12,
+                kind: "Action",
+                name: "ExcessOff",
+                parentId: parentBoilId,
+                ingId: piLateValid,
+                duration: null,
+                offset: 5000,
+                minT: 93m,
+                maxT: 93m
+            ),
+            MakePlanStep(
+                Guid.NewGuid(),
+                ownerId,
+                planId,
+                revId,
+                position: 13,
+                kind: "Action",
+                name: "ValidLate",
+                parentId: parentBoilId,
+                ingId: piLateValid,
+                duration: 900,
+                offset: null,
+                minT: 80m,
+                maxT: 84m
+            ),
+            // piAllInvalid: repeated invalid steps only
+            MakePlanStep(
+                Guid.NewGuid(),
+                ownerId,
+                planId,
+                revId,
+                position: 20,
+                kind: "Action",
+                name: "InvNegDur",
+                parentId: parentBoilId,
+                ingId: piAllInvalid,
+                duration: -30,
+                offset: null,
+                minT: 88m,
+                maxT: 88m
+            ),
+            MakePlanStep(
+                Guid.NewGuid(),
+                ownerId,
+                planId,
+                revId,
+                position: 21,
+                kind: "Action",
+                name: "InvExcessOff",
+                parentId: parentBoilId,
+                ingId: piAllInvalid,
+                duration: null,
+                offset: 4000,
+                minT: 89m,
+                maxT: 89m
+            ),
+            // Unused ingredient steps (must not be evaluated for any usage)
+            MakePlanStep(
+                Guid.NewGuid(),
+                ownerId,
+                planId,
+                revId,
+                position: 30,
+                kind: "Action",
+                name: "UnusedStep",
+                parentId: parentBoilId,
+                ingId: piUnused,
+                duration: 1200,
+                offset: null,
+                minT: 95m,
+                maxT: 95m
+            ),
+        ]);
+        uow.RegisterTable([
+            MakeUsage(uLate1, ownerId, sessionId, piLateValid, revLate1),
+            MakeUsage(uLate2, ownerId, sessionId, piLateValid, revLate2),
+            MakeUsage(uLate3, ownerId, sessionId, piLateValid, revLate3),
+            MakeUsage(uInv1, ownerId, sessionId, piAllInvalid, revInv1),
+            MakeUsage(uInv2, ownerId, sessionId, piAllInvalid, revInv2),
+            MakeUsage(uMiss1, ownerId, sessionId, piMissingSteps, revMiss1),
+            MakeUsage(uMiss2, ownerId, sessionId, piMissingSteps, revMiss2),
+        ]);
+        uow.RegisterTable([
+            MakeUsageRev(revLate1, ownerId, sessionId, uLate1, "Late 1", 10m),
+            MakeUsageRev(revLate2, ownerId, sessionId, uLate2, "Late 2", 10m),
+            MakeUsageRev(revLate3, ownerId, sessionId, uLate3, "Late 3", 10m),
+            MakeUsageRev(revInv1, ownerId, sessionId, uInv1, "Inv 1", 5m),
+            MakeUsageRev(revInv2, ownerId, sessionId, uInv2, "Inv 2", 5m),
+            MakeUsageRev(revMiss1, ownerId, sessionId, uMiss1, "Miss 1", 5m),
+            MakeUsageRev(revMiss2, ownerId, sessionId, uMiss2, "Miss 2", 5m),
+        ]);
+        uow.RegisterTable(Array.Empty<IngredientReferenceRow>());
+        uow.RegisterTable(Array.Empty<BrewMeasurementSelectionRow>());
+        uow.RegisterTable(Array.Empty<BrewMeasurementRow>());
+        uow.RegisterTable(Array.Empty<MeasurementRevisionRow>());
+
+        var repo = new BrewSessionAnalysisReadRepository(uow);
+        var first = await repo.LoadForecastSourceAsync(ownerId, sessionId, includeArchived: false);
+        Assert.True(first.IsSuccess);
+        var byUsage1 = first.Value!.Usages.ToDictionary(u => u.UsageId);
+
+        foreach (var id in new[] { uLate1, uLate2, uLate3 })
+        {
+            Assert.Equal(900, byUsage1[id].PlannedDurationSeconds);
+            Assert.Equal(82m, byUsage1[id].PlannedWhirlpoolTemperatureC);
+        }
+
+        foreach (var id in new[] { uInv1, uInv2, uMiss1, uMiss2 })
+        {
+            Assert.Null(byUsage1[id].PlannedDurationSeconds);
+            Assert.Null(byUsage1[id].PlannedWhirlpoolTemperatureC);
+        }
+
+        // Changing steps between calls must affect all usages sharing each plan ingredient (no global cache).
+        uow.RegisterTable([
+            MakePlanStep(
+                parentBoilId,
+                ownerId,
+                planId,
+                revId,
+                position: 1,
+                kind: "Timed",
+                name: "Boil",
+                parentId: null,
+                ingId: null,
+                duration: 3600,
+                offset: null,
+                minT: 99m,
+                maxT: 99m
+            ),
+            MakePlanStep(
+                Guid.NewGuid(),
+                ownerId,
+                planId,
+                revId,
+                position: 2,
+                kind: "Action",
+                name: "UpdatedLate",
+                parentId: parentBoilId,
+                ingId: piLateValid,
+                duration: 600,
+                offset: null,
+                minT: 76m,
+                maxT: 78m
+            ),
+            MakePlanStep(
+                Guid.NewGuid(),
+                ownerId,
+                planId,
+                revId,
+                position: 3,
+                kind: "Action",
+                name: "NowValid",
+                parentId: parentBoilId,
+                ingId: piAllInvalid,
+                duration: 1800,
+                offset: null,
+                minT: 96m,
+                maxT: 96m
+            ),
+        ]);
+
+        var second = await repo.LoadForecastSourceAsync(ownerId, sessionId, includeArchived: false);
+        Assert.True(second.IsSuccess);
+        var byUsage2 = second.Value!.Usages.ToDictionary(u => u.UsageId);
+
+        foreach (var id in new[] { uLate1, uLate2, uLate3 })
+        {
+            Assert.Equal(600, byUsage2[id].PlannedDurationSeconds);
+            Assert.Equal(77m, byUsage2[id].PlannedWhirlpoolTemperatureC);
+        }
+
+        foreach (var id in new[] { uInv1, uInv2 })
+        {
+            Assert.Equal(1800, byUsage2[id].PlannedDurationSeconds);
+            Assert.Equal(96m, byUsage2[id].PlannedWhirlpoolTemperatureC);
+        }
+
+        foreach (var id in new[] { uMiss1, uMiss2 })
+        {
+            Assert.Null(byUsage2[id].PlannedDurationSeconds);
+            Assert.Null(byUsage2[id].PlannedWhirlpoolTemperatureC);
+        }
+
+        static BrewIngredientUsageRow MakeUsage(
+            Guid usageId,
+            Guid userId,
+            Guid brewSessionId,
+            Guid planIngredientId,
+            Guid currentRevisionId
+        ) =>
+            new()
+            {
+                Id = usageId,
+                UserId = userId,
+                BrewSessionId = brewSessionId,
+                PlanIngredientId = planIngredientId,
+                CurrentRevisionId = currentRevisionId,
+                ConcurrencyVersion = 1L,
+            };
+
+        static BrewUsageRevisionRow MakeUsageRev(
+            Guid revisionId,
+            Guid userId,
+            Guid brewSessionId,
+            Guid usageId,
+            string name,
+            decimal amountG
+        ) =>
+            new()
+            {
+                Id = revisionId,
+                UserId = userId,
+                BrewSessionId = brewSessionId,
+                UsageId = usageId,
+                RevisionNumber = 1,
+                OperationId = Guid.NewGuid(),
+                OriginalName = name,
+                Amount = amountG,
+                Unit = "g",
+                IngredientKind = "Hop",
+                Form = "Pellet",
+                AlphaAcidPercent = 6m,
+                IsVoid = false,
+                OccurredAt = t0,
+                CreatedAt = t0,
+            };
+    }
+
+    [Fact]
     public async Task LoadForecastSourceAsync_and_ListSessionTimelineAsync_enforce_ownership_archival_and_void_filtering()
     {
         var uow = new RepositoryTestUnitOfWork();

@@ -162,15 +162,22 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
             .ToListAsync(cancellationToken);
 
         var stepById = new Dictionary<Guid, PlanStepTimingProjection>(planSteps.Count);
+        var candidatesByPlanIngId = new Dictionary<Guid, List<PlanStepTimingProjection>>();
+        // planSteps is already ordered by Position then Id from the query above.
         foreach (var step in planSteps)
         {
             stepById.TryAdd(step.Id, step);
-        }
+            if (step.IngredientId is { } ingredientId)
+            {
+                if (!candidatesByPlanIngId.TryGetValue(ingredientId, out var candidates))
+                {
+                    candidates = [];
+                    candidatesByPlanIngId.Add(ingredientId, candidates);
+                }
 
-        var candidatesByPlanIngId = planSteps
-            .Where(s => s.IngredientId.HasValue)
-            .GroupBy(s => s.IngredientId!.Value)
-            .ToDictionary(g => g.Key, g => g.OrderBy(s => s.Position).ThenBy(s => s.Id).ToList());
+                candidates.Add(step);
+            }
+        }
 
         var refIdsNeeded = usages
             .Where(u =>
@@ -204,20 +211,30 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
             }
         }
 
+        var resolvedTimingByPlanIngId =
+            new Dictionary<Guid, (int? DurationSeconds, decimal? TemperatureC)>();
         var forecastUsages = new List<BrewSessionForecastUsageInput>(usages.Count);
         foreach (var u in usages)
         {
             string? planStage = null;
             int? plannedDuration = null;
             decimal? wpTemp = null;
-            if (u.PlanIngredientId.HasValue)
+            if (u.PlanIngredientId is { } planIngredientId)
             {
-                planIngredients.TryGetValue(u.PlanIngredientId.Value, out planStage);
-                (plannedDuration, wpTemp) = ResolveHopTimingAndTemperature(
-                    u.PlanIngredientId.Value,
-                    candidatesByPlanIngId,
-                    stepById
-                );
+                planIngredients.TryGetValue(planIngredientId, out planStage);
+                if (
+                    !resolvedTimingByPlanIngId.TryGetValue(planIngredientId, out var resolvedTiming)
+                )
+                {
+                    resolvedTiming = ResolveHopTimingAndTemperature(
+                        planIngredientId,
+                        candidatesByPlanIngId,
+                        stepById
+                    );
+                    resolvedTimingByPlanIngId.Add(planIngredientId, resolvedTiming);
+                }
+
+                (plannedDuration, wpTemp) = resolvedTiming;
             }
 
             var effectiveCanonicalId = u.CurrentCanonicalIngredientId ?? u.CanonicalAtUseId;
