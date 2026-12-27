@@ -17,6 +17,10 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
     private const string nonceBPartial = "200000000000000000000000000000000000000000000005";
     private const string genBTamper = "10000000000000000000000000000006";
     private const string nonceBTamper = "200000000000000000000000000000000000000000000006";
+    private const string genBPrior = "10000000000000000000000000000007";
+    private const string nonceBPrior = "200000000000000000000000000000000000000000000007";
+    private const string genBOther = "10000000000000000000000000000008";
+    private const string nonceBOther = "200000000000000000000000000000000000000000000008";
 
     private readonly string tempRoot;
     private readonly SessionAnalysisGetPaths paths;
@@ -381,13 +385,233 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
         );
     }
 
+    [Theory]
+    [InlineData("Ready", true)]
+    [InlineData("Failed", false)]
+    [InlineData("CleanedUp", false)]
+    public async Task Rejects_inconsistent_target_cleanup_record_before_provisioning(
+        string stage,
+        bool hasCleanedUpAtUtc
+    )
+    {
+        var priorB = NewEntryB(
+            this.manifestB,
+            genBPrior,
+            701,
+            702,
+            nonceBPrior,
+            "srv-main",
+            stage,
+            hasCleanedUpAtUtc ? DateTimeOffset.UtcNow : null
+        );
+        ReadDatabaseRegistry.SaveEntry(this.paths.RegistryDirectory, priorB);
+
+        var aBefore = File.ReadAllBytes(this.paths.ActiveSettingsPathA);
+        var registryBefore = SnapshotDirectoryFiles(this.paths.RegistryDirectory);
+        var provisioned = false;
+
+        var ex = await Assert.ThrowsAsync<ActualResultGetOperationException>(() =>
+            SessionAnalysisGetMaintenance.PrepareAsync(
+                this.paths,
+                "./.env",
+                new FakeReader(this.paths.RegistryDirectory),
+                new SessionAnalysisGetSeed(),
+                (_, _) =>
+                {
+                    provisioned = true;
+                    return Task.FromResult(
+                        ToIdentity(NewEntryB(this.manifestB, genB1, 711, 712, nonceB1, "srv-main"))
+                    );
+                },
+                getEnvVar: (_, _) => null,
+                validateGitIgnoredAndUntracked: (_, _) => { },
+                loadEffectiveReader: path => ReadTestDatabaseSettings.FromSources(null, null, path),
+                getAssemblyMigrations: () => SessionAnalysisGetGuard.TargetMigrations
+            )
+        );
+
+        Assert.False(provisioned);
+        Assert.Equal(SessionAnalysisGetCommands.PrepareCommand, ex.Operation);
+        Assert.Equal("preflight-registry", ex.Stage);
+        Assert.Equal("InconsistentTargetRegistryEntry", ex.FailureKind);
+        Assert.DoesNotContain(priorB.Generation, ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(priorB.DatabaseName, ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(aBefore, File.ReadAllBytes(this.paths.ActiveSettingsPathA));
+        Assert.False(File.Exists(this.paths.TargetSettingsPathB));
+        Assert.False(File.Exists(this.paths.RecoveryStatePath));
+        Assert.Equal(registryBefore, SnapshotDirectoryFiles(this.paths.RegistryDirectory));
+    }
+
+    [Theory]
+    [InlineData("Failed")]
+    [InlineData("CleanedUp")]
+    public async Task Allows_provisioning_when_prior_target_is_terminal_with_cleanup_date(
+        string stage
+    )
+    {
+        var priorB = NewEntryB(
+            this.manifestB,
+            genBPrior,
+            721,
+            722,
+            nonceBPrior,
+            "srv-main",
+            stage,
+            DateTimeOffset.UtcNow
+        );
+        ReadDatabaseRegistry.SaveEntry(this.paths.RegistryDirectory, priorB);
+
+        var aBefore = File.ReadAllBytes(this.paths.ActiveSettingsPathA);
+        var provisioned = false;
+
+        var result = await SessionAnalysisGetMaintenance.PrepareAsync(
+            this.paths,
+            "./.env",
+            new FakeReader(this.paths.RegistryDirectory),
+            new SessionAnalysisGetSeed(),
+            (request, _) =>
+            {
+                provisioned = true;
+                var entryB = NewEntryB(this.manifestB, genB1, 731, 732, nonceB1, "srv-main");
+                ReadDatabaseRegistry.SaveEntry(this.paths.RegistryDirectory, entryB);
+                request.OnReadyBeforePublish(entryB);
+                Directory.CreateDirectory(this.paths.TargetDirectoryB);
+                File.WriteAllBytes(
+                    this.paths.TargetSettingsPathB,
+                    BuildSettingsBytes(
+                        entryB.DatabaseName,
+                        entryB.Generation,
+                        entryB.ReaderRoleName,
+                        entryB.DatabaseOid,
+                        entryB.ReaderRoleOid,
+                        entryB.ServerIdentity,
+                        entryB.OwnershipNonce,
+                        SessionAnalysisGetGuard.TargetProfileId
+                    )
+                );
+                return Task.FromResult(ToIdentity(entryB));
+            },
+            getEnvVar: (_, _) => null,
+            validateGitIgnoredAndUntracked: (_, _) => { },
+            loadEffectiveReader: path => ReadTestDatabaseSettings.FromSources(null, null, path),
+            getAssemblyMigrations: () => SessionAnalysisGetGuard.TargetMigrations
+        );
+
+        Assert.True(provisioned);
+        Assert.False(result.ReusedExisting);
+        Assert.Equal(genB1, result.Generation);
+        Assert.Equal(aBefore, File.ReadAllBytes(this.paths.ActiveSettingsPathA));
+        Assert.False(File.Exists(this.paths.RecoveryStatePath));
+    }
+
+    [Theory]
+    [InlineData("Ready", true)]
+    [InlineData("Failed", false)]
+    [InlineData("CleanedUp", false)]
+    public async Task Ignores_inconsistent_cleanup_record_for_unrelated_manifest(
+        string stage,
+        bool hasCleanedUpAtUtc
+    )
+    {
+        var unrelated = NewEntryB(
+            this.manifestA,
+            genBOther,
+            741,
+            742,
+            nonceBOther,
+            "srv-main",
+            stage,
+            hasCleanedUpAtUtc ? DateTimeOffset.UtcNow : null
+        );
+        ReadDatabaseRegistry.SaveEntry(this.paths.RegistryDirectory, unrelated);
+
+        var provisioned = false;
+
+        var result = await SessionAnalysisGetMaintenance.PrepareAsync(
+            this.paths,
+            "./.env",
+            new FakeReader(this.paths.RegistryDirectory),
+            new SessionAnalysisGetSeed(),
+            (request, _) =>
+            {
+                provisioned = true;
+                var entryB = NewEntryB(this.manifestB, genB1, 751, 752, nonceB1, "srv-main");
+                ReadDatabaseRegistry.SaveEntry(this.paths.RegistryDirectory, entryB);
+                request.OnReadyBeforePublish(entryB);
+                Directory.CreateDirectory(this.paths.TargetDirectoryB);
+                File.WriteAllBytes(
+                    this.paths.TargetSettingsPathB,
+                    BuildSettingsBytes(
+                        entryB.DatabaseName,
+                        entryB.Generation,
+                        entryB.ReaderRoleName,
+                        entryB.DatabaseOid,
+                        entryB.ReaderRoleOid,
+                        entryB.ServerIdentity,
+                        entryB.OwnershipNonce,
+                        SessionAnalysisGetGuard.TargetProfileId
+                    )
+                );
+                return Task.FromResult(ToIdentity(entryB));
+            },
+            getEnvVar: (_, _) => null,
+            validateGitIgnoredAndUntracked: (_, _) => { },
+            loadEffectiveReader: path => ReadTestDatabaseSettings.FromSources(null, null, path),
+            getAssemblyMigrations: () => SessionAnalysisGetGuard.TargetMigrations
+        );
+
+        Assert.True(provisioned);
+        Assert.False(result.ReusedExisting);
+        Assert.Equal(genB1, result.Generation);
+    }
+
+    [Fact]
+    public async Task Refuses_valid_ready_duplicate_without_settings_and_without_provisioning()
+    {
+        var priorB = NewEntryB(this.manifestB, genBPrior, 761, 762, nonceBPrior, "srv-main");
+        ReadDatabaseRegistry.SaveEntry(this.paths.RegistryDirectory, priorB);
+
+        var aBefore = File.ReadAllBytes(this.paths.ActiveSettingsPathA);
+        var registryBefore = SnapshotDirectoryFiles(this.paths.RegistryDirectory);
+        var provisioned = false;
+
+        var ex = await Assert.ThrowsAsync<ActualResultGetOperationException>(() =>
+            SessionAnalysisGetMaintenance.PrepareAsync(
+                this.paths,
+                "./.env",
+                new FakeReader(this.paths.RegistryDirectory),
+                new SessionAnalysisGetSeed(),
+                (_, _) =>
+                {
+                    provisioned = true;
+                    throw new InvalidOperationException("Must not provision duplicate B.");
+                },
+                getEnvVar: (_, _) => null,
+                validateGitIgnoredAndUntracked: (_, _) => { },
+                loadEffectiveReader: path => ReadTestDatabaseSettings.FromSources(null, null, path),
+                getAssemblyMigrations: () => SessionAnalysisGetGuard.TargetMigrations
+            )
+        );
+
+        Assert.False(provisioned);
+        Assert.Equal("preflight-registry", ex.Stage);
+        Assert.Equal("ExistingReadyTargetWithoutSettings", ex.FailureKind);
+        Assert.Equal(aBefore, File.ReadAllBytes(this.paths.ActiveSettingsPathA));
+        Assert.False(File.Exists(this.paths.TargetSettingsPathB));
+        Assert.False(File.Exists(this.paths.RecoveryStatePath));
+        Assert.Equal(registryBefore, SnapshotDirectoryFiles(this.paths.RegistryDirectory));
+    }
+
     private static ReadDatabaseRegistryEntry NewEntryB(
         ReadDatabaseManifest manifest,
         string gen,
         uint dbOid,
         uint roleOid,
         string nonce,
-        string serverId
+        string serverId,
+        string stage = "Ready",
+        DateTimeOffset? cleanedUpAtUtc = null
     ) =>
         new(
             gen,
@@ -397,12 +621,25 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
             roleOid,
             serverId,
             nonce,
-            "Ready",
+            stage,
             manifest.SchemaSha256,
             manifest.FixtureSha256,
             DateTimeOffset.UtcNow,
-            null
+            cleanedUpAtUtc
         );
+
+    private static Dictionary<string, string> SnapshotDirectoryFiles(string directory) =>
+        Directory
+            .EnumerateFiles(directory, "*", SearchOption.AllDirectories)
+            .Where(path =>
+                !string.Equals(Path.GetFileName(path), "lifecycle.lock", StringComparison.Ordinal)
+            )
+            .OrderBy(path => path, StringComparer.Ordinal)
+            .ToDictionary(
+                path => Path.GetRelativePath(directory, path),
+                path => Convert.ToBase64String(File.ReadAllBytes(path)),
+                StringComparer.Ordinal
+            );
 
     private static ReadDatabaseIdentity ToIdentity(ReadDatabaseRegistryEntry entry) =>
         new(

@@ -163,20 +163,47 @@ public static class SessionAnalysisGetGuard
             );
         }
 
-        var existingReady = entries.Any(entry =>
+        var matchingTargets = entries
+            .Where(entry =>
+                string.Equals(
+                    entry.SchemaSha256,
+                    targetManifest.SchemaSha256,
+                    StringComparison.OrdinalIgnoreCase
+                )
+                && string.Equals(
+                    entry.FixtureSha256,
+                    targetManifest.FixtureSha256,
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
+            .ToArray();
+
+        var hasInconsistentCleanupState = matchingTargets.Any(entry =>
+            (
+                string.Equals(entry.Stage, "Ready", StringComparison.Ordinal)
+                && entry.CleanedUpAtUtc is not null
+            )
+            || (
+                (
+                    string.Equals(entry.Stage, "Failed", StringComparison.Ordinal)
+                    || string.Equals(entry.Stage, "CleanedUp", StringComparison.Ordinal)
+                ) && entry.CleanedUpAtUtc is null
+            )
+        );
+
+        if (hasInconsistentCleanupState)
+        {
+            throw new ActualResultGetOperationException(
+                SessionAnalysisGetCommands.PrepareCommand,
+                "preflight-registry",
+                "InconsistentTargetRegistryEntry"
+            );
+        }
+
+        var existingReady = matchingTargets.Any(entry =>
             string.Equals(entry.Stage, "Ready", StringComparison.Ordinal)
             && entry.CleanedUpAtUtc is null
             && !string.Equals(entry.Generation, linkedGeneration, StringComparison.Ordinal)
-            && string.Equals(
-                entry.SchemaSha256,
-                targetManifest.SchemaSha256,
-                StringComparison.OrdinalIgnoreCase
-            )
-            && string.Equals(
-                entry.FixtureSha256,
-                targetManifest.FixtureSha256,
-                StringComparison.OrdinalIgnoreCase
-            )
         );
 
         if (existingReady)
