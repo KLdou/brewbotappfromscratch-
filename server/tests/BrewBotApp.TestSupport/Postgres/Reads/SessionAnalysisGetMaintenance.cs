@@ -281,6 +281,32 @@ public static class SessionAnalysisGetMaintenance
                 paths.RegistryDirectory,
                 targetManifest
             );
+            bool hasUnreconciledCentral;
+            try
+            {
+                hasUnreconciledCentral = ReadDatabaseRegistry.HasUnreconciledCentralChanges(
+                    paths.RegistryDirectory
+                );
+            }
+            catch (Exception ex)
+            {
+                throw new ActualResultGetOperationException(
+                    SessionAnalysisGetCommands.PrepareCommand,
+                    "preflight-registry",
+                    "RegistryLoadFailed",
+                    ActualResultGetOperationException.TryExtractSqlState(ex),
+                    ex
+                );
+            }
+
+            if (hasUnreconciledCentral)
+            {
+                throw new ActualResultGetOperationException(
+                    SessionAnalysisGetCommands.PrepareCommand,
+                    "preflight-registry",
+                    "UnreconciledRegistryHistory"
+                );
+            }
             paths.ValidateAll(requireAdminEnvExists: true, validateGitIgnoredAndUntracked);
             SessionAnalysisGetGuard.EnsureFileUnchanged(
                 paths.ActiveSettingsPathA,

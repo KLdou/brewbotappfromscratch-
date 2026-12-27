@@ -46,7 +46,19 @@ public static class ReadDatabaseRegistry
     public static string DefaultRegistryDirectory =>
         Path.Combine(Directory.GetCurrentDirectory(), ".artifacts", "persistent-get-databases");
 
-    public static IReadOnlyList<ReadDatabaseRegistryEntry> LoadEntries(string registryDirectory)
+    public static IReadOnlyList<ReadDatabaseRegistryEntry> LoadEntries(string registryDirectory) =>
+        LoadEntriesCore(registryDirectory, out _);
+
+    internal static bool HasUnreconciledCentralChanges(string registryDirectory)
+    {
+        LoadEntriesCore(registryDirectory, out var wouldModifyCentral);
+        return wouldModifyCentral;
+    }
+
+    private static IReadOnlyList<ReadDatabaseRegistryEntry> LoadEntriesCore(
+        string registryDirectory,
+        out bool wouldModifyCentral
+    )
     {
         lock (memoryLock)
         {
@@ -76,6 +88,10 @@ public static class ReadDatabaseRegistry
                         );
                     }
                 }
+                var central = new Dictionary<string, ReadDatabaseRegistryEntry>(
+                    merged,
+                    StringComparer.Ordinal
+                );
                 foreach (
                     var journalPath in Directory.Exists(registryDirectory)
                         ? Directory.EnumerateFiles(registryDirectory, "*.stage.json")
@@ -100,16 +116,22 @@ public static class ReadDatabaseRegistry
                             "Generation journal filename does not match its identity."
                         );
                     }
-                    if (!merged.TryGetValue(journal.Generation, out var central))
+                    if (!merged.TryGetValue(journal.Generation, out var existingCentral))
                     {
                         merged[journal.Generation] = journal;
                     }
                     else
                     {
-                        EnsureSameIdentity(central, journal);
-                        merged[journal.Generation] = Reconcile(central, journal);
+                        EnsureSameIdentity(existingCentral, journal);
+                        merged[journal.Generation] = Reconcile(existingCentral, journal);
                     }
                 }
+                wouldModifyCentral =
+                    merged.Count != central.Count
+                    || merged.Any(pair =>
+                        !central.TryGetValue(pair.Key, out var centralEntry)
+                        || pair.Value != centralEntry
+                    );
                 return merged.Values.OrderBy(e => e.CreatedAtUtc).ToList();
             }
             catch (Exception ex)

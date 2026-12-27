@@ -21,6 +21,8 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
     private const string nonceBPrior = "200000000000000000000000000000000000000000000007";
     private const string genBOther = "10000000000000000000000000000008";
     private const string nonceBOther = "200000000000000000000000000000000000000000000008";
+    private const string genJournalOnly = "10000000000000000000000000000009";
+    private const string nonceJournalOnly = "200000000000000000000000000000000000000000000009";
 
     private readonly string tempRoot;
     private readonly SessionAnalysisGetPaths paths;
@@ -682,6 +684,206 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
         Assert.Equal(aBefore, File.ReadAllBytes(this.paths.ActiveSettingsPathA));
         Assert.Equal(sentinel, File.ReadAllBytes(wrongCasePath));
         Assert.Equal(registryBefore, SnapshotDirectoryFiles(this.paths.RegistryDirectory));
+    }
+
+    [Fact]
+    public async Task Rejects_prepare_when_central_stage_lags_journal_without_repair()
+    {
+        var registryPath = Path.Combine(this.paths.RegistryDirectory, "registry.json");
+        var laggingCentral = this.entryA with { Stage = "AclConfigured" };
+        File.WriteAllText(
+            registryPath,
+            System.Text.Json.JsonSerializer.Serialize(
+                new[] { laggingCentral },
+                new System.Text.Json.JsonSerializerOptions
+                {
+                    WriteIndented = true,
+                    PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,
+                }
+            ),
+            new UTF8Encoding(false)
+        );
+
+        // Normal LoadEntries still reconciles A to Ready.
+        var loaded = ReadDatabaseRegistry.LoadEntries(this.paths.RegistryDirectory);
+        Assert.Equal("Ready", Assert.Single(loaded, e => e.Generation == genA).Stage);
+
+        var aBefore = File.ReadAllBytes(this.paths.ActiveSettingsPathA);
+        var registryBefore = SnapshotDirectoryFiles(this.paths.RegistryDirectory);
+        var provisioned = false;
+
+        var ex = await Assert.ThrowsAsync<ActualResultGetOperationException>(() =>
+            SessionAnalysisGetMaintenance.PrepareAsync(
+                this.paths,
+                "./.env",
+                new FakeReader(this.paths.RegistryDirectory),
+                new SessionAnalysisGetSeed(),
+                (_, _) =>
+                {
+                    provisioned = true;
+                    return Task.FromResult(
+                        ToIdentity(NewEntryB(this.manifestB, genB1, 791, 792, nonceB1, "srv-main"))
+                    );
+                },
+                getEnvVar: (_, _) => null,
+                validateGitIgnoredAndUntracked: (_, _) => { },
+                loadEffectiveReader: path => ReadTestDatabaseSettings.FromSources(null, null, path),
+                getAssemblyMigrations: () => SessionAnalysisGetGuard.TargetMigrations
+            )
+        );
+
+        Assert.False(provisioned);
+        Assert.Equal(SessionAnalysisGetCommands.PrepareCommand, ex.Operation);
+        Assert.Equal("preflight-registry", ex.Stage);
+        Assert.Equal("UnreconciledRegistryHistory", ex.FailureKind);
+        Assert.DoesNotContain(genA, ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(this.entryA.DatabaseName, ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("registry.json", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("secret", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(aBefore, File.ReadAllBytes(this.paths.ActiveSettingsPathA));
+        Assert.False(File.Exists(this.paths.TargetSettingsPathB));
+        Assert.False(File.Exists(this.paths.RecoveryStatePath));
+        Assert.Equal(registryBefore, SnapshotDirectoryFiles(this.paths.RegistryDirectory));
+    }
+
+    [Fact]
+    public async Task Rejects_prepare_when_journal_only_prior_generation_exists()
+    {
+        var journalOnly = NewEntryB(
+            this.manifestA,
+            genJournalOnly,
+            801,
+            802,
+            nonceJournalOnly,
+            "srv-main"
+        );
+        var journalPath = Path.Combine(
+            this.paths.RegistryDirectory,
+            $"{genJournalOnly}.stage.json"
+        );
+        File.WriteAllText(
+            journalPath,
+            System.Text.Json.JsonSerializer.Serialize(
+                journalOnly,
+                new System.Text.Json.JsonSerializerOptions
+                {
+                    WriteIndented = true,
+                    PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,
+                }
+            ),
+            new UTF8Encoding(false)
+        );
+
+        // Normal LoadEntries still includes the journal-only generation.
+        var loaded = ReadDatabaseRegistry.LoadEntries(this.paths.RegistryDirectory);
+        Assert.Contains(loaded, e => e.Generation == genJournalOnly);
+
+        var aBefore = File.ReadAllBytes(this.paths.ActiveSettingsPathA);
+        var registryBefore = SnapshotDirectoryFiles(this.paths.RegistryDirectory);
+        var provisioned = false;
+
+        var ex = await Assert.ThrowsAsync<ActualResultGetOperationException>(() =>
+            SessionAnalysisGetMaintenance.PrepareAsync(
+                this.paths,
+                "./.env",
+                new FakeReader(this.paths.RegistryDirectory),
+                new SessionAnalysisGetSeed(),
+                (_, _) =>
+                {
+                    provisioned = true;
+                    return Task.FromResult(
+                        ToIdentity(NewEntryB(this.manifestB, genB1, 811, 812, nonceB1, "srv-main"))
+                    );
+                },
+                getEnvVar: (_, _) => null,
+                validateGitIgnoredAndUntracked: (_, _) => { },
+                loadEffectiveReader: path => ReadTestDatabaseSettings.FromSources(null, null, path),
+                getAssemblyMigrations: () => SessionAnalysisGetGuard.TargetMigrations
+            )
+        );
+
+        Assert.False(provisioned);
+        Assert.Equal(SessionAnalysisGetCommands.PrepareCommand, ex.Operation);
+        Assert.Equal("preflight-registry", ex.Stage);
+        Assert.Equal("UnreconciledRegistryHistory", ex.FailureKind);
+        Assert.DoesNotContain(genJournalOnly, ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(journalOnly.DatabaseName, ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("registry.json", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("secret", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(aBefore, File.ReadAllBytes(this.paths.ActiveSettingsPathA));
+        Assert.False(File.Exists(this.paths.TargetSettingsPathB));
+        Assert.False(File.Exists(this.paths.RecoveryStatePath));
+        Assert.Equal(registryBefore, SnapshotDirectoryFiles(this.paths.RegistryDirectory));
+    }
+
+    [Fact]
+    public async Task Allows_prepare_when_central_registry_differs_only_in_order_and_json_formatting()
+    {
+        var priorCleaned = NewEntryB(
+            this.manifestB,
+            genBPrior,
+            821,
+            822,
+            nonceBPrior,
+            "srv-main",
+            "CleanedUp",
+            DateTimeOffset.UtcNow
+        );
+        ReadDatabaseRegistry.SaveEntry(this.paths.RegistryDirectory, priorCleaned);
+
+        // Rewrite central registry minified and in reverse order with identical typed values.
+        var registryPath = Path.Combine(this.paths.RegistryDirectory, "registry.json");
+        File.WriteAllText(
+            registryPath,
+            System.Text.Json.JsonSerializer.Serialize(
+                new[] { priorCleaned, this.entryA },
+                new System.Text.Json.JsonSerializerOptions
+                {
+                    WriteIndented = false,
+                    PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,
+                }
+            ),
+            new UTF8Encoding(false)
+        );
+
+        var provisioned = false;
+
+        var result = await SessionAnalysisGetMaintenance.PrepareAsync(
+            this.paths,
+            "./.env",
+            new FakeReader(this.paths.RegistryDirectory),
+            new SessionAnalysisGetSeed(),
+            (request, _) =>
+            {
+                provisioned = true;
+                var entryB = NewEntryB(this.manifestB, genB1, 831, 832, nonceB1, "srv-main");
+                ReadDatabaseRegistry.SaveEntry(this.paths.RegistryDirectory, entryB);
+                request.OnReadyBeforePublish(entryB);
+                Directory.CreateDirectory(this.paths.TargetDirectoryB);
+                File.WriteAllBytes(
+                    this.paths.TargetSettingsPathB,
+                    BuildSettingsBytes(
+                        entryB.DatabaseName,
+                        entryB.Generation,
+                        entryB.ReaderRoleName,
+                        entryB.DatabaseOid,
+                        entryB.ReaderRoleOid,
+                        entryB.ServerIdentity,
+                        entryB.OwnershipNonce,
+                        SessionAnalysisGetGuard.TargetProfileId
+                    )
+                );
+                return Task.FromResult(ToIdentity(entryB));
+            },
+            getEnvVar: (_, _) => null,
+            validateGitIgnoredAndUntracked: (_, _) => { },
+            loadEffectiveReader: path => ReadTestDatabaseSettings.FromSources(null, null, path),
+            getAssemblyMigrations: () => SessionAnalysisGetGuard.TargetMigrations
+        );
+
+        Assert.True(provisioned);
+        Assert.False(result.ReusedExisting);
+        Assert.Equal(genB1, result.Generation);
     }
 
     private static ReadDatabaseRegistryEntry NewEntryB(
