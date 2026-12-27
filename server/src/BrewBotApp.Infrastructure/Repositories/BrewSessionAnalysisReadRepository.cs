@@ -314,35 +314,18 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
             );
         }
 
-        var eventsQuery = this
-            .unitOfWork.GetTable<BrewEventRow>()
-            .AsNoTracking()
-            .Where(e => e.UserId == ownerId && e.BrewSessionId == session.Id);
-
-        if (query.EventKinds is { Count: > 0 })
-        {
-            var kinds = query
-                .EventKinds.Select(k => k.Trim())
-                .Distinct(StringComparer.Ordinal)
-                .ToArray();
-            eventsQuery = eventsQuery.Where(e => kinds.Contains(e.Kind));
-        }
-
-        if (query.UsageId.HasValue)
-        {
-            var usageId = query.UsageId.Value;
-            eventsQuery = eventsQuery.Where(e => e.UsageId == usageId);
-        }
-
-        if (query.StepId.HasValue)
-        {
-            var stepId = query.StepId.Value;
-            eventsQuery = eventsQuery.Where(e => e.StepId == stepId);
-        }
+        var eventsQuery = BuildTimelineEventsQuery(
+            this.unitOfWork.GetTable<BrewEventRow>(),
+            this.unitOfWork.GetTable<BrewUsageRevisionRow>(),
+            ownerId,
+            session.Id,
+            query
+        );
 
         var totalEvents = await eventsQuery.CountAsync(cancellationToken);
 
         List<BrewSessionTimelineEvent> events;
+        var alreadyLoadedCorrectionEvents = new List<RawCorrectionEvent>();
         if (totalEvents == 0 || query.Offset >= totalEvents)
         {
             events = [];
@@ -372,18 +355,7 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
             events = new List<BrewSessionTimelineEvent>(rawEvents.Count);
             foreach (var e in rawEvents)
             {
-                string? metadataJson = null;
-                if (e.Metadata is not null)
-                {
-                    try
-                    {
-                        metadataJson = e.Metadata.RootElement.GetRawText();
-                    }
-                    finally
-                    {
-                        e.Metadata.Dispose();
-                    }
-                }
+                var metadataJson = ExtractAndDisposeMetadata(e.Metadata);
 
                 events.Add(
                     new BrewSessionTimelineEvent(
@@ -399,19 +371,29 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
                         e.CreatedAt
                     )
                 );
+
+                if (correctionEventKinds.Contains(e.Kind, StringComparer.Ordinal))
+                {
+                    alreadyLoadedCorrectionEvents.Add(
+                        new RawCorrectionEvent(
+                            e.Id,
+                            e.OperationId,
+                            e.Kind,
+                            e.UsageId,
+                            metadataJson,
+                            e.CreatedAt
+                        )
+                    );
+                }
             }
         }
 
-        var usagesQuery = this
-            .unitOfWork.GetTable<BrewIngredientUsageRow>()
-            .AsNoTracking()
-            .Where(u => u.UserId == ownerId && u.BrewSessionId == session.Id);
-
-        if (query.UsageId.HasValue)
-        {
-            var usageId = query.UsageId.Value;
-            usagesQuery = usagesQuery.Where(u => u.Id == usageId);
-        }
+        var usagesQuery = BuildTimelineUsagesQuery(
+            this.unitOfWork.GetTable<BrewIngredientUsageRow>(),
+            ownerId,
+            session.Id,
+            query
+        );
 
         var usageRows = await usagesQuery
             .OrderBy(u => u.CreatedAt)
@@ -438,7 +420,20 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
                         r.IsVoid,
                         r.OccurredAt,
                         r.Notes,
-                        r.CreatedAt
+                        r.CreatedAt,
+                        r.ManufacturerName,
+                        r.CountryOfOrigin,
+                        r.Form,
+                        r.CropYear,
+                        r.AlphaAcidPercent,
+                        r.ColorEbc,
+                        r.ExtractPercent,
+                        r.ExtractBasis,
+                        r.MoisturePercent,
+                        r.ConcentrationPercent,
+                        r.ConcentrationBasis,
+                        r.DensityGPerMl,
+                        r.GrainState
                     ))
                     .ToList(),
                 Allocations = u
@@ -459,10 +454,36 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
             })
             .ToListAsync(cancellationToken);
 
+        var loadedRevisionsById = new Dictionary<Guid, RevisionFact>();
+        var loadedUsageInventoryById = new Dictionary<Guid, Guid?>(usageRows.Count);
+        var revisionOpIds = new HashSet<Guid>();
+        foreach (var u in usageRows)
+        {
+            loadedUsageInventoryById[u.Id] = u.InventoryItemId;
+            foreach (var r in u.Revisions)
+            {
+                loadedRevisionsById[r.RevisionId] = new RevisionFact(
+                    r.RevisionId,
+                    u.Id,
+                    r.OperationId,
+                    r.RevisionNumber,
+                    r.IsVoid
+                );
+                revisionOpIds.Add(r.OperationId);
+            }
+        }
+
+        var correctionsByRevId = await this.LoadRevisionCorrectionsAsync(
+            ownerId,
+            session.Id,
+            revisionOpIds.ToArray(),
+            loadedRevisionsById,
+            loadedUsageInventoryById,
+            alreadyLoadedCorrectionEvents,
+            cancellationToken
+        );
+
         var usageHistory = usageRows
-            .Where(u =>
-                query.IncludeVoidedUsages || (u.Revisions.Count > 0 && !u.Revisions[^1].IsVoid)
-            )
             .Select(u => new BrewSessionUsageHistoryItem(
                 u.Id,
                 u.StockMode,
@@ -470,7 +491,15 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
                 u.CanonicalIngredientId,
                 u.PlanIngredientId,
                 u.ConcurrencyVersion,
-                u.Revisions,
+                u.Revisions.Select(r =>
+                        correctionsByRevId.TryGetValue(r.RevisionId, out var correction)
+                            ? r with
+                            {
+                                Correction = correction,
+                            }
+                            : r
+                    )
+                    .ToArray(),
                 u.Allocations
             ))
             .ToArray();

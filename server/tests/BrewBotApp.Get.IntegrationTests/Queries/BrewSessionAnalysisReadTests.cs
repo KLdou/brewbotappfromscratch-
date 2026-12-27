@@ -333,4 +333,111 @@ public sealed class BrewSessionAnalysisReadTests(PersistentGetFixture fixture)
         session.Recorder.AssertZeroMutations();
         Assert.Empty(session.Context.ChangeTracker.Entries());
     }
+
+    [Fact]
+    [Trait("GetScenario", "sessions.timeline")]
+    public async Task ListSessionTimelineAsync_reads_typed_correction_and_legacy_null_metadata_on_session_analysis_profile()
+    {
+        var session = this.fixture.CreateSession(new TestActor(ReadFixtureIds.OwnerA));
+        var queries = session.GetRequiredService<IBrewSessionAnalysisQueries>();
+
+        // Full timeline for OwnerA Session1
+        var fullRes = await queries.ListSessionTimelineAsync(
+            new BrewSessionTimelineQuery(session1Id)
+        );
+        Assert.True(fullRes.IsSuccess, $"Unexpected error: {fullRes.Error}");
+        var full = fullRes.Value!;
+        Assert.True(full.TotalEvents >= 2);
+        Assert.Contains(full.Events, e => e.EventId == SessionAnalysisFixtureIds.EventV1Correction);
+        Assert.Contains(
+            full.Events,
+            e => e.EventId == SessionAnalysisFixtureIds.EventLegacyCorrection
+        );
+
+        // Late-mapped UsageNullCanonical rev2: v1 correction notes change with reason, color 0, null canonicalAtUseId
+        var lateItem = Assert.Single(
+            full.UsageHistory,
+            u => u.UsageId == SessionAnalysisFixtureIds.UsageNullCanonical
+        );
+        Assert.Equal(2, lateItem.Revisions.Count);
+        var rev1 = lateItem.Revisions[0];
+        var rev2 = lateItem.Revisions[1];
+        Assert.Equal(0m, rev1.ColorEbc);
+        Assert.Equal(0m, rev2.ColorEbc);
+        Assert.Null(rev1.CanonicalAtUseId);
+        Assert.Null(rev2.CanonicalAtUseId);
+        Assert.Equal("Milled", rev1.GrainState);
+        Assert.Equal("Milled", rev2.GrainState);
+        Assert.Null(rev1.Correction);
+
+        Assert.NotNull(rev2.Correction);
+        var corr = rev2.Correction!;
+        Assert.Equal("Correct", corr.Action);
+        Assert.Equal(SessionAnalysisFixtureIds.OpV1CorrectionEvent, corr.OperationId);
+        Assert.Equal(SessionAnalysisFixtureIds.EventV1Correction, corr.EventId);
+        Assert.Equal("Clarified historical mapping note", corr.Reason);
+        Assert.False(corr.ExplicitPlanLineDetach);
+        Assert.Equal(SessionAnalysisFixtureIds.UsageNullCanonical, corr.BeforeUsageId);
+        Assert.Equal(SessionAnalysisFixtureIds.UsageRevNullCanonical, corr.BeforeRevisionId);
+        Assert.Equal(SessionAnalysisFixtureIds.UsageNullCanonical, corr.AfterUsageId);
+        Assert.Equal(SessionAnalysisFixtureIds.UsageRevNullCanonicalV2, corr.AfterRevisionId);
+        Assert.Null(corr.VoidRevisionId);
+        Assert.NotNull(corr.MetadataJson);
+
+        // ExistingCorrectedUsage: legacy null metadata must NOT throw or invent a correction
+        var legacyItem = Assert.Single(
+            full.UsageHistory,
+            u => u.UsageId == SessionAnalysisFixtureIds.ExistingCorrectedUsage
+        );
+        Assert.All(legacyItem.Revisions, r => Assert.Null(r.Correction));
+        var legacyEv = Assert.Single(
+            full.Events,
+            e => e.EventId == SessionAnalysisFixtureIds.EventLegacyCorrection
+        );
+        Assert.Null(legacyEv.MetadataJson);
+
+        // UsageId + EventKinds filtering keeps usage history scoped and events filtered accurately
+        var filteredRes = await queries.ListSessionTimelineAsync(
+            new BrewSessionTimelineQuery(
+                session1Id,
+                UsageId: SessionAnalysisFixtureIds.UsageNullCanonical,
+                EventKinds: ["IngredientUsageCorrected"]
+            )
+        );
+        Assert.True(filteredRes.IsSuccess, $"Unexpected error: {filteredRes.Error}");
+        Assert.Equal(1, filteredRes.Value!.TotalEvents);
+        Assert.Equal(
+            SessionAnalysisFixtureIds.EventV1Correction,
+            Assert.Single(filteredRes.Value.Events).EventId
+        );
+        var filteredItem = Assert.Single(filteredRes.Value.UsageHistory);
+        Assert.Equal(SessionAnalysisFixtureIds.UsageNullCanonical, filteredItem.UsageId);
+        Assert.NotNull(filteredItem.Revisions[1].Correction);
+
+        // IncludeVoidedUsages=false executes SQL pushdown cleanly without errors
+        var nonVoidRes = await queries.ListSessionTimelineAsync(
+            new BrewSessionTimelineQuery(session1Id, IncludeVoidedUsages: false)
+        );
+        Assert.True(nonVoidRes.IsSuccess, $"Unexpected error: {nonVoidRes.Error}");
+
+        // Archive and cross-owner denials
+        var hiddenArchived = await queries.ListSessionTimelineAsync(
+            new BrewSessionTimelineQuery(session4Id)
+        );
+        Assert.False(hiddenArchived.IsSuccess);
+        Assert.Equal(QueryFailureKind.NotFound, hiddenArchived.Error!.Kind);
+
+        var foreignSession = this.fixture.CreateSession(new TestActor(ReadFixtureIds.OwnerB));
+        var foreignQueries = foreignSession.GetRequiredService<IBrewSessionAnalysisQueries>();
+        var foreignRes = await foreignQueries.ListSessionTimelineAsync(
+            new BrewSessionTimelineQuery(session1Id)
+        );
+        Assert.False(foreignRes.IsSuccess);
+        Assert.Equal(QueryFailureKind.NotFound, foreignRes.Error!.Kind);
+
+        session.Recorder.AssertZeroMutations();
+        foreignSession.Recorder.AssertZeroMutations();
+        Assert.Empty(session.Context.ChangeTracker.Entries());
+        Assert.Empty(foreignSession.Context.ChangeTracker.Entries());
+    }
 }

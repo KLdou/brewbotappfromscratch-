@@ -1,3 +1,4 @@
+using System.Text.Json;
 using BrewBotApp.Application.BrewSessions.Models.Queries;
 using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.Application.Persistence;
@@ -698,6 +699,1470 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
         );
         Assert.Equal(QueryFailureKind.NotFound, foreign.Error!.Kind);
         Assert.Equal(0, uow.MeasurementSelectionQueryCount);
+    }
+
+    [Fact]
+    public async Task ListSessionTimelineAsync_projects_full_revision_snapshots_attaches_aa_correction_with_zero_stock_delta_and_isolates_history_from_event_filters()
+    {
+        var uow = new RepositoryTestUnitOfWork();
+        var usageId = Guid.NewGuid();
+        var pkgId = Guid.NewGuid();
+        var planLineId = Guid.NewGuid();
+        var rev1Id = Guid.NewGuid();
+        var rev2Id = Guid.NewGuid();
+        var opRec = Guid.NewGuid();
+        var opCorr = Guid.NewGuid();
+        var evCorrId = Guid.NewGuid();
+        var stepId = Guid.NewGuid();
+
+        RegisterTimelineSession(uow);
+        var rev1 = new BrewUsageRevisionRow
+        {
+            Id = rev1Id,
+            UserId = ownerId,
+            UsageId = usageId,
+            BrewSessionId = sessionId,
+            RevisionNumber = 1,
+            OperationId = opRec,
+            OriginalName = "Cascade Hop",
+            Amount = 20m,
+            Unit = "g",
+            IngredientKind = "Hop",
+            ManufacturerName = "Yakima",
+            CountryOfOrigin = "US",
+            Form = "Pellet",
+            CropYear = 2025,
+            AlphaAcidPercent = 12m,
+            ColorEbc = 0m,
+            ExtractPercent = null,
+            ExtractBasis = null,
+            MoisturePercent = null,
+            ConcentrationPercent = null,
+            ConcentrationBasis = null,
+            DensityGPerMl = null,
+            GrainState = null,
+            Notes = "Initial lot",
+            IsVoid = false,
+            CreatedAt = t0.AddMinutes(5),
+        };
+        var rev2 = new BrewUsageRevisionRow
+        {
+            Id = rev2Id,
+            UserId = ownerId,
+            UsageId = usageId,
+            BrewSessionId = sessionId,
+            RevisionNumber = 2,
+            OperationId = opCorr,
+            OriginalName = "Cascade Hop",
+            Amount = 20m,
+            Unit = "g",
+            IngredientKind = "Hop",
+            ManufacturerName = "Yakima",
+            CountryOfOrigin = "US",
+            Form = "Pellet",
+            CropYear = 2025,
+            AlphaAcidPercent = 14m,
+            ColorEbc = 0m,
+            Notes = "Lab sheet AA",
+            IsVoid = false,
+            CreatedAt = t0.AddMinutes(15),
+        };
+        var alloc = new UsageLedgerAllocationRow
+        {
+            Id = Guid.NewGuid(),
+            UserId = ownerId,
+            UsageId = usageId,
+            InventoryItemId = pkgId,
+            TransactionId = Guid.NewGuid(),
+            OperationId = opRec,
+            LineNumber = 0,
+            ConsumedDelta = 20m,
+            Kind = "StockEffect",
+            CreatedAt = t0.AddMinutes(5),
+        };
+        uow.RegisterTable([rev1, rev2]);
+        uow.RegisterTable([alloc]);
+        uow.RegisterTable([
+            new BrewIngredientUsageRow
+            {
+                Id = usageId,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                PlanIngredientId = planLineId,
+                InventoryItemId = pkgId,
+                StockMode = "Tracked",
+                CurrentRevisionId = rev2Id,
+                ConcurrencyVersion = 2L,
+                CreatedAt = t0.AddMinutes(5),
+                BrewUsageRevisionItems = [rev1, rev2],
+                UsageLedgerAllocationItems = [alloc],
+            },
+        ]);
+        var metadataJson = JsonSerializer.Serialize(
+            new
+            {
+                schemaVersion = 1,
+                action = "Correct",
+                reason = "Adjusted AA from lab sheet",
+                explicitPlanLineDetach = false,
+                before = new
+                {
+                    usageId = usageId.ToString("D"),
+                    revisionId = rev1Id.ToString("D"),
+                    inventoryItemId = pkgId.ToString("D"),
+                    planIngredientId = planLineId.ToString("D"),
+                },
+                after = new
+                {
+                    usageId = usageId.ToString("D"),
+                    revisionId = rev2Id.ToString("D"),
+                    inventoryItemId = pkgId.ToString("D"),
+                    planIngredientId = planLineId.ToString("D"),
+                },
+                voidRevisionId = (string?)null,
+                changes = new { alphaAcidPercent = new { old = 12m, @new = 14m } },
+            }
+        );
+        uow.RegisterTable([
+            new BrewEventRow
+            {
+                Id = evCorrId,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                OperationId = opCorr,
+                Kind = "IngredientUsageCorrected",
+                Description = "Updated AA",
+                UsageId = usageId,
+                Metadata = JsonDocument.Parse(metadataJson),
+                CreatedAt = t0.AddMinutes(15),
+            },
+            // Unrelated event sharing same OperationId must NOT interfere
+            new BrewEventRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                OperationId = opCorr,
+                Kind = "SessionNoteAdded",
+                Description = "Unrelated note",
+                UsageId = null,
+                StepId = stepId,
+                CreatedAt = t0.AddMinutes(16),
+            },
+        ]);
+
+        var repo = new BrewSessionAnalysisReadRepository(uow);
+        // Paginate past events AND filter to unrelated kind/step; history MUST still carry typed correction
+        var page = await repo.ListSessionTimelineAsync(
+            ownerId,
+            new BrewSessionTimelineQuery(
+                sessionId,
+                EventKinds: ["SessionNoteAdded"],
+                StepId: stepId,
+                Offset: 10,
+                Limit: 1
+            )
+        );
+        Assert.True(page.IsSuccess);
+        Assert.Equal(1, page.Value!.TotalEvents);
+        Assert.Empty(page.Value.Events);
+        var item = Assert.Single(page.Value.UsageHistory);
+        Assert.Single(item.LedgerAllocations);
+        Assert.Equal(2, item.Revisions.Count);
+
+        var r1 = item.Revisions[0];
+        var r2 = item.Revisions[1];
+        Assert.Equal(12m, r1.AlphaAcidPercent);
+        Assert.Equal(14m, r2.AlphaAcidPercent);
+        Assert.Equal(0m, r1.ColorEbc);
+        Assert.Null(r1.ExtractPercent);
+        Assert.Equal("Yakima", r1.ManufacturerName);
+        Assert.Equal("US", r1.CountryOfOrigin);
+        Assert.Equal("Pellet", r1.Form);
+        Assert.Equal(2025, r1.CropYear);
+        Assert.Null(r1.Correction);
+
+        Assert.NotNull(r2.Correction);
+        var corr = r2.Correction!;
+        Assert.Equal("Correct", corr.Action);
+        Assert.Equal(opCorr, corr.OperationId);
+        Assert.Equal(evCorrId, corr.EventId);
+        Assert.Equal("Adjusted AA from lab sheet", corr.Reason);
+        Assert.False(corr.ExplicitPlanLineDetach);
+        Assert.Equal(usageId, corr.BeforeUsageId);
+        Assert.Equal(rev1Id, corr.BeforeRevisionId);
+        Assert.Equal(pkgId, corr.BeforeInventoryItemId);
+        Assert.Equal(planLineId, corr.BeforePlanIngredientId);
+        Assert.Equal(usageId, corr.AfterUsageId);
+        Assert.Equal(rev2Id, corr.AfterRevisionId);
+        Assert.Equal(pkgId, corr.AfterInventoryItemId);
+        Assert.Equal(planLineId, corr.AfterPlanIngredientId);
+        Assert.Null(corr.VoidRevisionId);
+        Assert.Equal(metadataJson, corr.MetadataJson);
+    }
+
+    [Fact]
+    public async Task ListSessionTimelineAsync_links_package_swap_on_both_sides_and_filters_old_usage_events_without_broad_operation_or()
+    {
+        var oldUsageId = Guid.NewGuid();
+        var newUsageId = Guid.NewGuid();
+        var oldPkgId = Guid.NewGuid();
+        var newPkgId = Guid.NewGuid();
+        var oldRev1Id = Guid.NewGuid();
+        var oldVoidRevId = Guid.NewGuid();
+        var newRev1Id = Guid.NewGuid();
+        var opRec = Guid.NewGuid();
+        var opSwap = Guid.NewGuid();
+        var evSwapId = Guid.NewGuid();
+        var evUnrelatedSameOp = Guid.NewGuid();
+
+        var swapJson = JsonSerializer.Serialize(
+            new
+            {
+                schemaVersion = 1,
+                action = "PackageSwap",
+                reason = "Switched lot",
+                explicitPlanLineDetach = true,
+                before = new
+                {
+                    usageId = oldUsageId.ToString("D"),
+                    revisionId = oldRev1Id.ToString("D"),
+                    inventoryItemId = oldPkgId.ToString("D"),
+                    planIngredientId = (string?)null,
+                },
+                after = new
+                {
+                    usageId = newUsageId.ToString("D"),
+                    revisionId = newRev1Id.ToString("D"),
+                    inventoryItemId = newPkgId.ToString("D"),
+                    planIngredientId = (string?)null,
+                },
+                voidRevisionId = oldVoidRevId.ToString("D"),
+                changes = new { },
+            }
+        );
+
+        RepositoryTestUnitOfWork BuildSwapUow()
+        {
+            var uow = new RepositoryTestUnitOfWork();
+            RegisterTimelineSession(uow);
+            var oldRev1 = new BrewUsageRevisionRow
+            {
+                Id = oldRev1Id,
+                UserId = ownerId,
+                UsageId = oldUsageId,
+                BrewSessionId = sessionId,
+                RevisionNumber = 1,
+                OperationId = opRec,
+                OriginalName = "Pilsner A",
+                Amount = 1000m,
+                Unit = "g",
+                IngredientKind = "Malt",
+                ExtractPercent = 79m,
+                ExtractBasis = "AsIs",
+                IsVoid = false,
+                CreatedAt = t0.AddMinutes(5),
+            };
+            var oldVoidRev = new BrewUsageRevisionRow
+            {
+                Id = oldVoidRevId,
+                UserId = ownerId,
+                UsageId = oldUsageId,
+                BrewSessionId = sessionId,
+                RevisionNumber = 2,
+                OperationId = opSwap,
+                OriginalName = "Pilsner A",
+                Amount = 0m,
+                Unit = "g",
+                IngredientKind = "Malt",
+                IsVoid = true,
+                CreatedAt = t0.AddMinutes(10),
+            };
+            var newRev1 = new BrewUsageRevisionRow
+            {
+                Id = newRev1Id,
+                UserId = ownerId,
+                UsageId = newUsageId,
+                BrewSessionId = sessionId,
+                RevisionNumber = 1,
+                OperationId = opSwap,
+                OriginalName = "Pilsner B",
+                Amount = 1000m,
+                Unit = "g",
+                IngredientKind = "Malt",
+                ExtractPercent = 81m,
+                ExtractBasis = "DryBasis",
+                MoisturePercent = 4m,
+                IsVoid = false,
+                CreatedAt = t0.AddMinutes(10),
+            };
+            uow.RegisterTable([oldRev1, oldVoidRev, newRev1]);
+            uow.RegisterTable(Array.Empty<UsageLedgerAllocationRow>());
+            uow.RegisterTable([
+                new BrewIngredientUsageRow
+                {
+                    Id = oldUsageId,
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    BrewPlanId = planId,
+                    PlanRevisionId = revId,
+                    InventoryItemId = oldPkgId,
+                    StockMode = "Tracked",
+                    CurrentRevisionId = oldVoidRevId,
+                    ConcurrencyVersion = 2L,
+                    CreatedAt = t0.AddMinutes(5),
+                    BrewUsageRevisionItems = [oldRev1, oldVoidRev],
+                    UsageLedgerAllocationItems = [],
+                },
+                new BrewIngredientUsageRow
+                {
+                    Id = newUsageId,
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    BrewPlanId = planId,
+                    PlanRevisionId = revId,
+                    InventoryItemId = newPkgId,
+                    StockMode = "Tracked",
+                    CurrentRevisionId = newRev1Id,
+                    ConcurrencyVersion = 1L,
+                    CreatedAt = t0.AddMinutes(10),
+                    BrewUsageRevisionItems = [newRev1],
+                    UsageLedgerAllocationItems = [],
+                },
+            ]);
+            uow.RegisterTable([
+                new BrewEventRow
+                {
+                    Id = evSwapId,
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    OperationId = opSwap,
+                    Kind = "IngredientUsagePackageReplaced",
+                    Description = "Replaced package",
+                    UsageId = newUsageId,
+                    Metadata = JsonDocument.Parse(swapJson),
+                    CreatedAt = t0.AddMinutes(10),
+                },
+                new BrewEventRow
+                {
+                    Id = evUnrelatedSameOp,
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    OperationId = opSwap,
+                    Kind = "ActualResultRecalculated",
+                    Description = "Unrelated event sharing opSwap",
+                    UsageId = null,
+                    CreatedAt = t0.AddMinutes(11),
+                },
+            ]);
+            return uow;
+        }
+
+        // Old usage filter includes replacement event (retaining actual newUsageId!), excludes unrelated same-op event
+        var oldPage = await new BrewSessionAnalysisReadRepository(
+            BuildSwapUow()
+        ).ListSessionTimelineAsync(
+            ownerId,
+            new BrewSessionTimelineQuery(sessionId, UsageId: oldUsageId, IncludeVoidedUsages: true)
+        );
+        Assert.True(oldPage.IsSuccess);
+        Assert.Equal(1, oldPage.Value!.TotalEvents);
+        var swapEvOnOld = Assert.Single(oldPage.Value.Events);
+        Assert.Equal(evSwapId, swapEvOnOld.EventId);
+        Assert.Equal(newUsageId, swapEvOnOld.UsageId);
+        Assert.Equal(swapJson, swapEvOnOld.MetadataJson);
+        var oldHistory = Assert.Single(oldPage.Value.UsageHistory);
+        Assert.Equal(oldUsageId, oldHistory.UsageId);
+        var oldVoidCorrection = oldHistory.Revisions[1].Correction;
+        Assert.NotNull(oldVoidCorrection);
+        Assert.Equal("PackageSwap", oldVoidCorrection!.Action);
+        Assert.Equal("Switched lot", oldVoidCorrection.Reason);
+        Assert.True(oldVoidCorrection.ExplicitPlanLineDetach);
+        Assert.Equal(oldUsageId, oldVoidCorrection.BeforeUsageId);
+        Assert.Equal(oldVoidRevId, oldVoidCorrection.VoidRevisionId);
+        Assert.Equal(newUsageId, oldVoidCorrection.AfterUsageId);
+        Assert.Equal(newRev1Id, oldVoidCorrection.AfterRevisionId);
+
+        // New usage filter with IncludeVoidedUsages=false excludes old usage history but STILL attaches swap correction on new revision
+        var newPage = await new BrewSessionAnalysisReadRepository(
+            BuildSwapUow()
+        ).ListSessionTimelineAsync(
+            ownerId,
+            new BrewSessionTimelineQuery(sessionId, UsageId: newUsageId, IncludeVoidedUsages: false)
+        );
+        Assert.True(newPage.IsSuccess);
+        Assert.Equal(1, newPage.Value!.TotalEvents);
+        Assert.Equal(evSwapId, Assert.Single(newPage.Value.Events).EventId);
+        var newHistory = Assert.Single(newPage.Value.UsageHistory);
+        Assert.Equal(newUsageId, newHistory.UsageId);
+        var newRevCorrection = newHistory.Revisions[0].Correction;
+        Assert.NotNull(newRevCorrection);
+        Assert.Equal("PackageSwap", newRevCorrection!.Action);
+        Assert.Equal(oldUsageId, newRevCorrection.BeforeUsageId);
+        Assert.Equal(oldVoidRevId, newRevCorrection.VoidRevisionId);
+        Assert.Equal(newUsageId, newRevCorrection.AfterUsageId);
+        Assert.Equal(newRev1Id, newRevCorrection.AfterRevisionId);
+    }
+
+    [Fact]
+    public async Task ListSessionTimelineAsync_handles_legacy_null_metadata_swap_and_rejects_ambiguous_or_malformed_metadata()
+    {
+        var oldUsageId = Guid.NewGuid();
+        var newUsageId = Guid.NewGuid();
+        var oldRev1Id = Guid.NewGuid();
+        var oldVoidRevId = Guid.NewGuid();
+        var newRev1Id = Guid.NewGuid();
+        var opRec = Guid.NewGuid();
+        var opSwap = Guid.NewGuid();
+        var evSwapId = Guid.NewGuid();
+
+        // 1. Unambiguous legacy swap (Metadata == null)
+        var legacyUow = new RepositoryTestUnitOfWork();
+        RegisterTimelineSession(legacyUow);
+        var oldRev1 = new BrewUsageRevisionRow
+        {
+            Id = oldRev1Id,
+            UserId = ownerId,
+            UsageId = oldUsageId,
+            BrewSessionId = sessionId,
+            RevisionNumber = 1,
+            OperationId = opRec,
+            OriginalName = "Old",
+            Amount = 500m,
+            Unit = "g",
+            IsVoid = false,
+            CreatedAt = t0,
+        };
+        var oldVoidRev = new BrewUsageRevisionRow
+        {
+            Id = oldVoidRevId,
+            UserId = ownerId,
+            UsageId = oldUsageId,
+            BrewSessionId = sessionId,
+            RevisionNumber = 2,
+            OperationId = opSwap,
+            OriginalName = "Old",
+            Amount = 0m,
+            Unit = "g",
+            IsVoid = true,
+            CreatedAt = t0.AddMinutes(5),
+        };
+        var newRev1 = new BrewUsageRevisionRow
+        {
+            Id = newRev1Id,
+            UserId = ownerId,
+            UsageId = newUsageId,
+            BrewSessionId = sessionId,
+            RevisionNumber = 1,
+            OperationId = opSwap,
+            OriginalName = "New",
+            Amount = 500m,
+            Unit = "g",
+            IsVoid = false,
+            CreatedAt = t0.AddMinutes(5),
+        };
+        legacyUow.RegisterTable([oldRev1, oldVoidRev, newRev1]);
+        legacyUow.RegisterTable(Array.Empty<UsageLedgerAllocationRow>());
+        legacyUow.RegisterTable([
+            new BrewIngredientUsageRow
+            {
+                Id = oldUsageId,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                StockMode = "Tracked",
+                CurrentRevisionId = oldVoidRevId,
+                ConcurrencyVersion = 2L,
+                CreatedAt = t0,
+                BrewUsageRevisionItems = [oldRev1, oldVoidRev],
+                UsageLedgerAllocationItems = [],
+            },
+            new BrewIngredientUsageRow
+            {
+                Id = newUsageId,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                StockMode = "Tracked",
+                CurrentRevisionId = newRev1Id,
+                ConcurrencyVersion = 1L,
+                CreatedAt = t0.AddMinutes(5),
+                BrewUsageRevisionItems = [newRev1],
+                UsageLedgerAllocationItems = [],
+            },
+        ]);
+        legacyUow.RegisterTable([
+            new BrewEventRow
+            {
+                Id = evSwapId,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                OperationId = opSwap,
+                Kind = "IngredientUsagePackageReplaced",
+                Description = "Legacy swap reason must not be guessed",
+                UsageId = newUsageId,
+                Metadata = null,
+                CreatedAt = t0.AddMinutes(5),
+            },
+        ]);
+
+        var legacyPage = await new BrewSessionAnalysisReadRepository(
+            legacyUow
+        ).ListSessionTimelineAsync(
+            ownerId,
+            new BrewSessionTimelineQuery(sessionId, UsageId: oldUsageId, IncludeVoidedUsages: true)
+        );
+        Assert.True(legacyPage.IsSuccess);
+        Assert.Equal(evSwapId, Assert.Single(legacyPage.Value!.Events).EventId);
+        var legacyCorr = Assert.Single(legacyPage.Value.UsageHistory).Revisions[1].Correction;
+        Assert.NotNull(legacyCorr);
+        Assert.Equal("PackageSwap", legacyCorr!.Action);
+        Assert.Null(legacyCorr.Reason);
+        Assert.Null(legacyCorr.MetadataJson);
+        Assert.Equal(oldUsageId, legacyCorr.BeforeUsageId);
+        Assert.Equal(oldVoidRevId, legacyCorr.VoidRevisionId);
+        Assert.Equal(newUsageId, legacyCorr.AfterUsageId);
+        Assert.Equal(newRev1Id, legacyCorr.AfterRevisionId);
+
+        // 2. Malformed/unknown schema/wrong action/foreign revision MUST not throw or attach correction
+        var badUow = new RepositoryTestUnitOfWork();
+        RegisterTimelineSession(badUow);
+        var badU = Guid.NewGuid();
+        var badR1 = Guid.NewGuid();
+        var badR2 = Guid.NewGuid();
+        var badR3 = Guid.NewGuid();
+        var badR4 = Guid.NewGuid();
+        var opV2 = Guid.NewGuid();
+        var opWrongAction = Guid.NewGuid();
+        var opForeignRev = Guid.NewGuid();
+        var foreignRev = Guid.NewGuid();
+        var revA = new BrewUsageRevisionRow
+        {
+            Id = badR1,
+            UserId = ownerId,
+            UsageId = badU,
+            BrewSessionId = sessionId,
+            RevisionNumber = 1,
+            OperationId = opRec,
+            OriginalName = "Malt",
+            Amount = 100m,
+            Unit = "g",
+            IsVoid = false,
+            CreatedAt = t0,
+        };
+        var revB = new BrewUsageRevisionRow
+        {
+            Id = badR2,
+            UserId = ownerId,
+            UsageId = badU,
+            BrewSessionId = sessionId,
+            RevisionNumber = 2,
+            OperationId = opV2,
+            OriginalName = "Malt",
+            Amount = 110m,
+            Unit = "g",
+            IsVoid = false,
+            CreatedAt = t0.AddMinutes(1),
+        };
+        var revC = new BrewUsageRevisionRow
+        {
+            Id = badR3,
+            UserId = ownerId,
+            UsageId = badU,
+            BrewSessionId = sessionId,
+            RevisionNumber = 3,
+            OperationId = opWrongAction,
+            OriginalName = "Malt",
+            Amount = 120m,
+            Unit = "g",
+            IsVoid = false,
+            CreatedAt = t0.AddMinutes(2),
+        };
+        var revD = new BrewUsageRevisionRow
+        {
+            Id = badR4,
+            UserId = ownerId,
+            UsageId = badU,
+            BrewSessionId = sessionId,
+            RevisionNumber = 4,
+            OperationId = opForeignRev,
+            OriginalName = "Malt",
+            Amount = 130m,
+            Unit = "g",
+            IsVoid = false,
+            CreatedAt = t0.AddMinutes(3),
+        };
+        badUow.RegisterTable([
+            revA,
+            revB,
+            revC,
+            revD,
+            new BrewUsageRevisionRow
+            {
+                Id = foreignRev,
+                UserId = otherOwnerId,
+                UsageId = badU,
+                BrewSessionId = sessionId,
+                RevisionNumber = 99,
+                OperationId = opForeignRev,
+                OriginalName = "Foreign",
+                Amount = 1m,
+                Unit = "g",
+                IsVoid = false,
+                CreatedAt = t0.AddMinutes(4),
+            },
+        ]);
+        badUow.RegisterTable(Array.Empty<UsageLedgerAllocationRow>());
+        badUow.RegisterTable([
+            new BrewIngredientUsageRow
+            {
+                Id = badU,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                StockMode = "Tracked",
+                CurrentRevisionId = badR4,
+                ConcurrencyVersion = 4L,
+                CreatedAt = t0,
+                BrewUsageRevisionItems = [revA, revB, revC, revD],
+                UsageLedgerAllocationItems = [],
+            },
+        ]);
+        badUow.RegisterTable([
+            new BrewEventRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                OperationId = opV2,
+                Kind = "IngredientUsageCorrected",
+                Description = "Future schema",
+                UsageId = badU,
+                Metadata = JsonDocument.Parse("{\"schemaVersion\":2,\"action\":\"Correct\"}"),
+                CreatedAt = t0.AddMinutes(1),
+            },
+            new BrewEventRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                OperationId = opWrongAction,
+                Kind = "IngredientUsageCorrected",
+                Description = "Mismatched action",
+                UsageId = badU,
+                Metadata = JsonDocument.Parse("{\"schemaVersion\":1,\"action\":\"Void\"}"),
+                CreatedAt = t0.AddMinutes(2),
+            },
+            new BrewEventRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                OperationId = opForeignRev,
+                Kind = "IngredientUsageCorrected",
+                Description = "Foreign revision",
+                UsageId = badU,
+                Metadata = JsonDocument.Parse(
+                    JsonSerializer.Serialize(
+                        new
+                        {
+                            schemaVersion = 1,
+                            action = "Correct",
+                            reason = "Forged",
+                            explicitPlanLineDetach = false,
+                            before = new
+                            {
+                                usageId = badU.ToString("D"),
+                                revisionId = badR3.ToString("D"),
+                            },
+                            after = new
+                            {
+                                usageId = badU.ToString("D"),
+                                revisionId = foreignRev.ToString("D"),
+                            },
+                            voidRevisionId = (string?)null,
+                        }
+                    )
+                ),
+                CreatedAt = t0.AddMinutes(3),
+            },
+        ]);
+        var badPage = await new BrewSessionAnalysisReadRepository(badUow).ListSessionTimelineAsync(
+            ownerId,
+            new BrewSessionTimelineQuery(sessionId)
+        );
+        Assert.True(badPage.IsSuccess);
+        Assert.All(
+            Assert.Single(badPage.Value!.UsageHistory).Revisions,
+            r => Assert.Null(r.Correction)
+        );
+
+        // 3. SQL translation for timeline event UsageId filter and IncludeVoidedUsages=false pushdown
+        var options = new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql("Host=localhost;Database=unused_sql_test;Username=u")
+            .Options;
+        await using var db = new BrewBotDbContext(options);
+        var eventsSql = BrewSessionAnalysisReadRepository
+            .BuildTimelineEventsQuery(
+                db.Set<BrewEventRow>(),
+                db.Set<BrewUsageRevisionRow>(),
+                ownerId,
+                sessionId,
+                new BrewSessionTimelineQuery(sessionId, UsageId: oldUsageId)
+            )
+            .ToQueryString();
+        Assert.Contains("IngredientUsagePackageReplaced", eventsSql, StringComparison.Ordinal);
+        Assert.Contains("brew_usage_revision", eventsSql, StringComparison.Ordinal);
+
+        var usagesSql = BrewSessionAnalysisReadRepository
+            .BuildTimelineUsagesQuery(
+                db.Set<BrewIngredientUsageRow>(),
+                ownerId,
+                sessionId,
+                new BrewSessionTimelineQuery(sessionId, IncludeVoidedUsages: false)
+            )
+            .ToQueryString();
+        Assert.Contains("brew_usage_revision", usagesSql, StringComparison.Ordinal);
+        Assert.Contains("is_void", usagesSql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ListSessionTimelineAsync_c1_enforces_strict_indirect_swap_filter_paging_and_ambiguous_exclusion()
+    {
+        var oldUsageId = Guid.NewGuid();
+        var newUsageId = Guid.NewGuid();
+        var unrelatedUsageId = Guid.NewGuid();
+        var extraVoidUsageId = Guid.NewGuid();
+        var extraNewUsageId = Guid.NewGuid();
+        var oldRev1Id = Guid.NewGuid();
+        var oldVoidId = Guid.NewGuid();
+        var newRev1Id = Guid.NewGuid();
+        var opRec = Guid.NewGuid();
+        var opUnrelatedEv = Guid.NewGuid();
+        var opTwoVoids = Guid.NewGuid();
+        var opTwoReplaces = Guid.NewGuid();
+        var opValidSwap = Guid.NewGuid();
+        var evValidSwap = Guid.NewGuid();
+        var evDirectOld = Guid.NewGuid();
+        var evUnrelatedTarget = Guid.NewGuid();
+        var evTwoVoids = Guid.NewGuid();
+        var evTwoReplaces1 = Guid.NewGuid();
+        var evTwoReplaces2 = Guid.NewGuid();
+
+        var oldUsage2Id = Guid.NewGuid();
+        var oldUsage3Id = Guid.NewGuid();
+
+        var uow = new RepositoryTestUnitOfWork();
+        RegisterTimelineSession(uow);
+        var revs = new[]
+        {
+            MakeTimelineRev(oldRev1Id, oldUsageId, 1, opRec, false, t0),
+            MakeTimelineRev(oldVoidId, oldUsageId, 2, opValidSwap, true, t0.AddMinutes(10)),
+            MakeTimelineRev(newRev1Id, newUsageId, 1, opValidSwap, false, t0.AddMinutes(10)),
+            // Unrelated event op: old usage voided, NO nonvoid rev 1 for unrelatedUsageId
+            MakeTimelineRev(Guid.NewGuid(), oldUsage2Id, 1, opRec, false, t0),
+            MakeTimelineRev(Guid.NewGuid(), oldUsage2Id, 2, opUnrelatedEv, true, t0.AddMinutes(2)),
+            // Two voids op (ambiguous!)
+            MakeTimelineRev(Guid.NewGuid(), oldUsage3Id, 1, opRec, false, t0),
+            MakeTimelineRev(Guid.NewGuid(), oldUsage3Id, 2, opTwoVoids, true, t0.AddMinutes(3)),
+            MakeTimelineRev(Guid.NewGuid(), extraVoidUsageId, 1, opRec, false, t0),
+            MakeTimelineRev(
+                Guid.NewGuid(),
+                extraVoidUsageId,
+                2,
+                opTwoVoids,
+                true,
+                t0.AddMinutes(3)
+            ),
+            MakeTimelineRev(
+                Guid.NewGuid(),
+                extraNewUsageId,
+                1,
+                opTwoVoids,
+                false,
+                t0.AddMinutes(3)
+            ),
+            // Two replacement events op (ambiguous!)
+            MakeTimelineRev(Guid.NewGuid(), oldUsageId, 3, opTwoReplaces, true, t0.AddMinutes(4)),
+            MakeTimelineRev(
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                1,
+                opTwoReplaces,
+                false,
+                t0.AddMinutes(4)
+            ),
+        };
+        uow.RegisterTable(revs);
+        uow.RegisterTable(Array.Empty<UsageLedgerAllocationRow>());
+        uow.RegisterTable([
+            MakeTimelineUsage(oldUsageId, oldVoidId, null, [revs[0], revs[1]]),
+            MakeTimelineUsage(newUsageId, newRev1Id, null, [revs[2]]),
+            MakeTimelineUsage(oldUsage2Id, revs[4].Id, null, [revs[3], revs[4]]),
+            MakeTimelineUsage(oldUsage3Id, revs[6].Id, null, [revs[5], revs[6]]),
+            MakeTimelineUsage(extraVoidUsageId, revs[8].Id, null, [revs[7], revs[8]]),
+            MakeTimelineUsage(extraNewUsageId, revs[9].Id, null, [revs[9]]),
+        ]);
+        uow.RegisterTable([
+            new BrewEventRow
+            {
+                Id = evDirectOld,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                OperationId = opRec,
+                Kind = "IngredientUsageRecorded",
+                Description = "Direct old event",
+                UsageId = oldUsageId,
+                CreatedAt = t0,
+            },
+            new BrewEventRow
+            {
+                Id = evValidSwap,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                OperationId = opValidSwap,
+                Kind = "IngredientUsagePackageReplaced",
+                Description = "Valid swap",
+                UsageId = newUsageId,
+                CreatedAt = t0.AddMinutes(10),
+            },
+            new BrewEventRow
+            {
+                Id = evUnrelatedTarget,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                OperationId = opUnrelatedEv,
+                Kind = "IngredientUsagePackageReplaced",
+                Description = "Unrelated usageId without rev 1",
+                UsageId = unrelatedUsageId,
+                CreatedAt = t0.AddMinutes(2),
+            },
+            new BrewEventRow
+            {
+                Id = evTwoVoids,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                OperationId = opTwoVoids,
+                Kind = "IngredientUsagePackageReplaced",
+                Description = "Two voids in same op",
+                UsageId = extraNewUsageId,
+                CreatedAt = t0.AddMinutes(3),
+            },
+            new BrewEventRow
+            {
+                Id = evTwoReplaces1,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                OperationId = opTwoReplaces,
+                Kind = "IngredientUsagePackageReplaced",
+                Description = "Dup replace 1",
+                UsageId = Guid.NewGuid(),
+                CreatedAt = t0.AddMinutes(4),
+            },
+            new BrewEventRow
+            {
+                Id = evTwoReplaces2,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                OperationId = opTwoReplaces,
+                Kind = "IngredientUsagePackageReplaced",
+                Description = "Dup replace 2",
+                UsageId = Guid.NewGuid(),
+                CreatedAt = t0.AddMinutes(5),
+            },
+        ]);
+
+        var repo = new BrewSessionAnalysisReadRepository(uow);
+
+        // Indirect event with unrelated UsageId lacking initial rev 1 MUST be excluded
+        var unrelatedRes = await repo.ListSessionTimelineAsync(
+            ownerId,
+            new BrewSessionTimelineQuery(sessionId, UsageId: oldUsage2Id)
+        );
+        Assert.True(unrelatedRes.IsSuccess);
+        Assert.Equal(0, unrelatedRes.Value!.TotalEvents);
+        Assert.Empty(unrelatedRes.Value.Events);
+
+        // Ambiguous two-void swap MUST be excluded from indirect filter
+        var twoVoidsRes = await repo.ListSessionTimelineAsync(
+            ownerId,
+            new BrewSessionTimelineQuery(sessionId, UsageId: oldUsage3Id)
+        );
+        Assert.True(twoVoidsRes.IsSuccess);
+        Assert.Equal(0, twoVoidsRes.Value!.TotalEvents);
+        Assert.Empty(twoVoidsRes.Value.Events);
+
+        // Valid oldUsageId: direct event + valid swap only (excludes ambiguous 2-replace op), with Count/Offset/Limit & Kind filter
+        var oldAll = await repo.ListSessionTimelineAsync(
+            ownerId,
+            new BrewSessionTimelineQuery(sessionId, UsageId: oldUsageId, Offset: 1, Limit: 1)
+        );
+        Assert.True(oldAll.IsSuccess);
+        Assert.Equal(2, oldAll.Value!.TotalEvents);
+        Assert.False(oldAll.Value.HasMoreEvents);
+        Assert.Equal(evValidSwap, Assert.Single(oldAll.Value.Events).EventId);
+
+        var oldFilteredKind = await repo.ListSessionTimelineAsync(
+            ownerId,
+            new BrewSessionTimelineQuery(
+                sessionId,
+                UsageId: oldUsageId,
+                EventKinds: ["IngredientUsagePackageReplaced"]
+            )
+        );
+        Assert.True(oldFilteredKind.IsSuccess);
+        Assert.Equal(1, oldFilteredKind.Value!.TotalEvents);
+        Assert.Equal(evValidSwap, Assert.Single(oldFilteredKind.Value.Events).EventId);
+
+        // Old-only void exclusion when no UsageId filter is set
+        var nonVoidOnly = await repo.ListSessionTimelineAsync(
+            ownerId,
+            new BrewSessionTimelineQuery(sessionId, IncludeVoidedUsages: false)
+        );
+        Assert.True(nonVoidOnly.IsSuccess);
+        Assert.Equal(
+            [newUsageId, extraNewUsageId],
+            nonVoidOnly
+                .Value!.UsageHistory.Select(u => u.UsageId)
+                .OrderBy(id => id)
+                .ToArray()
+                .OrderBy(id => id == newUsageId ? 0 : 1)
+                .ToArray()
+        );
+    }
+
+    [Fact]
+    public async Task ListSessionTimelineAsync_c1_legacy_swap_resolves_same_predecessor_from_new_only_filter_and_marks_detach_unknown_and_rejects_ambiguous()
+    {
+        var oldUsageId = Guid.NewGuid();
+        var newUsageId = Guid.NewGuid();
+        var oldRev1Id = Guid.NewGuid();
+        var oldRev2Id = Guid.NewGuid();
+        var oldVoidId = Guid.NewGuid();
+        var newRev1Id = Guid.NewGuid();
+        var opRec = Guid.NewGuid();
+        var opCorr = Guid.NewGuid();
+        var opSwap = Guid.NewGuid();
+        var evSwapId = Guid.NewGuid();
+
+        RepositoryTestUnitOfWork BuildUow(bool includeSecondVoidInOp)
+        {
+            var uow = new RepositoryTestUnitOfWork();
+            RegisterTimelineSession(uow);
+            var oldRev1 = MakeTimelineRev(oldRev1Id, oldUsageId, 1, opRec, false, t0);
+            var oldRev2 = MakeTimelineRev(
+                oldRev2Id,
+                oldUsageId,
+                2,
+                opCorr,
+                false,
+                t0.AddMinutes(2)
+            );
+            var oldVoid = MakeTimelineRev(oldVoidId, oldUsageId, 3, opSwap, true, t0.AddMinutes(5));
+            var newRev1 = MakeTimelineRev(
+                newRev1Id,
+                newUsageId,
+                1,
+                opSwap,
+                false,
+                t0.AddMinutes(5)
+            );
+            var revList = new List<BrewUsageRevisionRow> { oldRev1, oldRev2, oldVoid, newRev1 };
+            var usageList = new List<BrewIngredientUsageRow>
+            {
+                MakeTimelineUsage(oldUsageId, oldVoidId, null, [oldRev1, oldRev2, oldVoid]),
+                MakeTimelineUsage(newUsageId, newRev1Id, null, [newRev1]),
+            };
+            if (includeSecondVoidInOp)
+            {
+                var otherOldId = Guid.NewGuid();
+                var otherVoid = MakeTimelineRev(
+                    Guid.NewGuid(),
+                    otherOldId,
+                    1,
+                    opSwap,
+                    true,
+                    t0.AddMinutes(5)
+                );
+                revList.Add(otherVoid);
+                usageList.Add(MakeTimelineUsage(otherOldId, otherVoid.Id, null, [otherVoid]));
+            }
+
+            uow.RegisterTable(revList);
+            uow.RegisterTable(Array.Empty<UsageLedgerAllocationRow>());
+            uow.RegisterTable(usageList);
+            uow.RegisterTable([
+                new BrewEventRow
+                {
+                    Id = evSwapId,
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    OperationId = opSwap,
+                    Kind = "IngredientUsagePackageReplaced",
+                    Description = "Legacy swap",
+                    UsageId = newUsageId,
+                    Metadata = null,
+                    CreatedAt = t0.AddMinutes(5),
+                },
+            ]);
+            return uow;
+        }
+
+        var oldSide = await new BrewSessionAnalysisReadRepository(
+            BuildUow(false)
+        ).ListSessionTimelineAsync(
+            ownerId,
+            new BrewSessionTimelineQuery(sessionId, UsageId: oldUsageId, IncludeVoidedUsages: true)
+        );
+        var newOnly = await new BrewSessionAnalysisReadRepository(
+            BuildUow(false)
+        ).ListSessionTimelineAsync(
+            ownerId,
+            new BrewSessionTimelineQuery(sessionId, UsageId: newUsageId, IncludeVoidedUsages: false)
+        );
+
+        var oldCorr = Assert.Single(oldSide.Value!.UsageHistory).Revisions[2].Correction!;
+        var newCorr = Assert.Single(newOnly.Value!.UsageHistory).Revisions[0].Correction!;
+        Assert.Equal(oldRev2Id, oldCorr.BeforeRevisionId);
+        Assert.Equal(oldCorr.BeforeRevisionId, newCorr.BeforeRevisionId);
+        Assert.Null(oldCorr.ExplicitPlanLineDetach);
+        Assert.Null(newCorr.ExplicitPlanLineDetach);
+
+        // Truly ambiguous legacy swap (2 void revisions in same op) MUST NOT link on either side
+        var ambigNew = await new BrewSessionAnalysisReadRepository(
+            BuildUow(true)
+        ).ListSessionTimelineAsync(
+            ownerId,
+            new BrewSessionTimelineQuery(sessionId, UsageId: newUsageId, IncludeVoidedUsages: false)
+        );
+        Assert.Null(Assert.Single(ambigNew.Value!.UsageHistory).Revisions[0].Correction);
+    }
+
+    [Fact]
+    public async Task ListSessionTimelineAsync_c1_validates_standalone_void_immediate_successor_immutable_package_contradictory_detach_and_swap_vs_void_conflict()
+    {
+        var pkgA = Guid.NewGuid();
+        var pkgB = Guid.NewGuid();
+        var planOld = Guid.NewGuid();
+        var planNew = Guid.NewGuid();
+        var opRec = Guid.NewGuid();
+
+        // 1. Standalone valid Void + mutable plan link NOT validated against historical metadata
+        var voidUsageId = Guid.NewGuid();
+        var vr1 = Guid.NewGuid();
+        var vr2 = Guid.NewGuid();
+        var opVoid = Guid.NewGuid();
+        var evVoidId = Guid.NewGuid();
+
+        // 2. Non-immediate successor (rev 1 -> rev 3) MUST be rejected
+        var skipUsageId = Guid.NewGuid();
+        var sr1 = Guid.NewGuid();
+        var sr3 = Guid.NewGuid();
+        var opSkip = Guid.NewGuid();
+
+        // 3. Conflicting immutable InventoryItemId MUST be rejected
+        var badPkgUsageId = Guid.NewGuid();
+        var pr1 = Guid.NewGuid();
+        var pr2 = Guid.NewGuid();
+        var opBadPkg = Guid.NewGuid();
+
+        // 4. Contradictory explicitPlanLineDetach=true + non-null after.planIngredientId MUST be rejected
+        var badDetachUsageId = Guid.NewGuid();
+        var dr1 = Guid.NewGuid();
+        var dr2 = Guid.NewGuid();
+        var opBadDetach = Guid.NewGuid();
+
+        // 5. Conflicting PackageSwap + standalone Void on same voidRevId MUST be skipped regardless of event order
+        var conflictOldId = Guid.NewGuid();
+        var conflictNewId = Guid.NewGuid();
+        var cr1 = Guid.NewGuid();
+        var crVoid = Guid.NewGuid();
+        var crNew1 = Guid.NewGuid();
+        var opConflict = Guid.NewGuid();
+
+        RepositoryTestUnitOfWork BuildValidationUow(bool voidEventFirst)
+        {
+            var uow = new RepositoryTestUnitOfWork();
+            RegisterTimelineSession(uow);
+            var revs = new[]
+            {
+                MakeTimelineRev(vr1, voidUsageId, 1, opRec, false, t0),
+                MakeTimelineRev(vr2, voidUsageId, 2, opVoid, true, t0.AddMinutes(1)),
+                MakeTimelineRev(sr1, skipUsageId, 1, opRec, false, t0),
+                MakeTimelineRev(sr3, skipUsageId, 3, opSkip, false, t0.AddMinutes(2)),
+                MakeTimelineRev(pr1, badPkgUsageId, 1, opRec, false, t0),
+                MakeTimelineRev(pr2, badPkgUsageId, 2, opBadPkg, false, t0.AddMinutes(3)),
+                MakeTimelineRev(dr1, badDetachUsageId, 1, opRec, false, t0),
+                MakeTimelineRev(dr2, badDetachUsageId, 2, opBadDetach, false, t0.AddMinutes(4)),
+                MakeTimelineRev(cr1, conflictOldId, 1, opRec, false, t0),
+                MakeTimelineRev(crVoid, conflictOldId, 2, opConflict, true, t0.AddMinutes(5)),
+                MakeTimelineRev(crNew1, conflictNewId, 1, opConflict, false, t0.AddMinutes(5)),
+            };
+            uow.RegisterTable(revs);
+            uow.RegisterTable(Array.Empty<UsageLedgerAllocationRow>());
+            uow.RegisterTable([
+                // Current mutable plan line intentionally changed to planNew (historical before.planIngredientId=planOld still valid!)
+                MakeTimelineUsage(voidUsageId, vr2, pkgA, [revs[0], revs[1]], planNew),
+                MakeTimelineUsage(skipUsageId, sr3, pkgA, [revs[2], revs[3]]),
+                MakeTimelineUsage(badPkgUsageId, pr2, pkgA, [revs[4], revs[5]]),
+                MakeTimelineUsage(badDetachUsageId, dr2, pkgA, [revs[6], revs[7]]),
+                MakeTimelineUsage(conflictOldId, crVoid, pkgA, [revs[8], revs[9]]),
+                MakeTimelineUsage(conflictNewId, crNew1, pkgB, [revs[10]]),
+            ]);
+            var conflictVoidTime = voidEventFirst ? t0.AddMinutes(5) : t0.AddMinutes(6);
+            var conflictSwapTime = voidEventFirst ? t0.AddMinutes(6) : t0.AddMinutes(5);
+            uow.RegisterTable([
+                new BrewEventRow
+                {
+                    Id = evVoidId,
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    OperationId = opVoid,
+                    Kind = "IngredientUsageVoided",
+                    Description = "Standalone void",
+                    UsageId = voidUsageId,
+                    Metadata = JsonDocument.Parse(
+                        JsonSerializer.Serialize(
+                            new
+                            {
+                                schemaVersion = 1,
+                                action = "Void",
+                                reason = "Spilled",
+                                explicitPlanLineDetach = false,
+                                before = new
+                                {
+                                    usageId = voidUsageId.ToString("D"),
+                                    revisionId = vr1.ToString("D"),
+                                    inventoryItemId = pkgA.ToString("D"),
+                                    planIngredientId = planOld.ToString("D"),
+                                },
+                                after = (object?)null,
+                                voidRevisionId = vr2.ToString("D"),
+                                changes = new { },
+                            }
+                        )
+                    ),
+                    CreatedAt = t0.AddMinutes(1),
+                },
+                new BrewEventRow
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    OperationId = opSkip,
+                    Kind = "IngredientUsageCorrected",
+                    Description = "Skipped rev",
+                    UsageId = skipUsageId,
+                    Metadata = JsonDocument.Parse(
+                        JsonSerializer.Serialize(
+                            new
+                            {
+                                schemaVersion = 1,
+                                action = "Correct",
+                                reason = "Jump",
+                                explicitPlanLineDetach = false,
+                                before = new
+                                {
+                                    usageId = skipUsageId.ToString("D"),
+                                    revisionId = sr1.ToString("D"),
+                                    inventoryItemId = pkgA.ToString("D"),
+                                    planIngredientId = (string?)null,
+                                },
+                                after = new
+                                {
+                                    usageId = skipUsageId.ToString("D"),
+                                    revisionId = sr3.ToString("D"),
+                                    inventoryItemId = pkgA.ToString("D"),
+                                    planIngredientId = (string?)null,
+                                },
+                                voidRevisionId = (string?)null,
+                                changes = new { },
+                            }
+                        )
+                    ),
+                    CreatedAt = t0.AddMinutes(2),
+                },
+                new BrewEventRow
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    OperationId = opBadPkg,
+                    Kind = "IngredientUsageCorrected",
+                    Description = "Wrong pkg",
+                    UsageId = badPkgUsageId,
+                    Metadata = JsonDocument.Parse(
+                        JsonSerializer.Serialize(
+                            new
+                            {
+                                schemaVersion = 1,
+                                action = "Correct",
+                                reason = "Forged pkg",
+                                explicitPlanLineDetach = false,
+                                before = new
+                                {
+                                    usageId = badPkgUsageId.ToString("D"),
+                                    revisionId = pr1.ToString("D"),
+                                    inventoryItemId = pkgB.ToString("D"),
+                                    planIngredientId = (string?)null,
+                                },
+                                after = new
+                                {
+                                    usageId = badPkgUsageId.ToString("D"),
+                                    revisionId = pr2.ToString("D"),
+                                    inventoryItemId = pkgB.ToString("D"),
+                                    planIngredientId = (string?)null,
+                                },
+                                voidRevisionId = (string?)null,
+                                changes = new { },
+                            }
+                        )
+                    ),
+                    CreatedAt = t0.AddMinutes(3),
+                },
+                new BrewEventRow
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    OperationId = opBadDetach,
+                    Kind = "IngredientUsageCorrected",
+                    Description = "Contradictory detach",
+                    UsageId = badDetachUsageId,
+                    Metadata = JsonDocument.Parse(
+                        JsonSerializer.Serialize(
+                            new
+                            {
+                                schemaVersion = 1,
+                                action = "Correct",
+                                reason = "Bad detach",
+                                explicitPlanLineDetach = true,
+                                before = new
+                                {
+                                    usageId = badDetachUsageId.ToString("D"),
+                                    revisionId = dr1.ToString("D"),
+                                    inventoryItemId = pkgA.ToString("D"),
+                                    planIngredientId = planOld.ToString("D"),
+                                },
+                                after = new
+                                {
+                                    usageId = badDetachUsageId.ToString("D"),
+                                    revisionId = dr2.ToString("D"),
+                                    inventoryItemId = pkgA.ToString("D"),
+                                    planIngredientId = planNew.ToString("D"),
+                                },
+                                voidRevisionId = (string?)null,
+                                changes = new { },
+                            }
+                        )
+                    ),
+                    CreatedAt = t0.AddMinutes(4),
+                },
+                new BrewEventRow
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    OperationId = opConflict,
+                    Kind = "IngredientUsageVoided",
+                    Description = "Conflicting void",
+                    UsageId = conflictOldId,
+                    Metadata = JsonDocument.Parse(
+                        JsonSerializer.Serialize(
+                            new
+                            {
+                                schemaVersion = 1,
+                                action = "Void",
+                                reason = "Void claim",
+                                explicitPlanLineDetach = false,
+                                before = new
+                                {
+                                    usageId = conflictOldId.ToString("D"),
+                                    revisionId = cr1.ToString("D"),
+                                    inventoryItemId = pkgA.ToString("D"),
+                                    planIngredientId = (string?)null,
+                                },
+                                after = (object?)null,
+                                voidRevisionId = crVoid.ToString("D"),
+                                changes = new { },
+                            }
+                        )
+                    ),
+                    CreatedAt = conflictVoidTime,
+                },
+                new BrewEventRow
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    OperationId = opConflict,
+                    Kind = "IngredientUsagePackageReplaced",
+                    Description = "Conflicting swap",
+                    UsageId = conflictNewId,
+                    Metadata = JsonDocument.Parse(
+                        JsonSerializer.Serialize(
+                            new
+                            {
+                                schemaVersion = 1,
+                                action = "PackageSwap",
+                                reason = "Swap claim",
+                                explicitPlanLineDetach = false,
+                                before = new
+                                {
+                                    usageId = conflictOldId.ToString("D"),
+                                    revisionId = cr1.ToString("D"),
+                                    inventoryItemId = pkgA.ToString("D"),
+                                    planIngredientId = (string?)null,
+                                },
+                                after = new
+                                {
+                                    usageId = conflictNewId.ToString("D"),
+                                    revisionId = crNew1.ToString("D"),
+                                    inventoryItemId = pkgB.ToString("D"),
+                                    planIngredientId = (string?)null,
+                                },
+                                voidRevisionId = crVoid.ToString("D"),
+                                changes = new { },
+                            }
+                        )
+                    ),
+                    CreatedAt = conflictSwapTime,
+                },
+            ]);
+            return uow;
+        }
+
+        foreach (var voidFirst in new[] { true, false })
+        {
+            var page = await new BrewSessionAnalysisReadRepository(
+                BuildValidationUow(voidFirst)
+            ).ListSessionTimelineAsync(ownerId, new BrewSessionTimelineQuery(sessionId));
+            Assert.True(page.IsSuccess);
+            var byUsage = page.Value!.UsageHistory.ToDictionary(u => u.UsageId);
+
+            // Standalone Void accepted even though current mutable plan line changed to planNew
+            var validVoid = byUsage[voidUsageId].Revisions[1].Correction;
+            Assert.NotNull(validVoid);
+            Assert.Equal("Void", validVoid!.Action);
+            Assert.Equal("Spilled", validVoid.Reason);
+            Assert.Equal(planOld, validVoid.BeforePlanIngredientId);
+            Assert.Equal(vr2, validVoid.VoidRevisionId);
+
+            // Invalid links MUST be skipped (raw events preserved)
+            Assert.Null(byUsage[skipUsageId].Revisions[1].Correction);
+            Assert.Null(byUsage[badPkgUsageId].Revisions[1].Correction);
+            Assert.Null(byUsage[badDetachUsageId].Revisions[1].Correction);
+
+            // Conflicting Void + PackageSwap MUST be skipped deterministically in BOTH orders
+            Assert.Null(byUsage[conflictOldId].Revisions[1].Correction);
+            Assert.Null(byUsage[conflictNewId].Revisions[0].Correction);
+            Assert.Contains(
+                page.Value.Events,
+                e => e.Kind == "IngredientUsageVoided" && e.UsageId == conflictOldId
+            );
+            Assert.Contains(
+                page.Value.Events,
+                e => e.Kind == "IngredientUsagePackageReplaced" && e.UsageId == conflictNewId
+            );
+        }
+
+        // SQL translation for strict indirect swap filter and IncludeVoidedUsages=false pushdown
+        var options = new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql("Host=localhost;Database=unused_sql_test;Username=u")
+            .Options;
+        await using var db = new BrewBotDbContext(options);
+        var eventsSql = BrewSessionAnalysisReadRepository
+            .BuildTimelineEventsQuery(
+                db.Set<BrewEventRow>(),
+                db.Set<BrewUsageRevisionRow>(),
+                ownerId,
+                sessionId,
+                new BrewSessionTimelineQuery(sessionId, UsageId: conflictOldId)
+            )
+            .ToQueryString();
+        Assert.Contains("IngredientUsagePackageReplaced", eventsSql, StringComparison.Ordinal);
+        Assert.Contains("brew_usage_revision", eventsSql, StringComparison.Ordinal);
+        Assert.Contains("count", eventsSql, StringComparison.OrdinalIgnoreCase);
+
+        var usagesSql = BrewSessionAnalysisReadRepository
+            .BuildTimelineUsagesQuery(
+                db.Set<BrewIngredientUsageRow>(),
+                ownerId,
+                sessionId,
+                new BrewSessionTimelineQuery(sessionId, IncludeVoidedUsages: false)
+            )
+            .ToQueryString();
+        Assert.Contains("brew_usage_revision", usagesSql, StringComparison.Ordinal);
+        Assert.Contains("is_void", usagesSql, StringComparison.Ordinal);
+    }
+
+    private static BrewUsageRevisionRow MakeTimelineRev(
+        Guid id,
+        Guid usageId,
+        int revNumber,
+        Guid opId,
+        bool isVoid,
+        DateTimeOffset createdAt
+    ) =>
+        new()
+        {
+            Id = id,
+            UserId = ownerId,
+            UsageId = usageId,
+            BrewSessionId = sessionId,
+            RevisionNumber = revNumber,
+            OperationId = opId,
+            OriginalName = "Item",
+            Amount = isVoid ? 0m : 100m,
+            Unit = "g",
+            IsVoid = isVoid,
+            CreatedAt = createdAt,
+        };
+
+    private static BrewIngredientUsageRow MakeTimelineUsage(
+        Guid id,
+        Guid currentRevId,
+        Guid? inventoryItemId,
+        ICollection<BrewUsageRevisionRow> revisions,
+        Guid? planIngredientId = null
+    ) =>
+        new()
+        {
+            Id = id,
+            UserId = ownerId,
+            BrewSessionId = sessionId,
+            BrewPlanId = planId,
+            PlanRevisionId = revId,
+            InventoryItemId = inventoryItemId,
+            PlanIngredientId = planIngredientId,
+            StockMode = inventoryItemId.HasValue ? "Tracked" : "AssumedAvailable",
+            CurrentRevisionId = currentRevId,
+            ConcurrencyVersion = revisions.Count,
+            CreatedAt = t0,
+            BrewUsageRevisionItems = revisions,
+            UsageLedgerAllocationItems = [],
+        };
+
+    private static void RegisterTimelineSession(RepositoryTestUnitOfWork uow)
+    {
+        uow.RegisterTable([
+            new BrewSessionRow
+            {
+                Id = sessionId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                Status = "Brewing",
+                StartedAt = t0,
+                ConcurrencyVersion = 1L,
+            },
+        ]);
+        uow.RegisterTable(Array.Empty<BrewPlanRevisionRow>());
     }
 
     [Fact]
