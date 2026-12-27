@@ -500,24 +500,34 @@ public static class BrewSessionActualForecastCalculator
 
                 if (fermentables.Count > 0)
                 {
-                    var summary = recipeCalculator.CalculateRecipeSummary(
-                        new RecipeSummaryRequest(
-                            TargetVolumeMl: summaryVolumeMl.Value,
-                            Fermentables: fermentables,
-                            HopAdditions: hops,
-                            EfficiencyPercent: effectiveEff,
-                            EfficiencyBasis: effBasisEnum,
-                            EfficiencySource: effAssumptionSource,
-                            KettleLossMl: kettleLossMl,
-                            BoilGravitySg: resolvedInputs.BoilGravitySg,
-                            BoilGravityBrix: resolvedInputs.BoilGravityBrix,
-                            PreBoilVolumeMl: hasSkippedFermentableMass
-                                ? null
-                                : resolvedInputs.PreBoilVolumeMl,
-                            YeastApparentAttenuationPercent: effectiveAttenuation,
-                            IbuMethod: ibuMethodEnum
-                        )
+                    var summaryRequest = new RecipeSummaryRequest(
+                        TargetVolumeMl: summaryVolumeMl.Value,
+                        Fermentables: fermentables,
+                        HopAdditions: hops,
+                        EfficiencyPercent: effectiveEff,
+                        EfficiencyBasis: effBasisEnum,
+                        EfficiencySource: effAssumptionSource,
+                        KettleLossMl: kettleLossMl,
+                        BoilGravitySg: resolvedInputs.BoilGravitySg,
+                        BoilGravityBrix: resolvedInputs.BoilGravityBrix,
+                        PreBoilVolumeMl: hasSkippedFermentableMass
+                            ? null
+                            : resolvedInputs.PreBoilVolumeMl,
+                        YeastApparentAttenuationPercent: effectiveAttenuation,
+                        IbuMethod: ibuMethodEnum
                     );
+                    var summary = recipeCalculator.CalculateRecipeSummary(summaryRequest);
+
+                    if (ShouldRetryWithoutDerivedBoilGravity(summary, summaryRequest))
+                    {
+                        AppendDiagnosticCodes(summary.Errors, diagnostics);
+                        summary = recipeCalculator.CalculateRecipeSummary(
+                            summaryRequest with
+                            {
+                                PreBoilVolumeMl = null,
+                            }
+                        );
+                    }
 
                     AppendAssumptions(
                         summary.Assumptions,
@@ -1186,6 +1196,44 @@ public static class BrewSessionActualForecastCalculator
                 target.Add(diagnostic.Code);
             }
         }
+    }
+
+    private static bool ShouldRetryWithoutDerivedBoilGravity(
+        CalculationResult<RecipeSummaryData> summary,
+        RecipeSummaryRequest request
+    )
+    {
+        if (
+            summary.Data is not null
+            || request.BoilGravitySg.HasValue
+            || request.BoilGravityBrix.HasValue
+            || !request.PreBoilVolumeMl.HasValue
+            || summary.Errors.Count == 0
+        )
+        {
+            return false;
+        }
+
+        foreach (var error in summary.Errors)
+        {
+            if (
+                !string.Equals(
+                    error.Code,
+                    DiagnosticCodes.OutOfRangeGravity,
+                    StringComparison.Ordinal
+                )
+                || !string.Equals(
+                    error.Field,
+                    nameof(RecipeSummaryRequest.BoilGravitySg),
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static decimal? ApplyBitternessResult(
