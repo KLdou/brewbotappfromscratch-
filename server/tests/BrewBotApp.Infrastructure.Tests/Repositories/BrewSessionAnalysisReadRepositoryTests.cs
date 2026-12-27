@@ -2767,6 +2767,9 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
         var decoyBoilId = Guid.NewGuid();
         var parentTempId = Guid.NewGuid();
         var foreignParentStepId = Guid.NewGuid();
+        // Lower ID assigned to the later Position (20) so ordering proves Position wins over ID and insertion order.
+        var ruLaterPosStepId = Guid.Parse("00000000-0000-0000-0000-000000000001");
+        var ruFirstPosStepId = Guid.Parse("00000000-0000-0000-0000-000000000002");
 
         innerUow.RegisterTable([
             new BrewSessionRow
@@ -2869,21 +2872,37 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
                 minT: 76m,
                 maxT: 80m
             ),
-            // Russian child offset 3000 s under Кипячение 3600 s => 600 s
+            // Russian later-position usable candidate (Position 20, lower ID, inserted FIRST) offset 2700 s => 900 s, temp 94 C
             MakePlanStep(
-                Guid.NewGuid(),
+                ruLaterPosStepId,
+                ownerId,
+                planId,
+                revId,
+                position: 20,
+                kind: "Action",
+                name: "Хмель-поздний",
+                parentId: parentRuId,
+                ingId: piRuBoil,
+                duration: null,
+                offset: 2700,
+                minT: 94m,
+                maxT: 94m
+            ),
+            // Russian child offset 3000 s under Кипячение 3600 s => 600 s, temp 98 C (Position 10 wins over Position 20)
+            MakePlanStep(
+                ruFirstPosStepId,
                 ownerId,
                 planId,
                 revId,
                 position: 10,
-                kind: "Addition",
+                kind: "Action",
                 name: "Хмель",
                 parentId: parentRuId,
                 ingId: piRuBoil,
                 duration: null,
                 offset: 3000,
-                minT: null,
-                maxT: null
+                minT: 98m,
+                maxT: 98m
             ),
             // English child offset 3000 s under Boil 3600 s => 600 s
             MakePlanStep(
@@ -2892,7 +2911,7 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
                 planId,
                 revId,
                 position: 11,
-                kind: "Addition",
+                kind: "Action",
                 name: "Hop",
                 parentId: parentEnId,
                 ingId: piEnBoil,
@@ -2908,7 +2927,7 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
                 planId,
                 revId,
                 position: 5,
-                kind: "Addition",
+                kind: "Action",
                 name: "BadFirst",
                 parentId: parentRuId,
                 ingId: piFallback,
@@ -2924,7 +2943,7 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
                 planId,
                 revId,
                 position: 6,
-                kind: "Addition",
+                kind: "Action",
                 name: "GoodSecond",
                 parentId: parentTempId,
                 ingId: piFallback,
@@ -2940,7 +2959,7 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
                 planId,
                 revId,
                 position: 12,
-                kind: "Addition",
+                kind: "Action",
                 name: "Excess",
                 parentId: parentRuId,
                 ingId: piExcessOnly,
@@ -2949,7 +2968,8 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
                 minT: null,
                 maxT: null
             ),
-            // Child pointing to parent in a FOREIGN plan/revision => parent ignored => null
+            // Defensive negative test only (NOT a valid persisted database fixture):
+            // child pointing to parent in a FOREIGN plan/revision => parent ignored => null
             MakePlanStep(
                 foreignParentStepId,
                 ownerId,
@@ -2971,7 +2991,7 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
                 planId,
                 revId,
                 position: 13,
-                kind: "Addition",
+                kind: "Action",
                 name: "ForeignParent",
                 parentId: foreignParentStepId,
                 ingId: piForeignParent,
@@ -2987,7 +3007,7 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
                 planId,
                 revId,
                 position: 14,
-                kind: "Addition",
+                kind: "Action",
                 name: "FullBoil",
                 parentId: parentRuId,
                 ingId: piNoOffset,
@@ -3003,7 +3023,7 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
                 planId,
                 revId,
                 position: 15,
-                kind: "Addition",
+                kind: "Action",
                 name: "Flameout",
                 parentId: parentRuId,
                 ingId: piExplicitZero,
@@ -3072,13 +3092,21 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
         innerUow.RegisterTable(Array.Empty<BrewMeasurementRow>());
         innerUow.RegisterTable(Array.Empty<MeasurementRevisionRow>());
 
+        var steps = innerUow.GetTable<BrewPlanStepRow>();
+        Assert.All(
+            steps.Where(step => step.IngredientId.HasValue),
+            step => Assert.Equal("Action", step.Kind)
+        );
+
         var repo = new BrewSessionAnalysisReadRepository(uow);
         var res = await repo.LoadForecastSourceAsync(ownerId, sessionId, false);
         Assert.True(res.IsSuccess);
         var byId = res.Value!.Usages.ToDictionary(x => x.UsageId);
 
-        // Russian and English parent names yield identical 600 s with NO double subtraction fields
+        // Russian and English parent names yield identical 600 s with NO double subtraction fields;
+        // for piRuBoil, Position 10 (600 s, 98 C) wins over Position 20 (900 s, 94 C, lower ID, inserted first).
         Assert.Equal(600, byId[uRu].PlannedDurationSeconds);
+        Assert.Equal(98m, byId[uRu].PlannedWhirlpoolTemperatureC);
         Assert.Null(byId[uRu].PlannedRelativeOffsetSeconds);
         Assert.Null(byId[uRu].PlannedTotalBoilDurationSeconds);
         Assert.Equal(600, byId[uEn].PlannedDurationSeconds);
@@ -3103,7 +3131,21 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
         // Explicit 0 wins over parent - offset
         Assert.Equal(0, byId[uExplicitZero].PlannedDurationSeconds);
 
-        var steps = innerUow.GetTable<BrewPlanStepRow>();
+        // Swap positions only (without changing registration order) and require 900 s / 94 C for uRu.
+        var firstRuStep = steps.Single(step => step.Id == ruFirstPosStepId);
+        var laterRuStep = steps.Single(step => step.Id == ruLaterPosStepId);
+        (firstRuStep.Position, laterRuStep.Position) = (laterRuStep.Position, firstRuStep.Position);
+        var swapped = await repo.LoadForecastSourceAsync(ownerId, sessionId, false);
+        Assert.True(swapped.IsSuccess);
+        var swappedById = swapped.Value!.Usages.ToDictionary(x => x.UsageId);
+        Assert.Equal(900, swappedById[uRu].PlannedDurationSeconds);
+        Assert.Equal(94m, swappedById[uRu].PlannedWhirlpoolTemperatureC);
+        Assert.Null(swappedById[uRu].PlannedRelativeOffsetSeconds);
+        Assert.Null(swappedById[uRu].PlannedTotalBoilDurationSeconds);
+        Assert.Equal(600, swappedById[uEn].PlannedDurationSeconds);
+        Assert.Null(swappedById[uEn].PlannedRelativeOffsetSeconds);
+        Assert.Null(swappedById[uEn].PlannedTotalBoilDurationSeconds);
+
         steps.Single(step => step.Position == 14).RelativeOffsetSeconds = 3600;
         steps.Single(step => step.Position == 6).TemperatureMaxC = 81.5m;
         var boundary = await repo.LoadForecastSourceAsync(ownerId, sessionId, false);
