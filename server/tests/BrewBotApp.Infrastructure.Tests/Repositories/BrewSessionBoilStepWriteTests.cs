@@ -1,6 +1,5 @@
 using BrewBotApp.Application.BrewSessions;
 using BrewBotApp.Application.Common.Commands;
-using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Repositories;
 
 namespace BrewBotApp.Infrastructure.Tests.Repositories;
@@ -12,26 +11,13 @@ public sealed class BrewSessionBoilStepWriteTests
         IBrewSessionBoilStepConfirmationContext? confirmation = null,
         TimeProvider? clock = null,
         List<long>? capturedLocks = null
-    )
-    {
-        var tp =
-            clock
-            ?? new BrewSessionBoilStepTestData.FixedTimeProvider(
-                BrewSessionBoilStepTestData.BaseNow
-            );
-        var uow = new EfUnitOfWork(session, tp);
-        var db = BrewSessionBoilStepTestData.CreateDummyDbContext(
-            BrewSessionBoilStepTestData.BaseNow,
-            capturedLocks
+    ) =>
+        BrewSessionBoilStepTestData.CreateRepository(
+            session,
+            clock,
+            confirmation,
+            capturedLocks: capturedLocks
         );
-        return new BrewSessionBoilStepWriteRepository(
-            uow,
-            db,
-            confirmation ?? new UnavailableBrewSessionBoilStepConfirmationContext(),
-            BrewSessionBoilStepTestData.CreateRealAutoRecalculator(uow, db),
-            tp
-        );
-    }
 
     [Fact]
     public async Task ChangeBoilStepAsync_set_replace_and_clear_full_lifecycle_preserves_steps_clears_calculation_and_enforces_locks()

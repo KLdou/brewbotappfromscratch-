@@ -505,21 +505,11 @@ public sealed class BrewSessionBoilStepHistoricalPreviewTests
         BrewBotDbContext db,
         IBrewSessionBoilStepConfirmationContext confirmationContext,
         DateTimeOffset now
-    )
-    {
-        var clock = new FixedTimeProvider(now);
-        var uow = new EfUnitOfWork(session, clock);
-        return new BrewSessionBoilStepWriteRepository(
-            uow,
-            db,
-            confirmationContext,
-            BrewSessionBoilStepTestData.CreateRealAutoRecalculator(uow, db),
-            clock
+    ) =>
+        BrewSessionBoilStepTestData.CreateRepository(
+            session,
+            clock: new BrewSessionBoilStepTestData.FixedTimeProvider(now),
+            confirmation: confirmationContext,
+            dbOverride: db
         );
-    }
-
-    private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => utcNow;
-    }
 }

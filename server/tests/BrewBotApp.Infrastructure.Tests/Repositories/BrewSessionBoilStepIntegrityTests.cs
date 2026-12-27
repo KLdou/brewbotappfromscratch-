@@ -19,19 +19,7 @@ public sealed class BrewSessionBoilStepIntegrityTests
         TimeProvider? clock = null,
         IBrewSessionBoilStepConfirmationContext? confirmation = null,
         BrewBotDbContext? dbOverride = null
-    )
-    {
-        var tp = clock ?? new FixedTimeProvider(BaseNow);
-        var uow = new EfUnitOfWork(session, tp);
-        var db = dbOverride ?? CreateDummyDbContext(BaseNow);
-        return new BrewSessionBoilStepWriteRepository(
-            uow,
-            db,
-            confirmation ?? new UnavailableBrewSessionBoilStepConfirmationContext(),
-            CreateRealAutoRecalculator(uow, db),
-            tp
-        );
-    }
+    ) => CreateRepository(session, clock, confirmation, dbOverride);
 
     [Fact]
     public async Task ChangeBoilStepAsync_rejects_empty_CurrentCalculationId_before_preview_or_flush_while_preserving_precedence_and_valid_paths()
@@ -379,6 +367,81 @@ public sealed class BrewSessionBoilStepIntegrityTests
             Assert.Equal(0, session.FlushCount);
             Assert.Equal(0, session.CommitCount);
         }
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("other-session")]
+    [InlineData("other-owner")]
+    public async Task ChangeBoilStepAsync_Clear_with_distinct_target_when_BoilStepId_is_dangling_returns_NotFound_StepId_without_writes(
+        string targetScenario
+    )
+    {
+        var danglingStepId = Guid.Parse("99999999-0000-0000-0000-000000000099");
+        var requestedStepId = Guid.Parse("99999999-0000-0000-0000-000000000088");
+        var session = new BrewSessionBoilStepTestSession();
+        session.Sessions.Add(CreateSession(concurrencyVersion: 4L, boilStepId: danglingStepId));
+
+        if (targetScenario == "other-session")
+        {
+            session.Steps.Add(
+                CreateStep(
+                    requestedStepId,
+                    userId: OwnerId,
+                    sessionId: OtherSessionId,
+                    concurrencyVersion: 2L
+                )
+            );
+            var seeded = Assert.Single(session.Steps, s => s.Id == requestedStepId);
+            Assert.Equal(OwnerId, seeded.UserId);
+            Assert.Equal(OtherSessionId, seeded.BrewSessionId);
+            Assert.Equal(2L, seeded.ConcurrencyVersion);
+        }
+        else if (targetScenario == "other-owner")
+        {
+            session.Steps.Add(
+                CreateStep(
+                    requestedStepId,
+                    userId: OtherOwnerId,
+                    sessionId: SessionId,
+                    concurrencyVersion: 2L
+                )
+            );
+            var seeded = Assert.Single(session.Steps, s => s.Id == requestedStepId);
+            Assert.Equal(OtherOwnerId, seeded.UserId);
+            Assert.Equal(SessionId, seeded.BrewSessionId);
+            Assert.Equal(2L, seeded.ConcurrencyVersion);
+        }
+        else
+        {
+            Assert.DoesNotContain(session.Steps, s => s.Id == requestedStepId);
+        }
+
+        var repo = CreateRepo(session);
+        var res = await repo.ChangeBoilStepAsync(
+            OwnerId,
+            PrepareChange(
+                $"clear-distinct-{targetScenario}",
+                SessionId,
+                4L,
+                "Clear",
+                requestedStepId,
+                2L
+            )
+        );
+
+        Assert.False(res.IsSuccess);
+        Assert.Equal(CommandFailureKind.NotFound, res.Error?.Kind);
+        Assert.Equal("StepId", res.Error?.Field);
+        Assert.Equal(0, session.FlushCount);
+        Assert.Equal(0, session.CommitCount);
+        Assert.Equal(1, session.RollbackCount);
+        Assert.Empty(session.Operations);
+        Assert.Empty(session.Events);
+        Assert.Empty(session.Audits);
+        var currentSession = Assert.Single(session.Sessions);
+        Assert.Equal(danglingStepId, currentSession.BoilStepId);
+        Assert.Equal(4L, currentSession.ConcurrencyVersion);
     }
 
     [Fact]

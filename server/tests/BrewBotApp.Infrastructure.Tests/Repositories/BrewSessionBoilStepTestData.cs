@@ -188,6 +188,34 @@ internal static class BrewSessionBoilStepTestData
         return new BrewBotDbContext(builder.Options, new FixedTimeProvider(utcNow));
     }
 
+    public static BrewSessionBoilStepWriteRepository CreateRepository(
+        BrewSessionBoilStepTestSession session,
+        TimeProvider? clock = null,
+        IBrewSessionBoilStepConfirmationContext? confirmation = null,
+        BrewBotDbContext? dbOverride = null,
+        List<long>? capturedLocks = null
+    )
+    {
+        if (dbOverride is not null && capturedLocks is not null)
+        {
+            throw new ArgumentException(
+                "Pass either dbOverride or capturedLocks, not both.",
+                nameof(capturedLocks)
+            );
+        }
+
+        var tp = clock ?? new FixedTimeProvider(BaseNow);
+        var uow = new EfUnitOfWork(session, tp);
+        var db = dbOverride ?? CreateDummyDbContext(BaseNow, capturedLocks);
+        return new BrewSessionBoilStepWriteRepository(
+            uow,
+            db,
+            confirmation ?? new UnavailableBrewSessionBoilStepConfirmationContext(),
+            CreateRealAutoRecalculator(uow, db),
+            tp
+        );
+    }
+
     public static IBrewActualResultAutoRecalculator CreateRealAutoRecalculator(
         IUnitOfWork uow,
         BrewBotDbContext db
