@@ -266,6 +266,99 @@ public sealed class BrewSessionForecastVolumeTests
         Assert.Contains("MashExtractionRequiresKettleLossForFermenterVolume", result.Diagnostics);
     }
 
+    [Fact]
+    public void Missing_target_volume_reports_TargetVolumeMissing_and_preserves_independent_prediction()
+    {
+        var calc = new BrewRecipeAndBatchCalculator();
+        var source = CreateSource(
+            targetVolumeMl: null,
+            targetVolumeBasis: null,
+            planEfficiencyBasis: "IntoFermenter",
+            planKettleLossMl: 2000m,
+            usages: [CreateMaltUsage(4000m)]
+        );
+
+        var result = BrewSessionActualForecastCalculator.Compute(
+            source,
+            new BrewSessionActualForecastQuery(sessionId),
+            calc
+        );
+
+        Assert.Single(
+            result.Diagnostics,
+            d => string.Equals(d, "TargetVolumeMissing", StringComparison.Ordinal)
+        );
+        Assert.DoesNotContain("TargetVolumeBasisMissing", result.Diagnostics);
+        Assert.DoesNotContain("TargetVolumeNotPositive", result.Diagnostics);
+        Assert.True(result.PredictedIntoFermenterMl > 0m);
+        Assert.NotNull(result.TargetOgSg);
+        Assert.NotNull(result.PredictedColorEbc);
+        Assert.NotNull(result.PredictedFgSg);
+        Assert.NotNull(result.PredictedAbvPercent);
+        Assert.Null(result.OgAtOriginalVolumeSg);
+        Assert.Null(result.OgAtOriginalVolumeBrix);
+        Assert.Null(result.VolumeDeltaFromPlanMl);
+        Assert.Null(result.PlannedTargets.TargetVolumeMl);
+        Assert.Null(result.PlannedTargets.TargetVolumeBasis);
+    }
+
+    [Fact]
+    public void Missing_target_volume_with_no_usages_keeps_NoActualIngredients_early_return_without_TargetVolumeMissing()
+    {
+        var spy = new SpyCalc();
+        var source = CreateSource(
+            targetVolumeMl: null,
+            targetVolumeBasis: null,
+            planEfficiencyBasis: "IntoFermenter",
+            planKettleLossMl: 2000m,
+            usages: []
+        );
+
+        var result = BrewSessionActualForecastCalculator.Compute(
+            source,
+            new BrewSessionActualForecastQuery(sessionId),
+            spy
+        );
+
+        Assert.Contains("NoActualIngredients", result.Diagnostics);
+        Assert.DoesNotContain("TargetVolumeMissing", result.Diagnostics);
+        Assert.Null(spy.LastBatchRequest);
+        Assert.Equal(0, spy.SummaryCallCount);
+        Assert.Null(result.PlannedTargets.TargetVolumeMl);
+        Assert.Null(result.PlannedTargets.TargetVolumeBasis);
+    }
+
+    [Theory]
+    [InlineData("IntoFermenter")]
+    [InlineData("MashExtraction")]
+    public void PostBoil_normalization_passes_normalized_target_to_batch_and_predicted_volume_to_summary(
+        string effBasis
+    )
+    {
+        var spy = new SpyCalc();
+        var source = CreateSource(
+            targetVolumeMl: 22000m,
+            targetVolumeBasis: "PostBoil",
+            planEfficiencyBasis: effBasis,
+            planKettleLossMl: 2000m,
+            usages: [CreateMaltUsage(4000m)]
+        );
+
+        var result = BrewSessionActualForecastCalculator.Compute(
+            source,
+            new BrewSessionActualForecastQuery(sessionId, EfficiencyBasisOverride: effBasis),
+            spy
+        );
+
+        Assert.NotNull(spy.LastBatchRequest);
+        Assert.Equal(20000m, spy.LastBatchRequest.OriginalTargetVolumeMl);
+        Assert.Equal(1, spy.SummaryCallCount);
+        Assert.NotNull(result.PredictedIntoFermenterMl);
+        Assert.True(result.PredictedIntoFermenterMl.Value > 0m);
+        Assert.NotEqual(20000m, result.PredictedIntoFermenterMl.Value);
+        Assert.Equal(result.PredictedIntoFermenterMl.Value, spy.LastSummaryRequest!.TargetVolumeMl);
+    }
+
     private static BrewSessionForecastUsageInput CreateMaltUsage(decimal amountG) =>
         new(
             Guid.NewGuid(),

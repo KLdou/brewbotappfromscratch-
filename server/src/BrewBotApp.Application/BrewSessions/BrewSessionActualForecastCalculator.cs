@@ -615,6 +615,7 @@ public static class BrewSessionActualForecastCalculator
     {
         if (!targetVolumeMl.HasValue)
         {
+            diagnostics.Add("TargetVolumeMissing");
             return null;
         }
 
