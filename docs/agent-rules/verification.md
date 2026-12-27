@@ -27,6 +27,8 @@
 
 ## Build and test execution
 
+- Use test runtime for [read-only code review](review-and-cleanup.md#diff-review).
+  Finish reviewing the change and checking each batch's results before acceptance.
 - Check legacy fixture semantics first. Record logical CPU count, concurrency settings, and elapsed
   time. After final source edit, build the solution once with bare `-m`; run independent test
   projects concurrently with matching config/framework, `--no-build` and
