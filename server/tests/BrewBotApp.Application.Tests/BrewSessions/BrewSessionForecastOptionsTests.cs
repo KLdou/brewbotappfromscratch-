@@ -20,24 +20,31 @@ public sealed class BrewSessionForecastOptionsTests
     [Fact]
     public async Task Forecast_normalizes_whitespace_padded_options_for_calculator_enums_and_canonical_dto_labels()
     {
-        var repo = new SpyAnalysisReadRepo(CreateValidSource(planEfficiencyBasis: "IntoFermenter"));
-        var spyCalc = new BrewSessionForecastCalculatorSpy();
-        var sut = CreateSut(ownerId, repo, spyCalc);
+        var source = CreateValidSource(planEfficiencyBasis: "IntoFermenter");
+        var maltUsageId = source.Usages[0].UsageId;
+        var hopUsageId = source.Usages[1].UsageId;
 
         // Baseline unpadded call
-        var baseline = await sut.ForecastActualCompositionAsync(
+        var (baseline, baselineBatch, baselineSummary) = await ExecuteWithFreshSpyAsync(
+            source,
             new BrewSessionActualForecastQuery(
                 sessionId,
                 EfficiencyBasisOverride: "MashExtraction",
                 IbuMethod: "Rager"
             )
         );
-        Assert.True(baseline.IsSuccess);
-        Assert.Equal(EfficiencyBasis.MashExtraction, spyCalc.LastBatchRequest!.EfficiencyBasis);
-        Assert.Equal(EfficiencyBasis.MashExtraction, spyCalc.LastSummaryRequest!.EfficiencyBasis);
-        Assert.Equal(IbuMethod.Rager, spyCalc.LastSummaryRequest.IbuMethod);
-        Assert.Equal("MashExtraction", baseline.Value!.EffectiveEfficiencyBasis);
-        Assert.Equal("Rager", baseline.Value.IbuMethod);
+        Assert.Equal(EfficiencyBasis.MashExtraction, baselineBatch.EfficiencyBasis);
+        Assert.Equal(EfficiencyBasis.MashExtraction, baselineSummary.EfficiencyBasis);
+        Assert.Equal(IbuMethod.Rager, baselineSummary.IbuMethod);
+        Assert.Equal("MashExtraction", baseline.EffectiveEfficiencyBasis);
+        Assert.Equal("Rager", baseline.IbuMethod);
+        Assert.DoesNotContain(maltUsageId, baseline.ExcludedUsageIds);
+        // Hop is excluded only because CreateValidSource omits boil gravity and pre-boil volume.
+        Assert.Equal([hopUsageId], baseline.ExcludedUsageIds);
+        Assert.Null(baseline.PredictedIbu);
+        Assert.Equal(1, baseline.FermentableUsageCount);
+        Assert.Equal(1, baseline.HopUsageCount);
+        Assert.NotNull(baseline.PredictedIntoFermenterMl);
 
         // Padded with spaces and tabs -> must match baseline enums, DTO labels, and calculated values!
         var paddedQuery = new BrewSessionActualForecastQuery(
@@ -45,48 +52,122 @@ public sealed class BrewSessionForecastOptionsTests
             EfficiencyBasisOverride: " \tMashExtraction\t ",
             IbuMethod: "  Rager \t"
         );
-        var padded = await sut.ForecastActualCompositionAsync(paddedQuery);
-        Assert.True(padded.IsSuccess);
-        Assert.Equal(EfficiencyBasis.MashExtraction, spyCalc.LastBatchRequest!.EfficiencyBasis);
-        Assert.Equal(EfficiencyBasis.MashExtraction, spyCalc.LastSummaryRequest!.EfficiencyBasis);
-        Assert.Equal(IbuMethod.Rager, spyCalc.LastSummaryRequest.IbuMethod);
-        Assert.Equal("MashExtraction", padded.Value!.EffectiveEfficiencyBasis);
-        Assert.Equal("Rager", padded.Value.IbuMethod);
-        Assert.Equal(baseline.Value.TargetOgBrix, padded.Value.TargetOgBrix);
-        Assert.Equal(baseline.Value.PredictedIbu, padded.Value.PredictedIbu);
+        var (padded, paddedBatch, paddedSummary) = await ExecuteWithFreshSpyAsync(
+            source,
+            paddedQuery
+        );
+        Assert.Equal(EfficiencyBasis.MashExtraction, paddedBatch.EfficiencyBasis);
+        Assert.Equal(EfficiencyBasis.MashExtraction, paddedSummary.EfficiencyBasis);
+        Assert.Equal(IbuMethod.Rager, paddedSummary.IbuMethod);
+        Assert.Equal("MashExtraction", padded.EffectiveEfficiencyBasis);
+        Assert.Equal("Rager", padded.IbuMethod);
+        Assert.DoesNotContain(maltUsageId, padded.ExcludedUsageIds);
+        Assert.Equal([hopUsageId], padded.ExcludedUsageIds);
+        Assert.Null(padded.PredictedIbu);
+        Assert.Equal(1, padded.FermentableUsageCount);
+        Assert.Equal(1, padded.HopUsageCount);
+        Assert.NotNull(padded.PredictedIntoFermenterMl);
+        Assert.Equal(baseline.PredictedIntoFermenterMl, padded.PredictedIntoFermenterMl);
+        Assert.Equal(baseline.TargetOgBrix, padded.TargetOgBrix);
         // Caller query object remains immutable
         Assert.Equal(" \tMashExtraction\t ", paddedQuery.EfficiencyBasisOverride);
         Assert.Equal("  Rager \t", paddedQuery.IbuMethod);
 
         // Independent overrides: padded IntoFermenter + null IbuMethod (defaults to Tinseth)
-        var onlyEff = await sut.ForecastActualCompositionAsync(
+        // Same valid source with 1000 ml kettle loss predicts 1000 ml MORE into fermenter than MashExtraction.
+        var (onlyEff, onlyEffBatch, onlyEffSummary) = await ExecuteWithFreshSpyAsync(
+            source,
             new BrewSessionActualForecastQuery(
                 sessionId,
                 EfficiencyBasisOverride: "\tIntoFermenter ",
                 IbuMethod: null
             )
         );
-        Assert.True(onlyEff.IsSuccess);
-        Assert.Equal(EfficiencyBasis.IntoFermenter, spyCalc.LastBatchRequest!.EfficiencyBasis);
-        Assert.Equal(EfficiencyBasis.IntoFermenter, spyCalc.LastSummaryRequest!.EfficiencyBasis);
-        Assert.Equal(IbuMethod.Tinseth, spyCalc.LastSummaryRequest.IbuMethod);
-        Assert.Equal("IntoFermenter", onlyEff.Value!.EffectiveEfficiencyBasis);
-        Assert.Equal("Tinseth", onlyEff.Value.IbuMethod);
+        Assert.Equal(EfficiencyBasis.IntoFermenter, onlyEffBatch.EfficiencyBasis);
+        Assert.Equal(EfficiencyBasis.IntoFermenter, onlyEffSummary.EfficiencyBasis);
+        Assert.Equal(IbuMethod.Tinseth, onlyEffSummary.IbuMethod);
+        Assert.Equal("IntoFermenter", onlyEff.EffectiveEfficiencyBasis);
+        Assert.Equal("Tinseth", onlyEff.IbuMethod);
+        Assert.DoesNotContain(maltUsageId, onlyEff.ExcludedUsageIds);
+        Assert.NotNull(onlyEff.PredictedIntoFermenterMl);
+        Assert.Equal(
+            baseline.PredictedIntoFermenterMl!.Value + 1000m,
+            onlyEff.PredictedIntoFermenterMl!.Value
+        );
 
         // Independent overrides: null EfficiencyBasis (falls back to plan/default) + padded Tinseth
-        var onlyIbu = await sut.ForecastActualCompositionAsync(
+        var (onlyIbu, onlyIbuBatch, onlyIbuSummary) = await ExecuteWithFreshSpyAsync(
+            source,
             new BrewSessionActualForecastQuery(
                 sessionId,
                 EfficiencyBasisOverride: null,
                 IbuMethod: " Tinseth\t"
             )
         );
-        Assert.True(onlyIbu.IsSuccess);
-        Assert.Equal(EfficiencyBasis.IntoFermenter, spyCalc.LastBatchRequest!.EfficiencyBasis);
-        Assert.Equal(EfficiencyBasis.IntoFermenter, spyCalc.LastSummaryRequest!.EfficiencyBasis);
-        Assert.Equal(IbuMethod.Tinseth, spyCalc.LastSummaryRequest.IbuMethod);
-        Assert.Equal("IntoFermenter", onlyIbu.Value!.EffectiveEfficiencyBasis);
-        Assert.Equal("Tinseth", onlyIbu.Value.IbuMethod);
+        Assert.Equal(EfficiencyBasis.IntoFermenter, onlyIbuBatch.EfficiencyBasis);
+        Assert.Equal(EfficiencyBasis.IntoFermenter, onlyIbuSummary.EfficiencyBasis);
+        Assert.Equal(IbuMethod.Tinseth, onlyIbuSummary.IbuMethod);
+        Assert.Equal("IntoFermenter", onlyIbu.EffectiveEfficiencyBasis);
+        Assert.Equal("Tinseth", onlyIbu.IbuMethod);
+        Assert.DoesNotContain(maltUsageId, onlyIbu.ExcludedUsageIds);
+        Assert.Equal(onlyEff.PredictedIntoFermenterMl, onlyIbu.PredictedIntoFermenterMl);
+    }
+
+    [Fact]
+    public async Task Forecast_distinguishes_single_option_overrides_from_plan_defaults()
+    {
+        var intoFermenterPlan = CreateValidSource(planEfficiencyBasis: "IntoFermenter");
+        var mashPlan = CreateValidSource(planEfficiencyBasis: "MashExtraction");
+        var intoFermenterMaltId = intoFermenterPlan.Usages[0].UsageId;
+        var mashMaltId = mashPlan.Usages[0].UsageId;
+
+        // Plan IntoFermenter + padded MashExtraction only -> MashExtraction / Tinseth
+        var (mashOverride, mashOverrideBatch, mashOverrideSummary) = await ExecuteWithFreshSpyAsync(
+            intoFermenterPlan,
+            new BrewSessionActualForecastQuery(
+                sessionId,
+                EfficiencyBasisOverride: " MashExtraction\t",
+                IbuMethod: null
+            )
+        );
+        Assert.Equal(EfficiencyBasis.MashExtraction, mashOverrideBatch.EfficiencyBasis);
+        Assert.Equal(EfficiencyBasis.MashExtraction, mashOverrideSummary.EfficiencyBasis);
+        Assert.Equal(IbuMethod.Tinseth, mashOverrideSummary.IbuMethod);
+        Assert.Equal("MashExtraction", mashOverride.EffectiveEfficiencyBasis);
+        Assert.Equal("Tinseth", mashOverride.IbuMethod);
+        Assert.DoesNotContain(intoFermenterMaltId, mashOverride.ExcludedUsageIds);
+        Assert.NotNull(mashOverride.PredictedIntoFermenterMl);
+
+        // Plan MashExtraction + padded Rager only -> MashExtraction / Rager
+        var (ragerOverride, ragerOverrideBatch, ragerOverrideSummary) =
+            await ExecuteWithFreshSpyAsync(
+                mashPlan,
+                new BrewSessionActualForecastQuery(
+                    sessionId,
+                    EfficiencyBasisOverride: null,
+                    IbuMethod: "\tRager "
+                )
+            );
+        Assert.Equal(EfficiencyBasis.MashExtraction, ragerOverrideBatch.EfficiencyBasis);
+        Assert.Equal(EfficiencyBasis.MashExtraction, ragerOverrideSummary.EfficiencyBasis);
+        Assert.Equal(IbuMethod.Rager, ragerOverrideSummary.IbuMethod);
+        Assert.Equal("MashExtraction", ragerOverride.EffectiveEfficiencyBasis);
+        Assert.Equal("Rager", ragerOverride.IbuMethod);
+        Assert.DoesNotContain(mashMaltId, ragerOverride.ExcludedUsageIds);
+        Assert.Equal(mashOverride.PredictedIntoFermenterMl, ragerOverride.PredictedIntoFermenterMl);
+
+        // Plan MashExtraction without overrides -> MashExtraction / Tinseth
+        var (planDefault, planDefaultBatch, planDefaultSummary) = await ExecuteWithFreshSpyAsync(
+            mashPlan,
+            new BrewSessionActualForecastQuery(sessionId)
+        );
+        Assert.Equal(EfficiencyBasis.MashExtraction, planDefaultBatch.EfficiencyBasis);
+        Assert.Equal(EfficiencyBasis.MashExtraction, planDefaultSummary.EfficiencyBasis);
+        Assert.Equal(IbuMethod.Tinseth, planDefaultSummary.IbuMethod);
+        Assert.Equal("MashExtraction", planDefault.EffectiveEfficiencyBasis);
+        Assert.Equal("Tinseth", planDefault.IbuMethod);
+        Assert.DoesNotContain(mashMaltId, planDefault.ExcludedUsageIds);
+        Assert.Equal(mashOverride.PredictedIntoFermenterMl, planDefault.PredictedIntoFermenterMl);
     }
 
     [Fact]
@@ -127,6 +208,8 @@ public sealed class BrewSessionForecastOptionsTests
         }
 
         Assert.Equal(0, repo.LoadCallCount);
+        Assert.Equal(0, spyCalc.BatchCallCount);
+        Assert.Equal(0, spyCalc.SummaryCallCount);
 
         // Null plan basis + null options fall back to IntoFermenter / Tinseth
         var defaults = await sut.ForecastActualCompositionAsync(
@@ -134,20 +217,23 @@ public sealed class BrewSessionForecastOptionsTests
         );
         Assert.True(defaults.IsSuccess);
         Assert.Equal(1, repo.LoadCallCount);
+        var defaultBatch = Assert.Single(spyCalc.BatchRequests);
+        var defaultSummary = Assert.Single(spyCalc.SummaryRequests);
         Assert.Equal("IntoFermenter", defaults.Value!.EffectiveEfficiencyBasis);
         Assert.Equal("Tinseth", defaults.Value.IbuMethod);
-        Assert.Equal(EfficiencyBasis.IntoFermenter, spyCalc.LastBatchRequest!.EfficiencyBasis);
-        Assert.Equal(EfficiencyBasis.IntoFermenter, spyCalc.LastSummaryRequest!.EfficiencyBasis);
-        Assert.Equal(IbuMethod.Tinseth, spyCalc.LastSummaryRequest.IbuMethod);
+        Assert.Equal(EfficiencyBasis.IntoFermenter, defaultBatch.EfficiencyBasis);
+        Assert.Equal(EfficiencyBasis.IntoFermenter, defaultSummary.EfficiencyBasis);
+        Assert.Equal(IbuMethod.Tinseth, defaultSummary.IbuMethod);
 
-        // Empty usage branch with padded valid options returns canonical DTO labels
+        // Empty usage branch with padded valid options returns canonical DTO labels with zero calculator calls
         var emptyRepo = new SpyAnalysisReadRepo(
             CreateValidSource(planEfficiencyBasis: null) with
             {
                 Usages = [],
             }
         );
-        var emptySut = CreateSut(ownerId, emptyRepo, new BrewSessionForecastCalculatorSpy());
+        var emptySpy = new BrewSessionForecastCalculatorSpy();
+        var emptySut = CreateSut(ownerId, emptyRepo, emptySpy);
         var emptyRes = await emptySut.ForecastActualCompositionAsync(
             new BrewSessionActualForecastQuery(
                 sessionId,
@@ -156,9 +242,31 @@ public sealed class BrewSessionForecastOptionsTests
             )
         );
         Assert.True(emptyRes.IsSuccess);
+        Assert.Equal(0, emptySpy.BatchCallCount);
+        Assert.Equal(0, emptySpy.SummaryCallCount);
         Assert.Equal("MashExtraction", emptyRes.Value!.EffectiveEfficiencyBasis);
         Assert.Equal("Rager", emptyRes.Value.IbuMethod);
         Assert.Contains("NoActualIngredients", emptyRes.Value.Diagnostics);
+    }
+
+    private static async Task<(
+        BrewSessionActualForecast Result,
+        BatchRecalculationRequest BatchRequest,
+        RecipeSummaryRequest SummaryRequest
+    )> ExecuteWithFreshSpyAsync(
+        BrewSessionForecastSourceContext source,
+        BrewSessionActualForecastQuery query
+    )
+    {
+        var repo = new SpyAnalysisReadRepo(source);
+        var spyCalc = new BrewSessionForecastCalculatorSpy();
+        var sut = CreateSut(ownerId, repo, spyCalc);
+        var res = await sut.ForecastActualCompositionAsync(query);
+        Assert.True(res.IsSuccess, $"Unexpected error: {res.Error}");
+        Assert.Equal(1, repo.LoadCallCount);
+        var batchReq = Assert.Single(spyCalc.BatchRequests);
+        var summaryReq = Assert.Single(spyCalc.SummaryRequests);
+        return (res.Value!, batchReq, summaryReq);
     }
 
     private static BrewSessionForecastSourceContext CreateValidSource(
