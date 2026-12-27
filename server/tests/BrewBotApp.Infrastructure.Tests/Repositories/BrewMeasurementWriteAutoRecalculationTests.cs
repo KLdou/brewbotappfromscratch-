@@ -515,17 +515,50 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
     public async Task StageAsync_failure_inside_ChangeSelection_Revise_and_Correct_rolls_back_entire_transaction()
     {
         var failure = new CommandError(CommandFailureKind.InvalidData, "BrewPlanId");
-        var failingRecalculator = CreateFailingRecalculator(failure);
 
-        // 1. ChangeSelection Set failure rolls back (0 commits, 1 rollback, CurrentCalculationId & version unchanged)
+        static void AssertRolledBackDurably<T>(
+            MeasurementAutoRecalcTestSession session,
+            MeasurementSpyWriter spy,
+            MeasurementDurableSnapshot baseline,
+            int flushesBefore,
+            int commitsBefore,
+            int rollbacksBefore,
+            CommandResult<T> result,
+            CommandError expectedError
+        )
+            where T : class
+        {
+            Assert.False(result.IsSuccess);
+            Assert.Equal(expectedError, result.Error);
+            Assert.Equal(1, spy.CallCount);
+            var flushAtEntry = spy.FlushCountAtEntry.Single();
+            Assert.True(flushAtEntry > flushesBefore);
+            Assert.Equal(flushAtEntry, session.FlushCount);
+            Assert.Equal(commitsBefore, session.CommitCount);
+            Assert.Equal(rollbacksBefore + 1, session.RollbackCount);
+            Assert.Null(session.TentativeSnapshot);
+
+            var tentative = spy.TentativeAtEntry.Single()!;
+            Assert.NotEqual(
+                baseline.Sessions.Single(s => s.Id == sessionId).ConcurrencyVersion,
+                tentative.Sessions.Single(s => s.Id == sessionId).ConcurrencyVersion
+            );
+            Assert.True(tentative.Operations.Length > baseline.Operations.Length);
+            Assert.True(tentative.Audits.Length > baseline.Audits.Length);
+            Assert.True(tentative.Events.Length > baseline.Events.Length);
+            AssertSnapshotsEqual(baseline, session.ReadDurableSnapshot());
+        }
+
+        // 1. ChangeSelection Set failure rolls back (shared real UoW/DbContext/AutoRecalculator, failing writer only)
         {
             var session = CreateStandardSession(initialCalcId: null);
-            var repo = CreateRealRepo(
+            using var setupDb = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(baseNow);
+            var setupRepo = CreateRealRepo(
                 session,
                 new UnavailableBrewMeasurementConfirmationContext(),
-                recalcOverride: failingRecalculator
+                dbOverride: setupDb
             );
-            var rec = await repo.RecordAsync(
+            var rec = await setupRepo.RecordAsync(
                 ownerId,
                 BrewMeasurementWriteRepositoryTests.PrepareRecord(
                     "rb-rec-1",
@@ -535,10 +568,21 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
                 )
             );
             Assert.True(rec.IsSuccess);
+            session.SeedDurableBaseline();
+            var baseline = session.ReadDurableSnapshot();
+            var flushesBefore = session.FlushCount;
             var commitsBefore = session.CommitCount;
             var rollbacksBefore = session.RollbackCount;
 
-            var failedSel = await repo.ChangeSelectionAsync(
+            using var failDb = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(baseNow);
+            var (failingRepo, spy) = CreateRepoWithSpyWriter(
+                session,
+                new UnavailableBrewMeasurementConfirmationContext(),
+                failDb,
+                inner: null,
+                failWith: failure
+            );
+            var failedSel = await failingRepo.ChangeSelectionAsync(
                 ownerId,
                 BrewMeasurementWriteSelectionTests.PrepareSelection(
                     "rb-sel-fail",
@@ -550,17 +594,29 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
                     rec.Value.RevisionId!.Value
                 )
             );
-            Assert.False(failedSel.IsSuccess);
-            Assert.Equal(failure, failedSel.Error);
-            Assert.Equal(commitsBefore, session.CommitCount);
-            Assert.Equal(rollbacksBefore + 1, session.RollbackCount);
+            AssertRolledBackDurably(
+                session,
+                spy,
+                baseline,
+                flushesBefore,
+                commitsBefore,
+                rollbacksBefore,
+                failedSel,
+                failure
+            );
+            var tentative = spy.TentativeAtEntry.Single()!;
+            Assert.Contains(
+                tentative.Selections,
+                s => s.Role == "OG" && s.MeasurementId == rec.Value.MeasurementId
+            );
         }
 
-        // 2. Revise selected failure rolls back
+        // 2. Revise selected failure rolls back (preserves real non-null prior calculation)
         {
             var session = CreateStandardSession(initialCalcId: null);
             var conf = new TestBrewMeasurementConfirmationContext();
-            var workingRepo = CreateRealRepo(session, conf);
+            using var setupDb = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(baseNow);
+            var workingRepo = CreateRealRepo(session, conf, dbOverride: setupDb);
             var rec = await workingRepo.RecordAsync(
                 ownerId,
                 BrewMeasurementWriteRepositoryTests.PrepareRecord(
@@ -570,7 +626,8 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
                     MakeSgInput(1.050m, "PostBoil", "BeforeAlcohol")
                 )
             );
-            await workingRepo.ChangeSelectionAsync(
+            Assert.True(rec.IsSuccess);
+            var setOg = await workingRepo.ChangeSelectionAsync(
                 ownerId,
                 BrewMeasurementWriteSelectionTests.PrepareSelection(
                     "rb-sel-2",
@@ -582,6 +639,10 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
                     rec.Value.RevisionId!.Value
                 )
             );
+            Assert.True(setOg.IsSuccess);
+            var priorCalcId = session.Sessions[0].CurrentCalculationId;
+            Assert.NotNull(priorCalcId);
+
             var revObs = BrewMeasurementWriteRepositoryTests.ToReplacement(
                 MakeSgInput(1.055m, "PostBoil", "BeforeAlcohol")
             );
@@ -596,13 +657,14 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
                     revObs
                 )
             );
+            Assert.True(preview.IsSuccess && !preview.Value!.Committed);
             conf.Current = new BrewMeasurementConfirmation(
                 ownerId,
                 "BrewMeasurementRevise",
                 "rb-rev-fail",
                 sessionId,
                 rec.Value.MeasurementId,
-                preview.Value!.Preview!.PreviewHash,
+                preview.Value.Preview!.PreviewHash,
                 preview.Value.Preview.IssuedAtUtc,
                 preview.Value.Preview.ExpiresAtUtc,
                 baseNow,
@@ -610,9 +672,21 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
                 Enumerable.Repeat((byte)0x41, 32).ToArray()
             );
 
-            var failingRepo = CreateRealRepo(session, conf, recalcOverride: failingRecalculator);
+            session.SeedDurableBaseline();
+            var baseline = session.ReadDurableSnapshot();
+            Assert.Equal(priorCalcId, baseline.Sessions.Single().CurrentCalculationId);
+            var flushesBefore = session.FlushCount;
             var commitsBefore = session.CommitCount;
             var rollbacksBefore = session.RollbackCount;
+
+            using var failDb = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(baseNow);
+            var (failingRepo, spy) = CreateRepoWithSpyWriter(
+                session,
+                conf,
+                failDb,
+                inner: null,
+                failWith: failure
+            );
             var failedRev = await failingRepo.ReviseAsync(
                 ownerId,
                 BrewMeasurementWriteRepositoryTests.PrepareRevise(
@@ -625,18 +699,38 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
                     preview.Value.Preview.PreviewHash
                 )
             );
-            Assert.False(failedRev.IsSuccess);
-            Assert.Equal(failure, failedRev.Error);
-            Assert.Equal(commitsBefore, session.CommitCount);
-            Assert.Equal(rollbacksBefore + 1, session.RollbackCount);
+            AssertRolledBackDurably(
+                session,
+                spy,
+                baseline,
+                flushesBefore,
+                commitsBefore,
+                rollbacksBefore,
+                failedRev,
+                failure
+            );
+            var tentative = spy.TentativeAtEntry.Single()!;
+            Assert.True(
+                tentative.MeasurementRevisions.Length > baseline.MeasurementRevisions.Length
+            );
+            Assert.NotEqual(
+                baseline
+                    .Measurements.Single(m => m.Id == rec.Value.MeasurementId)
+                    .CurrentRevisionId,
+                tentative
+                    .Measurements.Single(m => m.Id == rec.Value.MeasurementId)
+                    .CurrentRevisionId
+            );
         }
 
-        // 3. Correct selected (with null CurrentCalculationId so recalc triggers) failure rolls back
+        // 3. Correct selected (with explicit null CurrentCalculationId setup so recalc triggers) failure rolls back
         {
             var session = CreateStandardSession(initialCalcId: null);
+            using var setupDb = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(baseNow);
             var workingRepo = CreateRealRepo(
                 session,
-                new UnavailableBrewMeasurementConfirmationContext()
+                new UnavailableBrewMeasurementConfirmationContext(),
+                dbOverride: setupDb
             );
             var rec = await workingRepo.RecordAsync(
                 ownerId,
@@ -647,7 +741,8 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
                     MakeSgInput(1.050m, "PostBoil", "BeforeAlcohol")
                 )
             );
-            await workingRepo.ChangeSelectionAsync(
+            Assert.True(rec.IsSuccess);
+            var setOg = await workingRepo.ChangeSelectionAsync(
                 ownerId,
                 BrewMeasurementWriteSelectionTests.PrepareSelection(
                     "rb-sel-3",
@@ -659,15 +754,23 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
                     rec.Value.RevisionId!.Value
                 )
             );
+            Assert.True(setOg.IsSuccess);
             session.Sessions[0].CurrentCalculationId = null;
-
-            var failingRepo = CreateRealRepo(
-                session,
-                new UnavailableBrewMeasurementConfirmationContext(),
-                recalcOverride: failingRecalculator
-            );
+            session.SeedDurableBaseline();
+            var baseline = session.ReadDurableSnapshot();
+            Assert.Null(baseline.Sessions.Single().CurrentCalculationId);
+            var flushesBefore = session.FlushCount;
             var commitsBefore = session.CommitCount;
             var rollbacksBefore = session.RollbackCount;
+
+            using var failDb = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(baseNow);
+            var (failingRepo, spy) = CreateRepoWithSpyWriter(
+                session,
+                new UnavailableBrewMeasurementConfirmationContext(),
+                failDb,
+                inner: null,
+                failWith: failure
+            );
             var failedCor = await failingRepo.CorrectAsync(
                 ownerId,
                 BrewMeasurementWriteCorrectionTests.PrepareCorrect(
@@ -678,10 +781,166 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
                     rec.Value.RevisionId.Value
                 )
             );
-            Assert.False(failedCor.IsSuccess);
-            Assert.Equal(failure, failedCor.Error);
+            AssertRolledBackDurably(
+                session,
+                spy,
+                baseline,
+                flushesBefore,
+                commitsBefore,
+                rollbacksBefore,
+                failedCor,
+                failure
+            );
+            var tentative = spy.TentativeAtEntry.Single()!;
+            Assert.True(
+                tentative.MeasurementCorrections.Length > baseline.MeasurementCorrections.Length
+            );
+        }
+    }
+
+    [Fact]
+    public async Task Final_pointer_flush_failure_rolls_back_calculation_and_input_link_while_success_publishes_durably()
+    {
+        var pointerFault = new InvalidOperationException("Simulated pointer flush failure");
+
+        // 1. Real writer flushes new calculation + measurement input, then final pointer flush throws unmapped exception
+        {
+            var session = CreateStandardSession(initialCalcId: null);
+            using var setupDb = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(baseNow);
+            var setupRepo = CreateRealRepo(
+                session,
+                new UnavailableBrewMeasurementConfirmationContext(),
+                dbOverride: setupDb
+            );
+            var rec = await setupRepo.RecordAsync(
+                ownerId,
+                BrewMeasurementWriteRepositoryTests.PrepareRecord(
+                    "pf-rec",
+                    sessionId,
+                    1L,
+                    MakeSgInput(1.050m, "PostBoil", "BeforeAlcohol")
+                )
+            );
+            Assert.True(rec.IsSuccess);
+            session.SeedDurableBaseline();
+            var baseline = session.ReadDurableSnapshot();
+            Assert.Null(baseline.Sessions.Single().CurrentCalculationId);
+            var commitsBefore = session.CommitCount;
+            var rollbacksBefore = session.RollbackCount;
+
+            MeasurementDurableSnapshot? snapshotBeforePointerThrow = null;
+            session.OnFlush = () =>
+            {
+                if (
+                    session.Calculations.Count > baseline.Calculations.Length
+                    && session.Sessions[0].CurrentCalculationId is not null
+                )
+                {
+                    snapshotBeforePointerThrow = session.TentativeSnapshot;
+                    throw pointerFault;
+                }
+            };
+
+            using var failDb = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(baseNow);
+            var (repo, spy) = CreateRealRepoWithForwardingSpy(
+                session,
+                new UnavailableBrewMeasurementConfirmationContext(),
+                failDb
+            );
+
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                repo.ChangeSelectionAsync(
+                    ownerId,
+                    BrewMeasurementWriteSelectionTests.PrepareSelection(
+                        "pf-set-og-fail",
+                        sessionId,
+                        2L,
+                        "OG",
+                        "Set",
+                        rec.Value!.MeasurementId,
+                        rec.Value.RevisionId!.Value
+                    )
+                )
+            );
+
+            Assert.Same(pointerFault, ex);
+            Assert.Equal(1, spy.CallCount);
             Assert.Equal(commitsBefore, session.CommitCount);
             Assert.Equal(rollbacksBefore + 1, session.RollbackCount);
+            Assert.Null(session.TentativeSnapshot);
+
+            // Preceding successful tentative flush had calculation + measurement input, with previous (null) pointer.
+            Assert.NotNull(snapshotBeforePointerThrow);
+            Assert.Single(snapshotBeforePointerThrow!.Calculations);
+            var stagedCalc = snapshotBeforePointerThrow.Calculations[0];
+            Assert.Contains(
+                snapshotBeforePointerThrow.CalculationMeasurementInputs,
+                i =>
+                    i.CalculationId == stagedCalc.Id
+                    && i.Role == "OG"
+                    && i.MeasurementRevisionId == rec.Value!.RevisionId!.Value
+            );
+            Assert.Null(snapshotBeforePointerThrow.Sessions.Single().CurrentCalculationId);
+
+            // Full durable rollback matches baseline.
+            AssertSnapshotsEqual(baseline, session.ReadDurableSnapshot());
+        }
+
+        // 2. Durable success control — same real writer without flush fault publishes calculation, pointer, selection, and input revision
+        {
+            var session = CreateStandardSession(initialCalcId: null);
+            using var db = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(baseNow);
+            var (repo, spy) = CreateRealRepoWithForwardingSpy(
+                session,
+                new UnavailableBrewMeasurementConfirmationContext(),
+                db
+            );
+            var rec = await repo.RecordAsync(
+                ownerId,
+                BrewMeasurementWriteRepositoryTests.PrepareRecord(
+                    "pf-ok-rec",
+                    sessionId,
+                    1L,
+                    MakeSgInput(1.050m, "PostBoil", "BeforeAlcohol")
+                )
+            );
+            Assert.True(rec.IsSuccess);
+            var commitsBefore = session.CommitCount;
+            var rollbacksBefore = session.RollbackCount;
+
+            var setOg = await repo.ChangeSelectionAsync(
+                ownerId,
+                BrewMeasurementWriteSelectionTests.PrepareSelection(
+                    "pf-ok-set-og",
+                    sessionId,
+                    2L,
+                    "OG",
+                    "Set",
+                    rec.Value!.MeasurementId,
+                    rec.Value.RevisionId!.Value
+                )
+            );
+
+            Assert.True(setOg.IsSuccess, $"Unexpected error: {setOg.Error}");
+            Assert.Equal(1, spy.CallCount);
+            Assert.Equal(commitsBefore + 1, session.CommitCount);
+            Assert.Equal(rollbacksBefore, session.RollbackCount);
+            Assert.Null(session.TentativeSnapshot);
+
+            var durable = session.ReadDurableSnapshot();
+            var dSession = durable.Sessions.Single();
+            Assert.Equal(3L, dSession.ConcurrencyVersion);
+            Assert.NotNull(dSession.CurrentCalculationId);
+            var dCalc = Assert.Single(durable.Calculations);
+            Assert.Equal(dSession.CurrentCalculationId.Value, dCalc.Id);
+            Assert.Equal("ActualResult", dCalc.Scope);
+            var dSel = Assert.Single(durable.Selections, s => s.Role == "OG");
+            Assert.Equal(rec.Value.MeasurementId, dSel.MeasurementId);
+            var dInput = Assert.Single(
+                durable.CalculationMeasurementInputs,
+                i => i.CalculationId == dCalc.Id && i.Role == "OG"
+            );
+            Assert.Equal(rec.Value.RevisionId, dInput.MeasurementRevisionId);
         }
     }
 
@@ -857,12 +1116,13 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
     private static BrewMeasurementWriteRepository CreateRealRepo(
         MeasurementAutoRecalcTestSession session,
         IBrewMeasurementConfirmationContext conf,
-        IBrewActualResultAutoRecalculator? recalcOverride = null
+        IBrewActualResultAutoRecalculator? recalcOverride = null,
+        BrewBotDbContext? dbOverride = null
     )
     {
         var clock = new FixedTimeProvider(baseNow);
         var uow = new EfUnitOfWork(session, clock);
-        var db = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(baseNow);
+        var db = dbOverride ?? BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(baseNow);
         var correctionService = new BrewMeasurementCorrectionService(
             new MeasurementCorrectionCalculator(),
             new UnitConversionCalculator()
@@ -879,17 +1139,89 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
         return new BrewMeasurementWriteRepository(uow, db, conf, correctionService, recalc, clock);
     }
 
-    private static IBrewActualResultAutoRecalculator CreateFailingRecalculator(
-        CommandError error
-    ) =>
-        new BrewActualResultAutoRecalculator(
-            new EfUnitOfWork(
-                new MeasurementAutoRecalcTestSession(),
-                new FixedTimeProvider(baseNow)
-            ),
-            BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(baseNow),
-            new FailingWriter(error)
+    private static (
+        BrewMeasurementWriteRepository Repo,
+        MeasurementSpyWriter Spy
+    ) CreateRepoWithSpyWriter(
+        MeasurementAutoRecalcTestSession session,
+        IBrewMeasurementConfirmationContext conf,
+        BrewBotDbContext db,
+        IBrewActualResultWriter? inner,
+        CommandError? failWith
+    )
+    {
+        var clock = new FixedTimeProvider(baseNow);
+        var uow = new EfUnitOfWork(session, clock);
+        var correctionService = new BrewMeasurementCorrectionService(
+            new MeasurementCorrectionCalculator(),
+            new UnitConversionCalculator()
         );
+        var spy = new MeasurementSpyWriter(
+            inner,
+            failWith,
+            () => session.FlushCount,
+            () => session.TentativeSnapshot
+        );
+        var recalc = new BrewActualResultAutoRecalculator(uow, db, spy);
+        return (
+            new BrewMeasurementWriteRepository(uow, db, conf, correctionService, recalc, clock),
+            spy
+        );
+    }
+
+    private static (
+        BrewMeasurementWriteRepository Repo,
+        MeasurementSpyWriter Spy
+    ) CreateRealRepoWithForwardingSpy(
+        MeasurementAutoRecalcTestSession session,
+        IBrewMeasurementConfirmationContext conf,
+        BrewBotDbContext db
+    )
+    {
+        var clock = new FixedTimeProvider(baseNow);
+        var uow = new EfUnitOfWork(session, clock);
+        var correctionService = new BrewMeasurementCorrectionService(
+            new MeasurementCorrectionCalculator(),
+            new UnitConversionCalculator()
+        );
+        var writer = new BrewActualResultWriter(
+            uow,
+            new BrewActualResultCalculator(
+                correctionService,
+                new MeasurementCorrectionCalculator(),
+                new BrewRecipeAndBatchCalculator()
+            )
+        );
+        var spy = new MeasurementSpyWriter(
+            writer,
+            failWith: null,
+            () => session.FlushCount,
+            () => session.TentativeSnapshot
+        );
+        var recalc = new BrewActualResultAutoRecalculator(uow, db, spy);
+        return (
+            new BrewMeasurementWriteRepository(uow, db, conf, correctionService, recalc, clock),
+            spy
+        );
+    }
+
+    private static void AssertSnapshotsEqual(
+        MeasurementDurableSnapshot expected,
+        MeasurementDurableSnapshot actual
+    )
+    {
+        Assert.Equal(expected.Sessions, actual.Sessions);
+        Assert.Equal(expected.Selections, actual.Selections);
+        Assert.Equal(expected.Measurements, actual.Measurements);
+        Assert.Equal(expected.MeasurementRevisions, actual.MeasurementRevisions);
+        Assert.Equal(expected.MeasurementCorrections, actual.MeasurementCorrections);
+        Assert.Equal(expected.Events, actual.Events);
+        Assert.Equal(expected.Operations, actual.Operations);
+        Assert.Equal(expected.Audits, actual.Audits);
+        Assert.Equal(expected.Calculations, actual.Calculations);
+        Assert.Equal(expected.CalculationMeasurementInputs, actual.CalculationMeasurementInputs);
+        Assert.Equal(expected.CalculationUsageInputs, actual.CalculationUsageInputs);
+    }
 
     private sealed class MeasurementAutoRecalcTestSession : IUnitOfWorkSession
     {
@@ -919,6 +1251,97 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
         public int FlushCount { get; private set; }
         public int CommitCount { get; private set; }
         public int RollbackCount { get; private set; }
+        public Action? OnFlush { get; set; }
+        public MeasurementDurableSnapshot? TentativeSnapshot { get; private set; }
+        public MeasurementDurableSnapshot? DurableSnapshot { get; private set; }
+
+        public void SeedDurableBaseline()
+        {
+            this.DurableSnapshot = this.CaptureSnapshot();
+            this.TentativeSnapshot = null;
+        }
+
+        public MeasurementDurableSnapshot ReadDurableSnapshot() =>
+            this.DurableSnapshot ?? this.CaptureSnapshot();
+
+        public MeasurementDurableSnapshot CaptureSnapshot() =>
+            new(
+                this.Sessions.Select(s => new SessionSnap(
+                        s.Id,
+                        s.Status,
+                        s.ConcurrencyVersion,
+                        s.CurrentCalculationId
+                    ))
+                    .OrderBy(s => s.Id)
+                    .ToArray(),
+                this.Selections.Select(s => new SelectionSnap(
+                        s.Id,
+                        s.Role,
+                        s.MeasurementId,
+                        s.ConcurrencyVersion
+                    ))
+                    .OrderBy(s => s.Id)
+                    .ToArray(),
+                this.Measurements.Select(m => new MeasurementSnap(
+                        m.Id,
+                        m.CurrentRevisionId,
+                        m.ConcurrencyVersion
+                    ))
+                    .OrderBy(m => m.Id)
+                    .ToArray(),
+                this.MeasurementRevisions.Select(r => new MeasurementRevSnap(
+                        r.Id,
+                        r.MeasurementId,
+                        r.RevisionNumber,
+                        r.RawValue,
+                        r.IsVoid
+                    ))
+                    .OrderBy(r => r.Id)
+                    .ToArray(),
+                this.MeasurementCorrections.Select(c => new MeasurementCorrSnap(
+                        c.Id,
+                        c.MeasurementRevisionId,
+                        c.State,
+                        c.CorrectedValue,
+                        c.CorrectedUnit
+                    ))
+                    .OrderBy(c => c.Id)
+                    .ToArray(),
+                this.Events.Select(e => new EventSnap(e.Id, e.OperationId, e.Kind, e.StepId))
+                    .OrderBy(e => e.Id)
+                    .ToArray(),
+                this.Operations.Select(o => new OpSnap(o.Id, o.IdempotencyKey, o.Kind, o.Status))
+                    .OrderBy(o => o.Id)
+                    .ToArray(),
+                this.Audits.Select(a => new AuditSnap(a.Id, a.OperationId, a.EntityId, a.Action))
+                    .OrderBy(a => a.Id)
+                    .ToArray(),
+                this.Calculations.Select(c => new CalcSnap(
+                        c.Id,
+                        c.Scope,
+                        c.SessionVersion,
+                        c.Ibu,
+                        c.AbvPercent
+                    ))
+                    .OrderBy(c => c.Id)
+                    .ToArray(),
+                this.CalculationMeasurementInputs.Select(i => new CalcMeasurementInputSnap(
+                        i.CalculationId,
+                        i.MeasurementRevisionId,
+                        i.CorrectionId,
+                        i.Role
+                    ))
+                    .OrderBy(i => i.CalculationId)
+                    .ThenBy(i => i.MeasurementRevisionId)
+                    .ToArray(),
+                this.CalculationUsageInputs.Select(i => new CalcUsageInputSnap(
+                        i.CalculationId,
+                        i.UsageRevisionId
+                    ))
+                    .OrderBy(i => i.CalculationId)
+                    .ThenBy(i => i.UsageRevisionId)
+                    .ToArray()
+            );
 
         public IQueryable<T> GetTable<T>()
             where T : class
@@ -1108,6 +1531,8 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
         public Task BeginAsync(CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            this.DurableSnapshot ??= this.CaptureSnapshot();
+            this.TentativeSnapshot = null;
             return Task.CompletedTask;
         }
 
@@ -1115,7 +1540,9 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             this.FlushCount++;
+            this.OnFlush?.Invoke();
             this.HasPendingChanges = false;
+            this.TentativeSnapshot = this.CaptureSnapshot();
             return Task.CompletedTask;
         }
 
@@ -1123,6 +1550,12 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             this.CommitCount++;
+            if (this.TentativeSnapshot is not null)
+            {
+                this.DurableSnapshot = this.TentativeSnapshot;
+            }
+
+            this.TentativeSnapshot = null;
             return Task.CompletedTask;
         }
 
@@ -1130,6 +1563,7 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
         {
             this.RollbackCount++;
             this.HasPendingChanges = false;
+            this.TentativeSnapshot = null;
             return Task.CompletedTask;
         }
 
@@ -1139,12 +1573,109 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class FailingWriter(CommandError error) : IBrewActualResultWriter
+    private sealed record SessionSnap(
+        Guid Id,
+        string Status,
+        long ConcurrencyVersion,
+        Guid? CurrentCalculationId
+    );
+
+    private sealed record SelectionSnap(
+        Guid Id,
+        string Role,
+        Guid MeasurementId,
+        long ConcurrencyVersion
+    );
+
+    private sealed record MeasurementSnap(
+        Guid Id,
+        Guid? CurrentRevisionId,
+        long ConcurrencyVersion
+    );
+
+    private sealed record MeasurementRevSnap(
+        Guid Id,
+        Guid MeasurementId,
+        int RevisionNumber,
+        decimal RawValue,
+        bool IsVoid
+    );
+
+    private sealed record MeasurementCorrSnap(
+        Guid Id,
+        Guid MeasurementRevisionId,
+        string State,
+        decimal? CorrectedValue,
+        string? CorrectedUnit
+    );
+
+    private sealed record EventSnap(Guid Id, Guid OperationId, string Kind, Guid? StepId);
+
+    private sealed record OpSnap(Guid Id, string IdempotencyKey, string Kind, string Status);
+
+    private sealed record AuditSnap(Guid Id, Guid OperationId, Guid EntityId, string Action);
+
+    private sealed record CalcSnap(
+        Guid Id,
+        string Scope,
+        long? SessionVersion,
+        decimal? Ibu,
+        decimal? AbvPercent
+    );
+
+    private sealed record CalcMeasurementInputSnap(
+        Guid CalculationId,
+        Guid MeasurementRevisionId,
+        Guid? CorrectionId,
+        string? Role
+    );
+
+    private sealed record CalcUsageInputSnap(Guid CalculationId, Guid UsageRevisionId);
+
+    // Snapshot arrays hold fresh scalar record copies (not immutable collections)
+    // with no references to mutable tracked rows or disposable JsonDocuments.
+    private sealed record MeasurementDurableSnapshot(
+        SessionSnap[] Sessions,
+        SelectionSnap[] Selections,
+        MeasurementSnap[] Measurements,
+        MeasurementRevSnap[] MeasurementRevisions,
+        MeasurementCorrSnap[] MeasurementCorrections,
+        EventSnap[] Events,
+        OpSnap[] Operations,
+        AuditSnap[] Audits,
+        CalcSnap[] Calculations,
+        CalcMeasurementInputSnap[] CalculationMeasurementInputs,
+        CalcUsageInputSnap[] CalculationUsageInputs
+    );
+
+    private sealed class MeasurementSpyWriter(
+        IBrewActualResultWriter? inner,
+        CommandError? failWith,
+        Func<int> flushCountReader,
+        Func<MeasurementDurableSnapshot?> tentativeReader
+    ) : IBrewActualResultWriter
     {
+        public int CallCount { get; private set; }
+        public List<int> FlushCountAtEntry { get; } = [];
+        public List<MeasurementDurableSnapshot?> TentativeAtEntry { get; } = [];
+
         public Task<CommandResult<BrewActualResultWriteReceipt>> StageAsync(
             BrewActualResultWriteContext context,
             CancellationToken cancellationToken = default
-        ) => Task.FromResult(CommandResult<BrewActualResultWriteReceipt>.Failure(error));
+        )
+        {
+            this.CallCount++;
+            this.FlushCountAtEntry.Add(flushCountReader());
+            this.TentativeAtEntry.Add(tentativeReader());
+            if (failWith is not null)
+            {
+                return Task.FromResult(
+                    CommandResult<BrewActualResultWriteReceipt>.Failure(failWith)
+                );
+            }
+
+            return inner!.StageAsync(context, cancellationToken);
+        }
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
