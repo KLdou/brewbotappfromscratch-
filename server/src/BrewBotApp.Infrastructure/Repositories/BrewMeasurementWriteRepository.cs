@@ -992,18 +992,30 @@ public sealed partial class BrewMeasurementWriteRepository(
     {
         try
         {
-            await this.unitOfWork.SaveChangesAsync(cancellationToken);
+            await BrewMeasurementFlush.SaveChangesAsync(
+                this.dbContext,
+                this.unitOfWork,
+                cancellationToken
+            );
 
             measurement.CurrentRevisionId = newRevisionId;
             if (!advanceMeasurementVersion)
             {
                 using var suppressed = this.dbContext.SuppressConcurrencyVersionAdvance();
-                await this.unitOfWork.SaveChangesAsync(cancellationToken);
+                await BrewMeasurementFlush.SaveChangesAsync(
+                    this.dbContext,
+                    this.unitOfWork,
+                    cancellationToken
+                );
             }
             else
             {
                 measurement.UpdatedAt = now;
-                await this.unitOfWork.SaveChangesAsync(cancellationToken);
+                await BrewMeasurementFlush.SaveChangesAsync(
+                    this.dbContext,
+                    this.unitOfWork,
+                    cancellationToken
+                );
             }
 
             if (shouldRecalculate)

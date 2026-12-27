@@ -35,7 +35,11 @@ public sealed class BrewActualResultAutoRecalculator(
             session.CurrentCalculationId = null;
             using (this.dbContext.SuppressConcurrencyVersionAdvance())
             {
-                await this.unitOfWork.SaveChangesAsync(cancellationToken);
+                await BrewMeasurementFlush.SaveChangesAsync(
+                    this.dbContext,
+                    this.unitOfWork,
+                    cancellationToken
+                );
             }
 
             return CommandResult<BrewActualResultAutoRecalculationResult>.Success(
@@ -52,13 +56,21 @@ public sealed class BrewActualResultAutoRecalculator(
         }
 
         // Phase 2: Flush new BrewCalculationRow, input links, and corrections before updating CurrentCalculationId.
-        await this.unitOfWork.SaveChangesAsync(cancellationToken);
+        await BrewMeasurementFlush.SaveChangesAsync(
+            this.dbContext,
+            this.unitOfWork,
+            cancellationToken
+        );
 
         // Phase 3: Atomically update CurrentCalculationId without a second ConcurrencyVersion advance.
         session.CurrentCalculationId = stageResult.Value.CalculationId;
         using (this.dbContext.SuppressConcurrencyVersionAdvance())
         {
-            await this.unitOfWork.SaveChangesAsync(cancellationToken);
+            await BrewMeasurementFlush.SaveChangesAsync(
+                this.dbContext,
+                this.unitOfWork,
+                cancellationToken
+            );
         }
 
         return CommandResult<BrewActualResultAutoRecalculationResult>.Success(

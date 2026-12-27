@@ -520,7 +520,11 @@ public sealed partial class BrewMeasurementWriteRepository
     {
         try
         {
-            await this.unitOfWork.SaveChangesAsync(cancellationToken);
+            await BrewMeasurementFlush.SaveChangesAsync(
+                this.dbContext,
+                this.unitOfWork,
+                cancellationToken
+            );
             if (shouldRecalculate)
             {
                 var recalcResult =

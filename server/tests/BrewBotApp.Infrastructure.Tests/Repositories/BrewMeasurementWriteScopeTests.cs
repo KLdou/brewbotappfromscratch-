@@ -994,6 +994,290 @@ public sealed class BrewMeasurementWriteScopeTests
         );
     }
 
+    [Fact]
+    public async Task RecordAsync_with_disabled_AutoDetectChanges_marks_CurrentRevisionId_modified_at_pointer_flush_before_fake_detection()
+    {
+        var db = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(fixedNow);
+        var session = CreateSeededSession(db);
+        session.TrackAddedMeasurements = true;
+        var uow = new EfUnitOfWork(session, new FixedTimeProvider(fixedNow));
+        var repo = new BrewMeasurementWriteRepository(
+            uow,
+            db,
+            new UnavailableBrewMeasurementConfirmationContext(),
+            BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
+            new FixedTimeProvider(fixedNow)
+        );
+
+        var unrelatedEquip = new EquipmentRow
+        {
+            Id = Guid.NewGuid(),
+            UserId = otherOwnerId,
+            Kind = "Kettle",
+            Name = "Unrelated Clean Kettle",
+            OperationalStatus = "Serviceable",
+            CreatedAt = fixedNow,
+            UpdatedAt = fixedNow,
+            ConcurrencyVersion = 1L,
+        };
+        db.Attach(unrelatedEquip);
+        db.ChangeTracker.AutoDetectChangesEnabled = false;
+
+        var probeDetectEvents = 0;
+        var inProbe = false;
+        EventHandler<DetectChangesEventArgs> countProbeDetect = (_, _) =>
+        {
+            if (inProbe)
+            {
+                probeDetectEvents++;
+            }
+        };
+        db.ChangeTracker.DetectingAllChanges += countProbeDetect;
+
+        var observations = new List<RecordFlushObservation>();
+        session.OnBeforeFlushDetect = flushNum =>
+        {
+            inProbe = true;
+            try
+            {
+                var sessionEntry = db
+                    .ChangeTracker.Entries<BrewSessionRow>()
+                    .Single(e => e.Entity.Id == sessionId);
+                var measEntry = db.ChangeTracker.Entries<BrewMeasurementRow>().SingleOrDefault();
+                var revProp = measEntry?.Property(m => m.CurrentRevisionId);
+                observations.Add(
+                    new RecordFlushObservation(
+                        FlushNumber: flushNum,
+                        SessionState: sessionEntry.State,
+                        SessionUpdatedAtModified: sessionEntry
+                            .Property(s => s.UpdatedAt)
+                            .IsModified,
+                        SessionVersion: sessionEntry.Entity.ConcurrencyVersion,
+                        MeasurementState: measEntry?.State,
+                        MeasurementRevIdModified: revProp?.IsModified ?? false,
+                        MeasurementRevIdOriginal: revProp?.OriginalValue,
+                        MeasurementRevIdCurrent: revProp?.CurrentValue
+                    )
+                );
+            }
+            finally
+            {
+                inProbe = false;
+            }
+        };
+
+        CommandResult<BrewBotApp.Application.BrewMeasurements.Models.Results.BrewMeasurementWriteResult> rec;
+        try
+        {
+            rec = await repo.RecordAsync(
+                ownerId,
+                BrewMeasurementWriteRepositoryTests.PrepareRecord(
+                    "autodetect-rec-pointer",
+                    sessionId,
+                    4,
+                    new BrewObservationInput("Density", 1.048m, observedDate, "SG", "Hydrometer")
+                )
+            );
+        }
+        finally
+        {
+            db.ChangeTracker.DetectingAllChanges -= countProbeDetect;
+        }
+
+        Assert.True(rec.IsSuccess && rec.Value!.Committed, $"Record failed: {rec.Error}");
+        Assert.Equal(0, probeDetectEvents);
+        Assert.False(db.ChangeTracker.AutoDetectChangesEnabled);
+        Assert.Equal(3, observations.Count);
+
+        var flush1 = observations[0];
+        Assert.Equal(1, flush1.FlushNumber);
+        Assert.Equal(EntityState.Modified, flush1.SessionState);
+        Assert.True(flush1.SessionUpdatedAtModified);
+        Assert.Equal(EntityState.Added, flush1.MeasurementState);
+        Assert.Null(flush1.MeasurementRevIdCurrent);
+
+        var flush2 = observations[1];
+        Assert.Equal(2, flush2.FlushNumber);
+        Assert.Equal(EntityState.Modified, flush2.MeasurementState);
+        Assert.True(flush2.MeasurementRevIdModified);
+        Assert.Null(flush2.MeasurementRevIdOriginal);
+        Assert.Equal(rec.Value.RevisionId!.Value, flush2.MeasurementRevIdCurrent);
+
+        var flush3 = observations[2];
+        Assert.Equal(3, flush3.FlushNumber);
+        Assert.Equal(EntityState.Unchanged, flush3.MeasurementState);
+        Assert.False(flush3.MeasurementRevIdModified);
+        Assert.Equal(rec.Value.RevisionId!.Value, flush3.MeasurementRevIdCurrent);
+
+        Assert.Equal(5L, session.Sessions[0].ConcurrencyVersion);
+        Assert.Equal(1, session.CommitCount);
+        Assert.Equal(EntityState.Unchanged, db.Entry(unrelatedEquip).State);
+        Assert.Equal("Unrelated Clean Kettle", unrelatedEquip.Name);
+    }
+
+    [Fact]
+    public async Task ChangeSelectionAsync_with_disabled_AutoDetectChanges_marks_CurrentCalculationId_modified_at_pointer_flush_before_fake_detection()
+    {
+        var db = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(fixedNow);
+        var session = CreateSeededSession(db, ogMeasurementId: null, currentCalcId: null);
+        var uow = new EfUnitOfWork(session, new FixedTimeProvider(fixedNow));
+        var repo = new BrewMeasurementWriteRepository(
+            uow,
+            db,
+            new UnavailableBrewMeasurementConfirmationContext(),
+            BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
+            new FixedTimeProvider(fixedNow)
+        );
+
+        var unrelatedEquip = new EquipmentRow
+        {
+            Id = Guid.NewGuid(),
+            UserId = otherOwnerId,
+            Kind = "Kettle",
+            Name = "Unrelated Clean Kettle",
+            OperationalStatus = "Serviceable",
+            CreatedAt = fixedNow,
+            UpdatedAt = fixedNow,
+            ConcurrencyVersion = 1L,
+        };
+        db.Attach(unrelatedEquip);
+        db.ChangeTracker.AutoDetectChangesEnabled = false;
+
+        var probeDetectEvents = 0;
+        var inProbe = false;
+        EventHandler<DetectChangesEventArgs> countProbeDetect = (_, _) =>
+        {
+            if (inProbe)
+            {
+                probeDetectEvents++;
+            }
+        };
+        db.ChangeTracker.DetectingAllChanges += countProbeDetect;
+
+        var observations = new List<SelectionFlushObservation>();
+        session.OnBeforeFlushDetect = flushNum =>
+        {
+            inProbe = true;
+            try
+            {
+                var sessionEntry = db
+                    .ChangeTracker.Entries<BrewSessionRow>()
+                    .Single(e => e.Entity.Id == sessionId);
+                var calcProp = sessionEntry.Property(s => s.CurrentCalculationId);
+                var actualResultIds = session
+                    .Calculations.Where(c =>
+                        string.Equals(c.Scope, "ActualResult", StringComparison.Ordinal)
+                    )
+                    .Select(c => c.Id)
+                    .ToArray();
+                observations.Add(
+                    new SelectionFlushObservation(
+                        FlushNumber: flushNum,
+                        SessionState: sessionEntry.State,
+                        SessionUpdatedAtModified: sessionEntry
+                            .Property(s => s.UpdatedAt)
+                            .IsModified,
+                        SessionVersion: sessionEntry.Entity.ConcurrencyVersion,
+                        CalcIdModified: calcProp.IsModified,
+                        CalcIdOriginal: calcProp.OriginalValue,
+                        CalcIdCurrent: calcProp.CurrentValue,
+                        ActualResultIds: actualResultIds
+                    )
+                );
+            }
+            finally
+            {
+                inProbe = false;
+            }
+        };
+
+        CommandResult<BrewBotApp.Application.BrewMeasurements.Models.Results.BrewMeasurementSelectionResult> sel;
+        try
+        {
+            sel = await repo.ChangeSelectionAsync(
+                ownerId,
+                BrewMeasurementWriteSelectionTests.PrepareSelection(
+                    "autodetect-sel-og-pointer",
+                    sessionId,
+                    4,
+                    "OG",
+                    "Set",
+                    meas1Id,
+                    rev1Id
+                )
+            );
+        }
+        finally
+        {
+            db.ChangeTracker.DetectingAllChanges -= countProbeDetect;
+        }
+
+        Assert.True(sel.IsSuccess && sel.Value!.Committed, $"Selection failed: {sel.Error}");
+        Assert.Equal(5, sel.Value.SessionConcurrencyVersion);
+        Assert.Equal(0, probeDetectEvents);
+        Assert.False(db.ChangeTracker.AutoDetectChangesEnabled);
+        Assert.Equal(4, observations.Count);
+
+        var flush1 = observations[0];
+        Assert.Equal(1, flush1.FlushNumber);
+        Assert.Equal(EntityState.Modified, flush1.SessionState);
+        Assert.True(flush1.SessionUpdatedAtModified);
+        Assert.False(flush1.CalcIdModified);
+        Assert.Null(flush1.CalcIdCurrent);
+        Assert.Empty(flush1.ActualResultIds);
+
+        var flush2 = observations[1];
+        Assert.Equal(2, flush2.FlushNumber);
+        Assert.False(flush2.CalcIdModified);
+        Assert.Null(flush2.CalcIdCurrent);
+        var newCalcId = Assert.Single(flush2.ActualResultIds);
+
+        var flush3 = observations[2];
+        Assert.Equal(3, flush3.FlushNumber);
+        Assert.Equal(EntityState.Modified, flush3.SessionState);
+        Assert.True(flush3.CalcIdModified);
+        Assert.Null(flush3.CalcIdOriginal);
+        Assert.Equal(newCalcId, flush3.CalcIdCurrent);
+        Assert.Equal(5L, flush3.SessionVersion);
+
+        var flush4 = observations[3];
+        Assert.Equal(4, flush4.FlushNumber);
+        Assert.Equal(EntityState.Unchanged, flush4.SessionState);
+        Assert.False(flush4.CalcIdModified);
+        Assert.Equal(newCalcId, flush4.CalcIdCurrent);
+        Assert.Equal(5L, flush4.SessionVersion);
+
+        Assert.Equal(5L, session.Sessions[0].ConcurrencyVersion);
+        Assert.Equal(newCalcId, session.Sessions[0].CurrentCalculationId);
+        Assert.Equal(1, session.CommitCount);
+        Assert.Equal(EntityState.Unchanged, db.Entry(unrelatedEquip).State);
+        Assert.Equal("Unrelated Clean Kettle", unrelatedEquip.Name);
+    }
+
+    private sealed record RecordFlushObservation(
+        int FlushNumber,
+        EntityState SessionState,
+        bool SessionUpdatedAtModified,
+        long SessionVersion,
+        EntityState? MeasurementState,
+        bool MeasurementRevIdModified,
+        Guid? MeasurementRevIdOriginal,
+        Guid? MeasurementRevIdCurrent
+    );
+
+    private sealed record SelectionFlushObservation(
+        int FlushNumber,
+        EntityState SessionState,
+        bool SessionUpdatedAtModified,
+        long SessionVersion,
+        bool CalcIdModified,
+        Guid? CalcIdOriginal,
+        Guid? CalcIdCurrent,
+        Guid[] ActualResultIds
+    );
+
     private static IdentityMapUnitOfWorkSession CreateSeededSession(
         BrewBotDbContext db,
         Guid? ogMeasurementId = null,
@@ -1179,6 +1463,8 @@ public sealed class BrewMeasurementWriteScopeTests
 
         public bool HasQueryFault { get; set; }
         public bool HasPendingChanges { get; private set; }
+        public bool TrackAddedMeasurements { get; set; }
+        public Action<int>? OnBeforeFlushDetect { get; set; }
         public int BeginCount { get; private set; }
         public int FlushCount { get; private set; }
         public int CommitCount { get; private set; }
@@ -1464,6 +1750,10 @@ public sealed class BrewMeasurementWriteScopeTests
                     break;
                 case BrewMeasurementRow m:
                     this.Measurements.Add(m);
+                    if (this.TrackAddedMeasurements)
+                    {
+                        db.Add(m);
+                    }
                     break;
                 case MeasurementRevisionRow rev:
                     this.Revisions.Add(rev);
@@ -1528,20 +1818,31 @@ public sealed class BrewMeasurementWriteScopeTests
             cancellationToken.ThrowIfCancellationRequested();
             this.FlushCount++;
             this.HasPendingChanges = false;
+            this.OnBeforeFlushDetect?.Invoke(this.FlushCount);
             db.ChangeTracker.DetectChanges();
             foreach (var entry in db.ChangeTracker.Entries().ToList())
             {
                 if (
                     entry.Entity is BrewSessionRow trackedSession
                     && entry.State == EntityState.Modified
-                    && entry.Property(nameof(BrewSessionRow.UpdatedAt)).IsModified
                 )
                 {
-                    trackedSession.ConcurrencyVersion++;
                     var backing = this.Sessions.FirstOrDefault(s => s.Id == trackedSession.Id);
-                    if (backing is not null)
+                    if (entry.Property(nameof(BrewSessionRow.UpdatedAt)).IsModified)
                     {
-                        backing.ConcurrencyVersion = trackedSession.ConcurrencyVersion;
+                        trackedSession.ConcurrencyVersion++;
+                        if (backing is not null)
+                        {
+                            backing.ConcurrencyVersion = trackedSession.ConcurrencyVersion;
+                        }
+                    }
+
+                    if (
+                        backing is not null
+                        && entry.Property(nameof(BrewSessionRow.CurrentCalculationId)).IsModified
+                    )
+                    {
+                        backing.CurrentCalculationId = trackedSession.CurrentCalculationId;
                     }
                 }
             }
