@@ -886,6 +886,159 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
         Assert.Equal(genB1, result.Generation);
     }
 
+    [Theory]
+    [InlineData("lifecycle.lock", false)]
+    [InlineData("lifecycle.lock", true)]
+    [InlineData("registry.json", false)]
+    [InlineData("registry.json", true)]
+    public async Task Rejects_prepare_when_registry_control_file_fails_git_validation(
+        string fileName,
+        bool fileExists
+    )
+    {
+        var expectedRoot = Path.GetFullPath(this.paths.RepositoryRoot);
+        var lockPath = Path.GetFullPath(
+            Path.Combine(this.paths.RegistryDirectory, "lifecycle.lock")
+        );
+        var registryPath = Path.GetFullPath(
+            Path.Combine(this.paths.RegistryDirectory, "registry.json")
+        );
+        var targetPath = Path.GetFullPath(Path.Combine(this.paths.RegistryDirectory, fileName));
+        var lockSentinel = new UTF8Encoding(false).GetBytes("existing-lock-sentinel");
+
+        if (string.Equals(fileName, "lifecycle.lock", StringComparison.Ordinal))
+        {
+            if (fileExists)
+            {
+                File.WriteAllBytes(lockPath, lockSentinel);
+            }
+            else
+            {
+                Assert.False(File.Exists(lockPath));
+            }
+        }
+        else if (!fileExists)
+        {
+            File.Delete(registryPath);
+            Assert.False(File.Exists(registryPath));
+        }
+
+        var aBefore = File.ReadAllBytes(this.paths.ActiveSettingsPathA);
+        var registryBefore = SnapshotDirectoryFilesIncludingLock(this.paths.RegistryDirectory);
+        var validated = new List<(string Path, string Root)>();
+        var provisioned = false;
+
+        var ex = await Assert.ThrowsAsync<ActualResultGetOperationException>(() =>
+            SessionAnalysisGetMaintenance.PrepareAsync(
+                this.paths,
+                "./.env",
+                new FakeReader(this.paths.RegistryDirectory),
+                new SessionAnalysisGetSeed(),
+                (_, _) =>
+                {
+                    provisioned = true;
+                    throw new InvalidOperationException("Should not provision.");
+                },
+                getEnvVar: (_, _) => null,
+                validateGitIgnoredAndUntracked: (path, root) =>
+                {
+                    validated.Add((path, root));
+                    if (string.Equals(path, targetPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new ActualResultGetOperationException(
+                            SessionAnalysisGetCommands.PrepareCommand,
+                            "paths",
+                            "TrackedOrUnignoredFile"
+                        );
+                    }
+                },
+                loadEffectiveReader: path => ReadTestDatabaseSettings.FromSources(null, null, path),
+                getAssemblyMigrations: () => SessionAnalysisGetGuard.TargetMigrations
+            )
+        );
+
+        Assert.False(provisioned);
+        Assert.Equal(SessionAnalysisGetCommands.PrepareCommand, ex.Operation);
+        Assert.Equal("paths", ex.Stage);
+        Assert.Equal("TrackedOrUnignoredFile", ex.FailureKind);
+        Assert.Contains((targetPath, expectedRoot), validated);
+        Assert.Equal(aBefore, File.ReadAllBytes(this.paths.ActiveSettingsPathA));
+        Assert.False(File.Exists(this.paths.TargetSettingsPathB));
+        Assert.False(File.Exists(this.paths.RecoveryStatePath));
+        Assert.Equal(
+            registryBefore,
+            SnapshotDirectoryFilesIncludingLock(this.paths.RegistryDirectory)
+        );
+        if (string.Equals(fileName, "lifecycle.lock", StringComparison.Ordinal))
+        {
+            Assert.Equal(fileExists, File.Exists(lockPath));
+            if (fileExists)
+            {
+                Assert.Equal(lockSentinel, File.ReadAllBytes(lockPath));
+            }
+        }
+        else
+        {
+            Assert.Equal(fileExists, File.Exists(registryPath));
+        }
+    }
+
+    [Fact]
+    public async Task Allows_prepare_when_canonical_lock_and_registry_paths_pass_git_validation()
+    {
+        var expectedRoot = Path.GetFullPath(this.paths.RepositoryRoot);
+        var expectedLock = Path.GetFullPath(
+            Path.Combine(this.paths.RegistryDirectory, "lifecycle.lock")
+        );
+        var expectedRegistry = Path.GetFullPath(
+            Path.Combine(this.paths.RegistryDirectory, "registry.json")
+        );
+        Assert.False(File.Exists(expectedLock));
+        Assert.True(File.Exists(expectedRegistry));
+
+        var validated = new List<(string Path, string Root)>();
+        var provisioned = false;
+
+        var result = await SessionAnalysisGetMaintenance.PrepareAsync(
+            this.paths,
+            "./.env",
+            new FakeReader(this.paths.RegistryDirectory),
+            new SessionAnalysisGetSeed(),
+            (request, _) =>
+            {
+                provisioned = true;
+                var entryB = NewEntryB(this.manifestB, genB1, 841, 842, nonceB1, "srv-main");
+                ReadDatabaseRegistry.SaveEntry(this.paths.RegistryDirectory, entryB);
+                request.OnReadyBeforePublish(entryB);
+                Directory.CreateDirectory(this.paths.TargetDirectoryB);
+                File.WriteAllBytes(
+                    this.paths.TargetSettingsPathB,
+                    BuildSettingsBytes(
+                        entryB.DatabaseName,
+                        entryB.Generation,
+                        entryB.ReaderRoleName,
+                        entryB.DatabaseOid,
+                        entryB.ReaderRoleOid,
+                        entryB.ServerIdentity,
+                        entryB.OwnershipNonce,
+                        SessionAnalysisGetGuard.TargetProfileId
+                    )
+                );
+                return Task.FromResult(ToIdentity(entryB));
+            },
+            getEnvVar: (_, _) => null,
+            validateGitIgnoredAndUntracked: (path, root) => validated.Add((path, root)),
+            loadEffectiveReader: path => ReadTestDatabaseSettings.FromSources(null, null, path),
+            getAssemblyMigrations: () => SessionAnalysisGetGuard.TargetMigrations
+        );
+
+        Assert.True(provisioned);
+        Assert.False(result.ReusedExisting);
+        Assert.Equal(genB1, result.Generation);
+        Assert.Contains((expectedLock, expectedRoot), validated);
+        Assert.Contains((expectedRegistry, expectedRoot), validated);
+    }
+
     private static ReadDatabaseRegistryEntry NewEntryB(
         ReadDatabaseManifest manifest,
         string gen,
@@ -917,6 +1070,18 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
             .Where(path =>
                 !string.Equals(Path.GetFileName(path), "lifecycle.lock", StringComparison.Ordinal)
             )
+            .OrderBy(path => path, StringComparer.Ordinal)
+            .ToDictionary(
+                path => Path.GetRelativePath(directory, path),
+                path => Convert.ToBase64String(File.ReadAllBytes(path)),
+                StringComparer.Ordinal
+            );
+
+    private static Dictionary<string, string> SnapshotDirectoryFilesIncludingLock(
+        string directory
+    ) =>
+        Directory
+            .EnumerateFiles(directory, "*", SearchOption.AllDirectories)
             .OrderBy(path => path, StringComparer.Ordinal)
             .ToDictionary(
                 path => Path.GetRelativePath(directory, path),

@@ -89,6 +89,65 @@ public sealed class SessionAnalysisGetGuardTests : IDisposable
     }
 
     [Fact]
+    public void Paths_validate_lifecycle_lock_and_registry_json_even_when_missing()
+    {
+        var expectedRoot = Path.GetFullPath(this.paths.RepositoryRoot);
+        var expectedLock = Path.GetFullPath(
+            Path.Combine(this.paths.RegistryDirectory, "lifecycle.lock")
+        );
+        var expectedRegistry = Path.GetFullPath(
+            Path.Combine(this.paths.RegistryDirectory, "registry.json")
+        );
+        Assert.False(File.Exists(expectedLock));
+        Assert.False(File.Exists(expectedRegistry));
+
+        var validated = new List<(string Path, string Root)>();
+        this.paths.ValidateAll(
+            requireAdminEnvExists: true,
+            validateGitIgnoredAndUntracked: (path, root) => validated.Add((path, root))
+        );
+
+        Assert.Contains((expectedLock, expectedRoot), validated);
+        Assert.Contains((expectedRegistry, expectedRoot), validated);
+        Assert.False(File.Exists(expectedLock));
+        Assert.False(File.Exists(expectedRegistry));
+    }
+
+    [Theory]
+    [InlineData("lifecycle.lock")]
+    [InlineData("registry.json")]
+    public void Paths_reject_tracked_or_unignored_registry_control_files(string fileName)
+    {
+        var expectedRoot = Path.GetFullPath(this.paths.RepositoryRoot);
+        var targetPath = Path.GetFullPath(Path.Combine(this.paths.RegistryDirectory, fileName));
+        var validated = new List<(string Path, string Root)>();
+
+        var ex = Assert.Throws<ActualResultGetOperationException>(() =>
+            this.paths.ValidateAll(
+                requireAdminEnvExists: true,
+                validateGitIgnoredAndUntracked: (path, root) =>
+                {
+                    validated.Add((path, root));
+                    if (string.Equals(path, targetPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new ActualResultGetOperationException(
+                            SessionAnalysisGetCommands.PrepareCommand,
+                            "paths",
+                            "TrackedOrUnignoredFile"
+                        );
+                    }
+                }
+            )
+        );
+
+        Assert.Equal(SessionAnalysisGetCommands.PrepareCommand, ex.Operation);
+        Assert.Equal("paths", ex.Stage);
+        Assert.Equal("TrackedOrUnignoredFile", ex.FailureKind);
+        Assert.Contains((targetPath, expectedRoot), validated);
+        Assert.False(File.Exists(targetPath));
+    }
+
+    [Fact]
     public void Paths_reject_tampered_target_path_collision()
     {
         var collided = this.paths with { TargetSettingsPathB = this.paths.ActiveSettingsPathA };

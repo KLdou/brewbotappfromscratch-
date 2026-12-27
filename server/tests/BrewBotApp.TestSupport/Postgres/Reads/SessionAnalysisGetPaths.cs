@@ -110,7 +110,12 @@ public sealed record SessionAnalysisGetPaths(
             );
         }
 
+        var fullLock = Path.GetFullPath(Path.Combine(fullReg, "lifecycle.lock"));
+        var fullRegistry = Path.GetFullPath(Path.Combine(fullReg, "registry.json"));
+
         EnsureNoReparsePoints(root, fullReg);
+        EnsureNoReparsePoints(root, fullLock);
+        EnsureNoReparsePoints(root, fullRegistry);
         EnsureNoReparsePoints(root, fullA);
         EnsureNoReparsePoints(root, fullPredRec);
         EnsureNoReparsePoints(root, fullTargetDirB);
@@ -124,6 +129,8 @@ public sealed record SessionAnalysisGetPaths(
         gitValidator(fullPredRec, root);
         gitValidator(fullB, root);
         gitValidator(fullRec, root);
+        gitValidator(fullLock, root);
+        gitValidator(fullRegistry, root);
 
         if (requireAdminEnvExists)
         {
