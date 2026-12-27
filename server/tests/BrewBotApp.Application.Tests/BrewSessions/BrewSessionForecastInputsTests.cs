@@ -33,7 +33,7 @@ public sealed class BrewSessionForecastInputsTests
             var malt = CreateMaltUsage(4500m);
             var hop = CreateHopUsage();
             var repo = new SpyAnalysisReadRepo(CreateSource([malt, hop], yeastAttenuation: null));
-            var spyCalc = new SpyRecipeCalculator();
+            var spyCalc = new BrewSessionForecastCalculatorSpy();
             var sut = CreateSut(ownerId, repo, spyCalc);
 
             var result = await sut.ForecastActualCompositionAsync(
@@ -168,7 +168,7 @@ public sealed class BrewSessionForecastInputsTests
         var malt = CreateMaltUsage(4500m);
         var hop = CreateHopUsage();
         var repo = new SpyAnalysisReadRepo(CreateSource([malt, hop], yeastAttenuation: 76m));
-        var spyCalc = new SpyRecipeCalculator();
+        var spyCalc = new BrewSessionForecastCalculatorSpy();
         var sut = CreateSut(ownerId, repo, spyCalc);
 
         var derivedOnly = await sut.ForecastActualCompositionAsync(
@@ -234,7 +234,7 @@ public sealed class BrewSessionForecastInputsTests
         var malt = CreateMaltUsage(4500m);
         var hop = CreateHopUsage();
         var repo = new SpyAnalysisReadRepo(CreateSource([malt, hop], yeastAttenuation: 76m));
-        var spyCalc = new SpyRecipeCalculator();
+        var spyCalc = new BrewSessionForecastCalculatorSpy();
         var sut = CreateSut(ownerId, repo, spyCalc);
 
         var fromSource = await sut.ForecastActualCompositionAsync(
@@ -441,7 +441,7 @@ public sealed class BrewSessionForecastInputsTests
         var malt = CreateMaltUsage(4500m);
         var hop = CreateHopUsage();
         var repo = new SpyAnalysisReadRepo(CreateSource([malt, hop], yeastAttenuation: null));
-        var spyCalc = new SpyRecipeCalculator();
+        var spyCalc = new BrewSessionForecastCalculatorSpy();
         var sut = CreateSut(ownerId, repo, spyCalc);
 
         foreach (
@@ -592,7 +592,7 @@ public sealed class BrewSessionForecastInputsTests
                 planKettleLossMl: 2000m
             )
         );
-        var calc = new SpyRecipeCalculator();
+        var calc = new BrewSessionForecastCalculatorSpy();
 
         // Unauthenticated
         var unauthSut = CreateSut(Guid.Empty, repo, calc);
@@ -669,7 +669,7 @@ public sealed class BrewSessionForecastInputsTests
             );
 
             var calc = new BrewRecipeAndBatchCalculator();
-            var spyCalc = new SpyRecipeCalculator();
+            var spyCalc = new BrewSessionForecastCalculatorSpy();
             var corrService = new BrewMeasurementCorrectionService(
                 new MeasurementCorrectionCalculator(),
                 new UnitConversionCalculator()
@@ -783,7 +783,7 @@ public sealed class BrewSessionForecastInputsTests
             SelectedPreBoilGravity = refractoGravity,
             SelectedPreBoilVolume = litersVolume,
         };
-        var spyCalc = new SpyRecipeCalculator();
+        var spyCalc = new BrewSessionForecastCalculatorSpy();
         var gravRes = await CreateSut(
                 ownerId,
                 new SpyAnalysisReadRepo(srcGrav),
@@ -1149,7 +1149,7 @@ public sealed class BrewSessionForecastInputsTests
             PlannedTotalBoilDurationSeconds = null,
         };
 
-        var spyRu = new SpyRecipeCalculator();
+        var spyRu = new BrewSessionForecastCalculatorSpy();
         var ruRes = await CreateSut(
                 ownerId,
                 new SpyAnalysisReadRepo(CreateSource([malt, ruHop], yeastAttenuation: 76m)),
@@ -1159,7 +1159,7 @@ public sealed class BrewSessionForecastInputsTests
                 new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m)
             );
 
-        var spyEn = new SpyRecipeCalculator();
+        var spyEn = new BrewSessionForecastCalculatorSpy();
         var enRes = await CreateSut(
                 ownerId,
                 new SpyAnalysisReadRepo(CreateSource([malt, enHop], yeastAttenuation: 76m)),
@@ -1284,7 +1284,7 @@ public sealed class BrewSessionForecastInputsTests
         var missingMassRepo = new SpyAnalysisReadRepo(
             CreateSource([malt, hop, skippedAdjunct], yeastAttenuation: 76m)
         );
-        var spyCalc = new SpyRecipeCalculator();
+        var spyCalc = new BrewSessionForecastCalculatorSpy();
         var sut = CreateSut(ownerId, missingMassRepo, spyCalc);
 
         // No direct gravity: must NOT derive gravity from reduced grain bill.
@@ -1342,7 +1342,7 @@ public sealed class BrewSessionForecastInputsTests
         {
             DensityGPerMl = 1.2m,
         };
-        var restoredSpy = new SpyRecipeCalculator();
+        var restoredSpy = new BrewSessionForecastCalculatorSpy();
         var restoredRes = await CreateSut(
                 ownerId,
                 new SpyAnalysisReadRepo(
@@ -1439,7 +1439,7 @@ public sealed class BrewSessionForecastInputsTests
 
         foreach (var (query, expectedIbu, expectedMethod) in cases)
         {
-            var spy = new SpyRecipeCalculator();
+            var spy = new BrewSessionForecastCalculatorSpy();
             var sut = CreateSut(
                 ownerId,
                 new SpyAnalysisReadRepo(CreateSource([hop], yeastAttenuation: 76m)),
@@ -1535,7 +1535,7 @@ public sealed class BrewSessionForecastInputsTests
             SelectedPreBoilGravity = selectedGravity,
         };
 
-        var selectedSpy = new SpyRecipeCalculator();
+        var selectedSpy = new BrewSessionForecastCalculatorSpy();
         var selectedRes = await CreateSut(
                 ownerId,
                 new SpyAnalysisReadRepo(source),
@@ -1555,7 +1555,7 @@ public sealed class BrewSessionForecastInputsTests
         Assert.Equal(1, selectedSpy.BitternessCallCount);
         Assert.Equal(correctedSg, selectedSpy.LastBitternessRequest!.BoilGravitySg);
 
-        var explicitSpy = new SpyRecipeCalculator();
+        var explicitSpy = new BrewSessionForecastCalculatorSpy();
         var explicitRes = await CreateSut(
                 ownerId,
                 new SpyAnalysisReadRepo(source),
@@ -1590,7 +1590,7 @@ public sealed class BrewSessionForecastInputsTests
 
         foreach (var query in queries)
         {
-            var spy = new SpyRecipeCalculator();
+            var spy = new BrewSessionForecastCalculatorSpy();
             var res = await CreateSut(
                     ownerId,
                     new SpyAnalysisReadRepo(CreateSource([hop], yeastAttenuation: 76m)),
@@ -1616,7 +1616,7 @@ public sealed class BrewSessionForecastInputsTests
         var goodHop = CreateHopUsage();
         var missingAaHop = CreateHopUsage() with { AlphaAcidPercent = null };
 
-        var spy = new SpyRecipeCalculator();
+        var spy = new BrewSessionForecastCalculatorSpy();
         var res = await CreateSut(
                 ownerId,
                 new SpyAnalysisReadRepo(
@@ -1662,7 +1662,7 @@ public sealed class BrewSessionForecastInputsTests
             string? secondSgText = null;
             foreach (var (inputSg, expectedValue) in sgCases)
             {
-                var spy = new SpyRecipeCalculator();
+                var spy = new BrewSessionForecastCalculatorSpy();
                 var res = await CreateSut(ownerId, new SpyAnalysisReadRepo(source), spy)
                     .ForecastActualCompositionAsync(
                         new BrewSessionActualForecastQuery(
@@ -1710,7 +1710,7 @@ public sealed class BrewSessionForecastInputsTests
 
             foreach (var (inputBrix, expectedValue) in brixCases)
             {
-                var spy = new SpyRecipeCalculator();
+                var spy = new BrewSessionForecastCalculatorSpy();
                 var res = await CreateSut(ownerId, new SpyAnalysisReadRepo(source), spy)
                     .ForecastActualCompositionAsync(
                         new BrewSessionActualForecastQuery(
@@ -1815,7 +1815,7 @@ public sealed class BrewSessionForecastInputsTests
             missingExtractMalt,
         };
         var source = CreateSource(usages, yeastAttenuation: 76m);
-        var spy = new SpyRecipeCalculator();
+        var spy = new BrewSessionForecastCalculatorSpy();
         var res = await CreateSut(ownerId, new SpyAnalysisReadRepo(source), spy)
             .ForecastActualCompositionAsync(
                 new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.050m)
@@ -1878,7 +1878,7 @@ public sealed class BrewSessionForecastInputsTests
             };
         }
 
-        var spy = new SpyRecipeCalculator();
+        var spy = new BrewSessionForecastCalculatorSpy();
         var res = await CreateSut(
                 ownerId,
                 new SpyAnalysisReadRepo(CreateSource(usages, yeastAttenuation: 76m)),
@@ -2046,61 +2046,6 @@ public sealed class BrewSessionForecastInputsTests
                     new BrewSessionTimelinePage(query.BrewSessionId, "Brewing", 0, false, [], [])
                 )
             );
-    }
-
-    private sealed class SpyRecipeCalculator : IBrewRecipeAndBatchCalculator
-    {
-        private readonly BrewRecipeAndBatchCalculator inner = new();
-
-        public int SummaryCallCount { get; private set; }
-        public int BitternessCallCount { get; private set; }
-        public RecipeSummaryRequest? LastSummaryRequest { get; private set; }
-        public BitternessRequest? LastBitternessRequest { get; private set; }
-
-        public CalculationResult<OriginalGravityData> CalculateOriginalGravity(
-            OriginalGravityRequest request
-        ) => this.inner.CalculateOriginalGravity(request);
-
-        public CalculationResult<BatchRecalculationData> RecalculateBatchForGrainBillChange(
-            BatchRecalculationRequest request
-        ) => this.inner.RecalculateBatchForGrainBillChange(request);
-
-        public CalculationResult<BitternessData> CalculateBitterness(BitternessRequest request)
-        {
-            this.BitternessCallCount++;
-            this.LastBitternessRequest = request;
-            return this.inner.CalculateBitterness(request);
-        }
-
-        public CalculationResult<ColorData> CalculateColor(ColorRequest request) =>
-            this.inner.CalculateColor(request);
-
-        public CalculationResult<FermentationAndAlcoholData> CalculateFermentationAndAlcohol(
-            FermentationAndAlcoholRequest request
-        ) => this.inner.CalculateFermentationAndAlcohol(request);
-
-        public CalculationResult<HopSubstitutionData> SubstituteHop(
-            HopSubstitutionRequest request
-        ) => this.inner.SubstituteHop(request);
-
-        public CalculationResult<FermentableSubstitutionData> SubstituteFermentable(
-            FermentableSubstitutionRequest request
-        ) => this.inner.SubstituteFermentable(request);
-
-        public CalculationResult<HopAgingData> CalculateAgedHopAlphaAcid(HopAgingRequest request) =>
-            this.inner.CalculateAgedHopAlphaAcid(request);
-
-        public CalculationResult<RecipeScalingData> ScaleRecipe(RecipeScalingRequest request) =>
-            this.inner.ScaleRecipe(request);
-
-        public CalculationResult<RecipeSummaryData> CalculateRecipeSummary(
-            RecipeSummaryRequest request
-        )
-        {
-            this.SummaryCallCount++;
-            this.LastSummaryRequest = request;
-            return this.inner.CalculateRecipeSummary(request);
-        }
     }
 
     private sealed class NullDataDiagnosticStubCalculator : IBrewRecipeAndBatchCalculator

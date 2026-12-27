@@ -21,7 +21,7 @@ public sealed class BrewSessionForecastOptionsTests
     public async Task Forecast_normalizes_whitespace_padded_options_for_calculator_enums_and_canonical_dto_labels()
     {
         var repo = new SpyAnalysisReadRepo(CreateValidSource(planEfficiencyBasis: "IntoFermenter"));
-        var spyCalc = new SpyRecipeCalculator();
+        var spyCalc = new BrewSessionForecastCalculatorSpy();
         var sut = CreateSut(ownerId, repo, spyCalc);
 
         // Baseline unpadded call
@@ -33,10 +33,7 @@ public sealed class BrewSessionForecastOptionsTests
             )
         );
         Assert.True(baseline.IsSuccess);
-        Assert.Equal(
-            EfficiencyBasis.MashExtraction,
-            spyCalc.LastBatchRecalcRequest!.EfficiencyBasis
-        );
+        Assert.Equal(EfficiencyBasis.MashExtraction, spyCalc.LastBatchRequest!.EfficiencyBasis);
         Assert.Equal(EfficiencyBasis.MashExtraction, spyCalc.LastSummaryRequest!.EfficiencyBasis);
         Assert.Equal(IbuMethod.Rager, spyCalc.LastSummaryRequest.IbuMethod);
         Assert.Equal("MashExtraction", baseline.Value!.EffectiveEfficiencyBasis);
@@ -50,10 +47,7 @@ public sealed class BrewSessionForecastOptionsTests
         );
         var padded = await sut.ForecastActualCompositionAsync(paddedQuery);
         Assert.True(padded.IsSuccess);
-        Assert.Equal(
-            EfficiencyBasis.MashExtraction,
-            spyCalc.LastBatchRecalcRequest!.EfficiencyBasis
-        );
+        Assert.Equal(EfficiencyBasis.MashExtraction, spyCalc.LastBatchRequest!.EfficiencyBasis);
         Assert.Equal(EfficiencyBasis.MashExtraction, spyCalc.LastSummaryRequest!.EfficiencyBasis);
         Assert.Equal(IbuMethod.Rager, spyCalc.LastSummaryRequest.IbuMethod);
         Assert.Equal("MashExtraction", padded.Value!.EffectiveEfficiencyBasis);
@@ -73,10 +67,7 @@ public sealed class BrewSessionForecastOptionsTests
             )
         );
         Assert.True(onlyEff.IsSuccess);
-        Assert.Equal(
-            EfficiencyBasis.IntoFermenter,
-            spyCalc.LastBatchRecalcRequest!.EfficiencyBasis
-        );
+        Assert.Equal(EfficiencyBasis.IntoFermenter, spyCalc.LastBatchRequest!.EfficiencyBasis);
         Assert.Equal(EfficiencyBasis.IntoFermenter, spyCalc.LastSummaryRequest!.EfficiencyBasis);
         Assert.Equal(IbuMethod.Tinseth, spyCalc.LastSummaryRequest.IbuMethod);
         Assert.Equal("IntoFermenter", onlyEff.Value!.EffectiveEfficiencyBasis);
@@ -91,10 +82,7 @@ public sealed class BrewSessionForecastOptionsTests
             )
         );
         Assert.True(onlyIbu.IsSuccess);
-        Assert.Equal(
-            EfficiencyBasis.IntoFermenter,
-            spyCalc.LastBatchRecalcRequest!.EfficiencyBasis
-        );
+        Assert.Equal(EfficiencyBasis.IntoFermenter, spyCalc.LastBatchRequest!.EfficiencyBasis);
         Assert.Equal(EfficiencyBasis.IntoFermenter, spyCalc.LastSummaryRequest!.EfficiencyBasis);
         Assert.Equal(IbuMethod.Tinseth, spyCalc.LastSummaryRequest.IbuMethod);
         Assert.Equal("IntoFermenter", onlyIbu.Value!.EffectiveEfficiencyBasis);
@@ -105,7 +93,7 @@ public sealed class BrewSessionForecastOptionsTests
     public async Task Forecast_rejects_empty_whitespace_wrong_case_and_unsupported_tokens_before_repo_and_preserves_null_defaults()
     {
         var repo = new SpyAnalysisReadRepo(CreateValidSource(planEfficiencyBasis: null));
-        var spyCalc = new SpyRecipeCalculator();
+        var spyCalc = new BrewSessionForecastCalculatorSpy();
         var sut = CreateSut(ownerId, repo, spyCalc);
 
         foreach (
@@ -148,10 +136,7 @@ public sealed class BrewSessionForecastOptionsTests
         Assert.Equal(1, repo.LoadCallCount);
         Assert.Equal("IntoFermenter", defaults.Value!.EffectiveEfficiencyBasis);
         Assert.Equal("Tinseth", defaults.Value.IbuMethod);
-        Assert.Equal(
-            EfficiencyBasis.IntoFermenter,
-            spyCalc.LastBatchRecalcRequest!.EfficiencyBasis
-        );
+        Assert.Equal(EfficiencyBasis.IntoFermenter, spyCalc.LastBatchRequest!.EfficiencyBasis);
         Assert.Equal(EfficiencyBasis.IntoFermenter, spyCalc.LastSummaryRequest!.EfficiencyBasis);
         Assert.Equal(IbuMethod.Tinseth, spyCalc.LastSummaryRequest.IbuMethod);
 
@@ -162,7 +147,7 @@ public sealed class BrewSessionForecastOptionsTests
                 Usages = [],
             }
         );
-        var emptySut = CreateSut(ownerId, emptyRepo, new SpyRecipeCalculator());
+        var emptySut = CreateSut(ownerId, emptyRepo, new BrewSessionForecastCalculatorSpy());
         var emptyRes = await emptySut.ForecastActualCompositionAsync(
             new BrewSessionActualForecastQuery(
                 sessionId,
@@ -298,57 +283,5 @@ public sealed class BrewSessionForecastOptionsTests
                     new BrewSessionTimelinePage(query.BrewSessionId, "Brewing", 0, false, [], [])
                 )
             );
-    }
-
-    private sealed class SpyRecipeCalculator : IBrewRecipeAndBatchCalculator
-    {
-        private readonly BrewRecipeAndBatchCalculator inner = new();
-
-        public BatchRecalculationRequest? LastBatchRecalcRequest { get; private set; }
-        public RecipeSummaryRequest? LastSummaryRequest { get; private set; }
-
-        public CalculationResult<OriginalGravityData> CalculateOriginalGravity(
-            OriginalGravityRequest request
-        ) => this.inner.CalculateOriginalGravity(request);
-
-        public CalculationResult<BatchRecalculationData> RecalculateBatchForGrainBillChange(
-            BatchRecalculationRequest request
-        )
-        {
-            this.LastBatchRecalcRequest = request;
-            return this.inner.RecalculateBatchForGrainBillChange(request);
-        }
-
-        public CalculationResult<BitternessData> CalculateBitterness(BitternessRequest request) =>
-            this.inner.CalculateBitterness(request);
-
-        public CalculationResult<ColorData> CalculateColor(ColorRequest request) =>
-            this.inner.CalculateColor(request);
-
-        public CalculationResult<FermentationAndAlcoholData> CalculateFermentationAndAlcohol(
-            FermentationAndAlcoholRequest request
-        ) => this.inner.CalculateFermentationAndAlcohol(request);
-
-        public CalculationResult<HopSubstitutionData> SubstituteHop(
-            HopSubstitutionRequest request
-        ) => this.inner.SubstituteHop(request);
-
-        public CalculationResult<FermentableSubstitutionData> SubstituteFermentable(
-            FermentableSubstitutionRequest request
-        ) => this.inner.SubstituteFermentable(request);
-
-        public CalculationResult<HopAgingData> CalculateAgedHopAlphaAcid(HopAgingRequest request) =>
-            this.inner.CalculateAgedHopAlphaAcid(request);
-
-        public CalculationResult<RecipeScalingData> ScaleRecipe(RecipeScalingRequest request) =>
-            this.inner.ScaleRecipe(request);
-
-        public CalculationResult<RecipeSummaryData> CalculateRecipeSummary(
-            RecipeSummaryRequest request
-        )
-        {
-            this.LastSummaryRequest = request;
-            return this.inner.CalculateRecipeSummary(request);
-        }
     }
 }

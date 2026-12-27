@@ -150,7 +150,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
     {
         var malt = CreateMaltUsage();
         var hop = CreateHopUsage(stage: stage, alphaAcid: 8m, durationSeconds: 3600);
-        var spy = new SpyRecipeCalculator();
+        var spy = new BrewSessionForecastCalculatorSpy();
 
         var forecast = BrewSessionActualForecastCalculator.Compute(
             CreateSource([malt, hop]),
@@ -181,7 +181,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
             relativeOffsetSeconds: 3000,
             totalBoilSeconds: 3600
         );
-        var spyZero = new SpyRecipeCalculator();
+        var spyZero = new BrewSessionForecastCalculatorSpy();
         var zeroRes = BrewSessionActualForecastCalculator.Compute(
             CreateSource([malt, explicitZero]),
             new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
@@ -207,7 +207,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
             relativeOffsetSeconds: 4000,
             totalBoilSeconds: 3600
         );
-        var spyExcess = new SpyRecipeCalculator();
+        var spyExcess = new BrewSessionForecastCalculatorSpy();
         var excessRes = BrewSessionActualForecastCalculator.Compute(
             CreateSource([malt, excessOffset]),
             new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
@@ -235,7 +235,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
                 durationSeconds: 1200,
                 whirlpoolTempC: null
             );
-            var spyNoTemp = new SpyRecipeCalculator();
+            var spyNoTemp = new BrewSessionForecastCalculatorSpy();
             var resNoTemp = BrewSessionActualForecastCalculator.Compute(
                 CreateSource([malt, wpNoTemp]),
                 new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
@@ -272,7 +272,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
                 durationSeconds: 1200,
                 whirlpoolTempC: 78.5m
             );
-            var spyValid = new SpyRecipeCalculator();
+            var spyValid = new BrewSessionForecastCalculatorSpy();
             var resValid = BrewSessionActualForecastCalculator.Compute(
                 CreateSource([malt, wpValid]),
                 new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
@@ -326,7 +326,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
                 durationSeconds: 1200,
                 whirlpoolTempC: tempC
             );
-            var spy = new SpyRecipeCalculator();
+            var spy = new BrewSessionForecastCalculatorSpy();
             var forecast = BrewSessionActualForecastCalculator.Compute(
                 CreateSource([malt, invalidWp]),
                 new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
@@ -384,7 +384,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
         Assert.False(validOnly.IsBitternessIncomplete);
         Assert.True(validOnly.PredictedIbu is > 0m);
 
-        var spy = new SpyRecipeCalculator();
+        var spy = new BrewSessionForecastCalculatorSpy();
         var mixed = BrewSessionActualForecastCalculator.Compute(
             CreateSource([malt, validBoilHop, invalidWp]),
             new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
@@ -422,7 +422,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
             durationSeconds: 1200,
             whirlpoolTempC: tempC
         );
-        var spy = new SpyRecipeCalculator();
+        var spy = new BrewSessionForecastCalculatorSpy();
 
         var forecast = BrewSessionActualForecastCalculator.Compute(
             CreateSource([malt, wp]),
@@ -463,7 +463,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
                 durationSeconds: 1200,
                 whirlpoolTempC: tempC
             );
-            var spy = new SpyRecipeCalculator();
+            var spy = new BrewSessionForecastCalculatorSpy();
 
             var forecast = BrewSessionActualForecastCalculator.Compute(
                 CreateSource([malt, wp]),
@@ -519,7 +519,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
             .Split('+')
             .Select(stage => CreateHopUsage(stage: stage, alphaAcid: null, durationSeconds: null))
             .ToArray();
-        var spy = new SpyRecipeCalculator();
+        var spy = new BrewSessionForecastCalculatorSpy();
 
         var forecast = BrewSessionActualForecastCalculator.Compute(
             CreateSource(usages),
@@ -566,7 +566,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
             TargetVolumeBasis = "PostBoil",
             PlanKettleLossMl = 1000m,
         };
-        var spy = new SpyRecipeCalculator();
+        var spy = new BrewSessionForecastCalculatorSpy();
 
         var forecast = BrewSessionActualForecastCalculator.Compute(
             source,
@@ -591,7 +591,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
     [Fact]
     public void Empty_usages_and_cold_hop_only_with_missing_or_unsafe_volume_keep_null_ibu()
     {
-        var spyEmpty = new SpyRecipeCalculator();
+        var spyEmpty = new BrewSessionForecastCalculatorSpy();
         var emptyForecast = BrewSessionActualForecastCalculator.Compute(
             CreateSource([]),
             new BrewSessionActualForecastQuery(sessionId),
@@ -603,7 +603,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
 
         var coldHop = CreateHopUsage(stage: "Fermentation", alphaAcid: null, durationSeconds: null);
 
-        var missingVolSpy = new SpyRecipeCalculator();
+        var missingVolSpy = new BrewSessionForecastCalculatorSpy();
         var missingVol = BrewSessionActualForecastCalculator.Compute(
             CreateSource([coldHop]) with
             {
@@ -616,7 +616,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
         Assert.Contains("TargetVolumeMissing", missingVol.Diagnostics);
         Assert.Null(missingVolSpy.LastSummaryRequest);
 
-        var zeroVolSpy = new SpyRecipeCalculator();
+        var zeroVolSpy = new BrewSessionForecastCalculatorSpy();
         var zeroVol = BrewSessionActualForecastCalculator.Compute(
             CreateSource([coldHop]) with
             {
@@ -629,7 +629,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
         Assert.Contains("TargetVolumeNotPositive", zeroVol.Diagnostics);
         Assert.Null(zeroVolSpy.LastSummaryRequest);
 
-        var postBoilNoLossSpy = new SpyRecipeCalculator();
+        var postBoilNoLossSpy = new BrewSessionForecastCalculatorSpy();
         var postBoilNoLoss = BrewSessionActualForecastCalculator.Compute(
             CreateSource([coldHop]) with
             {
@@ -644,7 +644,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
         Assert.Contains("TargetVolumeConversionRequiresKettleLoss", postBoilNoLoss.Diagnostics);
         Assert.Null(postBoilNoLossSpy.LastSummaryRequest);
 
-        var mashMissingLossSpy = new SpyRecipeCalculator();
+        var mashMissingLossSpy = new BrewSessionForecastCalculatorSpy();
         var mashMissingLoss = BrewSessionActualForecastCalculator.Compute(
             CreateSource([coldHop]) with
             {
@@ -667,7 +667,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
     {
         var coldHop = CreateHopUsage(stage: "Fermentation", alphaAcid: null, durationSeconds: null);
         var unresolvedHop = CreateHopUsage(stage: "DryHop", alphaAcid: 8m, durationSeconds: 3600);
-        var unresolvedSpy = new SpyRecipeCalculator();
+        var unresolvedSpy = new BrewSessionForecastCalculatorSpy();
         var unresolvedForecast = BrewSessionActualForecastCalculator.Compute(
             CreateSource([coldHop, unresolvedHop]),
             new BrewSessionActualForecastQuery(sessionId),
@@ -683,7 +683,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
         Assert.Null(unresolvedSpy.LastSummaryRequest);
 
         var unusableBoilHop = CreateHopUsage(stage: "Boil", alphaAcid: 8m, durationSeconds: null);
-        var unusableSpy = new SpyRecipeCalculator();
+        var unusableSpy = new BrewSessionForecastCalculatorSpy();
         var unusableForecast = BrewSessionActualForecastCalculator.Compute(
             CreateSource([coldHop, unusableBoilHop]),
             new BrewSessionActualForecastQuery(sessionId),
@@ -728,7 +728,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
             null,
             null
         );
-        var spy = new SpyRecipeCalculator();
+        var spy = new BrewSessionForecastCalculatorSpy();
 
         var forecast = BrewSessionActualForecastCalculator.Compute(
             CreateSource([coldHop, yeast]),
@@ -788,7 +788,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
                 refMoisture: 4.5m,
                 refColor: 3.4m
             );
-            var spy5 = new SpyRecipeCalculator();
+            var spy5 = new BrewSessionForecastCalculatorSpy();
             var res5 = BrewSessionActualForecastCalculator.Compute(
                 CreateSource([uMoisture5]),
                 new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
@@ -830,7 +830,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
                 UsageId = Guid.NewGuid(),
                 MoisturePercent = 0m,
             };
-            var spy0 = new SpyRecipeCalculator();
+            var spy0 = new BrewSessionForecastCalculatorSpy();
             var res0 = BrewSessionActualForecastCalculator.Compute(
                 CreateSource([uMoisture0]),
                 new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
@@ -905,7 +905,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
                 refMoisture: 4.5m,
                 refColor: 3.4m
             );
-            var spyAll = new SpyRecipeCalculator();
+            var spyAll = new BrewSessionForecastCalculatorSpy();
             var resAll = BrewSessionActualForecastCalculator.Compute(
                 CreateSource([uRefAll]),
                 new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
@@ -999,7 +999,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
                 refMoisture: 4.5m,
                 refColor: 3.4m
             );
-            var spyUnknown = new SpyRecipeCalculator();
+            var spyUnknown = new BrewSessionForecastCalculatorSpy();
             var resUnknown = BrewSessionActualForecastCalculator.Compute(
                 CreateSource([uUnknownBasis]),
                 new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
@@ -1027,7 +1027,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
                 refMoisture: 4.0m,
                 refColor: 4.2m
             );
-            var spyStray = new SpyRecipeCalculator();
+            var spyStray = new BrewSessionForecastCalculatorSpy();
             var resStray = BrewSessionActualForecastCalculator.Compute(
                 CreateSource([uStrayBasis]),
                 new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
@@ -1056,7 +1056,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
                 refMoisture: null,
                 refColor: 4m
             );
-            var spyNoMoist = new SpyRecipeCalculator();
+            var spyNoMoist = new BrewSessionForecastCalculatorSpy();
             var resNoMoist = BrewSessionActualForecastCalculator.Compute(
                 CreateSource([uNoMoist]),
                 new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
@@ -1284,53 +1284,6 @@ public sealed class BrewSessionActualForecastCalculatorTests
             whirlpoolTempC,
             totalBoilSeconds
         );
-
-    private sealed class SpyRecipeCalculator : IBrewRecipeAndBatchCalculator
-    {
-        private readonly BrewRecipeAndBatchCalculator inner = new();
-
-        public RecipeSummaryRequest? LastSummaryRequest { get; private set; }
-
-        public CalculationResult<OriginalGravityData> CalculateOriginalGravity(
-            OriginalGravityRequest request
-        ) => this.inner.CalculateOriginalGravity(request);
-
-        public CalculationResult<BatchRecalculationData> RecalculateBatchForGrainBillChange(
-            BatchRecalculationRequest request
-        ) => this.inner.RecalculateBatchForGrainBillChange(request);
-
-        public CalculationResult<BitternessData> CalculateBitterness(BitternessRequest request) =>
-            this.inner.CalculateBitterness(request);
-
-        public CalculationResult<ColorData> CalculateColor(ColorRequest request) =>
-            this.inner.CalculateColor(request);
-
-        public CalculationResult<FermentationAndAlcoholData> CalculateFermentationAndAlcohol(
-            FermentationAndAlcoholRequest request
-        ) => this.inner.CalculateFermentationAndAlcohol(request);
-
-        public CalculationResult<HopSubstitutionData> SubstituteHop(
-            HopSubstitutionRequest request
-        ) => this.inner.SubstituteHop(request);
-
-        public CalculationResult<FermentableSubstitutionData> SubstituteFermentable(
-            FermentableSubstitutionRequest request
-        ) => this.inner.SubstituteFermentable(request);
-
-        public CalculationResult<HopAgingData> CalculateAgedHopAlphaAcid(HopAgingRequest request) =>
-            this.inner.CalculateAgedHopAlphaAcid(request);
-
-        public CalculationResult<RecipeScalingData> ScaleRecipe(RecipeScalingRequest request) =>
-            this.inner.ScaleRecipe(request);
-
-        public CalculationResult<RecipeSummaryData> CalculateRecipeSummary(
-            RecipeSummaryRequest request
-        )
-        {
-            this.LastSummaryRequest = request;
-            return this.inner.CalculateRecipeSummary(request);
-        }
-    }
 
     private static BrewSessionForecastSourceContext CreateSource(
         IReadOnlyList<BrewSessionForecastUsageInput> usages

@@ -2,7 +2,6 @@ using System.Globalization;
 using BrewBotApp.Application.BrewSessions;
 using BrewBotApp.Application.BrewSessions.Models.Queries;
 using BrewBotApp.Application.BrewSessions.Models.Results;
-using BrewBotApp.BrewingCalculations.Common;
 using BrewBotApp.BrewingCalculations.Recipes;
 
 namespace BrewBotApp.Application.Tests.BrewSessions;
@@ -179,7 +178,7 @@ public sealed class BrewSessionForecastVolumeTests
     [Fact]
     public void Hops_only_fallback_uses_normalized_target_and_skips_summary_when_unsafe()
     {
-        var spyOk = new SpyCalc();
+        var spyOk = new BrewSessionForecastCalculatorSpy();
         var okSrc = CreateSource(
             targetVolumeMl: 22000m,
             targetVolumeBasis: "PostBoil",
@@ -196,7 +195,7 @@ public sealed class BrewSessionForecastVolumeTests
         Assert.Equal(1, spyOk.BitternessCallCount);
         Assert.Equal(20000m, spyOk.LastBitternessRequest!.BatchVolumeMl);
 
-        var spyUnsafe = new SpyCalc();
+        var spyUnsafe = new BrewSessionForecastCalculatorSpy();
         var unsafeSrc = CreateSource(
             targetVolumeMl: 20000m,
             targetVolumeBasis: "Packaged",
@@ -217,7 +216,7 @@ public sealed class BrewSessionForecastVolumeTests
     [Fact]
     public void MashExtraction_with_missing_kettle_loss_retains_post_boil_and_withholds_aliased_fermenter_metrics_and_summary()
     {
-        var spy = new SpyCalc();
+        var spy = new BrewSessionForecastCalculatorSpy();
         var src = CreateSource(
             targetVolumeMl: 20000m,
             targetVolumeBasis: "IntoFermenter",
@@ -267,7 +266,7 @@ public sealed class BrewSessionForecastVolumeTests
     [Fact]
     public void MashExtraction_with_explicit_zero_kettle_loss_computes_fermenter_volume_and_runs_summary()
     {
-        var spy = new SpyCalc();
+        var spy = new BrewSessionForecastCalculatorSpy();
         var src = CreateSource(
             targetVolumeMl: 20000m,
             targetVolumeBasis: "IntoFermenter",
@@ -307,7 +306,7 @@ public sealed class BrewSessionForecastVolumeTests
         {
             TargetOgBrix = 0m,
         };
-        var spy = new SpyCalc();
+        var spy = new BrewSessionForecastCalculatorSpy();
         var result = BrewSessionActualForecastCalculator.Compute(
             source,
             new BrewSessionActualForecastQuery(sessionId),
@@ -358,7 +357,7 @@ public sealed class BrewSessionForecastVolumeTests
     [Fact]
     public void Missing_target_volume_with_no_usages_keeps_NoActualIngredients_early_return_without_TargetVolumeMissing()
     {
-        var spy = new SpyCalc();
+        var spy = new BrewSessionForecastCalculatorSpy();
         var source = CreateSource(
             targetVolumeMl: null,
             targetVolumeBasis: null,
@@ -388,7 +387,7 @@ public sealed class BrewSessionForecastVolumeTests
         string effBasis
     )
     {
-        var spy = new SpyCalc();
+        var spy = new BrewSessionForecastCalculatorSpy();
         var source = CreateSource(
             targetVolumeMl: 22000m,
             targetVolumeBasis: "PostBoil",
@@ -420,7 +419,7 @@ public sealed class BrewSessionForecastVolumeTests
         {
             CultureInfo.CurrentCulture = new CultureInfo("ru-RU");
 
-            var spy = new SpyCalc();
+            var spy = new BrewSessionForecastCalculatorSpy();
             var src = CreateSource(
                 targetVolumeMl: 22000m,
                 targetVolumeBasis: "PostBoil",
@@ -453,6 +452,95 @@ public sealed class BrewSessionForecastVolumeTests
         {
             CultureInfo.CurrentCulture = previous;
         }
+    }
+
+    [Fact]
+    public void Spy_records_ordered_batch_summary_and_direct_bitterness_histories_per_instance()
+    {
+        var spy = new BrewSessionForecastCalculatorSpy();
+        var freshSpy = new BrewSessionForecastCalculatorSpy();
+
+        var maltHopFirst = CreateSource(
+            targetVolumeMl: 20000m,
+            targetVolumeBasis: "IntoFermenter",
+            planEfficiencyBasis: "IntoFermenter",
+            planKettleLossMl: 1000m,
+            usages: [CreateMaltUsage(4000m), CreateHopUsage()]
+        );
+        var maltHopSecond = CreateSource(
+            targetVolumeMl: 20000m,
+            targetVolumeBasis: "IntoFermenter",
+            planEfficiencyBasis: "IntoFermenter",
+            planKettleLossMl: 1000m,
+            usages: [CreateMaltUsage(5000m), CreateHopUsage()]
+        );
+        var hopsOnly = CreateSource(
+            targetVolumeMl: 20000m,
+            targetVolumeBasis: "IntoFermenter",
+            planEfficiencyBasis: "IntoFermenter",
+            planKettleLossMl: 1000m,
+            usages: [CreateHopUsage()]
+        );
+
+        var first = BrewSessionActualForecastCalculator.Compute(
+            maltHopFirst,
+            new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.048m),
+            spy
+        );
+        var second = BrewSessionActualForecastCalculator.Compute(
+            maltHopSecond,
+            new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.062m),
+            spy
+        );
+        var third = BrewSessionActualForecastCalculator.Compute(
+            hopsOnly,
+            new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.050m),
+            spy
+        );
+
+        Assert.True(first.PredictedIbu is > 0m);
+        Assert.False(first.IsBitternessIncomplete);
+        Assert.True(first.PredictedFgSg is > 0m);
+        Assert.True(first.PredictedAbvPercent is > 0m);
+        Assert.True(first.PredictedColorEbc is > 0m);
+        Assert.True(second.PredictedIbu is > 0m);
+        Assert.False(second.IsBitternessIncomplete);
+        Assert.True(second.PredictedFgSg is > 0m);
+        Assert.True(second.PredictedAbvPercent is > 0m);
+        Assert.True(second.PredictedColorEbc is > 0m);
+        Assert.True(third.PredictedIbu is > 0m);
+        Assert.False(third.IsBitternessIncomplete);
+        Assert.Null(third.PredictedFgSg);
+        Assert.Null(third.PredictedAbvPercent);
+        Assert.Null(third.PredictedColorEbc);
+        Assert.Null(third.PredictedIntoFermenterMl);
+
+        Assert.Equal(2, spy.BatchRequests.Count);
+        Assert.Equal(2, spy.BatchCallCount);
+        Assert.Equal(4000m, spy.BatchRequests[0].ActualFermentables[0].MassG);
+        Assert.Equal(5000m, spy.BatchRequests[1].ActualFermentables[0].MassG);
+        Assert.Same(spy.BatchRequests[^1], spy.LastBatchRequest);
+
+        Assert.Equal(2, spy.SummaryRequests.Count);
+        Assert.Equal(2, spy.SummaryCallCount);
+        Assert.Equal(1.048m, spy.SummaryRequests[0].BoilGravitySg);
+        Assert.Equal(1.062m, spy.SummaryRequests[1].BoilGravitySg);
+        Assert.Same(spy.SummaryRequests[^1], spy.LastSummaryRequest);
+
+        var singleBitterness = Assert.Single(spy.BitternessRequests);
+        Assert.Equal(1, spy.BitternessCallCount);
+        Assert.Equal(1.050m, singleBitterness.BoilGravitySg);
+        Assert.Same(singleBitterness, spy.LastBitternessRequest);
+
+        Assert.Empty(freshSpy.BatchRequests);
+        Assert.Empty(freshSpy.SummaryRequests);
+        Assert.Empty(freshSpy.BitternessRequests);
+        Assert.Equal(0, freshSpy.BatchCallCount);
+        Assert.Equal(0, freshSpy.SummaryCallCount);
+        Assert.Equal(0, freshSpy.BitternessCallCount);
+        Assert.Null(freshSpy.LastBatchRequest);
+        Assert.Null(freshSpy.LastSummaryRequest);
+        Assert.Null(freshSpy.LastBitternessRequest);
     }
 
     private static BrewSessionForecastUsageInput CreateMaltUsage(decimal amountG) =>
@@ -535,64 +623,4 @@ public sealed class BrewSessionForecastVolumeTests
             YeastApparentAttenuationPercent: 76m,
             Usages: usages
         );
-
-    private sealed class SpyCalc : IBrewRecipeAndBatchCalculator
-    {
-        private readonly BrewRecipeAndBatchCalculator inner = new();
-
-        public int SummaryCallCount { get; private set; }
-        public int BitternessCallCount { get; private set; }
-        public BatchRecalculationRequest? LastBatchRequest { get; private set; }
-        public RecipeSummaryRequest? LastSummaryRequest { get; private set; }
-        public BitternessRequest? LastBitternessRequest { get; private set; }
-
-        public CalculationResult<OriginalGravityData> CalculateOriginalGravity(
-            OriginalGravityRequest request
-        ) => this.inner.CalculateOriginalGravity(request);
-
-        public CalculationResult<BatchRecalculationData> RecalculateBatchForGrainBillChange(
-            BatchRecalculationRequest request
-        )
-        {
-            this.LastBatchRequest = request;
-            return this.inner.RecalculateBatchForGrainBillChange(request);
-        }
-
-        public CalculationResult<BitternessData> CalculateBitterness(BitternessRequest request)
-        {
-            this.BitternessCallCount++;
-            this.LastBitternessRequest = request;
-            return this.inner.CalculateBitterness(request);
-        }
-
-        public CalculationResult<ColorData> CalculateColor(ColorRequest request) =>
-            this.inner.CalculateColor(request);
-
-        public CalculationResult<FermentationAndAlcoholData> CalculateFermentationAndAlcohol(
-            FermentationAndAlcoholRequest request
-        ) => this.inner.CalculateFermentationAndAlcohol(request);
-
-        public CalculationResult<HopSubstitutionData> SubstituteHop(
-            HopSubstitutionRequest request
-        ) => this.inner.SubstituteHop(request);
-
-        public CalculationResult<FermentableSubstitutionData> SubstituteFermentable(
-            FermentableSubstitutionRequest request
-        ) => this.inner.SubstituteFermentable(request);
-
-        public CalculationResult<HopAgingData> CalculateAgedHopAlphaAcid(HopAgingRequest request) =>
-            this.inner.CalculateAgedHopAlphaAcid(request);
-
-        public CalculationResult<RecipeScalingData> ScaleRecipe(RecipeScalingRequest request) =>
-            this.inner.ScaleRecipe(request);
-
-        public CalculationResult<RecipeSummaryData> CalculateRecipeSummary(
-            RecipeSummaryRequest request
-        )
-        {
-            this.SummaryCallCount++;
-            this.LastSummaryRequest = request;
-            return this.inner.CalculateRecipeSummary(request);
-        }
-    }
 }
