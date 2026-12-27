@@ -125,20 +125,7 @@ public sealed class BrewSessionBoilStepSqlTests
             StringComparison.OrdinalIgnoreCase
         );
 
-        var evSelectEnd = evidenceSql.IndexOf("FROM ", StringComparison.OrdinalIgnoreCase);
-        Assert.True(evSelectEnd > 0);
-        var evSelect = evidenceSql[..evSelectEnd];
-        Assert.DoesNotMatch(
-            new Regex(@"""?confirmation_callback_digest""?\s*(?:,|AS\b)", RegexOptions.IgnoreCase),
-            evSelect
-        );
-        Assert.DoesNotMatch(
-            new Regex(
-                @"""?confirmation_source_message_id""?\s*(?:,|AS\b)",
-                RegexOptions.IgnoreCase
-            ),
-            evSelect
-        );
+        ConfirmationEvidenceSqlGuard.AssertNoRawConfirmationEvidence(evidenceSql);
         Assert.DoesNotMatch(
             new Regex("(?<!confirmation_)source_message_id", RegexOptions.IgnoreCase),
             evidenceSql

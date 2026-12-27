@@ -647,6 +647,95 @@ public sealed class BrewActualResultWriterTests
     }
 
     [Fact]
+    public async Task StageAsync_rejects_isolated_fg_correction_outcome_measurement_revision_mismatch_and_stages_matched_control()
+    {
+        var realCalc = CreateRealCalculator();
+        var og = MakeRefractometerMeasurement(
+            "OG",
+            13.00m,
+            "PostBoil",
+            "BeforeAlcohol",
+            wcf: 1.04m
+        );
+        var fg = MakeRefractometerMeasurement(
+            "FG",
+            6.24m,
+            "Fermentation",
+            "AlcoholPresent",
+            wcf: 1.04m
+        );
+        Assert.NotEqual(og.Revision.Id, fg.Revision.Id);
+
+        RepositoryTestUnitOfWork BuildUow()
+        {
+            var uow = CreateBaseUnitOfWork(session: MakeSession(boilStepId: BoilStepId));
+            uow.RegisterTable([og.Selection, fg.Selection]);
+            uow.RegisterTable([og.Measurement, fg.Measurement]);
+            uow.RegisterTable([og.Revision, fg.Revision]);
+            return uow;
+        }
+
+        // Negative case: mutate ONLY FG's CorrectionOutcome.MeasurementRevisionId to OG revision; outer FG unchanged.
+        {
+            var uow = BuildUow();
+            var recorder = new RecordingActualResultCalculator(realCalc)
+            {
+                Override = f =>
+                {
+                    var baseRes = realCalc.Calculate(f);
+                    Assert.True(baseRes.IsSuccess, $"Unexpected calc error: {baseRes.Error}");
+                    var mutated = baseRes.Value! with
+                    {
+                        MeasurementInputs = baseRes
+                            .Value.MeasurementInputs.Select(m =>
+                                m.Role == "FG"
+                                    ? m with
+                                    {
+                                        CorrectionOutcome = m.CorrectionOutcome with
+                                        {
+                                            MeasurementRevisionId = og.Revision.Id,
+                                        },
+                                    }
+                                    : m
+                            )
+                            .ToArray(),
+                    };
+                    var mutatedFg = Assert.Single(mutated.MeasurementInputs, m => m.Role == "FG");
+                    Assert.Equal(fg.Revision.Id, mutatedFg.MeasurementRevisionId);
+                    Assert.Equal(og.Revision.Id, mutatedFg.CorrectionOutcome.MeasurementRevisionId);
+                    return CommandResult<BrewActualResultSnapshot>.Success(mutated);
+                },
+            };
+
+            var res = await new BrewActualResultWriter(uow, recorder).StageAsync(DefaultContext());
+            Assert.False(res.IsSuccess);
+            Assert.Equal(CommandFailureKind.InvalidData, res.Error?.Kind);
+            Assert.Equal("MeasurementInputs", res.Error?.Field);
+            Assert.Empty(uow.AddedEntities);
+        }
+
+        // Fresh matched positive control: stages correction and calculation input referencing the same FG revision.
+        {
+            var uow = BuildUow();
+            var res = await new BrewActualResultWriter(uow, realCalc).StageAsync(DefaultContext());
+            Assert.True(res.IsSuccess, $"Unexpected stage error: {res.Error}");
+
+            var fgInput = Assert.Single(
+                uow.AddedEntities.OfType<CalculationMeasurementInputRow>(),
+                r => r.Role == "FG"
+            );
+            var fgCorrection = Assert.Single(
+                uow.AddedEntities.OfType<MeasurementCorrectionRow>(),
+                c => c.MeasurementRevisionId == fg.Revision.Id
+            );
+            Assert.Equal(res.Value!.CalculationId, fgInput.CalculationId);
+            Assert.Equal(fg.Revision.Id, fgInput.MeasurementRevisionId);
+            Assert.Equal(fgCorrection.Id, fgInput.CorrectionId);
+            Assert.Equal(fg.Revision.Id, fgCorrection.MeasurementRevisionId);
+        }
+    }
+
+    [Fact]
     public async Task StageAsync_rejects_calculator_reusing_existing_correction_id_of_same_revision_when_outcome_differs_with_zero_staged_rows()
     {
         var realCalc = CreateRealCalculator();

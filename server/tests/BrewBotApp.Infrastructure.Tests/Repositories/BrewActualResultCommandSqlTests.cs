@@ -36,13 +36,7 @@ public sealed class BrewActualResultCommandSqlTests
             ),
             opSql
         );
-        var opSelectEnd = opSql.IndexOf("FROM ", StringComparison.OrdinalIgnoreCase);
-        Assert.True(opSelectEnd > 0);
-        var opSelect = opSql[..opSelectEnd];
-        Assert.DoesNotMatch(
-            new Regex(@"""?confirmation_callback_digest""?\s*(?:,|AS\b)", RegexOptions.IgnoreCase),
-            opSelect
-        );
+        ConfirmationEvidenceSqlGuard.AssertNoRawConfirmationDigest(opSql);
 
         // 2. Operation audits lookup (unfiltered by entity_kind / action)
         var auditsSql = BrewActualResultWriteRepository
