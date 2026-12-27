@@ -187,7 +187,7 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
     {
         var session = CreateStandardSession("Brewing", concurrencyVersion: 1L);
         using var db = CreateDummyDbContext(baseNow);
-        var repo = CreateRealRepo(session, dbOverride: db);
+        var (repo, spy) = CreateRealRepoWithForwardingSpy(session, db);
 
         // Record initial 30g 12% AA from package1 -> calc1 (41.52 IBU)
         var rec = await repo.RecordIngredientUsageAsync(
@@ -203,6 +203,7 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         );
         Assert.True(rec.IsSuccess);
         var usageId = rec.Value!.Usage!.UsageId;
+        var initialRevId = rec.Value.Usage.RevisionId;
         var calc1Id = session.Sessions[0].CurrentCalculationId!.Value;
         Assert.Single(session.Calculations);
         Assert.Equal(41.52m, session.Calculations[0].Ibu);
@@ -213,7 +214,8 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
             CreateCorrectCmd("corr-std", usageId, expectedSessionVersion: 2L, newAmount: 60m)
         );
         Assert.True(stdRev.IsSuccess, $"Unexpected error: {stdRev.Error}");
-        Assert.Equal(3L, stdRev.Value!.SessionConcurrencyVersion);
+        var stdRevId = stdRev.Value!.Usage!.RevisionId;
+        Assert.Equal(3L, stdRev.Value.SessionConcurrencyVersion);
         Assert.Equal(3L, session.Sessions[0].ConcurrencyVersion);
         Assert.Equal(2, session.Calculations.Count);
         var calc2Id = session.Sessions[0].CurrentCalculationId!.Value;
@@ -243,7 +245,10 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
             )
         );
         Assert.True(swap.IsSuccess, $"Unexpected error: {swap.Error}");
-        Assert.Equal(4L, swap.Value!.SessionConcurrencyVersion);
+        var swapUsageId = swap.Value!.Usage!.UsageId;
+        var swapRevId = swap.Value.Usage.RevisionId;
+        Assert.NotEqual(usageId, swapUsageId);
+        Assert.Equal(4L, swap.Value.SessionConcurrencyVersion);
         Assert.Equal(4L, session.Sessions[0].ConcurrencyVersion);
         Assert.Equal(3, session.Calculations.Count);
         var calc3Id = session.Sessions[0].CurrentCalculationId!.Value;
@@ -253,17 +258,27 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
             session.CalculationUsageInputs,
             u => u.CalculationId == calc3Id
         );
-        Assert.Equal(swap.Value.Usage!.RevisionId, calc3UsageInput.UsageRevisionId);
+        Assert.Equal(swapRevId, calc3UsageInput.UsageRevisionId);
+
+        // Observe tentative flushed snapshot AT StageAsync entry for the swap:
+        // BOTH old voided usage pointer and replacement usage pointer must already be flushed.
+        var swapEntrySnap = spy.TentativeAtEntry[2];
+        var oldUsageAtSwapEntry = swapEntrySnap.Usages.Single(u => u.Id == usageId);
+        var oldRevAtSwapEntry = swapEntrySnap.UsageRevisions.Single(r =>
+            r.Id == oldUsageAtSwapEntry.CurrentRevisionId
+        );
+        Assert.True(oldRevAtSwapEntry.IsVoid);
+        Assert.Equal(usageId, oldRevAtSwapEntry.UsageId);
+        var newUsageAtSwapEntry = swapEntrySnap.Usages.Single(u => u.Id == swapUsageId);
+        Assert.Equal(swapRevId, newUsageAtSwapEntry.CurrentRevisionId);
+        var newRevAtSwapEntry = swapEntrySnap.UsageRevisions.Single(r => r.Id == swapRevId);
+        Assert.False(newRevAtSwapEntry.IsVoid);
+        Assert.Equal(swapUsageId, newRevAtSwapEntry.UsageId);
 
         // 3. Void (voidUsage = true) -> ONE new ActualResult with voided hop excluded (Ibu = null, BOIL_HOPS_MISSING, no fallback to previous revision)
         var voided = await repo.CorrectIngredientUsageAsync(
             ownerId,
-            CreateCorrectCmd(
-                "corr-void",
-                swap.Value.Usage.UsageId,
-                expectedSessionVersion: 4L,
-                voidUsage: true
-            )
+            CreateCorrectCmd("corr-void", swapUsageId, expectedSessionVersion: 4L, voidUsage: true)
         );
         Assert.True(voided.IsSuccess, $"Unexpected error: {voided.Error}");
         Assert.Equal(5L, voided.Value!.SessionConcurrencyVersion);
@@ -274,6 +289,32 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         Assert.Null(calc4.Ibu);
         Assert.Contains("BOIL_HOPS_MISSING", calc4.MissingInputCodes);
         Assert.DoesNotContain(session.CalculationUsageInputs, u => u.CalculationId == calc4Id);
+
+        // 4. Recheck all historical calculation inputs via durable snapshot AFTER later writes:
+        // resolve UsageId via UsageRevisions because CalculationUsageInputRow has no UsageId.
+        var durable = session.ReadDurableSnapshot();
+        var revById = durable.UsageRevisions.ToDictionary(r => r.Id);
+        var durableSession = durable.Sessions.Single(s => s.Id == sessionId);
+        Assert.Equal(5L, durableSession.ConcurrencyVersion);
+        Assert.Equal(calc4Id, durableSession.CurrentCalculationId);
+
+        var d1 = Assert.Single(durable.CalculationUsageInputs, i => i.CalculationId == calc1Id);
+        Assert.Equal(initialRevId, d1.UsageRevisionId);
+        Assert.Equal(usageId, revById[d1.UsageRevisionId].UsageId);
+        Assert.False(revById[d1.UsageRevisionId].IsVoid);
+
+        var d2 = Assert.Single(durable.CalculationUsageInputs, i => i.CalculationId == calc2Id);
+        Assert.Equal(stdRevId, d2.UsageRevisionId);
+        Assert.Equal(usageId, revById[d2.UsageRevisionId].UsageId);
+        Assert.False(revById[d2.UsageRevisionId].IsVoid);
+
+        var d3 = Assert.Single(durable.CalculationUsageInputs, i => i.CalculationId == calc3Id);
+        Assert.Equal(swapRevId, d3.UsageRevisionId);
+        Assert.Equal(swapUsageId, revById[d3.UsageRevisionId].UsageId);
+        Assert.NotEqual(usageId, revById[d3.UsageRevisionId].UsageId);
+        Assert.False(revById[d3.UsageRevisionId].IsVoid);
+
+        Assert.DoesNotContain(durable.CalculationUsageInputs, i => i.CalculationId == calc4Id);
     }
 
     [Fact]
@@ -461,19 +502,206 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
     public async Task StageAsync_failure_rolls_back_cleanly_across_all_5_usage_paths()
     {
         var failure = new CommandError(CommandFailureKind.InvalidData, "BrewPlanId");
-        var failingRecalc = new BrewActualResultAutoRecalculator(
-            new EfUnitOfWork(new UsageAutoRecalcTestSession(), new FixedTimeProvider(baseNow)),
-            CreateDummyDbContext(baseNow),
-            new FailingWriter(failure)
-        );
 
-        // 1. Record failure
-        var sRec = CreateStandardSession("Brewing", 1L);
-        var resRec = await CreateRealRepo(sRec, failingRecalc)
-            .RecordIngredientUsageAsync(
+        static void AssertRolledBackDurably(
+            UsageAutoRecalcTestSession session,
+            SpyWriter spy,
+            UsageDurableSnapshot baseline,
+            CommandResult<BrewBotApp.Application.BrewSessions.Models.Results.BrewIngredientUsageOperationResult> result,
+            CommandError expectedError
+        )
+        {
+            Assert.False(result.IsSuccess);
+            Assert.Equal(expectedError, result.Error);
+            Assert.Equal(1, spy.CallCount);
+            Assert.Equal(spy.FlushCountAtEntry.Single(), session.FlushCount);
+            Assert.Equal(0, session.CommitCount);
+            Assert.Equal(1, session.RollbackCount);
+            Assert.Null(session.TentativeSnapshot);
+
+            var tentative = spy.TentativeAtEntry.Single();
+            Assert.NotEqual(
+                baseline.Sessions.Single(s => s.Id == sessionId).ConcurrencyVersion,
+                tentative.Sessions.Single(s => s.Id == sessionId).ConcurrencyVersion
+            );
+            Assert.True(tentative.Operations.Length > baseline.Operations.Length);
+            Assert.True(tentative.Audits.Length > baseline.Audits.Length);
+            Assert.True(tentative.Events.Length > baseline.Events.Length);
+            AssertSnapshotsEqual(baseline, session.ReadDurableSnapshot());
+        }
+
+        // 1. Record failure (with active reservation & package balance check)
+        {
+            var sRec = CreateStandardSession("Brewing", 1L);
+            SeedActiveReservation(sRec);
+            var baseline = sRec.ReadDurableSnapshot();
+            using var db = CreateDummyDbContext(baseNow);
+            var spy = new SpyWriter(inner: null, failWith: failure, session: sRec);
+            var res = await CreateRepoWithSpyWriter(sRec, db, spy)
+                .RecordIngredientUsageAsync(
+                    ownerId,
+                    CreateRecordCmd(
+                        "fail-rec",
+                        1L,
+                        "Tracked",
+                        package1Id,
+                        amount: 30m,
+                        occurredAt: boilStart
+                    )
+                );
+            AssertRolledBackDurably(sRec, spy, baseline, res, failure);
+            var tentative = spy.TentativeAtEntry.Single();
+            Assert.Equal(170m, tentative.Packages.Single(p => p.Id == package1Id).CurrentAmount);
+            Assert.Equal(0m, tentative.Reservations.Single().ReservedAmount);
+            Assert.Equal(30m, tentative.Reservations.Single().FulfilledAmount);
+            Assert.Single(tentative.Usages);
+            Assert.Single(tentative.UsageRevisions);
+            Assert.Single(tentative.Allocations);
+            Assert.Single(tentative.Transactions);
+            Assert.Single(tentative.ReservationEvents);
+        }
+
+        // 2. Standard Revision failure
+        {
+            var sStd = CreateStandardSession("Brewing", 1L);
+            SeedActiveReservation(
+                sStd,
+                reservedAmount: 0m,
+                fulfilledAmount: 30m,
+                status: "Fulfilled"
+            );
+            var existingUsageId = SeedExistingHopUsage(sStd);
+            var baseline = sStd.ReadDurableSnapshot();
+            using var db = CreateDummyDbContext(baseNow);
+            var spy = new SpyWriter(inner: null, failWith: failure, session: sStd);
+            var res = await CreateRepoWithSpyWriter(sStd, db, spy)
+                .CorrectIngredientUsageAsync(
+                    ownerId,
+                    CreateCorrectCmd("fail-std", existingUsageId, 1L, newAmount: 40m)
+                );
+            AssertRolledBackDurably(sStd, spy, baseline, res, failure);
+            var tentative = spy.TentativeAtEntry.Single();
+            Assert.Equal(190m, tentative.Packages.Single(p => p.Id == package1Id).CurrentAmount);
+            Assert.Equal(2, tentative.UsageRevisions.Length);
+            Assert.NotEqual(
+                baseline.Usages.Single().CurrentRevisionId,
+                tentative.Usages.Single().CurrentRevisionId
+            );
+        }
+
+        // 3. Void failure
+        {
+            var sVoid = CreateStandardSession("Brewing", 1L);
+            SeedActiveReservation(
+                sVoid,
+                reservedAmount: 0m,
+                fulfilledAmount: 30m,
+                status: "Fulfilled"
+            );
+            var voidUsageId = SeedExistingHopUsage(sVoid);
+            var baseline = sVoid.ReadDurableSnapshot();
+            using var db = CreateDummyDbContext(baseNow);
+            var spy = new SpyWriter(inner: null, failWith: failure, session: sVoid);
+            var res = await CreateRepoWithSpyWriter(sVoid, db, spy)
+                .CorrectIngredientUsageAsync(
+                    ownerId,
+                    CreateCorrectCmd("fail-void", voidUsageId, 1L, voidUsage: true)
+                );
+            AssertRolledBackDurably(sVoid, spy, baseline, res, failure);
+            var tentative = spy.TentativeAtEntry.Single();
+            Assert.Equal(230m, tentative.Packages.Single(p => p.Id == package1Id).CurrentAmount);
+            var voidRev = tentative.UsageRevisions.Single(r =>
+                r.Id == tentative.Usages.Single().CurrentRevisionId
+            );
+            Assert.True(voidRev.IsVoid);
+        }
+
+        // 4. Package Swap failure (checks both packages' balances & old/new usage pointers in tentative state)
+        {
+            var sSwap = CreateStandardSession("Brewing", 1L);
+            SeedActiveReservation(
+                sSwap,
+                reservedAmount: 0m,
+                fulfilledAmount: 30m,
+                status: "Fulfilled"
+            );
+            var swapUsageId = SeedExistingHopUsage(sSwap);
+            var baseline = sSwap.ReadDurableSnapshot();
+            using var db = CreateDummyDbContext(baseNow);
+            var spy = new SpyWriter(inner: null, failWith: failure, session: sSwap);
+            var res = await CreateRepoWithSpyWriter(sSwap, db, spy)
+                .CorrectIngredientUsageAsync(
+                    ownerId,
+                    CreateCorrectCmd("fail-swap", swapUsageId, 1L, replacementPackageId: package2Id)
+                );
+            AssertRolledBackDurably(sSwap, spy, baseline, res, failure);
+            var tentative = spy.TentativeAtEntry.Single();
+            Assert.Equal(230m, tentative.Packages.Single(p => p.Id == package1Id).CurrentAmount);
+            Assert.Equal(170m, tentative.Packages.Single(p => p.Id == package2Id).CurrentAmount);
+            Assert.Equal(2, tentative.Usages.Length);
+            Assert.True(
+                tentative
+                    .UsageRevisions.Single(r =>
+                        r.Id == tentative.Usages.Single(u => u.Id == swapUsageId).CurrentRevisionId
+                    )
+                    .IsVoid
+            );
+        }
+
+        // 5. Standalone Associate failure
+        {
+            var sAssoc = CreateStandardSession("Brewing", 1L);
+            SeedActiveReservation(sAssoc);
+            var txId = Guid.NewGuid();
+            sAssoc.Transactions.Add(
+                new InventoryTransactionRow
+                {
+                    Id = txId,
+                    UserId = ownerId,
+                    InventoryItemId = package1Id,
+                    OperationId = Guid.NewGuid(),
+                    LineNumber = 0,
+                    Kind = "ManualAdjustment",
+                    AmountDelta = -50m,
+                    OccurredAt = boilStart,
+                    CreatedAt = boilStart,
+                }
+            );
+            var baseline = sAssoc.ReadDurableSnapshot();
+            using var db = CreateDummyDbContext(baseNow);
+            var spy = new SpyWriter(inner: null, failWith: failure, session: sAssoc);
+            var res = await CreateRepoWithSpyWriter(sAssoc, db, spy)
+                .AssociateStandaloneTransactionAsync(
+                    ownerId,
+                    new PreparedAssociateBrewUsageTransaction(
+                        "fail-assoc",
+                        validHash,
+                        sessionId,
+                        1L,
+                        txId,
+                        20m,
+                        planIngId,
+                        null,
+                        ConfirmAssociation: true,
+                        ConfirmTerminalSessionMutation: false
+                    )
+                );
+            AssertRolledBackDurably(sAssoc, spy, baseline, res, failure);
+            var tentative = spy.TentativeAtEntry.Single();
+            Assert.Single(tentative.Usages);
+            Assert.Single(tentative.Allocations);
+        }
+
+        // 6. Durable success control (same shared UoW/DbContext/AutoRecalculator with real writer)
+        {
+            var sOk = CreateStandardSession("Brewing", 1L);
+            SeedActiveReservation(sOk);
+            using var db = CreateDummyDbContext(baseNow);
+            var (repo, spy) = CreateRealRepoWithForwardingSpy(sOk, db);
+            var okRes = await repo.RecordIngredientUsageAsync(
                 ownerId,
                 CreateRecordCmd(
-                    "fail-rec",
+                    "ok-durable-rec",
                     1L,
                     "Tracked",
                     package1Id,
@@ -481,87 +709,29 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                     occurredAt: boilStart
                 )
             );
-        Assert.False(resRec.IsSuccess);
-        Assert.Equal(failure, resRec.Error);
-        Assert.Equal(0, sRec.CommitCount);
-        Assert.Equal(1, sRec.RollbackCount);
+            Assert.True(okRes.IsSuccess, $"Unexpected error: {okRes.Error}");
+            Assert.Equal(1, spy.CallCount);
+            Assert.Equal(1, sOk.CommitCount);
+            Assert.Equal(0, sOk.RollbackCount);
+            Assert.Null(sOk.TentativeSnapshot);
 
-        // 2. Standard Revision failure
-        var sStd = CreateStandardSession("Brewing", 1L);
-        var existingUsageId = SeedExistingHopUsage(sStd);
-        var resStd = await CreateRealRepo(sStd, failingRecalc)
-            .CorrectIngredientUsageAsync(
-                ownerId,
-                CreateCorrectCmd("fail-std", existingUsageId, 1L, newAmount: 40m)
+            var durable = sOk.ReadDurableSnapshot();
+            var sess = durable.Sessions.Single(s => s.Id == sessionId);
+            Assert.Equal(2L, sess.ConcurrencyVersion);
+            Assert.NotNull(sess.CurrentCalculationId);
+            var calc = durable.Calculations.Single(c => c.Id == sess.CurrentCalculationId.Value);
+            Assert.Equal(41.52m, calc.Ibu);
+            var usage = Assert.Single(durable.Usages);
+            Assert.Equal(okRes.Value!.Usage!.RevisionId, usage.CurrentRevisionId);
+            Assert.Equal(170m, durable.Packages.Single(p => p.Id == package1Id).CurrentAmount);
+            Assert.Equal(0m, durable.Reservations.Single().ReservedAmount);
+            Assert.Equal(30m, durable.Reservations.Single().FulfilledAmount);
+            var input = Assert.Single(
+                durable.CalculationUsageInputs,
+                i => i.CalculationId == calc.Id
             );
-        Assert.False(resStd.IsSuccess);
-        Assert.Equal(failure, resStd.Error);
-        Assert.Equal(0, sStd.CommitCount);
-        Assert.Equal(1, sStd.RollbackCount);
-
-        // 3. Void failure
-        var sVoid = CreateStandardSession("Brewing", 1L);
-        var voidUsageId = SeedExistingHopUsage(sVoid);
-        var resVoid = await CreateRealRepo(sVoid, failingRecalc)
-            .CorrectIngredientUsageAsync(
-                ownerId,
-                CreateCorrectCmd("fail-void", voidUsageId, 1L, voidUsage: true)
-            );
-        Assert.False(resVoid.IsSuccess);
-        Assert.Equal(failure, resVoid.Error);
-        Assert.Equal(0, sVoid.CommitCount);
-        Assert.Equal(1, sVoid.RollbackCount);
-
-        // 4. Package Swap failure
-        var sSwap = CreateStandardSession("Brewing", 1L);
-        var swapUsageId = SeedExistingHopUsage(sSwap);
-        var resSwap = await CreateRealRepo(sSwap, failingRecalc)
-            .CorrectIngredientUsageAsync(
-                ownerId,
-                CreateCorrectCmd("fail-swap", swapUsageId, 1L, replacementPackageId: package2Id)
-            );
-        Assert.False(resSwap.IsSuccess);
-        Assert.Equal(failure, resSwap.Error);
-        Assert.Equal(0, sSwap.CommitCount);
-        Assert.Equal(1, sSwap.RollbackCount);
-
-        // 5. Associate failure
-        var sAssoc = CreateStandardSession("Brewing", 1L);
-        var txId = Guid.NewGuid();
-        sAssoc.Transactions.Add(
-            new InventoryTransactionRow
-            {
-                Id = txId,
-                UserId = ownerId,
-                InventoryItemId = package1Id,
-                OperationId = Guid.NewGuid(),
-                LineNumber = 0,
-                Kind = "ManualAdjustment",
-                AmountDelta = -50m,
-                OccurredAt = boilStart,
-                CreatedAt = boilStart,
-            }
-        );
-        var resAssoc = await CreateRealRepo(sAssoc, failingRecalc)
-            .AssociateStandaloneTransactionAsync(
-                ownerId,
-                new PreparedAssociateBrewUsageTransaction(
-                    "fail-assoc",
-                    validHash,
-                    sessionId,
-                    1L,
-                    txId,
-                    20m,
-                    planIngId,
-                    null,
-                    ConfirmAssociation: true,
-                    ConfirmTerminalSessionMutation: false
-                )
-            );
-        Assert.False(resAssoc.IsSuccess);
-        Assert.Equal(failure, resAssoc.Error);
-        Assert.Equal(0, sAssoc.CommitCount);
-        Assert.Equal(1, sAssoc.RollbackCount);
+            Assert.Equal(okRes.Value.Usage.RevisionId, input.UsageRevisionId);
+        }
     }
 
     [Fact]
@@ -624,6 +794,41 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         Assert.Single(db.ChangeTracker.Entries());
         Assert.True(db.ChangeTracker.HasChanges());
         Assert.Equal("Dirty foreign change", foreignSession.Name);
+    }
+
+    [Fact]
+    public async Task UsageAutoRecalcTestSession_commit_publishes_only_last_flushed_snapshot_and_clears_tentative()
+    {
+        var session = CreateStandardSession("Brewing", 1L);
+        var flushedCalcId = Guid.NewGuid();
+        var unflushedCalcId = Guid.NewGuid();
+        var unflushedOnlyCalcId = Guid.NewGuid();
+
+        await session.BeginAsync(CancellationToken.None);
+        session.Sessions[0].CurrentCalculationId = flushedCalcId;
+        await session.FlushAsync(CancellationToken.None);
+
+        // Reader must still see baseline (null) before commit.
+        Assert.Null(session.ReadDurableSnapshot().Sessions.Single().CurrentCalculationId);
+
+        // Mutate again WITHOUT flushing, then commit: durable must reflect last flush, not latest CLR value.
+        session.Sessions[0].CurrentCalculationId = unflushedCalcId;
+        await session.CommitAsync(CancellationToken.None);
+        Assert.Null(session.TentativeSnapshot);
+        Assert.Equal(
+            flushedCalcId,
+            session.ReadDurableSnapshot().Sessions.Single().CurrentCalculationId
+        );
+
+        // Commit without any flush must leave durable unchanged.
+        await session.BeginAsync(CancellationToken.None);
+        session.Sessions[0].CurrentCalculationId = unflushedOnlyCalcId;
+        await session.CommitAsync(CancellationToken.None);
+        Assert.Null(session.TentativeSnapshot);
+        Assert.Equal(
+            flushedCalcId,
+            session.ReadDurableSnapshot().Sessions.Single().CurrentCalculationId
+        );
     }
 
     private static Guid SeedExistingHopUsage(UsageAutoRecalcTestSession session)
@@ -689,6 +894,53 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         );
 
         return usageId;
+    }
+
+    private static void SeedActiveReservation(
+        UsageAutoRecalcTestSession session,
+        decimal reservedAmount = 30m,
+        decimal fulfilledAmount = 0m,
+        string status = "Active"
+    ) =>
+        session.Reservations.Add(
+            new InventoryReservationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = planRevisionId,
+                PlanIngredientId = planIngId,
+                CanonicalIngredientId = canonicalHopId,
+                InventoryItemId = package1Id,
+                RequiredAmount = 30m,
+                RequiredUnit = "g",
+                ReservedAmount = reservedAmount,
+                FulfilledAmount = fulfilledAmount,
+                Status = status,
+                CreatedAt = boilStart,
+                UpdatedAt = boilStart,
+                ConcurrencyVersion = 1L,
+            }
+        );
+
+    private static void AssertSnapshotsEqual(
+        UsageDurableSnapshot expected,
+        UsageDurableSnapshot actual
+    )
+    {
+        Assert.Equal(expected.Sessions, actual.Sessions);
+        Assert.Equal(expected.Usages, actual.Usages);
+        Assert.Equal(expected.UsageRevisions, actual.UsageRevisions);
+        Assert.Equal(expected.Allocations, actual.Allocations);
+        Assert.Equal(expected.Packages, actual.Packages);
+        Assert.Equal(expected.Transactions, actual.Transactions);
+        Assert.Equal(expected.Reservations, actual.Reservations);
+        Assert.Equal(expected.ReservationEvents, actual.ReservationEvents);
+        Assert.Equal(expected.Operations, actual.Operations);
+        Assert.Equal(expected.Audits, actual.Audits);
+        Assert.Equal(expected.Events, actual.Events);
+        Assert.Equal(expected.Calculations, actual.Calculations);
+        Assert.Equal(expected.CalculationUsageInputs, actual.CalculationUsageInputs);
     }
 
     private static PreparedRecordBrewIngredientUsage CreateRecordCmd(
@@ -1110,6 +1362,119 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         public int FlushCount { get; private set; }
         public int CommitCount { get; private set; }
         public int RollbackCount { get; private set; }
+        public UsageDurableSnapshot? TentativeSnapshot { get; private set; }
+        public UsageDurableSnapshot? DurableSnapshot { get; private set; }
+
+        public UsageDurableSnapshot ReadDurableSnapshot() =>
+            this.DurableSnapshot ?? this.CaptureSnapshot();
+
+        public UsageDurableSnapshot CaptureSnapshot() =>
+            new(
+                this.Sessions.Select(s => new SessionSnap(
+                        s.Id,
+                        s.ConcurrencyVersion,
+                        s.CurrentCalculationId,
+                        s.Status
+                    ))
+                    .OrderBy(s => s.Id)
+                    .ToArray(),
+                this.Usages.Select(u => new UsageSnap(
+                        u.Id,
+                        u.CurrentRevisionId,
+                        u.InventoryItemId,
+                        u.PlanIngredientId,
+                        u.StockMode,
+                        u.ConcurrencyVersion
+                    ))
+                    .OrderBy(u => u.Id)
+                    .ToArray(),
+                this.UsageRevisions.Select(r => new UsageRevSnap(
+                        r.Id,
+                        r.UsageId,
+                        r.RevisionNumber,
+                        r.OperationId,
+                        r.Amount,
+                        r.Unit,
+                        r.IsVoid
+                    ))
+                    .OrderBy(r => r.Id)
+                    .ToArray(),
+                this.Allocations.Select(a => new AllocSnap(
+                        a.Id,
+                        a.UsageId,
+                        a.InventoryItemId,
+                        a.TransactionId,
+                        a.OperationId,
+                        a.ConsumedDelta,
+                        a.Kind
+                    ))
+                    .OrderBy(a => a.Id)
+                    .ToArray(),
+                this.Packages.Select(p => new PkgSnap(
+                        p.Id,
+                        p.CurrentAmount,
+                        p.PackageState,
+                        p.ConcurrencyVersion
+                    ))
+                    .OrderBy(p => p.Id)
+                    .ToArray(),
+                this.Transactions.Select(t => new TxSnap(
+                        t.Id,
+                        t.InventoryItemId,
+                        t.OperationId,
+                        t.LineNumber,
+                        t.Kind,
+                        t.AmountDelta
+                    ))
+                    .OrderBy(t => t.Id)
+                    .ToArray(),
+                this.Reservations.Select(r => new ResSnap(
+                        r.Id,
+                        r.PlanIngredientId,
+                        r.InventoryItemId,
+                        r.Status,
+                        r.FulfilledAmount,
+                        r.ReservedAmount,
+                        r.ConcurrencyVersion
+                    ))
+                    .OrderBy(r => r.Id)
+                    .ToArray(),
+                this.ReservationEvents.Select(e => new ResEventSnap(
+                        e.Id,
+                        e.ReservationId,
+                        e.OperationId,
+                        e.ReservedDelta,
+                        e.FulfilledDelta,
+                        e.Reason
+                    ))
+                    .OrderBy(e => e.Id)
+                    .ToArray(),
+                this.Operations.Select(o => new OpSnap(o.Id, o.IdempotencyKey, o.Kind, o.Status))
+                    .OrderBy(o => o.Id)
+                    .ToArray(),
+                this.Audits.Select(a => new AuditSnap(a.Id, a.OperationId, a.EntityId, a.Action))
+                    .OrderBy(a => a.Id)
+                    .ToArray(),
+                this.Events.Select(e => new EventSnap(e.Id, e.OperationId, e.Kind, e.StepId))
+                    .OrderBy(e => e.Id)
+                    .ToArray(),
+                this.Calculations.Select(c => new CalcSnap(
+                        c.Id,
+                        c.Scope,
+                        c.SessionVersion,
+                        c.Ibu,
+                        c.AbvPercent
+                    ))
+                    .OrderBy(c => c.Id)
+                    .ToArray(),
+                this.CalculationUsageInputs.Select(i => new CalcUsageInputSnap(
+                        i.CalculationId,
+                        i.UsageRevisionId
+                    ))
+                    .OrderBy(i => i.CalculationId)
+                    .ThenBy(i => i.UsageRevisionId)
+                    .ToArray()
+            );
 
         public IQueryable<T> GetTable<T>()
             where T : class
@@ -1350,6 +1715,8 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             this.BeginCount++;
+            this.DurableSnapshot ??= this.CaptureSnapshot();
+            this.TentativeSnapshot = null;
             return Task.CompletedTask;
         }
 
@@ -1367,6 +1734,7 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                 }
             }
 
+            this.TentativeSnapshot = this.CaptureSnapshot();
             return Task.CompletedTask;
         }
 
@@ -1374,12 +1742,19 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             this.CommitCount++;
+            if (this.TentativeSnapshot is not null)
+            {
+                this.DurableSnapshot = this.TentativeSnapshot;
+            }
+
+            this.TentativeSnapshot = null;
             return Task.CompletedTask;
         }
 
         public Task RollbackAsync(CancellationToken cancellationToken)
         {
             this.RollbackCount++;
+            this.TentativeSnapshot = null;
             return Task.CompletedTask;
         }
 
@@ -1389,12 +1764,181 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class FailingWriter(CommandError error) : IBrewActualResultWriter
+    private static BrewSessionUsageWriteRepository CreateRepoWithSpyWriter(
+        UsageAutoRecalcTestSession session,
+        BrewBotDbContext db,
+        SpyWriter spy
+    )
     {
+        var clock = new FixedTimeProvider(baseNow);
+        var uow = new EfUnitOfWork(session, clock);
+        session.TrackedContext = db;
+        var recalc = new BrewActualResultAutoRecalculator(uow, db, spy);
+        return new BrewSessionUsageWriteRepository(uow, db, recalc, clock);
+    }
+
+    private static (
+        BrewSessionUsageWriteRepository Repo,
+        SpyWriter Spy
+    ) CreateRealRepoWithForwardingSpy(UsageAutoRecalcTestSession session, BrewBotDbContext db)
+    {
+        var clock = new FixedTimeProvider(baseNow);
+        var uow = new EfUnitOfWork(session, clock);
+        session.TrackedContext = db;
+        var writer = new BrewActualResultWriter(
+            uow,
+            new BrewActualResultCalculator(
+                new BrewMeasurementCorrectionService(
+                    new MeasurementCorrectionCalculator(),
+                    new UnitConversionCalculator()
+                ),
+                new MeasurementCorrectionCalculator(),
+                new BrewRecipeAndBatchCalculator()
+            )
+        );
+        var spy = new SpyWriter(writer, failWith: null, session: session);
+        var recalc = new BrewActualResultAutoRecalculator(uow, db, spy);
+        return (new BrewSessionUsageWriteRepository(uow, db, recalc, clock), spy);
+    }
+
+    private sealed record SessionSnap(
+        Guid Id,
+        long ConcurrencyVersion,
+        Guid? CurrentCalculationId,
+        string Status
+    );
+
+    private sealed record UsageSnap(
+        Guid Id,
+        Guid? CurrentRevisionId,
+        Guid? InventoryItemId,
+        Guid? PlanIngredientId,
+        string StockMode,
+        long ConcurrencyVersion
+    );
+
+    private sealed record UsageRevSnap(
+        Guid Id,
+        Guid UsageId,
+        int RevisionNumber,
+        Guid OperationId,
+        decimal Amount,
+        string Unit,
+        bool IsVoid
+    );
+
+    private sealed record AllocSnap(
+        Guid Id,
+        Guid UsageId,
+        Guid? InventoryItemId,
+        Guid? TransactionId,
+        Guid OperationId,
+        decimal ConsumedDelta,
+        string Kind
+    );
+
+    private sealed record PkgSnap(
+        Guid Id,
+        decimal CurrentAmount,
+        string PackageState,
+        long ConcurrencyVersion
+    );
+
+    private sealed record TxSnap(
+        Guid Id,
+        Guid InventoryItemId,
+        Guid OperationId,
+        int LineNumber,
+        string Kind,
+        decimal AmountDelta
+    );
+
+    private sealed record ResSnap(
+        Guid Id,
+        Guid PlanIngredientId,
+        Guid? InventoryItemId,
+        string Status,
+        decimal FulfilledAmount,
+        decimal ReservedAmount,
+        long ConcurrencyVersion
+    );
+
+    private sealed record ResEventSnap(
+        Guid Id,
+        Guid ReservationId,
+        Guid OperationId,
+        decimal ReservedDelta,
+        decimal FulfilledDelta,
+        string Reason
+    );
+
+    private sealed record OpSnap(Guid Id, string IdempotencyKey, string Kind, string Status);
+
+    private sealed record AuditSnap(Guid Id, Guid OperationId, Guid EntityId, string Action);
+
+    private sealed record EventSnap(Guid Id, Guid OperationId, string Kind, Guid? StepId);
+
+    private sealed record CalcSnap(
+        Guid Id,
+        string Scope,
+        long? SessionVersion,
+        decimal? Ibu,
+        decimal? AbvPercent
+    );
+
+    private sealed record CalcUsageInputSnap(Guid CalculationId, Guid UsageRevisionId);
+
+    // Snapshot arrays hold fresh scalar record copies (not immutable collections).
+    private sealed record UsageDurableSnapshot(
+        SessionSnap[] Sessions,
+        UsageSnap[] Usages,
+        UsageRevSnap[] UsageRevisions,
+        AllocSnap[] Allocations,
+        PkgSnap[] Packages,
+        TxSnap[] Transactions,
+        ResSnap[] Reservations,
+        ResEventSnap[] ReservationEvents,
+        OpSnap[] Operations,
+        AuditSnap[] Audits,
+        EventSnap[] Events,
+        CalcSnap[] Calculations,
+        CalcUsageInputSnap[] CalculationUsageInputs
+    );
+
+    private sealed class SpyWriter(
+        IBrewActualResultWriter? inner,
+        CommandError? failWith = null,
+        UsageAutoRecalcTestSession? session = null
+    ) : IBrewActualResultWriter
+    {
+        public int CallCount { get; private set; }
+        public List<int> FlushCountAtEntry { get; } = [];
+        public List<UsageDurableSnapshot> TentativeAtEntry { get; } = [];
+
         public Task<CommandResult<BrewActualResultWriteReceipt>> StageAsync(
             BrewActualResultWriteContext context,
             CancellationToken cancellationToken = default
-        ) => Task.FromResult(CommandResult<BrewActualResultWriteReceipt>.Failure(error));
+        )
+        {
+            this.CallCount++;
+            if (session is not null)
+            {
+                this.FlushCountAtEntry.Add(session.FlushCount);
+                if (session.TentativeSnapshot is not null)
+                {
+                    this.TentativeAtEntry.Add(session.TentativeSnapshot);
+                }
+            }
+
+            if (failWith is not null)
+            {
+                return Task.FromResult(
+                    CommandResult<BrewActualResultWriteReceipt>.Failure(failWith)
+                );
+            }
+
+            return inner!.StageAsync(context, cancellationToken);
+        }
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
