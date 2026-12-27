@@ -10,6 +10,7 @@ using BrewBotApp.Infrastructure.Persistence.Models.Identity;
 using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace BrewBotApp.Infrastructure.Repositories;
 
@@ -435,6 +436,36 @@ public sealed partial class BrewSessionUsageWriteRepository
         return nextVersion;
     }
 
+    private async Task<CommandError?> SaveWithExceptionMappingAsync(
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            await this.unitOfWork.SaveChangesAsync(cancellationToken);
+            return null;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return new CommandError(
+                CommandFailureKind.Conflict,
+                "ExpectedSessionConcurrencyVersion"
+            );
+        }
+        catch (DbUpdateException ex)
+            when (ex.InnerException is PostgresException pg
+                && pg.SqlState == PostgresErrorCodes.UniqueViolation
+                && string.Equals(
+                    pg.ConstraintName,
+                    "uq_domain_operation_idempotency",
+                    StringComparison.Ordinal
+                )
+            )
+        {
+            return new CommandError(CommandFailureKind.Conflict, "IdempotencyKey");
+        }
+    }
+
     private async Task<CommandError?> CommitTwoPhaseUsageRevisionAsync(
         IUnitOfWorkTransaction transaction,
         BrewSessionRow session,
@@ -448,17 +479,27 @@ public sealed partial class BrewSessionUsageWriteRepository
         DateTimeOffset? confirmationExpiresAtUtc = null
     )
     {
-        await this.unitOfWork.SaveChangesAsync(cancellationToken);
+        var firstSaveErr = await this.SaveWithExceptionMappingAsync(cancellationToken);
+        if (firstSaveErr is not null)
+        {
+            return firstSaveErr;
+        }
 
         newUsageRow.CurrentRevisionId = newRevisionId;
+        CommandError? secondSaveErr;
         if (!advanceUsageVersion)
         {
             using var suppressed = this.dbContext.SuppressConcurrencyVersionAdvance();
-            await this.unitOfWork.SaveChangesAsync(cancellationToken);
+            secondSaveErr = await this.SaveWithExceptionMappingAsync(cancellationToken);
         }
         else
         {
-            await this.unitOfWork.SaveChangesAsync(cancellationToken);
+            secondSaveErr = await this.SaveWithExceptionMappingAsync(cancellationToken);
+        }
+
+        if (secondSaveErr is not null)
+        {
+            return secondSaveErr;
         }
 
         var recalcResult = await this.actualResultAutoRecalculator.ApplyAfterDomainFlushAsync(

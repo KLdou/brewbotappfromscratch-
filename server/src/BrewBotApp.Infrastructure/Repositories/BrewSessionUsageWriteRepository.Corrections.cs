@@ -944,11 +944,20 @@ public sealed partial class BrewSessionUsageWriteRepository
                     )
                 );
 
-                await this.unitOfWork.SaveChangesAsync(cancellationToken);
+                var voidSaveErr1 = await this.SaveWithExceptionMappingAsync(cancellationToken);
+                if (voidSaveErr1 is not null)
+                {
+                    return CommandResult<BrewIngredientUsageOperationResult>.Failure(voidSaveErr1);
+                }
+
                 usage.CurrentRevisionId = voidRevId;
                 usage.UpdatedAt = now;
                 this.MarkUpdatedAtModified(usage);
-                await this.unitOfWork.SaveChangesAsync(cancellationToken);
+                var voidSaveErr2 = await this.SaveWithExceptionMappingAsync(cancellationToken);
+                if (voidSaveErr2 is not null)
+                {
+                    return CommandResult<BrewIngredientUsageOperationResult>.Failure(voidSaveErr2);
+                }
 
                 var voidRecalcResult =
                     await this.actualResultAutoRecalculator.ApplyAfterDomainFlushAsync(
@@ -1172,16 +1181,31 @@ public sealed partial class BrewSessionUsageWriteRepository
                 )
             );
 
-            await this.unitOfWork.SaveChangesAsync(cancellationToken);
+            var swapSaveErr1 = await this.SaveWithExceptionMappingAsync(cancellationToken);
+            if (swapSaveErr1 is not null)
+            {
+                return CommandResult<BrewIngredientUsageOperationResult>.Failure(swapSaveErr1);
+            }
+
             usage.CurrentRevisionId = voidRevId;
             usage.UpdatedAt = now;
             this.MarkUpdatedAtModified(usage);
-            await this.unitOfWork.SaveChangesAsync(cancellationToken);
+            var swapSaveErr2 = await this.SaveWithExceptionMappingAsync(cancellationToken);
+            if (swapSaveErr2 is not null)
+            {
+                return CommandResult<BrewIngredientUsageOperationResult>.Failure(swapSaveErr2);
+            }
 
             newUsageRow.CurrentRevisionId = newRevRow.Id;
+            CommandError? swapSaveErr3;
             using (this.dbContext.SuppressConcurrencyVersionAdvance())
             {
-                await this.unitOfWork.SaveChangesAsync(cancellationToken);
+                swapSaveErr3 = await this.SaveWithExceptionMappingAsync(cancellationToken);
+            }
+
+            if (swapSaveErr3 is not null)
+            {
+                return CommandResult<BrewIngredientUsageOperationResult>.Failure(swapSaveErr3);
             }
 
             var swapRecalcResult =
@@ -1461,12 +1485,21 @@ public sealed partial class BrewSessionUsageWriteRepository
             )
         );
 
-        await this.unitOfWork.SaveChangesAsync(cancellationToken);
+        var corrSaveErr1 = await this.SaveWithExceptionMappingAsync(cancellationToken);
+        if (corrSaveErr1 is not null)
+        {
+            return CommandResult<BrewIngredientUsageOperationResult>.Failure(corrSaveErr1);
+        }
+
         usage.PlanIngredientId = mergedPlanIngredientId;
         usage.CurrentRevisionId = nextRevId;
         usage.UpdatedAt = now;
         this.MarkUpdatedAtModified(usage);
-        await this.unitOfWork.SaveChangesAsync(cancellationToken);
+        var corrSaveErr2 = await this.SaveWithExceptionMappingAsync(cancellationToken);
+        if (corrSaveErr2 is not null)
+        {
+            return CommandResult<BrewIngredientUsageOperationResult>.Failure(corrSaveErr2);
+        }
 
         var corrRecalcResult = await this.actualResultAutoRecalculator.ApplyAfterDomainFlushAsync(
             session,
