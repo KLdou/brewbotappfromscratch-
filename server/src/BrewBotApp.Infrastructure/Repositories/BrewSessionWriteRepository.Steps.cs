@@ -82,19 +82,25 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
             ? InventoryAuditJson.TruncateToUtcMicroseconds(command.OccurredAt.Value)
             : now;
         var operationId = Guid.NewGuid();
-
-        targetStep.Status = stepStatusActive;
-        targetStep.ActualStartAt = actualStart;
-        ApplyStepActivatedEstimates(targetStep, actualStart, planStepMap);
-        targetStep.ConfirmedAt = now;
-        if (command.Notes is not null)
-        {
-            targetStep.Notes = command.Notes;
-        }
-
-        targetStep.UpdatedAt = now;
-        var modifiedStepIds = new HashSet<Guid> { targetStep.Id };
-        this.RecalculateAndApplyPendingCascade(stepRows, planStepMap, now, modifiedStepIds);
+        var (estimatedStartAt, estimatedEndAt) = ComputeActivatedEstimates(
+            targetStep,
+            actualStart,
+            planStepMap
+        );
+        IReadOnlyList<StepMutation> plannedMutations =
+        [
+            new StepMutation(
+                targetStep.Id,
+                stepStatusActive,
+                estimatedStartAt,
+                estimatedEndAt,
+                actualStart,
+                targetStep.ActualEndAt,
+                now,
+                command.Notes ?? targetStep.Notes,
+                now
+            ),
+        ];
 
         return await this.CommitStepTransitionAsync(
             ownerId,
@@ -107,7 +113,8 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
             sessionRow,
             stepRows,
             planStepMap,
-            modifiedStepIds,
+            plannedMutations,
+            runCascade: true,
             targetStep.Id,
             startedNextStepId: null,
             [
@@ -212,19 +219,20 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
         );
 
         var operationId = Guid.NewGuid();
-        targetStep.Status = stepStatusCompleted;
-        targetStep.ActualStartAt = effectiveStart;
-        targetStep.ActualEndAt = actualEnd;
-        targetStep.EstimatedStartAt ??= effectiveStart;
-        targetStep.ConfirmedAt = now;
-        if (command.Notes is not null)
-        {
-            targetStep.Notes = command.Notes;
-        }
-
-        targetStep.UpdatedAt = now;
-        var modifiedStepIds = new HashSet<Guid> { targetStep.Id };
-        this.RecalculateAndApplyPendingCascade(stepRows, planStepMap, now, modifiedStepIds);
+        IReadOnlyList<StepMutation> plannedMutations =
+        [
+            new StepMutation(
+                targetStep.Id,
+                stepStatusCompleted,
+                targetStep.EstimatedStartAt ?? effectiveStart,
+                targetStep.EstimatedEndAt,
+                effectiveStart,
+                actualEnd,
+                now,
+                command.Notes ?? targetStep.Notes,
+                now
+            ),
+        ];
 
         return await this.CommitStepTransitionAsync(
             ownerId,
@@ -237,7 +245,8 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
             sessionRow,
             stepRows,
             planStepMap,
-            modifiedStepIds,
+            plannedMutations,
+            runCascade: true,
             targetStep.Id,
             startedNextStepId: null,
             [
@@ -332,18 +341,21 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
         );
 
         var operationId = Guid.NewGuid();
-        targetStep.Status = stepStatusCompleted;
-        targetStep.ActualStartAt ??= reachedAt;
-        targetStep.ActualEndAt = reachedAt;
-        targetStep.EstimatedStartAt ??= targetStep.ActualStartAt;
-        targetStep.ConfirmedAt = now;
-        if (command.Notes is not null)
+        var effectiveActualStart = targetStep.ActualStartAt ?? reachedAt;
+        var plannedMutations = new List<StepMutation>
         {
-            targetStep.Notes = command.Notes;
-        }
-
-        targetStep.UpdatedAt = now;
-        var modifiedStepIds = new HashSet<Guid> { targetStep.Id };
+            new(
+                targetStep.Id,
+                stepStatusCompleted,
+                targetStep.EstimatedStartAt ?? effectiveActualStart,
+                targetStep.EstimatedEndAt,
+                effectiveActualStart,
+                reachedAt,
+                now,
+                command.Notes ?? targetStep.Notes,
+                now
+            ),
+        };
 
         var tempDesc = command.ReportedTemperatureC.HasValue
             ? $"Target temperature {FormatCanonicalDecimal(command.ReportedTemperatureC.Value)}°C reached on step '{targetStep.NameSnapshot}'."
@@ -379,12 +391,24 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
             );
             if (nextSibling is not null)
             {
-                nextSibling.Status = stepStatusActive;
-                nextSibling.ActualStartAt = reachedAt;
-                ApplyStepActivatedEstimates(nextSibling, reachedAt, planStepMap);
-                nextSibling.ConfirmedAt = now;
-                nextSibling.UpdatedAt = now;
-                modifiedStepIds.Add(nextSibling.Id);
+                var (nextEstStart, nextEstEnd) = ComputeActivatedEstimates(
+                    nextSibling,
+                    reachedAt,
+                    planStepMap
+                );
+                plannedMutations.Add(
+                    new StepMutation(
+                        nextSibling.Id,
+                        stepStatusActive,
+                        nextEstStart,
+                        nextEstEnd,
+                        reachedAt,
+                        nextSibling.ActualEndAt,
+                        now,
+                        nextSibling.Notes,
+                        now
+                    )
+                );
                 startedNextStepId = nextSibling.Id;
 
                 events.Add(
@@ -405,8 +429,6 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
             }
         }
 
-        this.RecalculateAndApplyPendingCascade(stepRows, planStepMap, now, modifiedStepIds);
-
         return await this.CommitStepTransitionAsync(
             ownerId,
             operationId,
@@ -418,7 +440,8 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
             sessionRow,
             stepRows,
             planStepMap,
-            modifiedStepIds,
+            plannedMutations,
+            runCascade: true,
             targetStep.Id,
             startedNextStepId,
             events,
@@ -522,9 +545,7 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
 
         var now = InventoryAuditJson.TruncateToUtcMicroseconds(this.timeProvider.GetUtcNow());
         var operationId = Guid.NewGuid();
-
-        targetStep.ActualStartAt = newStart;
-        targetStep.ActualEndAt = newEnd;
+        var newEstimatedEnd = targetStep.EstimatedEndAt;
         if (
             isActiveStep
             && newStart.HasValue
@@ -533,20 +554,26 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
             && targetPlanStep.DurationSeconds.HasValue
         )
         {
-            targetStep.EstimatedEndAt = BrewSessionStepScheduler.AddSecondsOrNull(
+            newEstimatedEnd = BrewSessionStepScheduler.AddSecondsOrNull(
                 newStart.Value,
                 targetPlanStep.DurationSeconds.Value
             );
         }
 
-        targetStep.ConfirmedAt = now;
-        targetStep.UpdatedAt = now;
-
-        var modifiedStepIds = new HashSet<Guid> { targetStep.Id };
-        if (IsActiveSessionStatus(sessionRow.Status))
-        {
-            this.RecalculateAndApplyPendingCascade(stepRows, planStepMap, now, modifiedStepIds);
-        }
+        IReadOnlyList<StepMutation> plannedMutations =
+        [
+            new StepMutation(
+                targetStep.Id,
+                targetStep.Status,
+                targetStep.EstimatedStartAt,
+                newEstimatedEnd,
+                newStart,
+                newEnd,
+                now,
+                targetStep.Notes,
+                now
+            ),
+        ];
 
         var occurredAt = newEnd ?? newStart ?? now;
         var desc = command.Reason is not null
@@ -564,7 +591,8 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
             sessionRow,
             stepRows,
             planStepMap,
-            modifiedStepIds,
+            plannedMutations,
+            runCascade: IsActiveSessionStatus(sessionRow.Status),
             targetStep.Id,
             startedNextStepId: null,
             [
@@ -789,7 +817,28 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
         return (new StepCommandContext(sessionRow, stepRows, targetStep), null);
     }
 
-    private static void ApplyStepActivatedEstimates(
+    private sealed record StepMutation(
+        Guid StepId,
+        string Status,
+        DateTimeOffset? EstimatedStartAt,
+        DateTimeOffset? EstimatedEndAt,
+        DateTimeOffset? ActualStartAt,
+        DateTimeOffset? ActualEndAt,
+        DateTimeOffset? ConfirmedAt,
+        string? Notes,
+        DateTimeOffset UpdatedAt
+    );
+
+    private sealed record PlannedCascadeUpdate(
+        BrewSessionStepRow Row,
+        DateTimeOffset? EstimatedStartAt,
+        DateTimeOffset? EstimatedEndAt
+    );
+
+    private static (
+        DateTimeOffset? EstimatedStartAt,
+        DateTimeOffset? EstimatedEndAt
+    ) ComputeActivatedEstimates(
         BrewSessionStepRow step,
         DateTimeOffset actualStart,
         IReadOnlyDictionary<
@@ -798,22 +847,21 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
         > planStepMap
     )
     {
-        step.EstimatedStartAt ??= actualStart;
+        var estimatedStartAt = step.EstimatedStartAt ?? actualStart;
+        DateTimeOffset? estimatedEndAt = null;
         if (
             step.PlanStepId.HasValue
             && planStepMap.TryGetValue(step.PlanStepId.Value, out var planStep)
             && planStep.DurationSeconds.HasValue
         )
         {
-            step.EstimatedEndAt = BrewSessionStepScheduler.AddSecondsOrNull(
+            estimatedEndAt = BrewSessionStepScheduler.AddSecondsOrNull(
                 actualStart,
                 planStep.DurationSeconds.Value
             );
         }
-        else
-        {
-            step.EstimatedEndAt = null;
-        }
+
+        return (estimatedStartAt, estimatedEndAt);
     }
 
     private async Task<CommandResult<BrewSessionStepTransitionResult>> CommitStepTransitionAsync(
@@ -830,7 +878,8 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
             Guid,
             BrewSessionProgressReadRepository.PlanStepTargetProjection
         > planStepMap,
-        HashSet<Guid> modifiedStepIds,
+        IReadOnlyList<StepMutation> plannedMutations,
+        bool runCascade,
         Guid updatedStepId,
         Guid? startedNextStepId,
         IReadOnlyList<BrewEventRow> events,
@@ -841,6 +890,13 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
     {
         try
         {
+            var (modifiedStepIds, cascadeUpdates) = BuildStepTransitionPlan(
+                stepRows,
+                planStepMap,
+                plannedMutations,
+                runCascade
+            );
+
             var overflowingStep = stepRows.FirstOrDefault(s =>
                 modifiedStepIds.Contains(s.Id) && s.ConcurrencyVersion == long.MaxValue
             );
@@ -850,9 +906,32 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
                     overflowingStep.Id == updatedStepId
                         ? "ExpectedStepConcurrencyVersion"
                         : "ExpectedSessionConcurrencyVersion";
-                return CommandResult<BrewSessionStepTransitionResult>.Failure(
-                    new CommandError(CommandFailureKind.Conflict, conflictField)
+                return await RollbackCleanAndFailAsync<BrewSessionStepTransitionResult>(
+                    transaction,
+                    new CommandError(CommandFailureKind.Conflict, conflictField),
+                    cancellationToken
                 );
+            }
+
+            var stepById = stepRows.ToDictionary(s => s.Id);
+            foreach (var mutation in plannedMutations)
+            {
+                var step = stepById[mutation.StepId];
+                step.Status = mutation.Status;
+                step.EstimatedStartAt = mutation.EstimatedStartAt;
+                step.EstimatedEndAt = mutation.EstimatedEndAt;
+                step.ActualStartAt = mutation.ActualStartAt;
+                step.ActualEndAt = mutation.ActualEndAt;
+                step.ConfirmedAt = mutation.ConfirmedAt;
+                step.Notes = mutation.Notes;
+                step.UpdatedAt = mutation.UpdatedAt;
+            }
+
+            foreach (var update in cascadeUpdates)
+            {
+                update.Row.EstimatedStartAt = update.EstimatedStartAt;
+                update.Row.EstimatedEndAt = update.EstimatedEndAt;
+                update.Row.UpdatedAt = now;
             }
 
             sessionRow.UpdatedAt = now;
@@ -1049,47 +1128,78 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
         }
     }
 
-    private void RecalculateAndApplyPendingCascade(
+    private static (
+        HashSet<Guid> ModifiedStepIds,
+        List<PlannedCascadeUpdate> CascadeUpdates
+    ) BuildStepTransitionPlan(
         List<BrewSessionStepRow> stepRows,
         IReadOnlyDictionary<
             Guid,
             BrewSessionProgressReadRepository.PlanStepTargetProjection
         > planStepMap,
-        DateTimeOffset now,
-        HashSet<Guid> modifiedStepIds
+        IReadOnlyList<StepMutation> plannedMutations,
+        bool runCascade
     )
     {
-        var nodes = stepRows
-            .Select(s =>
-            {
-                BrewSessionProgressReadRepository.PlanStepTargetProjection? target = null;
-                if (s.PlanStepId.HasValue)
-                {
-                    planStepMap.TryGetValue(s.PlanStepId.Value, out target);
-                }
+        var mutationById = plannedMutations.ToDictionary(m => m.StepId);
+        var modifiedStepIds = new HashSet<Guid>(mutationById.Keys);
+        var cascadeUpdates = new List<PlannedCascadeUpdate>();
 
-                return new BrewSessionStepScheduler.StepScheduleNode(
-                    s.Id,
-                    s.ParentStepId,
-                    s.Position,
-                    s.Status,
+        if (!runCascade)
+        {
+            return (modifiedStepIds, cascadeUpdates);
+        }
+
+        var nodes = new BrewSessionStepScheduler.StepScheduleNode[stepRows.Count];
+        for (var i = 0; i < stepRows.Count; i++)
+        {
+            var row = stepRows[i];
+            BrewSessionProgressReadRepository.PlanStepTargetProjection? target = null;
+            if (row.PlanStepId.HasValue)
+            {
+                planStepMap.TryGetValue(row.PlanStepId.Value, out target);
+            }
+
+            if (mutationById.TryGetValue(row.Id, out var mutation))
+            {
+                nodes[i] = new BrewSessionStepScheduler.StepScheduleNode(
+                    row.Id,
+                    row.ParentStepId,
+                    row.Position,
+                    mutation.Status,
                     target?.DurationSeconds,
                     target?.RelativeOffsetSeconds,
-                    s.EstimatedStartAt,
-                    s.EstimatedEndAt,
-                    s.ActualStartAt,
-                    s.ActualEndAt
+                    mutation.EstimatedStartAt,
+                    mutation.EstimatedEndAt,
+                    mutation.ActualStartAt,
+                    mutation.ActualEndAt
                 );
-            })
-            .ToList();
+            }
+            else
+            {
+                nodes[i] = new BrewSessionStepScheduler.StepScheduleNode(
+                    row.Id,
+                    row.ParentStepId,
+                    row.Position,
+                    row.Status,
+                    target?.DurationSeconds,
+                    target?.RelativeOffsetSeconds,
+                    row.EstimatedStartAt,
+                    row.EstimatedEndAt,
+                    row.ActualStartAt,
+                    row.ActualEndAt
+                );
+            }
+        }
 
         var recalculated = BrewSessionStepScheduler
             .RecalculateDependentEstimates(nodes)
             .ToDictionary(e => e.StepId);
 
-        foreach (var step in stepRows)
+        for (var i = 0; i < stepRows.Count; i++)
         {
-            if (!string.Equals(step.Status, stepStatusPending, StringComparison.Ordinal))
+            var step = stepRows[i];
+            if (!string.Equals(nodes[i].Status, stepStatusPending, StringComparison.Ordinal))
             {
                 continue;
             }
@@ -1104,11 +1214,13 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
                 || step.EstimatedEndAt != est.EstimatedEndAt
             )
             {
-                step.EstimatedStartAt = est.EstimatedStartAt;
-                step.EstimatedEndAt = est.EstimatedEndAt;
-                step.UpdatedAt = now;
+                cascadeUpdates.Add(
+                    new PlannedCascadeUpdate(step, est.EstimatedStartAt, est.EstimatedEndAt)
+                );
                 modifiedStepIds.Add(step.Id);
             }
         }
+
+        return (modifiedStepIds, cascadeUpdates);
     }
 }

@@ -951,6 +951,488 @@ public sealed class BrewSessionStepsAutoRecalculationTests
         Assert.Null(session.Sessions[0].CurrentCalculationId);
     }
 
+    [Fact]
+    public async Task StepCommands_preflight_max_version_cascade_and_auto_start_without_mutating_or_poisoning_uow()
+    {
+        var tStart = baseNow.AddHours(-2);
+        var tOccur = baseNow.AddMinutes(-30);
+        var oldUpdated = baseNow.AddHours(-1);
+        var oldEstStart = baseNow.AddHours(-3);
+        var oldDepStart = baseNow.AddHours(-4);
+        var oldDepEnd = oldDepStart.AddSeconds(1200);
+
+        static void AssertUntouchedAndClean(
+            StepsAutoRecalcTestSession session,
+            BrewBotDbContext db,
+            TrackingAutoRecalculator tracker,
+            BrewSessionStepRow target,
+            string expectedTargetStatus,
+            DateTimeOffset? expectedTargetActStart,
+            DateTimeOffset? expectedTargetActEnd,
+            DateTimeOffset? expectedTargetEstStart,
+            DateTimeOffset? expectedTargetEstEnd,
+            string? expectedTargetNotes,
+            long expectedTargetVersion,
+            BrewSessionStepRow maxStep,
+            DateTimeOffset expectedMaxEstStart,
+            DateTimeOffset expectedMaxEstEnd,
+            DateTimeOffset origUpdated,
+            string origSessionStatus,
+            DateTimeOffset origSessionUpdated,
+            long origSessionVersion,
+            int expectedRollbacks
+        )
+        {
+            Assert.False(db.ChangeTracker.HasChanges());
+            Assert.Equal(origSessionStatus, session.Sessions[0].Status);
+            Assert.Equal(origSessionUpdated, session.Sessions[0].UpdatedAt);
+            Assert.Equal(origSessionVersion, session.Sessions[0].ConcurrencyVersion);
+
+            Assert.Equal(expectedTargetStatus, target.Status);
+            Assert.Equal(expectedTargetActStart, target.ActualStartAt);
+            Assert.Equal(expectedTargetActEnd, target.ActualEndAt);
+            Assert.Equal(expectedTargetEstStart, target.EstimatedStartAt);
+            Assert.Equal(expectedTargetEstEnd, target.EstimatedEndAt);
+            Assert.Equal(expectedTargetNotes, target.Notes);
+            Assert.Null(target.ConfirmedAt);
+            Assert.Equal(origUpdated, target.UpdatedAt);
+            Assert.Equal(expectedTargetVersion, target.ConcurrencyVersion);
+
+            Assert.Equal("Pending", maxStep.Status);
+            Assert.Null(maxStep.ActualStartAt);
+            Assert.Null(maxStep.ActualEndAt);
+            Assert.Equal(expectedMaxEstStart, maxStep.EstimatedStartAt);
+            Assert.Equal(expectedMaxEstEnd, maxStep.EstimatedEndAt);
+            Assert.Null(maxStep.ConfirmedAt);
+            Assert.Equal(origUpdated, maxStep.UpdatedAt);
+            Assert.Equal(long.MaxValue, maxStep.ConcurrencyVersion);
+
+            Assert.Empty(session.Operations);
+            Assert.Empty(session.Audits);
+            Assert.Empty(session.Events);
+            Assert.Empty(session.Calculations);
+            Assert.Equal(0, tracker.CallCount);
+            Assert.Equal(0, session.FlushCount);
+            Assert.Equal(0, session.CommitCount);
+            Assert.Equal(expectedRollbacks, session.RollbackCount);
+        }
+
+        // 1. StartStepAsync: changing pending dependent at long.MaxValue fails cleanly, then same UoW succeeds after matching estimate.
+        {
+            var session = CreateStandardSession("Brewing", 4L, boilStepId: null);
+            var step0 = CreateStep(mashStepId, planMashStepId, "Mash", 0, "Pending", 1L);
+            step0.EstimatedStartAt = oldEstStart;
+            step0.EstimatedEndAt = oldEstStart.AddSeconds(3600);
+            step0.UpdatedAt = oldUpdated;
+            var step1 = CreateStep(heatStepId, planHeatStepId, "Heat", 1, "Pending", long.MaxValue);
+            step1.EstimatedStartAt = oldDepStart;
+            step1.EstimatedEndAt = oldDepEnd;
+            step1.UpdatedAt = oldUpdated;
+            session.Steps.AddRange([step0, step1]);
+            var origSessionUpdated = session.Sessions[0].UpdatedAt;
+            var tracker = new TrackingAutoRecalculator();
+
+            using var db = CreateDummyDbContext(baseNow);
+            db.Attach(session.Sessions[0]);
+            db.AttachRange(step0, step1);
+            var repo = CreateRealRepo(session, tracker, db);
+
+            var fail = await repo.StartStepAsync(
+                ownerId,
+                new PreparedStartBrewSessionStep(
+                    "pf-start-max",
+                    validHash,
+                    sessionId,
+                    step0.Id,
+                    4L,
+                    1L,
+                    tStart,
+                    "note"
+                )
+            );
+            Assert.False(fail.IsSuccess);
+            Assert.Equal(CommandFailureKind.Conflict, fail.Error!.Kind);
+            Assert.Equal("ExpectedSessionConcurrencyVersion", fail.Error.Field);
+            AssertUntouchedAndClean(
+                session,
+                db,
+                tracker,
+                step0,
+                "Pending",
+                null,
+                null,
+                oldEstStart,
+                oldEstStart.AddSeconds(3600),
+                null,
+                1L,
+                step1,
+                oldDepStart,
+                oldDepEnd,
+                oldUpdated,
+                "Brewing",
+                origSessionUpdated,
+                4L,
+                expectedRollbacks: 1
+            );
+
+            // Reuse exact same UoW/repo: unchanged max dependent succeeds.
+            step1.EstimatedStartAt = tStart.AddSeconds(3600);
+            step1.EstimatedEndAt = tStart.AddSeconds(4800);
+            db.ChangeTracker.DetectChanges();
+            db.ChangeTracker.AcceptAllChanges();
+            var retry = await repo.StartStepAsync(
+                ownerId,
+                new PreparedStartBrewSessionStep(
+                    "pf-start-retry",
+                    validHash,
+                    sessionId,
+                    step0.Id,
+                    4L,
+                    1L,
+                    tStart,
+                    "note"
+                )
+            );
+            Assert.True(retry.IsSuccess, $"Unexpected error: {retry.Error}");
+            Assert.Equal(2L, retry.Value!.UpdatedStep.ConcurrencyVersion);
+            Assert.Equal(
+                long.MaxValue,
+                retry.Value.Steps.Single(s => s.StepId == step1.Id).ConcurrencyVersion
+            );
+            Assert.Equal(long.MaxValue, step1.ConcurrencyVersion);
+            Assert.Equal(oldUpdated, step1.UpdatedAt);
+        }
+
+        // 2. CompleteStepAsync: changing pending dependent at long.MaxValue fails cleanly, then same UoW succeeds on unchanged retry.
+        {
+            var session = CreateStandardSession("Brewing", 4L, boilStepId: null);
+            var step0 = CreateStep(
+                mashStepId,
+                planMashStepId,
+                "Mash",
+                0,
+                "Active",
+                2L,
+                actualStartAt: tStart
+            );
+            step0.EstimatedStartAt = oldEstStart;
+            step0.EstimatedEndAt = oldEstStart.AddSeconds(3600);
+            step0.UpdatedAt = oldUpdated;
+            var step1 = CreateStep(heatStepId, planHeatStepId, "Heat", 1, "Pending", long.MaxValue);
+            step1.EstimatedStartAt = oldDepStart;
+            step1.EstimatedEndAt = oldDepEnd;
+            step1.UpdatedAt = oldUpdated;
+            session.Steps.AddRange([step0, step1]);
+            var origSessionUpdated = session.Sessions[0].UpdatedAt;
+            var tracker = new TrackingAutoRecalculator();
+
+            using var db = CreateDummyDbContext(baseNow);
+            db.Attach(session.Sessions[0]);
+            db.AttachRange(step0, step1);
+            var repo = CreateRealRepo(session, tracker, db);
+
+            var fail = await repo.CompleteStepAsync(
+                ownerId,
+                new PreparedCompleteBrewSessionStep(
+                    "pf-complete-max",
+                    validHash,
+                    sessionId,
+                    step0.Id,
+                    4L,
+                    2L,
+                    tOccur,
+                    null,
+                    "done"
+                )
+            );
+            Assert.False(fail.IsSuccess);
+            Assert.Equal(CommandFailureKind.Conflict, fail.Error!.Kind);
+            Assert.Equal("ExpectedSessionConcurrencyVersion", fail.Error.Field);
+            AssertUntouchedAndClean(
+                session,
+                db,
+                tracker,
+                step0,
+                "Active",
+                tStart,
+                null,
+                oldEstStart,
+                oldEstStart.AddSeconds(3600),
+                null,
+                2L,
+                step1,
+                oldDepStart,
+                oldDepEnd,
+                oldUpdated,
+                "Brewing",
+                origSessionUpdated,
+                4L,
+                expectedRollbacks: 1
+            );
+
+            // Reuse exact same UoW/repo with unchanged max dependent.
+            step1.EstimatedStartAt = tOccur;
+            step1.EstimatedEndAt = tOccur.AddSeconds(1200);
+            db.ChangeTracker.DetectChanges();
+            db.ChangeTracker.AcceptAllChanges();
+            var retry = await repo.CompleteStepAsync(
+                ownerId,
+                new PreparedCompleteBrewSessionStep(
+                    "pf-complete-retry",
+                    validHash,
+                    sessionId,
+                    step0.Id,
+                    4L,
+                    2L,
+                    tOccur,
+                    null,
+                    "done"
+                )
+            );
+            Assert.True(retry.IsSuccess, $"Unexpected error: {retry.Error}");
+            Assert.Equal(3L, retry.Value!.UpdatedStep.ConcurrencyVersion);
+            Assert.Equal(
+                long.MaxValue,
+                retry.Value.Steps.Single(s => s.StepId == step1.Id).ConcurrencyVersion
+            );
+            Assert.Equal(long.MaxValue, step1.ConcurrencyVersion);
+        }
+
+        // 3. ReportTemperatureReachedAsync: both auto-start max sibling and changing pending cascade fail cleanly, then retry succeeds.
+        {
+            var session = CreateStandardSession("Brewing", 4L, boilStepId: null);
+            var step0 = CreateStep(
+                mashStepId,
+                planMashStepId,
+                "Mash",
+                0,
+                "Active",
+                2L,
+                actualStartAt: tStart
+            );
+            step0.EstimatedStartAt = oldEstStart;
+            step0.EstimatedEndAt = oldEstStart.AddSeconds(3600);
+            step0.UpdatedAt = oldUpdated;
+            var step1 = CreateStep(heatStepId, planHeatStepId, "Heat", 1, "Pending", long.MaxValue);
+            step1.EstimatedStartAt = tOccur;
+            step1.EstimatedEndAt = tOccur.AddSeconds(1200);
+            step1.UpdatedAt = oldUpdated;
+            session.Steps.AddRange([step0, step1]);
+            var origSessionUpdated = session.Sessions[0].UpdatedAt;
+            var tracker = new TrackingAutoRecalculator();
+
+            using var db = CreateDummyDbContext(baseNow);
+            db.Attach(session.Sessions[0]);
+            db.AttachRange(step0, step1);
+            var repo = CreateRealRepo(session, tracker, db);
+
+            // 3a. AutoStartNextStep = true fails because nextSibling is long.MaxValue even though its estimates match.
+            var failAuto = await repo.ReportTemperatureReachedAsync(
+                ownerId,
+                new PreparedReportBrewTemperatureReached(
+                    "pf-temp-autostart-max",
+                    validHash,
+                    sessionId,
+                    step0.Id,
+                    4L,
+                    2L,
+                    tOccur,
+                    65m,
+                    AutoStartNextStep: true,
+                    Notes: "reached"
+                )
+            );
+            Assert.False(failAuto.IsSuccess);
+            Assert.Equal(CommandFailureKind.Conflict, failAuto.Error!.Kind);
+            Assert.Equal("ExpectedSessionConcurrencyVersion", failAuto.Error.Field);
+            AssertUntouchedAndClean(
+                session,
+                db,
+                tracker,
+                step0,
+                "Active",
+                tStart,
+                null,
+                oldEstStart,
+                oldEstStart.AddSeconds(3600),
+                null,
+                2L,
+                step1,
+                tOccur,
+                tOccur.AddSeconds(1200),
+                oldUpdated,
+                "Brewing",
+                origSessionUpdated,
+                4L,
+                expectedRollbacks: 1
+            );
+
+            // 3b. AutoStartNextStep = false with different reachedAt causes pending cascade change -> still fails cleanly.
+            var earlierReach = tOccur.AddMinutes(-5);
+            var failCascade = await repo.ReportTemperatureReachedAsync(
+                ownerId,
+                new PreparedReportBrewTemperatureReached(
+                    "pf-temp-cascade-max",
+                    validHash,
+                    sessionId,
+                    step0.Id,
+                    4L,
+                    2L,
+                    earlierReach,
+                    65m,
+                    AutoStartNextStep: false,
+                    Notes: "reached"
+                )
+            );
+            Assert.False(failCascade.IsSuccess);
+            Assert.Equal(CommandFailureKind.Conflict, failCascade.Error!.Kind);
+            Assert.Equal("ExpectedSessionConcurrencyVersion", failCascade.Error.Field);
+            AssertUntouchedAndClean(
+                session,
+                db,
+                tracker,
+                step0,
+                "Active",
+                tStart,
+                null,
+                oldEstStart,
+                oldEstStart.AddSeconds(3600),
+                null,
+                2L,
+                step1,
+                tOccur,
+                tOccur.AddSeconds(1200),
+                oldUpdated,
+                "Brewing",
+                origSessionUpdated,
+                4L,
+                expectedRollbacks: 2
+            );
+
+            // 3c. Same UoW retry with AutoStartNextStep = false and unchanged max sibling succeeds.
+            var retry = await repo.ReportTemperatureReachedAsync(
+                ownerId,
+                new PreparedReportBrewTemperatureReached(
+                    "pf-temp-retry",
+                    validHash,
+                    sessionId,
+                    step0.Id,
+                    4L,
+                    2L,
+                    tOccur,
+                    65m,
+                    AutoStartNextStep: false,
+                    Notes: "reached"
+                )
+            );
+            Assert.True(retry.IsSuccess, $"Unexpected error: {retry.Error}");
+            Assert.Equal(3L, retry.Value!.UpdatedStep.ConcurrencyVersion);
+            Assert.Equal(
+                long.MaxValue,
+                retry.Value.Steps.Single(s => s.StepId == step1.Id).ConcurrencyVersion
+            );
+            Assert.Equal(long.MaxValue, step1.ConcurrencyVersion);
+            Assert.Equal(oldUpdated, step1.UpdatedAt);
+        }
+
+        // 4. CorrectStepTimingAsync: changing pending dependent at long.MaxValue fails cleanly, then same UoW retry succeeds.
+        {
+            var session = CreateStandardSession("Brewing", 4L, boilStepId: null);
+            var step0 = CreateStep(
+                mashStepId,
+                planMashStepId,
+                "Mash",
+                0,
+                "Active",
+                2L,
+                actualStartAt: tStart
+            );
+            step0.EstimatedStartAt = oldEstStart;
+            step0.EstimatedEndAt = oldEstStart.AddSeconds(3600);
+            step0.UpdatedAt = oldUpdated;
+            var step1 = CreateStep(heatStepId, planHeatStepId, "Heat", 1, "Pending", long.MaxValue);
+            step1.EstimatedStartAt = oldDepStart;
+            step1.EstimatedEndAt = oldDepEnd;
+            step1.UpdatedAt = oldUpdated;
+            session.Steps.AddRange([step0, step1]);
+            var origSessionUpdated = session.Sessions[0].UpdatedAt;
+            var tracker = new TrackingAutoRecalculator();
+
+            using var db = CreateDummyDbContext(baseNow);
+            db.Attach(session.Sessions[0]);
+            db.AttachRange(step0, step1);
+            var repo = CreateRealRepo(session, tracker, db);
+
+            var correctedStart = tStart.AddMinutes(10);
+            var fail = await repo.CorrectStepTimingAsync(
+                ownerId,
+                new PreparedCorrectBrewSessionStepTiming(
+                    "pf-correct-max",
+                    validHash,
+                    sessionId,
+                    step0.Id,
+                    4L,
+                    2L,
+                    BrewSessionFieldPatch<DateTimeOffset>.Of(correctedStart),
+                    default,
+                    "Fix start"
+                )
+            );
+            Assert.False(fail.IsSuccess);
+            Assert.Equal(CommandFailureKind.Conflict, fail.Error!.Kind);
+            Assert.Equal("ExpectedSessionConcurrencyVersion", fail.Error.Field);
+            AssertUntouchedAndClean(
+                session,
+                db,
+                tracker,
+                step0,
+                "Active",
+                tStart,
+                null,
+                oldEstStart,
+                oldEstStart.AddSeconds(3600),
+                null,
+                2L,
+                step1,
+                oldDepStart,
+                oldDepEnd,
+                oldUpdated,
+                "Brewing",
+                origSessionUpdated,
+                4L,
+                expectedRollbacks: 1
+            );
+
+            // Reuse exact same UoW/repo with matching dependent estimate.
+            step1.EstimatedStartAt = correctedStart.AddSeconds(3600);
+            step1.EstimatedEndAt = correctedStart.AddSeconds(4800);
+            db.ChangeTracker.DetectChanges();
+            db.ChangeTracker.AcceptAllChanges();
+            var retry = await repo.CorrectStepTimingAsync(
+                ownerId,
+                new PreparedCorrectBrewSessionStepTiming(
+                    "pf-correct-retry",
+                    validHash,
+                    sessionId,
+                    step0.Id,
+                    4L,
+                    2L,
+                    BrewSessionFieldPatch<DateTimeOffset>.Of(correctedStart),
+                    default,
+                    "Fix start"
+                )
+            );
+            Assert.True(retry.IsSuccess, $"Unexpected error: {retry.Error}");
+            Assert.Equal(correctedStart, step0.ActualStartAt);
+            Assert.Equal(3L, retry.Value!.UpdatedStep.ConcurrencyVersion);
+            Assert.Equal(
+                long.MaxValue,
+                retry.Value.Steps.Single(s => s.StepId == step1.Id).ConcurrencyVersion
+            );
+            Assert.Equal(long.MaxValue, step1.ConcurrencyVersion);
+        }
+    }
+
     private static StepsAutoRecalcTestSession CreateStandardSession(
         string status,
         long concurrencyVersion,
