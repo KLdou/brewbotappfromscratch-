@@ -1,7 +1,11 @@
 using System.Text.Json;
+using BrewBotApp.Application.BrewMeasurements;
+using BrewBotApp.Application.BrewMeasurements.Models.Results;
 using BrewBotApp.Application.BrewSessions.Models.Queries;
 using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.Application.Persistence;
+using BrewBotApp.BrewingCalculations.Measurements;
+using BrewBotApp.BrewingCalculations.Units;
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
@@ -339,9 +343,14 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
         Assert.Single(nonVoidUsage.LedgerAllocations);
     }
 
-    [Fact]
-    public async Task LoadForecastSourceAsync_projects_both_selected_preboil_roles_in_one_query_and_excludes_unselected_superseded_fg_and_foreign()
+    [Theory]
+    [InlineData("Hydrometer")]
+    [InlineData("Refractometer")]
+    public async Task LoadForecastSourceAsync_projects_both_selected_preboil_roles_in_one_query_and_excludes_unselected_superseded_fg_and_foreign(
+        string gravityMethod
+    )
     {
+        var isHydrometer = string.Equals(gravityMethod, "Hydrometer", StringComparison.Ordinal);
         var innerUow = new RepositoryTestUnitOfWork();
         var uow = new CountingUnitOfWork(innerUow);
         var otherSessionId = Guid.NewGuid();
@@ -478,24 +487,48 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
                 "Hydrometer",
                 "BeforeAlcohol",
                 isVoid: false,
-                t0
+                t0,
+                timePrecision: "Instant"
             ),
             // Current revision on selected PreBoilGravity (MUST be chosen)
-            MakeRev(
-                gravCurRevId,
-                ownerId,
-                sessionId,
-                gravMeasId,
-                2,
-                opId,
-                1.046m,
-                "SG",
-                "PreBoil",
-                "Hydrometer",
-                "BeforeAlcohol",
-                isVoid: false,
-                t0.AddMinutes(5)
-            ),
+            isHydrometer
+                ? MakeRev(
+                    gravCurRevId,
+                    ownerId,
+                    sessionId,
+                    gravMeasId,
+                    2,
+                    opId,
+                    1.046m,
+                    "SG",
+                    "PreBoil",
+                    "Hydrometer",
+                    "BeforeAlcohol",
+                    isVoid: false,
+                    t0.AddMinutes(5),
+                    timePrecision: "Instant",
+                    temperatureC: 60m,
+                    calibrationTemperatureC: 20m,
+                    instrumentOffset: 0.002m,
+                    instrumentOffsetUnit: "SG"
+                )
+                : MakeRev(
+                    gravCurRevId,
+                    ownerId,
+                    sessionId,
+                    gravMeasId,
+                    2,
+                    opId,
+                    12.48m,
+                    "Brix",
+                    "PreBoil",
+                    "Refractometer",
+                    "BeforeAlcohol",
+                    isVoid: false,
+                    t0.AddMinutes(5),
+                    timePrecision: "Instant",
+                    wortCorrectionFactor: 1.04m
+                ),
             // Newer unselected PreBoilGravity (must NOT be chosen)
             MakeRev(
                 newerUnselectedGravRevId,
@@ -510,7 +543,8 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
                 "Hydrometer",
                 "BeforeAlcohol",
                 isVoid: false,
-                t0.AddHours(2)
+                t0.AddHours(2),
+                timePrecision: "Instant"
             ),
             // Current revision on selected PreBoilVolume (MUST be chosen)
             MakeRev(
@@ -523,10 +557,11 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
                 25m,
                 "L",
                 "PreBoil",
-                "SightGlass",
+                "Volumetric",
                 "BeforeAlcohol",
                 isVoid: false,
-                t0.AddMinutes(1)
+                t0.AddMinutes(1),
+                timePrecision: "Instant"
             ),
             // FG and PostBoilVolume (must NOT be chosen)
             MakeRev(
@@ -542,7 +577,8 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
                 "Hydrometer",
                 "AlcoholPresent",
                 isVoid: false,
-                t0.AddDays(10)
+                t0.AddDays(10),
+                timePrecision: "Instant"
             ),
             MakeRev(
                 postBoilVolRevId,
@@ -554,10 +590,11 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
                 21m,
                 "L",
                 "PostBoil",
-                "SightGlass",
+                "Volumetric",
                 "BeforeAlcohol",
                 isVoid: false,
-                t0.AddHours(1)
+                t0.AddHours(1),
+                timePrecision: "Instant"
             ),
             // Archived session measurement
             MakeRev(
@@ -570,10 +607,11 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
                 24m,
                 "L",
                 "PreBoil",
-                "SightGlass",
+                "Volumetric",
                 "BeforeAlcohol",
                 isVoid: false,
-                t0.AddMinutes(2)
+                t0.AddMinutes(2),
+                timePrecision: "Instant"
             ),
         ]);
 
@@ -660,13 +698,139 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
         Assert.True(src.IsSuccess);
         Assert.Equal(1, uow.MeasurementSelectionQueryCount);
         Assert.NotNull(src.Value!.SelectedPreBoilGravity);
-        Assert.Equal(gravMeasId, src.Value.SelectedPreBoilGravity!.MeasurementId);
-        Assert.Equal(gravCurRevId, src.Value.SelectedPreBoilGravity.RevisionId);
-        Assert.Equal(1.046m, src.Value.SelectedPreBoilGravity.Input.RawValue);
+        var projectedGrav = src.Value.SelectedPreBoilGravity!;
+        Assert.Equal(gravMeasId, projectedGrav.MeasurementId);
+        Assert.Equal(gravCurRevId, projectedGrav.RevisionId);
+        Assert.Equal(gravCurRevId, projectedGrav.Input.RevisionId);
+        Assert.Equal("Density", projectedGrav.Input.Kind);
+        Assert.Equal("PreBoil", projectedGrav.Input.Stage);
+        Assert.Equal("BeforeAlcohol", projectedGrav.Input.FermentationContext);
+
         Assert.NotNull(src.Value.SelectedPreBoilVolume);
-        Assert.Equal(volMeasId, src.Value.SelectedPreBoilVolume!.MeasurementId);
-        Assert.Equal(volCurRevId, src.Value.SelectedPreBoilVolume.RevisionId);
-        Assert.Equal(25m, src.Value.SelectedPreBoilVolume.Input.RawValue);
+        var projectedVol = src.Value.SelectedPreBoilVolume!;
+        Assert.Equal(volMeasId, projectedVol.MeasurementId);
+        Assert.Equal(volCurRevId, projectedVol.RevisionId);
+        Assert.Equal(volCurRevId, projectedVol.Input.RevisionId);
+        Assert.Equal("Volume", projectedVol.Input.Kind);
+        Assert.Equal(25m, projectedVol.Input.RawValue);
+        Assert.Equal("L", projectedVol.Input.RawUnit);
+        Assert.Equal("Volumetric", projectedVol.Input.Method);
+        Assert.Equal("PreBoil", projectedVol.Input.Stage);
+        Assert.Equal("BeforeAlcohol", projectedVol.Input.FermentationContext);
+        Assert.Null(projectedVol.Input.TemperatureC);
+        Assert.Null(projectedVol.Input.InstrumentOffset);
+        Assert.Null(projectedVol.Input.InstrumentOffsetUnit);
+        Assert.Null(projectedVol.Input.CalibrationTemperatureC);
+        Assert.Null(projectedVol.Input.WortCorrectionFactor);
+
+        var correctionService = new BrewMeasurementCorrectionService(
+            new MeasurementCorrectionCalculator(),
+            new UnitConversionCalculator()
+        );
+
+        var volOutcome = correctionService.ComputeCorrection(projectedVol.Input);
+        Assert.Equal(volCurRevId, volOutcome.MeasurementRevisionId);
+        Assert.Equal("Calculated", volOutcome.State);
+        Assert.Equal("unit_conversion_volume", volOutcome.FormulaKey);
+        Assert.Equal("1.0.0", volOutcome.FormulaVersion);
+        Assert.Equal(25000m, volOutcome.CorrectedValue);
+        Assert.Equal("ml", volOutcome.CorrectedUnit);
+        Assert.Null(volOutcome.UnavailableReason);
+
+        var gravOutcome = correctionService.ComputeCorrection(projectedGrav.Input);
+        Assert.Equal(gravCurRevId, gravOutcome.MeasurementRevisionId);
+        Assert.Equal("Calculated", gravOutcome.State);
+        Assert.Null(gravOutcome.UnavailableReason);
+
+        if (isHydrometer)
+        {
+            Assert.Equal(1.046m, projectedGrav.Input.RawValue);
+            Assert.Equal("SG", projectedGrav.Input.RawUnit);
+            Assert.Equal("Hydrometer", projectedGrav.Input.Method);
+            Assert.Equal(60m, projectedGrav.Input.TemperatureC);
+            Assert.Equal(20m, projectedGrav.Input.CalibrationTemperatureC);
+            Assert.Equal(0.002m, projectedGrav.Input.InstrumentOffset);
+            Assert.Equal("SG", projectedGrav.Input.InstrumentOffsetUnit);
+            Assert.Null(projectedGrav.Input.WortCorrectionFactor);
+
+            var literalInput = new BrewMeasurementCorrectionInput(
+                gravCurRevId,
+                "Density",
+                RawValue: 1.046m,
+                RawUnit: "SG",
+                Method: "Hydrometer",
+                Stage: "PreBoil",
+                FermentationContext: "BeforeAlcohol",
+                TemperatureC: 60m,
+                InstrumentOffset: 0.002m,
+                InstrumentOffsetUnit: "SG",
+                CalibrationTemperatureC: 20m,
+                WortCorrectionFactor: null
+            );
+            var literalOutcome = correctionService.ComputeCorrection(literalInput);
+            Assert.Equal("hydrometer_temp_lyons", gravOutcome.FormulaKey);
+            Assert.Equal("1.0.0", gravOutcome.FormulaVersion);
+            Assert.Equal("SG", gravOutcome.CorrectedUnit);
+            Assert.NotNull(gravOutcome.CorrectedValue);
+            Assert.Equal(literalOutcome.CorrectedValue, gravOutcome.CorrectedValue);
+            Assert.Equal(literalOutcome.CorrectedUnit, gravOutcome.CorrectedUnit);
+            Assert.Equal(literalOutcome.DerivedExtractBrix, gravOutcome.DerivedExtractBrix);
+            Assert.NotEqual(1.046m, gravOutcome.CorrectedValue);
+
+            var swappedTempsOutcome = correctionService.ComputeCorrection(
+                literalInput with
+                {
+                    TemperatureC = 20m,
+                    CalibrationTemperatureC = 60m,
+                }
+            );
+            Assert.NotEqual(swappedTempsOutcome.CorrectedValue, gravOutcome.CorrectedValue);
+
+            var missingOffsetOutcome = correctionService.ComputeCorrection(
+                literalInput with
+                {
+                    InstrumentOffset = null,
+                    InstrumentOffsetUnit = null,
+                }
+            );
+            Assert.NotEqual(missingOffsetOutcome.CorrectedValue, gravOutcome.CorrectedValue);
+        }
+        else
+        {
+            Assert.Equal(12.48m, projectedGrav.Input.RawValue);
+            Assert.Equal("Brix", projectedGrav.Input.RawUnit);
+            Assert.Equal("Refractometer", projectedGrav.Input.Method);
+            Assert.Null(projectedGrav.Input.TemperatureC);
+            Assert.Null(projectedGrav.Input.CalibrationTemperatureC);
+            Assert.Null(projectedGrav.Input.InstrumentOffset);
+            Assert.Null(projectedGrav.Input.InstrumentOffsetUnit);
+            Assert.Equal(1.04m, projectedGrav.Input.WortCorrectionFactor);
+
+            Assert.Equal("refractometer_wcf", gravOutcome.FormulaKey);
+            Assert.Equal("1.0.0", gravOutcome.FormulaVersion);
+            Assert.Equal("Brix", gravOutcome.CorrectedUnit);
+            Assert.Equal(12m, gravOutcome.CorrectedValue);
+            Assert.Equal(12m, gravOutcome.DerivedExtractBrix);
+            Assert.NotEqual(12.48m, gravOutcome.CorrectedValue);
+
+            var missingWcfOutcome = correctionService.ComputeCorrection(
+                new BrewMeasurementCorrectionInput(
+                    gravCurRevId,
+                    "Density",
+                    RawValue: 12.48m,
+                    RawUnit: "Brix",
+                    Method: "Refractometer",
+                    Stage: "PreBoil",
+                    FermentationContext: "BeforeAlcohol",
+                    TemperatureC: null,
+                    InstrumentOffset: null,
+                    InstrumentOffsetUnit: null,
+                    CalibrationTemperatureC: null,
+                    WortCorrectionFactor: null
+                )
+            );
+            Assert.NotEqual(missingWcfOutcome.CorrectedValue, gravOutcome.CorrectedValue);
+        }
         Assert.True(
             src.Value.MeasurementDiagnostics is null || src.Value.MeasurementDiagnostics.Count == 0
         );
@@ -3219,7 +3383,13 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
         string method,
         string fermentationContext,
         bool isVoid,
-        DateTimeOffset observedAt
+        DateTimeOffset observedAt,
+        string timePrecision = "Exact",
+        decimal? temperatureC = null,
+        decimal? calibrationTemperatureC = null,
+        decimal? instrumentOffset = null,
+        string? instrumentOffsetUnit = null,
+        decimal? wortCorrectionFactor = null
     ) =>
         new()
         {
@@ -3234,10 +3404,15 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
             Stage = stage,
             Method = method,
             FermentationContext = fermentationContext,
+            TemperatureC = temperatureC,
+            CalibrationTemperatureC = calibrationTemperatureC,
+            InstrumentOffset = instrumentOffset,
+            InstrumentOffsetUnit = instrumentOffsetUnit,
+            WortCorrectionFactor = wortCorrectionFactor,
             ObservedOn = DateOnly.FromDateTime(observedAt.UtcDateTime),
             ObservedAt = observedAt,
             ObservedTimeZone = "UTC",
-            TimePrecision = "Exact",
+            TimePrecision = timePrecision,
             IsVoid = isVoid,
             CreatedAt = observedAt,
         };
