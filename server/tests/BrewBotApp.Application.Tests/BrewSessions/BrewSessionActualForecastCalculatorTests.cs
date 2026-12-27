@@ -507,6 +507,239 @@ public sealed class BrewSessionActualForecastCalculatorTests
         }
     }
 
+    [Theory]
+    [InlineData("Fermentation")]
+    [InlineData("Packaging")]
+    [InlineData("Fermentation+Packaging")]
+    public void Cold_hop_only_without_aa_timing_or_gravity_reports_zero_ibu_without_summary_call(
+        string stagesSpec
+    )
+    {
+        var usages = stagesSpec
+            .Split('+')
+            .Select(stage => CreateHopUsage(stage: stage, alphaAcid: null, durationSeconds: null))
+            .ToArray();
+        var spy = new SpyRecipeCalculator();
+
+        var forecast = BrewSessionActualForecastCalculator.Compute(
+            CreateSource(usages),
+            new BrewSessionActualForecastQuery(sessionId),
+            spy
+        );
+
+        Assert.Equal(usages.Length, forecast.ActualUsageCount);
+        Assert.Equal(0, forecast.FermentableUsageCount);
+        Assert.Equal(0, forecast.HopUsageCount);
+        Assert.Equal(0m, forecast.PredictedIbu);
+        Assert.False(forecast.IsBitternessIncomplete);
+        Assert.Empty(forecast.ExcludedUsageIds);
+        Assert.Null(spy.LastSummaryRequest);
+
+        Assert.Null(forecast.PredictedIntoFermenterMl);
+        Assert.Null(forecast.PredictedPostBoilMl);
+        Assert.Null(forecast.VolumeDeltaFromPlanMl);
+        Assert.Null(forecast.TargetOgSg);
+        Assert.Null(forecast.TargetOgBrix);
+        Assert.Null(forecast.OgAtOriginalVolumeSg);
+        Assert.Null(forecast.OgAtOriginalVolumeBrix);
+        Assert.Null(forecast.PredictedFgSg);
+        Assert.Null(forecast.PredictedFgBrix);
+        Assert.Null(forecast.PredictedAbvPercent);
+        Assert.Null(forecast.PredictedColorEbc);
+
+        Assert.DoesNotContain(
+            forecast.Diagnostics,
+            d =>
+                d.StartsWith("MissingHop", StringComparison.Ordinal)
+                || d.StartsWith("UnresolvedHopStage:", StringComparison.Ordinal)
+                || d.StartsWith("UnknownHopAlphaAcid:", StringComparison.Ordinal)
+        );
+    }
+
+    [Fact]
+    public void Cold_hop_only_with_safe_converted_post_boil_target_reports_zero_ibu_without_summary_call()
+    {
+        var coldHop = CreateHopUsage(stage: "Fermentation", alphaAcid: null, durationSeconds: null);
+        var source = CreateSource([coldHop]) with
+        {
+            TargetVolumeMl = 26000m,
+            TargetVolumeBasis = "PostBoil",
+            PlanKettleLossMl = 1000m,
+        };
+        var spy = new SpyRecipeCalculator();
+
+        var forecast = BrewSessionActualForecastCalculator.Compute(
+            source,
+            new BrewSessionActualForecastQuery(sessionId),
+            spy
+        );
+
+        Assert.Equal(0m, forecast.PredictedIbu);
+        Assert.False(forecast.IsBitternessIncomplete);
+        Assert.Empty(forecast.ExcludedUsageIds);
+        Assert.Null(spy.LastSummaryRequest);
+        Assert.Null(forecast.PredictedIntoFermenterMl);
+        Assert.Null(forecast.PredictedColorEbc);
+        Assert.Null(forecast.PredictedFgSg);
+        Assert.Null(forecast.PredictedAbvPercent);
+        Assert.Contains(
+            forecast.Assumptions,
+            a => a.Key == "TargetVolumeNormalizedToIntoFermenter"
+        );
+    }
+
+    [Fact]
+    public void Empty_usages_and_cold_hop_only_with_missing_or_unsafe_volume_keep_null_ibu()
+    {
+        var spyEmpty = new SpyRecipeCalculator();
+        var emptyForecast = BrewSessionActualForecastCalculator.Compute(
+            CreateSource([]),
+            new BrewSessionActualForecastQuery(sessionId),
+            spyEmpty
+        );
+        Assert.Null(emptyForecast.PredictedIbu);
+        Assert.Contains("NoActualIngredients", emptyForecast.Diagnostics);
+        Assert.Null(spyEmpty.LastSummaryRequest);
+
+        var coldHop = CreateHopUsage(stage: "Fermentation", alphaAcid: null, durationSeconds: null);
+
+        var missingVolSpy = new SpyRecipeCalculator();
+        var missingVol = BrewSessionActualForecastCalculator.Compute(
+            CreateSource([coldHop]) with
+            {
+                TargetVolumeMl = null,
+            },
+            new BrewSessionActualForecastQuery(sessionId),
+            missingVolSpy
+        );
+        Assert.Null(missingVol.PredictedIbu);
+        Assert.Contains("TargetVolumeMissing", missingVol.Diagnostics);
+        Assert.Null(missingVolSpy.LastSummaryRequest);
+
+        var zeroVolSpy = new SpyRecipeCalculator();
+        var zeroVol = BrewSessionActualForecastCalculator.Compute(
+            CreateSource([coldHop]) with
+            {
+                TargetVolumeMl = 0m,
+            },
+            new BrewSessionActualForecastQuery(sessionId),
+            zeroVolSpy
+        );
+        Assert.Null(zeroVol.PredictedIbu);
+        Assert.Contains("TargetVolumeNotPositive", zeroVol.Diagnostics);
+        Assert.Null(zeroVolSpy.LastSummaryRequest);
+
+        var postBoilNoLossSpy = new SpyRecipeCalculator();
+        var postBoilNoLoss = BrewSessionActualForecastCalculator.Compute(
+            CreateSource([coldHop]) with
+            {
+                TargetVolumeMl = 26000m,
+                TargetVolumeBasis = "PostBoil",
+                PlanKettleLossMl = null,
+            },
+            new BrewSessionActualForecastQuery(sessionId),
+            postBoilNoLossSpy
+        );
+        Assert.Null(postBoilNoLoss.PredictedIbu);
+        Assert.Contains("TargetVolumeConversionRequiresKettleLoss", postBoilNoLoss.Diagnostics);
+        Assert.Null(postBoilNoLossSpy.LastSummaryRequest);
+
+        var mashMissingLossSpy = new SpyRecipeCalculator();
+        var mashMissingLoss = BrewSessionActualForecastCalculator.Compute(
+            CreateSource([coldHop]) with
+            {
+                PlanEfficiencyBasis = "MashExtraction",
+                PlanKettleLossMl = null,
+            },
+            new BrewSessionActualForecastQuery(sessionId),
+            mashMissingLossSpy
+        );
+        Assert.Null(mashMissingLoss.PredictedIbu);
+        Assert.Contains(
+            "MashExtractionRequiresKettleLossForFermenterVolume",
+            mashMissingLoss.Diagnostics
+        );
+        Assert.Null(mashMissingLossSpy.LastSummaryRequest);
+    }
+
+    [Fact]
+    public void Cold_hop_mixed_with_unresolved_or_unusable_hot_hop_keeps_null_incomplete_ibu_with_exact_exclusion()
+    {
+        var coldHop = CreateHopUsage(stage: "Fermentation", alphaAcid: null, durationSeconds: null);
+        var unresolvedHop = CreateHopUsage(stage: "DryHop", alphaAcid: 8m, durationSeconds: 3600);
+        var unresolvedSpy = new SpyRecipeCalculator();
+        var unresolvedForecast = BrewSessionActualForecastCalculator.Compute(
+            CreateSource([coldHop, unresolvedHop]),
+            new BrewSessionActualForecastQuery(sessionId),
+            unresolvedSpy
+        );
+        Assert.Null(unresolvedForecast.PredictedIbu);
+        Assert.True(unresolvedForecast.IsBitternessIncomplete);
+        Assert.Equal([unresolvedHop.UsageId], unresolvedForecast.ExcludedUsageIds);
+        Assert.Contains(
+            $"UnresolvedHopStage:{unresolvedHop.UsageId}",
+            unresolvedForecast.Diagnostics
+        );
+        Assert.Null(unresolvedSpy.LastSummaryRequest);
+
+        var unusableBoilHop = CreateHopUsage(stage: "Boil", alphaAcid: 8m, durationSeconds: null);
+        var unusableSpy = new SpyRecipeCalculator();
+        var unusableForecast = BrewSessionActualForecastCalculator.Compute(
+            CreateSource([coldHop, unusableBoilHop]),
+            new BrewSessionActualForecastQuery(sessionId),
+            unusableSpy
+        );
+        Assert.Null(unusableForecast.PredictedIbu);
+        Assert.True(unusableForecast.IsBitternessIncomplete);
+        Assert.Equal([unusableBoilHop.UsageId], unusableForecast.ExcludedUsageIds);
+        Assert.Contains(
+            $"MissingHopTiming:{unusableBoilHop.UsageId}",
+            unusableForecast.Diagnostics
+        );
+        Assert.Null(unusableSpy.LastSummaryRequest);
+    }
+
+    [Fact]
+    public void Cold_hop_mixed_with_non_hop_usage_without_fermentables_keeps_null_ibu()
+    {
+        var coldHop = CreateHopUsage(stage: "Packaging", alphaAcid: null, durationSeconds: null);
+        var yeast = new BrewSessionForecastUsageInput(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            "US-05",
+            Guid.NewGuid(),
+            11m,
+            "g",
+            "Yeast",
+            "Dry",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "Fermentation",
+            null,
+            null,
+            null,
+            null
+        );
+        var spy = new SpyRecipeCalculator();
+
+        var forecast = BrewSessionActualForecastCalculator.Compute(
+            CreateSource([coldHop, yeast]),
+            new BrewSessionActualForecastQuery(sessionId),
+            spy
+        );
+
+        Assert.Null(forecast.PredictedIbu);
+        Assert.Null(spy.LastSummaryRequest);
+    }
+
     [Fact]
     public void Mixed_boil_and_cold_side_hops_compute_only_boil_ibu_without_incomplete_flag()
     {

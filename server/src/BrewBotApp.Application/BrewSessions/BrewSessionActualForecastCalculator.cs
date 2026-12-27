@@ -130,6 +130,7 @@ public static class BrewSessionActualForecastCalculator
         var actualUsageIds = new HashSet<Guid>(source.Usages.Count);
         var hasRelevantHops = false;
         var isBitternessIncomplete = false;
+        var allUsagesAreColdSideHops = source.Usages.Count > 0;
 
         foreach (var usage in source.Usages)
         {
@@ -142,6 +143,7 @@ public static class BrewSessionActualForecastCalculator
                 )
             )
             {
+                allUsagesAreColdSideHops = false;
                 var massG = TryResolveMassG(usage);
                 if (!massG.HasValue || massG.Value <= 0m)
                 {
@@ -275,6 +277,7 @@ public static class BrewSessionActualForecastCalculator
                     continue;
                 }
 
+                allUsagesAreColdSideHops = false;
                 var isBoil = string.Equals(usage.PlanStage, "Boil", StringComparison.Ordinal);
                 var isWhirlpool = string.Equals(
                     usage.PlanStage,
@@ -398,6 +401,10 @@ public static class BrewSessionActualForecastCalculator
                         )
                     );
                 }
+            }
+            else
+            {
+                allUsagesAreColdSideHops = false;
             }
         }
 
@@ -579,6 +586,14 @@ public static class BrewSessionActualForecastCalculator
                     diagnostics.Add("SummaryVolumeUnavailable");
                 }
             }
+        }
+        else if (
+            allUsagesAreColdSideHops
+            && !isMashExtractionMissingLoss
+            && summaryVolumeMl is > 0m
+        )
+        {
+            predictedIbu = 0m;
         }
 
         return new BrewSessionActualForecast(
