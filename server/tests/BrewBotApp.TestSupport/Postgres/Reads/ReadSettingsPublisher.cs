@@ -47,7 +47,14 @@ public static class ReadSettingsPublisher
         ValidateNoReparseEscape(expected, Path.GetFullPath(repositoryRoot));
     }
 
-    public static void ValidateTargetFilePath(string settingsFilePath, string repositoryRoot)
+    public static void ValidateTargetFilePath(string settingsFilePath, string repositoryRoot) =>
+        ValidateTargetFilePath(settingsFilePath, repositoryRoot, processRunner: null);
+
+    internal static void ValidateTargetFilePath(
+        string settingsFilePath,
+        string repositoryRoot,
+        ReadGitProcessRunner? processRunner
+    )
     {
         var fullSettingsPath = Path.GetFullPath(settingsFilePath);
         var fullRepoRoot = Path.GetFullPath(repositoryRoot);
@@ -78,42 +85,21 @@ public static class ReadSettingsPublisher
             );
         }
 
-        var relativePath = Path.GetRelativePath(fullRepoRoot, fullSettingsPath);
-        using var git =
-            Process.Start(
-                new ProcessStartInfo(
-                    "git",
-                    $"check-ignore --quiet --no-index -- \"{relativePath}\""
-                )
-                {
-                    WorkingDirectory = fullRepoRoot,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                }
-            )
-            ?? throw new InvalidOperationException(
-                "Could not verify the settings file ignore rule."
-            );
-        git.WaitForExit();
-        if (git.ExitCode != 0)
+        var gitOutcome = ReadGitPathGuard.CheckIgnoredAndUntracked(
+            fullSettingsPath,
+            fullRepoRoot,
+            processRunner
+        );
+        switch (gitOutcome)
         {
-            throw new InvalidOperationException("Settings path is not ignored by Git.");
-        }
-        using var tracked =
-            Process.Start(
-                new ProcessStartInfo("git", $"ls-files --error-unmatch -- \"{relativePath}\"")
-                {
-                    WorkingDirectory = fullRepoRoot,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                }
-            ) ?? throw new InvalidOperationException("Could not verify settings file tracking.");
-        tracked.WaitForExit();
-        if (tracked.ExitCode == 0)
-        {
-            throw new InvalidOperationException("Tracked settings files cannot be replaced.");
+            case ReadGitPathCheckOutcome.IgnoredAndUntracked:
+                break;
+            case ReadGitPathCheckOutcome.NotIgnored:
+                throw new InvalidOperationException("Settings path is not ignored by Git.");
+            case ReadGitPathCheckOutcome.Tracked:
+                throw new InvalidOperationException("Tracked settings files cannot be replaced.");
+            default:
+                throw new InvalidOperationException("Could not verify settings file Git status.");
         }
 
         ValidateNoReparseEscape(fullSettingsPath, fullRepoRoot);

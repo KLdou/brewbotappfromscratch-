@@ -295,61 +295,44 @@ public sealed record ActualResultGetPaths(
         }
     }
 
-    public static void ValidateGitIgnoredAndUntracked(string fullTargetPath, string repositoryRoot)
-    {
-        var fullRoot = Path.GetFullPath(repositoryRoot);
-        var relativePath = Path.GetRelativePath(fullRoot, fullTargetPath);
-        using var checkIgnore =
-            Process.Start(
-                new ProcessStartInfo(
-                    "git",
-                    $"check-ignore --quiet --no-index -- \"{relativePath}\""
-                )
-                {
-                    WorkingDirectory = fullRoot,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                }
-            )
-            ?? throw new ActualResultGetOperationException(
-                "actual-results-get",
-                "paths",
-                "GitCheckFailed"
-            );
-        checkIgnore.WaitForExit();
-        if (checkIgnore.ExitCode != 0)
-        {
-            throw new ActualResultGetOperationException(
-                "actual-results-get",
-                "paths",
-                "PathNotGitIgnored"
-            );
-        }
+    public static void ValidateGitIgnoredAndUntracked(
+        string fullTargetPath,
+        string repositoryRoot
+    ) => ValidateGitIgnoredAndUntracked(fullTargetPath, repositoryRoot, processRunner: null);
 
-        using var tracked =
-            Process.Start(
-                new ProcessStartInfo("git", $"ls-files --error-unmatch -- \"{relativePath}\"")
-                {
-                    WorkingDirectory = fullRoot,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                }
-            )
-            ?? throw new ActualResultGetOperationException(
-                "actual-results-get",
-                "paths",
-                "GitCheckFailed"
-            );
-        tracked.WaitForExit();
-        if (tracked.ExitCode == 0)
+    internal static void ValidateGitIgnoredAndUntracked(
+        string fullTargetPath,
+        string repositoryRoot,
+        ReadGitProcessRunner? processRunner
+    )
+    {
+        var outcome = ReadGitPathGuard.CheckIgnoredAndUntracked(
+            fullTargetPath,
+            repositoryRoot,
+            processRunner
+        );
+        switch (outcome)
         {
-            throw new ActualResultGetOperationException(
-                "actual-results-get",
-                "paths",
-                "PathTrackedInGit"
-            );
+            case ReadGitPathCheckOutcome.IgnoredAndUntracked:
+                return;
+            case ReadGitPathCheckOutcome.NotIgnored:
+                throw new ActualResultGetOperationException(
+                    "actual-results-get",
+                    "paths",
+                    "PathNotGitIgnored"
+                );
+            case ReadGitPathCheckOutcome.Tracked:
+                throw new ActualResultGetOperationException(
+                    "actual-results-get",
+                    "paths",
+                    "PathTrackedInGit"
+                );
+            default:
+                throw new ActualResultGetOperationException(
+                    "actual-results-get",
+                    "paths",
+                    "GitCheckFailed"
+                );
         }
     }
 }
