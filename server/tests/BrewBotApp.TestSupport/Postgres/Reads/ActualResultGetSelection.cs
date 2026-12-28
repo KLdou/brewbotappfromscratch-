@@ -314,7 +314,10 @@ public sealed class ActualResultGetSelection : IActualResultGetSelection
 
         var predecessorManifest = ActualResultGetSnapshot.LoadAndVerifyPredecessorManifest();
         var targetManifest = ActualResultGetSnapshot.LoadAndVerifyTargetManifest();
-        var recoveryState = ActualResultGetRecovery.Load(this.paths.RecoveryStatePath);
+        var recoveryState = ActualResultGetRecovery.LoadWithSha256(
+            this.paths.RecoveryStatePath,
+            out var initialRecoverySha
+        );
         ActualResultGetRecovery.ValidateCanProceedForRollback(recoveryState, this.paths);
         ActualResultGetGuard.EnsureNoUnfinishedRegistryStages(
             this.paths.RegistryDirectory,
@@ -387,7 +390,28 @@ public sealed class ActualResultGetSelection : IActualResultGetSelection
                 "verify-active-r",
                 "BackupChangedDuringVerification"
             );
-            ActualResultGetRecovery.Clear(this.paths.RecoveryStatePath);
+
+            if (recoveryState is not null)
+            {
+                this.RevalidateInterruptedRollbackEvidenceBeforeClear(
+                    recoveryState,
+                    initialRecoverySha!,
+                    verifiedR,
+                    predecessorManifest,
+                    targetManifest,
+                    operation
+                );
+                ActualResultGetRecovery.Clear(this.paths.RecoveryStatePath);
+            }
+            else if (File.Exists(this.paths.RecoveryStatePath))
+            {
+                throw new ActualResultGetOperationException(
+                    operation,
+                    "verify-active-r",
+                    "UnresolvedRecoveryState"
+                );
+            }
+
             return new ActualResultGetSelectionResult(
                 ActualResultGetCommands.RollbackSubcommand,
                 verifiedR.RegistryEntry.Generation,
@@ -588,6 +612,138 @@ public sealed class ActualResultGetSelection : IActualResultGetSelection
             verifiedR.RegistryEntry.Generation,
             AlreadyInDesiredState: false,
             TargetBAvailabilityVerified: targetBAvailable
+        );
+    }
+
+    private void RevalidateInterruptedRollbackEvidenceBeforeClear(
+        ActualResultGetRecoveryState initialRecoveryState,
+        string initialRecoverySha,
+        ActualResultGetValidatedReader verifiedR,
+        ReadDatabaseManifest predecessorManifest,
+        ReadDatabaseManifest targetManifest,
+        string operation
+    )
+    {
+        const string stage = "verify-active-r";
+        var currentRecoveryState = ActualResultGetRecovery.LoadWithSha256(
+            this.paths.RecoveryStatePath,
+            out var currentRecoverySha
+        );
+        if (
+            currentRecoveryState is null
+            || !string.Equals(currentRecoverySha, initialRecoverySha, StringComparison.Ordinal)
+            || !Equals(currentRecoveryState, initialRecoveryState)
+        )
+        {
+            throw new ActualResultGetOperationException(
+                operation,
+                stage,
+                "UnresolvedRecoveryState"
+            );
+        }
+
+        ActualResultGetRecovery.ValidateCanProceedForRollback(initialRecoveryState, this.paths);
+
+        if (
+            !string.Equals(
+                verifiedR.FileSha256,
+                initialRecoveryState.BackupRSha256,
+                StringComparison.Ordinal
+            )
+            || !string.Equals(
+                verifiedR.RegistryEntry.Generation,
+                initialRecoveryState.OldGeneration,
+                StringComparison.Ordinal
+            )
+        )
+        {
+            throw new ActualResultGetOperationException(
+                operation,
+                stage,
+                "UnresolvedRecoveryState"
+            );
+        }
+
+        ActualResultGetGuard.EnsureNoUnfinishedRegistryStages(
+            this.paths.RegistryDirectory,
+            operation,
+            stage
+        );
+
+        var targetBSettings = ActualResultGetGuard.LoadExplicitSettings(
+            this.paths.TargetSettingsPathB,
+            operation,
+            stage
+        );
+        var targetBEntry = ActualResultGetGuard.RequireMatchingReadyRegistryEntry(
+            this.paths.RegistryDirectory,
+            targetBSettings,
+            targetManifest,
+            operation,
+            stage
+        );
+        var currentREntry = ActualResultGetGuard.RequireMatchingReadyRegistryEntry(
+            this.paths.RegistryDirectory,
+            verifiedR.Settings,
+            predecessorManifest,
+            operation,
+            stage
+        );
+        ActualResultGetGuard.ValidateDistinctGenerationsSameServer(
+            currentREntry,
+            targetBEntry,
+            operation,
+            stage
+        );
+
+        if (
+            !string.Equals(
+                currentREntry.Generation,
+                initialRecoveryState.OldGeneration,
+                StringComparison.Ordinal
+            )
+            || !string.Equals(
+                targetBEntry.Generation,
+                initialRecoveryState.NewGeneration,
+                StringComparison.Ordinal
+            )
+        )
+        {
+            throw new ActualResultGetOperationException(
+                operation,
+                stage,
+                "UnresolvedRecoveryState"
+            );
+        }
+
+        this.paths.ValidateAll(false, this.validateGitIgnoredAndUntracked);
+        EnsureFileBytesMatch(
+            this.paths.ActiveSettingsPathA,
+            initialRecoveryState.BackupRSha256!,
+            operation,
+            stage,
+            "ActiveModifiedExternally"
+        );
+        EnsureFileBytesMatch(
+            this.paths.BackupSettingsPathR,
+            initialRecoveryState.BackupRSha256!,
+            operation,
+            stage,
+            "BackupChangedDuringVerification"
+        );
+        EnsureFileBytesMatch(
+            this.paths.TargetSettingsPathB,
+            initialRecoveryState.TargetBSha256!,
+            operation,
+            stage,
+            "TargetChangedDuringVerification"
+        );
+        EnsureFileBytesMatch(
+            this.paths.RecoveryStatePath,
+            initialRecoverySha,
+            operation,
+            stage,
+            "UnresolvedRecoveryState"
         );
     }
 

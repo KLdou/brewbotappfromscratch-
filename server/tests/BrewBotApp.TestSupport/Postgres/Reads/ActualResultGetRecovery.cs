@@ -43,8 +43,15 @@ public static class ActualResultGetRecovery
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
 
-    public static ActualResultGetRecoveryState? Load(string recoveryStatePath)
+    public static ActualResultGetRecoveryState? Load(string recoveryStatePath) =>
+        LoadWithSha256(recoveryStatePath, out _);
+
+    internal static ActualResultGetRecoveryState? LoadWithSha256(
+        string recoveryStatePath,
+        out string? fileSha256
+    )
     {
+        fileSha256 = null;
         if (!File.Exists(recoveryStatePath))
         {
             return null;
@@ -52,7 +59,15 @@ public static class ActualResultGetRecovery
 
         try
         {
-            var json = File.ReadAllText(recoveryStatePath, Encoding.UTF8);
+            var bytes = File.ReadAllBytes(recoveryStatePath);
+            fileSha256 = ActualResultGetGuard.ComputeBytesSha256(bytes);
+            using var stream = new MemoryStream(bytes, writable: false);
+            using var reader = new StreamReader(
+                stream,
+                Encoding.UTF8,
+                detectEncodingFromByteOrderMarks: true
+            );
+            var json = reader.ReadToEnd();
             var state = JsonSerializer.Deserialize<ActualResultGetRecoveryState>(json, jsonOptions);
             if (
                 state is null
