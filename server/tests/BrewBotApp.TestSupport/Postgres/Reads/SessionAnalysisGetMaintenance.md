@@ -38,6 +38,7 @@ dotnet $dll prepare-session-analysis-get --env-file ./.env
   live preflight) and pins B's 36-table manifest (including empty `usage_ledger_allocation`).
 - Re-running when B already exists and passes every byte, identity, registry, same-server, and
   live SELECT check reuses B without reprovisioning.
+- For entries matching both target hashes, each central and per-generation record must have a cleanup timestamp for `Failed` or `CleanedUp`, and none for `Ready`. Isolated creation also refuses unknown central fields and any reconciliation that would rewrite prior values, including OIDs. Inspect the original files rather than editing them to force provisioning.
 - When B is absent and no `Ready` `session-analysis-v1` generation exists in the registry, creates
   one new generation using `ReadTestDatabaseProvisioner` with `expectedServerIdentity` matching A,
   `skipBroadRecovery: true`, `acquireLifecycleLock: false`, `PrepareAsync(refresh: true)`, and

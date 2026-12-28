@@ -938,6 +938,13 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
 
         // Rewrite central registry minified and in reverse order with identical typed values.
         var registryPath = Path.Combine(this.paths.RegistryDirectory, "registry.json");
+        var journalAPath = Path.Combine(this.paths.RegistryDirectory, $"{genA}.stage.json");
+        var journalPriorPath = Path.Combine(
+            this.paths.RegistryDirectory,
+            $"{genBPrior}.stage.json"
+        );
+        var journalABefore = File.ReadAllBytes(journalAPath);
+        var journalPriorBefore = File.ReadAllBytes(journalPriorPath);
         File.WriteAllText(
             registryPath,
             System.Text.Json.JsonSerializer.Serialize(
@@ -973,6 +980,24 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
         Assert.True(provisioned);
         Assert.False(result.ReusedExisting);
         Assert.Equal(genB1, result.Generation);
+
+        // Inspect typed prior A/C and new B directly from central registry.json (not merged load).
+        var centralAfter = System.Text.Json.JsonSerializer.Deserialize<
+            List<ReadDatabaseRegistryEntry>
+        >(
+            File.ReadAllText(registryPath),
+            new System.Text.Json.JsonSerializerOptions
+            {
+                PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,
+            }
+        );
+        Assert.NotNull(centralAfter);
+        Assert.Equal(3, centralAfter!.Count);
+        Assert.Equal(this.entryA, Assert.Single(centralAfter, e => e.Generation == genA));
+        Assert.Equal(priorCleaned, Assert.Single(centralAfter, e => e.Generation == genBPrior));
+        Assert.Equal(entryB, Assert.Single(centralAfter, e => e.Generation == genB1));
+        Assert.Equal(journalABefore, File.ReadAllBytes(journalAPath));
+        Assert.Equal(journalPriorBefore, File.ReadAllBytes(journalPriorPath));
     }
 
     [Theory]

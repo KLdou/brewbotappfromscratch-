@@ -148,9 +148,13 @@ public static class SessionAnalysisGetGuard
     {
         ArgumentNullException.ThrowIfNull(targetManifest);
         IReadOnlyList<ReadDatabaseRegistryEntry> entries;
+        IReadOnlyList<ReadDatabaseRegistryEntry> physicalEntries;
         try
         {
-            entries = ReadDatabaseRegistry.LoadEntries(registryDirectory);
+            entries = ReadDatabaseRegistry.LoadEntriesWithPhysical(
+                registryDirectory,
+                out physicalEntries
+            );
         }
         catch (Exception ex)
         {
@@ -163,7 +167,7 @@ public static class SessionAnalysisGetGuard
             );
         }
 
-        var matchingTargets = entries
+        var matchingPhysicalTargets = physicalEntries
             .Where(entry =>
                 string.Equals(
                     entry.SchemaSha256,
@@ -178,7 +182,7 @@ public static class SessionAnalysisGetGuard
             )
             .ToArray();
 
-        var hasInconsistentCleanupState = matchingTargets.Any(entry =>
+        var hasInconsistentCleanupState = matchingPhysicalTargets.Any(entry =>
             (
                 string.Equals(entry.Stage, "Ready", StringComparison.Ordinal)
                 && entry.CleanedUpAtUtc is not null
@@ -199,6 +203,21 @@ public static class SessionAnalysisGetGuard
                 "InconsistentTargetRegistryEntry"
             );
         }
+
+        var matchingTargets = entries
+            .Where(entry =>
+                string.Equals(
+                    entry.SchemaSha256,
+                    targetManifest.SchemaSha256,
+                    StringComparison.OrdinalIgnoreCase
+                )
+                && string.Equals(
+                    entry.FixtureSha256,
+                    targetManifest.FixtureSha256,
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
+            .ToArray();
 
         var existingReady = matchingTargets.Any(entry =>
             string.Equals(entry.Stage, "Ready", StringComparison.Ordinal)

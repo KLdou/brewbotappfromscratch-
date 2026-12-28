@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace BrewBotApp.TestSupport.Postgres.Reads;
@@ -40,6 +41,12 @@ public static class ReadDatabaseRegistry
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
+    private static readonly JsonSerializerOptions strictCentralJsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+    };
 
     private static readonly object memoryLock = new();
 
@@ -47,17 +54,35 @@ public static class ReadDatabaseRegistry
         Path.Combine(Directory.GetCurrentDirectory(), ".artifacts", "persistent-get-databases");
 
     public static IReadOnlyList<ReadDatabaseRegistryEntry> LoadEntries(string registryDirectory) =>
-        LoadEntriesCore(registryDirectory, out _);
+        LoadEntriesCore(registryDirectory, out _, out _, disallowUnmappedCentralMembers: false);
+
+    internal static IReadOnlyList<ReadDatabaseRegistryEntry> LoadEntriesWithPhysical(
+        string registryDirectory,
+        out IReadOnlyList<ReadDatabaseRegistryEntry> physicalEntries
+    ) =>
+        LoadEntriesCore(
+            registryDirectory,
+            out _,
+            out physicalEntries,
+            disallowUnmappedCentralMembers: false
+        );
 
     internal static bool HasUnreconciledCentralChanges(string registryDirectory)
     {
-        LoadEntriesCore(registryDirectory, out var wouldModifyCentral);
+        LoadEntriesCore(
+            registryDirectory,
+            out var wouldModifyCentral,
+            out _,
+            disallowUnmappedCentralMembers: true
+        );
         return wouldModifyCentral;
     }
 
     private static IReadOnlyList<ReadDatabaseRegistryEntry> LoadEntriesCore(
         string registryDirectory,
-        out bool wouldModifyCentral
+        out bool wouldModifyCentral,
+        out IReadOnlyList<ReadDatabaseRegistryEntry> physicalEntries,
+        bool disallowUnmappedCentralMembers
     )
     {
         lock (memoryLock)
@@ -67,20 +92,45 @@ public static class ReadDatabaseRegistry
 
             try
             {
-                var entries = JsonSerializer.Deserialize<List<ReadDatabaseRegistryEntry>>(
-                    json,
-                    jsonOptions
-                );
+                var hasUnmappedCentralMembers = false;
+                List<ReadDatabaseRegistryEntry>? entries;
+                if (disallowUnmappedCentralMembers)
+                {
+                    try
+                    {
+                        entries = JsonSerializer.Deserialize<List<ReadDatabaseRegistryEntry>>(
+                            json,
+                            strictCentralJsonOptions
+                        );
+                    }
+                    catch (JsonException)
+                    {
+                        entries = JsonSerializer.Deserialize<List<ReadDatabaseRegistryEntry>>(
+                            json,
+                            jsonOptions
+                        );
+                        hasUnmappedCentralMembers = true;
+                    }
+                }
+                else
+                {
+                    entries = JsonSerializer.Deserialize<List<ReadDatabaseRegistryEntry>>(
+                        json,
+                        jsonOptions
+                    );
+                }
                 if (entries is null)
                 {
                     throw new InvalidOperationException("Registry root must be a non-null array.");
                 }
+                var physical = new List<ReadDatabaseRegistryEntry>(entries.Count);
                 var merged = new Dictionary<string, ReadDatabaseRegistryEntry>(
                     StringComparer.Ordinal
                 );
                 foreach (var entry in entries)
                 {
                     ValidateEntry(entry);
+                    physical.Add(entry);
                     if (!merged.TryAdd(entry.Generation, entry))
                     {
                         throw new InvalidOperationException(
@@ -116,6 +166,7 @@ public static class ReadDatabaseRegistry
                             "Generation journal filename does not match its identity."
                         );
                     }
+                    physical.Add(journal);
                     if (!merged.TryGetValue(journal.Generation, out var existingCentral))
                     {
                         merged[journal.Generation] = journal;
@@ -126,8 +177,10 @@ public static class ReadDatabaseRegistry
                         merged[journal.Generation] = Reconcile(existingCentral, journal);
                     }
                 }
+                physicalEntries = physical;
                 wouldModifyCentral =
-                    merged.Count != central.Count
+                    hasUnmappedCentralMembers
+                    || merged.Count != central.Count
                     || merged.Any(pair =>
                         !central.TryGetValue(pair.Key, out var centralEntry)
                         || pair.Value != centralEntry
