@@ -215,6 +215,11 @@ public sealed class ReadTestDatabaseProvisioner : IReadTestDatabaseProvisioner
         );
         ReadDatabaseRegistry.SaveEntry(this.registryDirectory, record);
 
+        NpgsqlConnectionStringBuilder readerBuilder;
+        uint databaseOid;
+        uint roleOid;
+        ReadDatabaseIdentity verifiedIdentity;
+
         try
         {
             // 1. Create reader role
@@ -229,7 +234,7 @@ public sealed class ReadTestDatabaseProvisioner : IReadTestDatabaseProvisioner
                 cancellationToken
             );
 
-            var roleOid = (uint)
+            roleOid = (uint)
                 await ScalarLongAsync(
                     adminConnection,
                     "SELECT oid::bigint FROM pg_roles WHERE rolname = @name",
@@ -256,7 +261,7 @@ public sealed class ReadTestDatabaseProvisioner : IReadTestDatabaseProvisioner
                 );
             }
 
-            var databaseOid = (uint)
+            databaseOid = (uint)
                 await ScalarLongAsync(
                     adminConnection,
                     "SELECT oid::bigint FROM pg_database WHERE datname = @name",
@@ -416,7 +421,7 @@ public sealed class ReadTestDatabaseProvisioner : IReadTestDatabaseProvisioner
             }
 
             // 6. Preflight validation with Reader Role via ReadTestDatabase
-            var readerBuilder = new NpgsqlConnectionStringBuilder(adminBuilder.ConnectionString)
+            readerBuilder = new NpgsqlConnectionStringBuilder(adminBuilder.ConnectionString)
             {
                 Database = database,
                 Username = role,
@@ -439,40 +444,18 @@ public sealed class ReadTestDatabaseProvisioner : IReadTestDatabaseProvisioner
                 this.expectedManifest
             );
             var preflightSw = Stopwatch.StartNew();
-            var verifiedIdentity = await preflightDb.ValidateAsync(cancellationToken);
+            verifiedIdentity = await preflightDb.ValidateAsync(cancellationToken);
             preflightSw.Stop();
             Console.WriteLine(
                 $"[provision] Reader preflight completed in {preflightSw.ElapsedMilliseconds}ms"
             );
-
-            // 7. Record recovery marker BEFORE marking Ready so interruption before publish cannot lose linkage
-            record = record with
-            {
-                Stage = "Ready",
-            };
-            this.onReadyBeforePublish?.Invoke(record);
-            ReadDatabaseRegistry.SaveEntry(this.registryDirectory, record);
-
-            // 8. Publish settings file atomically via ReadSettingsPublisher
-            await ReadSettingsPublisher.PublishAsync(
-                this.settingsFilePath,
-                readerBuilder.ConnectionString,
-                generation,
-                databaseOid,
-                roleOid,
-                serverIdentity,
-                nonce,
-                cancellationToken,
-                this.fixtureProfileId,
-                requireAbsent: this.skipBroadRecovery
-            );
-
-            return verifiedIdentity;
         }
         catch (Exception provisioningError)
         {
-            var cleanupOutcome = await ReadCleanupCoordinator.HandleProvisioningFailureAsync(
+            await ReadProvisioningReadyTransition.HandleProvisioningFailureAsync(
+                this.registryDirectory,
                 record,
+                provisioningError,
                 () =>
                     TryCleanupGenerationAsync(
                         adminConnection,
@@ -485,31 +468,41 @@ public sealed class ReadTestDatabaseProvisioner : IReadTestDatabaseProvisioner
                         CancellationToken.None
                     )
             );
-            // A Ready generation is retained even when publishing reader settings failed.
-            if (!string.Equals(record.Stage, "Ready", StringComparison.OrdinalIgnoreCase))
-            {
-                if (cleanupOutcome.Completed)
-                {
-                    record = record with
-                    {
-                        Stage = "Failed",
-                        CleanedUpAtUtc = DateTimeOffset.UtcNow,
-                    };
-                    ReadDatabaseRegistry.SaveEntry(this.registryDirectory, record);
-                }
-                else
-                {
-                    throw new AggregateException(
-                        "Provisioning failed and ownership-verified cleanup retained at least one ambiguous resource: "
-                            + cleanupOutcome.DatabaseResult
-                            + "; "
-                            + cleanupOutcome.RoleResult,
-                        provisioningError
-                    );
-                }
-            }
             throw;
         }
+
+        // 7-8. Single production Ready transition, settings publish, and failure-handling path.
+        _ = await ReadProvisioningReadyTransition.CommitReadyAndPublishAsync(
+            this.registryDirectory,
+            record,
+            this.onReadyBeforePublish,
+            () =>
+                ReadSettingsPublisher.PublishAsync(
+                    this.settingsFilePath,
+                    readerBuilder.ConnectionString,
+                    generation,
+                    databaseOid,
+                    roleOid,
+                    serverIdentity,
+                    nonce,
+                    cancellationToken,
+                    this.fixtureProfileId,
+                    requireAbsent: this.skipBroadRecovery
+                ),
+            () =>
+                TryCleanupGenerationAsync(
+                    adminConnection,
+                    serverIdentity,
+                    database,
+                    role,
+                    marker,
+                    record.DatabaseOid,
+                    record.ReaderRoleOid,
+                    CancellationToken.None
+                )
+        );
+
+        return verifiedIdentity;
     }
 
     private async Task RecoverUnfinishedStagesAsync(CancellationToken cancellationToken)

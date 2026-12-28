@@ -199,7 +199,15 @@ public static class ReadDatabaseRegistry
         }
     }
 
-    public static void SaveEntry(string registryDirectory, ReadDatabaseRegistryEntry entry)
+    public static void SaveEntry(string registryDirectory, ReadDatabaseRegistryEntry entry) =>
+        SaveEntry(registryDirectory, entry, beforeStageWrite: null, beforeCentralReplace: null);
+
+    internal static void SaveEntry(
+        string registryDirectory,
+        ReadDatabaseRegistryEntry entry,
+        Action<ReadDatabaseRegistryEntry>? beforeStageWrite,
+        Action<ReadDatabaseRegistryEntry>? beforeCentralReplace
+    )
     {
         ValidateEntry(entry);
         lock (memoryLock)
@@ -218,6 +226,7 @@ public static class ReadDatabaseRegistry
             }
 
             // 1. Save per-generation journal file atomically
+            beforeStageWrite?.Invoke(entry);
             var stageFilePath = Path.Combine(registryDirectory, $"{entry.Generation}.stage.json");
             var tempStagePath = $"{stageFilePath}.{Guid.NewGuid():N}.tmp";
             var stageJson = JsonSerializer.Serialize(entry, jsonOptions);
@@ -253,6 +262,7 @@ public static class ReadDatabaseRegistry
                 entries.Add(entry);
             }
 
+            beforeCentralReplace?.Invoke(entry);
             var tempRegistryPath = $"{registryFilePath}.{Guid.NewGuid():N}.tmp";
             var updatedJson = JsonSerializer.Serialize(entries, jsonOptions);
             File.WriteAllText(tempRegistryPath, updatedJson);
@@ -278,31 +288,35 @@ public static class ReadDatabaseRegistry
         }
     }
 
+    internal static bool HasSameImmutableIdentity(
+        ReadDatabaseRegistryEntry first,
+        ReadDatabaseRegistryEntry second
+    ) =>
+        first.Generation == second.Generation
+        && first.DatabaseName == second.DatabaseName
+        && first.ReaderRoleName == second.ReaderRoleName
+        && first.ServerIdentity == second.ServerIdentity
+        && first.OwnershipNonce == second.OwnershipNonce
+        && first.SchemaSha256 == second.SchemaSha256
+        && first.FixtureSha256 == second.FixtureSha256
+        && first.CreatedAtUtc == second.CreatedAtUtc
+        && (
+            first.DatabaseOid == 0
+            || second.DatabaseOid == 0
+            || first.DatabaseOid == second.DatabaseOid
+        )
+        && (
+            first.ReaderRoleOid == 0
+            || second.ReaderRoleOid == 0
+            || first.ReaderRoleOid == second.ReaderRoleOid
+        );
+
     private static void EnsureSameIdentity(
         ReadDatabaseRegistryEntry first,
         ReadDatabaseRegistryEntry second
     )
     {
-        if (
-            first.Generation != second.Generation
-            || first.DatabaseName != second.DatabaseName
-            || first.ReaderRoleName != second.ReaderRoleName
-            || first.ServerIdentity != second.ServerIdentity
-            || first.OwnershipNonce != second.OwnershipNonce
-            || first.SchemaSha256 != second.SchemaSha256
-            || first.FixtureSha256 != second.FixtureSha256
-            || first.CreatedAtUtc != second.CreatedAtUtc
-            || (
-                first.DatabaseOid != 0
-                && second.DatabaseOid != 0
-                && first.DatabaseOid != second.DatabaseOid
-            )
-            || (
-                first.ReaderRoleOid != 0
-                && second.ReaderRoleOid != 0
-                && first.ReaderRoleOid != second.ReaderRoleOid
-            )
-        )
+        if (!HasSameImmutableIdentity(first, second))
         {
             throw new InvalidOperationException(
                 "Persistent GET registry histories contain conflicting immutable generation identity."
