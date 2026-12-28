@@ -968,23 +968,40 @@ public sealed class BrewSessionPostBrewWriteReplayTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private static BrewBotDbContext CreateDummyDbContext(DateTimeOffset now)
+    private static BrewBotDbContext CreateDummyDbContext(
+        DateTimeOffset now,
+        SuppressLockInterceptor? lockInterceptor = null
+    )
     {
         var conn = new SuppressDbConnection();
         var builder = new DbContextOptionsBuilder<BrewBotDbContext>()
             .UseNpgsql(conn)
-            .AddInterceptors(new SuppressLockInterceptor());
+            .AddInterceptors(lockInterceptor ?? new SuppressLockInterceptor());
         return new BrewBotDbContext(builder.Options, new FixedTimeProvider(now));
     }
 
     private sealed class SuppressLockInterceptor : DbCommandInterceptor
     {
+        public List<long> CapturedAdvisoryLockKeys { get; } = [];
+
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
             DbCommand command,
             CommandEventData eventData,
             InterceptionResult<int> result,
             CancellationToken cancellationToken = default
-        ) => ValueTask.FromResult(InterceptionResult<int>.SuppressWithResult(0));
+        )
+        {
+            if (
+                command.CommandText.Contains("pg_advisory_xact_lock", StringComparison.Ordinal)
+                && command.Parameters.Count > 0
+                && command.Parameters[0].Value is long lockKey
+            )
+            {
+                this.CapturedAdvisoryLockKeys.Add(lockKey);
+            }
+
+            return ValueTask.FromResult(InterceptionResult<int>.SuppressWithResult(0));
+        }
     }
 
     private sealed class SuppressDbConnection : DbConnection
@@ -3829,4 +3846,385 @@ public sealed class BrewSessionPostBrewWriteReplayTests
             fixedNow,
             WasReplayed: false
         );
+
+    [Fact]
+    public async Task RecordEquipmentTransfer_with_target_acquires_owner_equipment_lock_before_owner_session_lock()
+    {
+        var (ownerEquipmentKey, ownerSessionKey, _, _) = await CaptureOwnerLockKeysAsync();
+
+        // 1. Direct Fill
+        var fillUow = new PostBrewCapturingUnitOfWork();
+        SeedActiveSessionAndEquipment(fillUow);
+        var fillInterceptor = new SuppressLockInterceptor();
+        await using var fillDb = CreateDummyDbContext(fixedNow, fillInterceptor);
+        var fillRepo = CreateRepo(fillUow, fillDb);
+        var fillIdemKey = await CaptureIdempotencyLockKeyAsync("lock-fill-1");
+
+        var fillCmd = new PreparedRecordBrewEquipmentTransfer(
+            "lock-fill-1",
+            hashA,
+            sessionId,
+            1L,
+            "Fill",
+            null,
+            equipmentId1,
+            null,
+            "Primary",
+            20000m,
+            fixedNow,
+            null
+        );
+        var fillRes = await fillRepo.RecordEquipmentTransferAsync(ownerId, fillCmd);
+        Assert.True(fillRes.IsSuccess, $"Unexpected error: {fillRes.Error}");
+        Assert.Equal(
+            new[] { fillIdemKey, ownerEquipmentKey, ownerSessionKey },
+            fillInterceptor.CapturedAdvisoryLockKeys
+        );
+
+        // Replay of Fill must acquire only Idempotency lock (no OwnerEquipment, no OwnerSession)
+        fillInterceptor.CapturedAdvisoryLockKeys.Clear();
+        var fillReplay = await fillRepo.RecordEquipmentTransferAsync(ownerId, fillCmd);
+        Assert.True(fillReplay.IsSuccess, $"Unexpected replay error: {fillReplay.Error}");
+        Assert.True(fillReplay.Value!.WasReplayed);
+        Assert.Equal(new[] { fillIdemKey }, fillInterceptor.CapturedAdvisoryLockKeys);
+
+        // 2. FullTransfer (source -> target)
+        var startedUseId = fillRes.Value!.StartedEquipmentUse!.EquipmentUseId;
+        fillInterceptor.CapturedAdvisoryLockKeys.Clear();
+        var fullIdemKey = await CaptureIdempotencyLockKeyAsync("lock-full-1");
+        var fullRes = await fillRepo.RecordEquipmentTransferAsync(
+            ownerId,
+            new PreparedRecordBrewEquipmentTransfer(
+                "lock-full-1",
+                hashB,
+                sessionId,
+                2L,
+                "FullTransfer",
+                startedUseId,
+                equipmentId2,
+                null,
+                "Secondary",
+                19000m,
+                fixedNow.AddHours(1),
+                null
+            )
+        );
+        Assert.True(fullRes.IsSuccess, $"Unexpected error: {fullRes.Error}");
+        Assert.Equal(
+            new[] { fullIdemKey, ownerEquipmentKey, ownerSessionKey },
+            fillInterceptor.CapturedAdvisoryLockKeys
+        );
+
+        // 3. PartialTransfer (source -> target)
+        var secondaryUseId = fullRes.Value!.StartedEquipmentUse!.EquipmentUseId;
+        fillInterceptor.CapturedAdvisoryLockKeys.Clear();
+        var partialIdemKey = await CaptureIdempotencyLockKeyAsync("lock-partial-1");
+        var partialRes = await fillRepo.RecordEquipmentTransferAsync(
+            ownerId,
+            new PreparedRecordBrewEquipmentTransfer(
+                "lock-partial-1",
+                new string('c', 64),
+                sessionId,
+                3L,
+                "PartialTransfer",
+                secondaryUseId,
+                equipmentId1,
+                null,
+                "Conditioning",
+                5000m,
+                fixedNow.AddHours(2),
+                null
+            )
+        );
+        Assert.True(partialRes.IsSuccess, $"Unexpected error: {partialRes.Error}");
+        Assert.Equal(
+            new[] { partialIdemKey, ownerEquipmentKey, ownerSessionKey },
+            fillInterceptor.CapturedAdvisoryLockKeys
+        );
+    }
+
+    [Fact]
+    public async Task TransitionStage_with_fill_acquires_owner_equipment_lock_before_owner_session_lock_and_non_fill_skips_it()
+    {
+        var (ownerEquipmentKey, ownerSessionKey, _, _) = await CaptureOwnerLockKeysAsync();
+
+        // Transition WITH FillEquipmentId
+        var uow = new PostBrewCapturingUnitOfWork();
+        SeedActiveSessionAndEquipment(uow);
+        var interceptor = new SuppressLockInterceptor();
+        await using var db = CreateDummyDbContext(fixedNow, interceptor);
+        var repo = CreateRepo(uow, db);
+        var fillIdemKey = await CaptureIdempotencyLockKeyAsync("lock-tr-fill-1");
+
+        var fillTransition = new PreparedTransitionBrewSessionStage(
+            "lock-tr-fill-1",
+            hashA,
+            sessionId,
+            1L,
+            "Fermenting",
+            "PrimaryFermentation",
+            StageName: null,
+            OccurredAt: fixedNow,
+            TargetTemperatureMinC: 18m,
+            TargetTemperatureMaxC: 20m,
+            StartStepId: null,
+            CompleteStepId: null,
+            FillEquipmentId: equipmentId1,
+            FillPlanEquipmentId: null,
+            FillRole: "Fermenter",
+            Notes: null
+        );
+        var res = await repo.TransitionStageAsync(ownerId, fillTransition);
+        Assert.True(res.IsSuccess, $"Unexpected error: {res.Error}");
+        Assert.Equal(
+            new[] { fillIdemKey, ownerEquipmentKey, ownerSessionKey },
+            interceptor.CapturedAdvisoryLockKeys
+        );
+
+        // Replay of transition with fill must acquire ONLY Idempotency lock
+        interceptor.CapturedAdvisoryLockKeys.Clear();
+        var replay = await repo.TransitionStageAsync(ownerId, fillTransition);
+        Assert.True(replay.IsSuccess, $"Unexpected replay error: {replay.Error}");
+        Assert.True(replay.Value!.WasReplayed);
+        Assert.Equal(new[] { fillIdemKey }, interceptor.CapturedAdvisoryLockKeys);
+
+        // Transition WITHOUT FillEquipmentId must skip OwnerEquipment lock
+        interceptor.CapturedAdvisoryLockKeys.Clear();
+        var noFillIdemKey = await CaptureIdempotencyLockKeyAsync("lock-tr-nofill-1");
+        var noFillRes = await repo.TransitionStageAsync(
+            ownerId,
+            new PreparedTransitionBrewSessionStage(
+                "lock-tr-nofill-1",
+                hashB,
+                sessionId,
+                2L,
+                "Packaging",
+                StageKind: null,
+                StageName: null,
+                OccurredAt: fixedNow.AddHours(1),
+                TargetTemperatureMinC: null,
+                TargetTemperatureMaxC: null,
+                StartStepId: null,
+                CompleteStepId: null,
+                FillEquipmentId: null,
+                FillPlanEquipmentId: null,
+                FillRole: null,
+                Notes: null
+            )
+        );
+        Assert.True(noFillRes.IsSuccess, $"Unexpected error: {noFillRes.Error}");
+        Assert.Equal(
+            new[] { noFillIdemKey, ownerSessionKey },
+            interceptor.CapturedAdvisoryLockKeys
+        );
+    }
+
+    [Fact]
+    public async Task Release_of_archived_equipment_and_non_fill_operations_preserve_lock_order()
+    {
+        var (_, ownerSessionKey, ownerStockKey, ownerPlanKey) = await CaptureOwnerLockKeysAsync();
+
+        var uow = new PostBrewCapturingUnitOfWork();
+        SeedActiveSessionAndEquipment(uow);
+        uow.Equipment.Single(e => e.Id == equipmentId1).ArchivedAt = fixedNow.AddMinutes(-5);
+        uow.EquipmentUses.Add(
+            new BrewEquipmentUseRow
+            {
+                Id = useId1,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                BrewPlanId = planId,
+                PlanRevisionId = revisionId,
+                EquipmentId = equipmentId1,
+                Role = "Fermenter",
+                NameSnapshot = "Primary #1",
+                StartedAt = t0,
+                EndedAt = null,
+                CreatedAt = t0,
+                UpdatedAt = t0,
+                ConcurrencyVersion = 1L,
+            }
+        );
+
+        var interceptor = new SuppressLockInterceptor();
+        await using var db = CreateDummyDbContext(fixedNow, interceptor);
+        var repo = CreateRepo(uow, db);
+
+        // Release of previously archived equipment succeeds without OwnerEquipment lock
+        var releaseIdemKey = await CaptureIdempotencyLockKeyAsync("lock-release-archived-1");
+        var releaseRes = await repo.RecordEquipmentTransferAsync(
+            ownerId,
+            new PreparedRecordBrewEquipmentTransfer(
+                "lock-release-archived-1",
+                hashA,
+                sessionId,
+                1L,
+                "Release",
+                useId1,
+                null,
+                null,
+                null,
+                null,
+                fixedNow,
+                null
+            )
+        );
+        Assert.True(releaseRes.IsSuccess, $"Unexpected release error: {releaseRes.Error}");
+        Assert.NotNull(releaseRes.Value!.EndedEquipmentUse);
+        Assert.Equal(fixedNow, releaseRes.Value.EndedEquipmentUse!.EndedAt);
+        Assert.Equal(
+            new[] { releaseIdemKey, ownerSessionKey },
+            interceptor.CapturedAdvisoryLockKeys
+        );
+
+        // Packaging preserves Idempotency -> OwnerSession
+        interceptor.CapturedAdvisoryLockKeys.Clear();
+        var pkgIdemKey = await CaptureIdempotencyLockKeyAsync("lock-pkg-1");
+        var pkgRes = await repo.RecordPackagingAsync(
+            ownerId,
+            new PreparedRecordBrewPackaging(
+                "lock-pkg-1",
+                hashB,
+                sessionId,
+                2L,
+                [new BrewPackagingEntryInput("Bottle", 10, 500m)],
+                PackagedOn: null,
+                OccurredAt: fixedNow.AddMinutes(10),
+                TransitionToPackaging: true,
+                ReleaseEquipmentUseIds: [],
+                Notes: null
+            )
+        );
+        Assert.True(pkgRes.IsSuccess, $"Unexpected packaging error: {pkgRes.Error}");
+        Assert.Equal(new[] { pkgIdemKey, ownerSessionKey }, interceptor.CapturedAdvisoryLockKeys);
+
+        // CompleteSession preserves Idempotency -> OwnerStock -> OwnerPlan -> OwnerSession
+        interceptor.CapturedAdvisoryLockKeys.Clear();
+        var completeIdemKey = await CaptureIdempotencyLockKeyAsync("lock-complete-1");
+        var completeRes = await repo.CompleteSessionAsync(
+            ownerId,
+            new PreparedCompleteBrewSession(
+                "lock-complete-1",
+                new string('c', 64),
+                sessionId,
+                3L,
+                fixedNow.AddMinutes(20),
+                ReleaseEquipmentUseIds: [],
+                Notes: null
+            )
+        );
+        Assert.True(completeRes.IsSuccess, $"Unexpected complete error: {completeRes.Error}");
+        Assert.Equal(
+            new[] { completeIdemKey, ownerStockKey, ownerPlanKey, ownerSessionKey },
+            interceptor.CapturedAdvisoryLockKeys
+        );
+    }
+
+    [Fact]
+    public async Task Archive_first_rejects_new_fill_and_transition_with_fill()
+    {
+        var uow = new PostBrewCapturingUnitOfWork();
+        SeedActiveSessionAndEquipment(uow);
+        uow.Equipment.Single(e => e.Id == equipmentId1).ArchivedAt = fixedNow.AddMinutes(-1);
+
+        var interceptor = new SuppressLockInterceptor();
+        await using var db = CreateDummyDbContext(fixedNow, interceptor);
+        var repo = CreateRepo(uow, db);
+
+        var fillRes = await repo.RecordEquipmentTransferAsync(
+            ownerId,
+            new PreparedRecordBrewEquipmentTransfer(
+                "arch-first-fill-1",
+                hashA,
+                sessionId,
+                1L,
+                "Fill",
+                null,
+                equipmentId1,
+                null,
+                "Primary",
+                20000m,
+                fixedNow,
+                null
+            )
+        );
+        Assert.False(fillRes.IsSuccess);
+        Assert.Equal(CommandFailureKind.Conflict, fillRes.Error!.Kind);
+        Assert.Equal("TargetEquipmentId", fillRes.Error.Field);
+        Assert.Empty(uow.EquipmentUses);
+
+        var trRes = await repo.TransitionStageAsync(
+            ownerId,
+            new PreparedTransitionBrewSessionStage(
+                "arch-first-tr-1",
+                hashB,
+                sessionId,
+                1L,
+                "Fermenting",
+                "PrimaryFermentation",
+                StageName: null,
+                OccurredAt: fixedNow,
+                TargetTemperatureMinC: null,
+                TargetTemperatureMaxC: null,
+                StartStepId: null,
+                CompleteStepId: null,
+                FillEquipmentId: equipmentId1,
+                FillPlanEquipmentId: null,
+                FillRole: "Fermenter",
+                Notes: null
+            )
+        );
+        Assert.False(trRes.IsSuccess);
+        Assert.Equal(CommandFailureKind.Conflict, trRes.Error!.Kind);
+        Assert.Equal("FillEquipmentId", trRes.Error.Field);
+        Assert.Empty(uow.EquipmentUses);
+    }
+
+    private static async Task<(
+        long OwnerEquipmentKey,
+        long OwnerSessionKey,
+        long OwnerStockKey,
+        long OwnerPlanKey
+    )> CaptureOwnerLockKeysAsync()
+    {
+        var interceptor = new SuppressLockInterceptor();
+        await using var db = CreateDummyDbContext(fixedNow, interceptor);
+        await EquipmentWriteLocks.AcquireOwnerEquipmentLockAsync(
+            db,
+            ownerId,
+            CancellationToken.None
+        );
+        await BrewSessionWriteLocks.AcquireOwnerSessionLockAsync(
+            db,
+            ownerId,
+            CancellationToken.None
+        );
+        await InventoryWriteLocks.AcquireOwnerStockLockAsync(db, ownerId, CancellationToken.None);
+        await BrewPlanWriteLocks.AcquireOwnerPlanLockAsync(db, ownerId, CancellationToken.None);
+        Assert.Equal(4, interceptor.CapturedAdvisoryLockKeys.Count);
+        return (
+            interceptor.CapturedAdvisoryLockKeys[0],
+            interceptor.CapturedAdvisoryLockKeys[1],
+            interceptor.CapturedAdvisoryLockKeys[2],
+            interceptor.CapturedAdvisoryLockKeys[3]
+        );
+    }
+
+    private static BrewSessionPostBrewWriteRepository CreateRepo(
+        PostBrewCapturingUnitOfWork uow,
+        BrewBotDbContext db
+    ) => new(uow, db, new NoOpAutoRecalculator(), new FixedTimeProvider(fixedNow));
+
+    private static async Task<long> CaptureIdempotencyLockKeyAsync(string idempotencyKey)
+    {
+        var interceptor = new SuppressLockInterceptor();
+        await using var db = CreateDummyDbContext(fixedNow, interceptor);
+        await InventoryWriteLocks.AcquireIdempotencyLockAsync(
+            db,
+            ownerId,
+            idempotencyKey,
+            CancellationToken.None
+        );
+        return Assert.Single(interceptor.CapturedAdvisoryLockKeys);
+    }
 }

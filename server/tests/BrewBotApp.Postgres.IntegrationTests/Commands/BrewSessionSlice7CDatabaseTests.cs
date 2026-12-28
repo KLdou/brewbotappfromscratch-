@@ -1,8 +1,14 @@
+using System.Buffers.Binary;
+using System.Data.Common;
+using System.Security.Cryptography;
+using System.Text;
 using BrewBotApp.Application.BrewSessions.Commands;
 using BrewBotApp.Application.BrewSessions.Models.Commands;
 using BrewBotApp.Application.BrewSessions.Models.Queries;
 using BrewBotApp.Application.BrewSessions.Queries;
 using BrewBotApp.Application.Common.Commands;
+using BrewBotApp.Application.Equipment.Commands;
+using BrewBotApp.Application.Equipment.Models.Commands;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
 using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
@@ -11,6 +17,7 @@ using BrewBotApp.Infrastructure.Persistence.Models.Inventory;
 using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
 using BrewBotApp.Postgres.IntegrationTests.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace BrewBotApp.Postgres.IntegrationTests.Commands;
@@ -483,5 +490,458 @@ public sealed class BrewSessionSlice7CDatabaseTests(OwnedPersistenceFixture fixt
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => utcNow;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Archive_first_under_commit_barrier_blocks_and_rejects_concurrent_fill(
+        bool useStageTransition
+    )
+    {
+        var ownerId = Guid.NewGuid();
+        var t0 = new DateTimeOffset(2026, 12, 28, 10, 0, 0, TimeSpan.Zero);
+        var clock = new FixedTimeProvider(t0.AddHours(1));
+        var seeded = await this.SeedSessionAsync(
+            ownerId,
+            t0,
+            useStageTransition ? "ArchiveFirst-Transition" : "ArchiveFirst-Transfer"
+        );
+        var ownerEquipmentLockKey = ComputeOwnerEquipmentLockKey(ownerId);
+        var waitTimeout = TimeSpan.FromSeconds(15);
+
+        var readyToCommit = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var releaseCommit = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var lockAttempted = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        using var cts = new CancellationTokenSource(waitTimeout);
+
+        try
+        {
+            await using var archiveScope = this.fixture.CreateCommandTestSession(
+                ownerId,
+                clock,
+                interceptors: new CommitBarrierInterceptor(readyToCommit, releaseCommit.Task)
+            );
+            var archiveTask = archiveScope
+                .ServiceProvider.GetRequiredService<IEquipmentCommands>()
+                .ArchiveEquipmentAsync(
+                    new ArchiveEquipmentCommand(
+                        $"pg-arch-first-arch-{useStageTransition}",
+                        seeded.Fermenter1Id,
+                        1L,
+                        "Retiring fermenter"
+                    ),
+                    cts.Token
+                );
+
+            await readyToCommit.Task.WaitAsync(waitTimeout);
+
+            await using var fillScope = this.fixture.CreateCommandTestSession(
+                ownerId,
+                clock,
+                interceptors: new EquipmentLockAttemptObserverInterceptor(
+                    ownerEquipmentLockKey,
+                    lockAttempted
+                )
+            );
+            var postBrew =
+                fillScope.ServiceProvider.GetRequiredService<IBrewSessionPostBrewCommands>();
+            Task<(bool IsSuccess, CommandError? Error)> fillTask = useStageTransition
+                ? ExecuteStageTransitionFillAsync(
+                    postBrew,
+                    $"pg-arch-first-tr-{useStageTransition}",
+                    seeded.SessionId,
+                    seeded.Fermenter1Id,
+                    t0.AddHours(1),
+                    cts.Token
+                )
+                : ExecuteTransferFillAsync(
+                    postBrew,
+                    $"pg-arch-first-xfer-{useStageTransition}",
+                    seeded.SessionId,
+                    seeded.Fermenter1Id,
+                    t0.AddHours(1),
+                    cts.Token
+                );
+
+            await lockAttempted.Task.WaitAsync(waitTimeout);
+            Assert.False(fillTask.IsCompleted);
+            releaseCommit.TrySetResult();
+
+            var archiveResult = await archiveTask.WaitAsync(waitTimeout);
+            var (fillSucceeded, fillError) = await fillTask.WaitAsync(waitTimeout);
+
+            Assert.True(
+                archiveResult.IsSuccess,
+                $"Unexpected archive error: {archiveResult.Error}"
+            );
+            Assert.Empty(archiveResult.Value!.ActiveOccupancies);
+            Assert.False(fillSucceeded);
+            Assert.NotNull(fillError);
+            Assert.Equal(CommandFailureKind.Conflict, fillError!.Kind);
+            Assert.Equal(
+                useStageTransition ? "FillEquipmentId" : "TargetEquipmentId",
+                fillError.Field
+            );
+
+            await using var verify = this.fixture.CreateRuntimeContext();
+            var equipment = await verify
+                .Set<EquipmentRow>()
+                .AsNoTracking()
+                .SingleAsync(e => e.Id == seeded.Fermenter1Id, cts.Token);
+            Assert.NotNull(equipment.ArchivedAt);
+            Assert.Empty(
+                await verify
+                    .Set<BrewEquipmentUseRow>()
+                    .AsNoTracking()
+                    .Where(u => u.UserId == ownerId && u.EquipmentId == seeded.Fermenter1Id)
+                    .ToListAsync(cts.Token)
+            );
+        }
+        finally
+        {
+            releaseCommit.TrySetResult();
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Fill_first_under_commit_barrier_blocks_archive_reports_open_use_and_allows_release(
+        bool useStageTransition
+    )
+    {
+        var ownerId = Guid.NewGuid();
+        var t0 = new DateTimeOffset(2026, 12, 28, 10, 0, 0, TimeSpan.Zero);
+        var clock = new FixedTimeProvider(t0.AddHours(1));
+        var seeded = await this.SeedSessionAsync(
+            ownerId,
+            t0,
+            useStageTransition ? "FillFirst-Transition" : "FillFirst-Transfer"
+        );
+        var ownerEquipmentLockKey = ComputeOwnerEquipmentLockKey(ownerId);
+        var waitTimeout = TimeSpan.FromSeconds(15);
+
+        var readyToCommit = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var releaseCommit = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var lockAttempted = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        using var cts = new CancellationTokenSource(waitTimeout);
+
+        Guid startedUseId;
+        long nextSessionVersion;
+
+        try
+        {
+            await using var fillScope = this.fixture.CreateCommandTestSession(
+                ownerId,
+                clock,
+                interceptors: new CommitBarrierInterceptor(readyToCommit, releaseCommit.Task)
+            );
+            var postBrew =
+                fillScope.ServiceProvider.GetRequiredService<IBrewSessionPostBrewCommands>();
+            Task<(
+                bool IsSuccess,
+                Guid? StartedUseId,
+                long SessionVersion,
+                CommandError? Error
+            )> fillTask = useStageTransition
+                ? ExecuteStageTransitionFillWithDetailsAsync(
+                    postBrew,
+                    $"pg-fill-first-tr-{useStageTransition}",
+                    seeded.SessionId,
+                    seeded.Fermenter1Id,
+                    t0.AddHours(1),
+                    cts.Token
+                )
+                : ExecuteTransferFillWithDetailsAsync(
+                    postBrew,
+                    $"pg-fill-first-xfer-{useStageTransition}",
+                    seeded.SessionId,
+                    seeded.Fermenter1Id,
+                    t0.AddHours(1),
+                    cts.Token
+                );
+
+            await readyToCommit.Task.WaitAsync(waitTimeout);
+
+            await using var archiveScope = this.fixture.CreateCommandTestSession(
+                ownerId,
+                clock,
+                interceptors: new EquipmentLockAttemptObserverInterceptor(
+                    ownerEquipmentLockKey,
+                    lockAttempted
+                )
+            );
+            var archiveTask = archiveScope
+                .ServiceProvider.GetRequiredService<IEquipmentCommands>()
+                .ArchiveEquipmentAsync(
+                    new ArchiveEquipmentCommand(
+                        $"pg-fill-first-arch-{useStageTransition}",
+                        seeded.Fermenter1Id,
+                        1L,
+                        "Retiring occupied fermenter"
+                    ),
+                    cts.Token
+                );
+
+            await lockAttempted.Task.WaitAsync(waitTimeout);
+            Assert.False(archiveTask.IsCompleted);
+            releaseCommit.TrySetResult();
+
+            var (fillSucceeded, useId, sessionVersion, fillError) = await fillTask.WaitAsync(
+                waitTimeout
+            );
+            var archiveResult = await archiveTask.WaitAsync(waitTimeout);
+
+            Assert.True(fillSucceeded, $"Unexpected fill error: {fillError}");
+            Assert.NotNull(useId);
+            startedUseId = useId!.Value;
+            nextSessionVersion = sessionVersion;
+
+            Assert.True(
+                archiveResult.IsSuccess,
+                $"Unexpected archive error: {archiveResult.Error}"
+            );
+            var activeUse = Assert.Single(archiveResult.Value!.ActiveOccupancies);
+            Assert.Equal(startedUseId, activeUse.EquipmentUseId);
+            Assert.Equal(seeded.SessionId, activeUse.BrewSessionId);
+
+            await using var verify = this.fixture.CreateRuntimeContext();
+            var equipment = await verify
+                .Set<EquipmentRow>()
+                .AsNoTracking()
+                .SingleAsync(e => e.Id == seeded.Fermenter1Id, cts.Token);
+            Assert.NotNull(equipment.ArchivedAt);
+            var openUse = await verify
+                .Set<BrewEquipmentUseRow>()
+                .AsNoTracking()
+                .SingleAsync(u => u.Id == startedUseId, cts.Token);
+            Assert.Null(openUse.EndedAt);
+        }
+        finally
+        {
+            releaseCommit.TrySetResult();
+        }
+
+        // Releasing the previously occupied archived equipment must still succeed.
+        await using var releaseScope = this.fixture.CreateCommandTestSession(ownerId, clock);
+        var releaseResult = await releaseScope
+            .ServiceProvider.GetRequiredService<IBrewSessionPostBrewCommands>()
+            .RecordEquipmentTransferAsync(
+                new RecordBrewEquipmentTransferCommand(
+                    $"pg-fill-first-release-{useStageTransition}",
+                    seeded.SessionId,
+                    nextSessionVersion,
+                    "Release",
+                    SourceEquipmentUseId: startedUseId,
+                    OccurredAt: t0.AddHours(2)
+                ),
+                cts.Token
+            );
+        Assert.True(releaseResult.IsSuccess, $"Unexpected release error: {releaseResult.Error}");
+        Assert.NotNull(releaseResult.Value!.EndedEquipmentUse?.EndedAt);
+    }
+
+    private static async Task<(
+        bool IsSuccess,
+        CommandError? Error
+    )> ExecuteStageTransitionFillAsync(
+        IBrewSessionPostBrewCommands commands,
+        string idempotencyKey,
+        Guid sessionId,
+        Guid equipmentId,
+        DateTimeOffset occurredAt,
+        CancellationToken cancellationToken
+    )
+    {
+        var result = await commands.TransitionStageAsync(
+            new TransitionBrewSessionStageCommand(
+                idempotencyKey,
+                sessionId,
+                1L,
+                "Fermenting",
+                StageKind: "PrimaryFermentation",
+                OccurredAt: occurredAt,
+                FillEquipmentId: equipmentId
+            ),
+            cancellationToken
+        );
+        return (result.IsSuccess, result.Error);
+    }
+
+    private static async Task<(bool IsSuccess, CommandError? Error)> ExecuteTransferFillAsync(
+        IBrewSessionPostBrewCommands commands,
+        string idempotencyKey,
+        Guid sessionId,
+        Guid equipmentId,
+        DateTimeOffset occurredAt,
+        CancellationToken cancellationToken
+    )
+    {
+        var result = await commands.RecordEquipmentTransferAsync(
+            new RecordBrewEquipmentTransferCommand(
+                idempotencyKey,
+                sessionId,
+                1L,
+                "Fill",
+                TargetEquipmentId: equipmentId,
+                TargetRole: "Primary",
+                TransferredVolumeMl: 20000m,
+                OccurredAt: occurredAt
+            ),
+            cancellationToken
+        );
+        return (result.IsSuccess, result.Error);
+    }
+
+    private static async Task<(
+        bool IsSuccess,
+        Guid? StartedUseId,
+        long SessionVersion,
+        CommandError? Error
+    )> ExecuteStageTransitionFillWithDetailsAsync(
+        IBrewSessionPostBrewCommands commands,
+        string idempotencyKey,
+        Guid sessionId,
+        Guid equipmentId,
+        DateTimeOffset occurredAt,
+        CancellationToken cancellationToken
+    )
+    {
+        var result = await commands.TransitionStageAsync(
+            new TransitionBrewSessionStageCommand(
+                idempotencyKey,
+                sessionId,
+                1L,
+                "Fermenting",
+                StageKind: "PrimaryFermentation",
+                OccurredAt: occurredAt,
+                FillEquipmentId: equipmentId
+            ),
+            cancellationToken
+        );
+        return (
+            result.IsSuccess,
+            result.Value?.FilledEquipmentUse?.EquipmentUseId,
+            result.Value?.SessionConcurrencyVersion ?? 0L,
+            result.Error
+        );
+    }
+
+    private static async Task<(
+        bool IsSuccess,
+        Guid? StartedUseId,
+        long SessionVersion,
+        CommandError? Error
+    )> ExecuteTransferFillWithDetailsAsync(
+        IBrewSessionPostBrewCommands commands,
+        string idempotencyKey,
+        Guid sessionId,
+        Guid equipmentId,
+        DateTimeOffset occurredAt,
+        CancellationToken cancellationToken
+    )
+    {
+        var result = await commands.RecordEquipmentTransferAsync(
+            new RecordBrewEquipmentTransferCommand(
+                idempotencyKey,
+                sessionId,
+                1L,
+                "Fill",
+                TargetEquipmentId: equipmentId,
+                TargetRole: "Primary",
+                TransferredVolumeMl: 20000m,
+                OccurredAt: occurredAt
+            ),
+            cancellationToken
+        );
+        return (
+            result.IsSuccess,
+            result.Value?.StartedEquipmentUse?.EquipmentUseId,
+            result.Value?.SessionConcurrencyVersion ?? 0L,
+            result.Error
+        );
+    }
+
+    private static long ComputeOwnerEquipmentLockKey(Guid ownerId)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"brewbot:equipment:v1:{ownerId:N}"));
+        return BinaryPrimitives.ReadInt64BigEndian(hash);
+    }
+
+    private sealed class CommitBarrierInterceptor(
+        TaskCompletionSource readyToCommit,
+        Task releaseCommit
+    ) : DbTransactionInterceptor
+    {
+        public override async ValueTask<InterceptionResult> TransactionCommittingAsync(
+            DbTransaction transaction,
+            TransactionEventData eventData,
+            InterceptionResult result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            readyToCommit.TrySetResult();
+            await releaseCommit.WaitAsync(cancellationToken);
+            return await base.TransactionCommittingAsync(
+                transaction,
+                eventData,
+                result,
+                cancellationToken
+            );
+        }
+    }
+
+    private sealed class EquipmentLockAttemptObserverInterceptor(
+        long expectedLockKey,
+        TaskCompletionSource lockAttempted
+    ) : DbCommandInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            this.Observe(command);
+            return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            this.Observe(command);
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+
+        private void Observe(DbCommand command)
+        {
+            if (
+                command.CommandText.Contains("pg_advisory_xact_lock", StringComparison.Ordinal)
+                && command.Parameters.Count > 0
+                && command.Parameters[0].Value is long lockKey
+                && lockKey == expectedLockKey
+            )
+            {
+                lockAttempted.TrySetResult();
+            }
+        }
     }
 }

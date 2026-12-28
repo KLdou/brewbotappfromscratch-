@@ -1020,6 +1020,115 @@ public sealed class EquipmentWriteReplayTests
         );
     }
 
+    [Fact]
+    public async Task Archive_equipment_acquires_owner_equipment_lock_matching_EquipmentWriteLocks_and_reports_active_use_from_fill()
+    {
+        var now = new DateTimeOffset(2026, 12, 28, 12, 0, 0, TimeSpan.Zero);
+        var refInterceptor = new SuppressLockCommandInterceptor();
+        var refOptions = new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql(new SuppressOpenDbConnection())
+            .AddInterceptors(refInterceptor)
+            .Options;
+        await using var refDb = new BrewBotDbContext(refOptions, new FixedTimeProvider(now));
+        await InventoryWriteLocks.AcquireIdempotencyLockAsync(
+            refDb,
+            ownerId,
+            "arch-lock-order-1",
+            CancellationToken.None
+        );
+        await EquipmentWriteLocks.AcquireOwnerEquipmentLockAsync(
+            refDb,
+            ownerId,
+            CancellationToken.None
+        );
+        Assert.Equal(2, refInterceptor.CapturedAdvisoryLockKeys.Count);
+        var expectedIdemKey = refInterceptor.CapturedAdvisoryLockKeys[0];
+        var expectedOwnerEquipmentKey = refInterceptor.CapturedAdvisoryLockKeys[1];
+
+        var uow = new AuditCapturingUnitOfWork();
+        var eq = new EquipmentRow
+        {
+            Id = equipmentId,
+            UserId = ownerId,
+            Kind = "Fermenter",
+            Name = "Unitank 30L",
+            OperationalStatus = "Serviceable",
+            CreatedAt = now.AddDays(-5),
+            UpdatedAt = now.AddDays(-1),
+            ConcurrencyVersion = 1L,
+        };
+        var sessionId = Guid.NewGuid();
+        var planId = Guid.NewGuid();
+        var useId = Guid.NewGuid();
+        var session = new BrewSessionRow
+        {
+            Id = sessionId,
+            UserId = ownerId,
+            BrewPlanId = planId,
+            PlanRevisionId = Guid.NewGuid(),
+            Name = "Fill-First IPA",
+            Status = "Fermenting",
+            StartedAt = now.AddHours(-2),
+            CreatedAt = now.AddHours(-2),
+            UpdatedAt = now.AddHours(-1),
+            ConcurrencyVersion = 2L,
+        };
+        var openUse = new BrewEquipmentUseRow
+        {
+            Id = useId,
+            UserId = ownerId,
+            EquipmentId = equipmentId,
+            BrewSessionId = sessionId,
+            BrewPlanId = planId,
+            PlanRevisionId = session.PlanRevisionId,
+            Role = "Primary",
+            NameSnapshot = "Unitank 30L",
+            StartedAt = now.AddMinutes(-5),
+            EndedAt = null,
+            CreatedAt = now.AddMinutes(-5),
+            UpdatedAt = now.AddMinutes(-5),
+            ConcurrencyVersion = 1L,
+        };
+        uow.RegisterTable([ActiveUser(now)]);
+        uow.RegisterTable([eq]);
+        uow.RegisterTable([session]);
+        uow.RegisterTable([openUse]);
+
+        var archiveInterceptor = new SuppressLockCommandInterceptor();
+        var repo = CreateRepository(uow, now, archiveInterceptor);
+        var prepared = new PreparedArchiveEquipment(
+            "arch-lock-order-1",
+            validRequestHash,
+            equipmentId,
+            1L,
+            "Retiring while occupied"
+        );
+
+        var res = await repo.ArchiveEquipmentAsync(ownerId, prepared);
+        Assert.True(res.IsSuccess, $"Unexpected archive error: {res.Error}");
+        Assert.Equal(
+            new[] { expectedIdemKey, expectedOwnerEquipmentKey },
+            archiveInterceptor.CapturedAdvisoryLockKeys
+        );
+        var occupancy = Assert.Single(res.Value!.ActiveOccupancies);
+        Assert.Equal(useId, occupancy.EquipmentUseId);
+        Assert.Equal(sessionId, occupancy.BrewSessionId);
+        Assert.Null(openUse.EndedAt);
+
+        // Replay must acquire ONLY Idempotency lock (no OwnerEquipment lock)
+        using var auditDoc = JsonDocument.Parse(Assert.Single(uow.CapturedAuditJson));
+        var addedOp = Assert.Single(uow.AddedEntities.OfType<DomainOperationRow>());
+        var addedAudit = Assert.Single(uow.AddedEntities.OfType<DomainAuditRow>());
+        uow.RegisterTable([addedOp]);
+        uow.RegisterTable([CloneAuditWithDocument(addedAudit, auditDoc)]);
+
+        archiveInterceptor.CapturedAdvisoryLockKeys.Clear();
+        var replay = await repo.ArchiveEquipmentAsync(ownerId, prepared);
+        Assert.True(replay.IsSuccess, $"Unexpected replay error: {replay.Error}");
+        Assert.True(replay.Value!.WasReplayed);
+        Assert.Equal(new[] { expectedIdemKey }, archiveInterceptor.CapturedAdvisoryLockKeys);
+    }
+
     private static AppUserRow ActiveUser(DateTimeOffset now) =>
         new()
         {
@@ -1048,12 +1157,13 @@ public sealed class EquipmentWriteReplayTests
 
     private static EquipmentWriteRepository CreateRepository(
         IUnitOfWork unitOfWork,
-        DateTimeOffset now
+        DateTimeOffset now,
+        SuppressLockCommandInterceptor? lockInterceptor = null
     )
     {
         var dbOptions = new DbContextOptionsBuilder<BrewBotDbContext>()
             .UseNpgsql(new SuppressOpenDbConnection())
-            .AddInterceptors(new SuppressLockCommandInterceptor())
+            .AddInterceptors(lockInterceptor ?? new SuppressLockCommandInterceptor())
             .Options;
         var dbContext = new BrewBotDbContext(dbOptions, new FixedTimeProvider(now));
         return new EquipmentWriteRepository(unitOfWork, dbContext, new FixedTimeProvider(now));
@@ -1280,12 +1390,26 @@ public sealed class EquipmentWriteReplayTests
 
     private sealed class SuppressLockCommandInterceptor : DbCommandInterceptor
     {
+        public List<long> CapturedAdvisoryLockKeys { get; } = [];
+
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
             DbCommand command,
             CommandEventData eventData,
             InterceptionResult<int> result,
             CancellationToken cancellationToken = default
-        ) => ValueTask.FromResult(InterceptionResult<int>.SuppressWithResult(0));
+        )
+        {
+            if (
+                command.CommandText.Contains("pg_advisory_xact_lock", StringComparison.Ordinal)
+                && command.Parameters.Count > 0
+                && command.Parameters[0].Value is long lockKey
+            )
+            {
+                this.CapturedAdvisoryLockKeys.Add(lockKey);
+            }
+
+            return ValueTask.FromResult(InterceptionResult<int>.SuppressWithResult(0));
+        }
     }
 
     private sealed class TrackedAuditInterceptor : SaveChangesInterceptor

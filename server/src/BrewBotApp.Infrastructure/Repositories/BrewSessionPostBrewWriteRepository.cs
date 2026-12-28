@@ -94,7 +94,8 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
             acquirePlanLock: false,
             acquireSessionLock: true,
             transaction,
-            cancellationToken
+            cancellationToken,
+            acquireEquipmentLock: command.FillEquipmentId.HasValue
         );
         if (earlyError is not null)
         {
@@ -554,7 +555,8 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
             acquirePlanLock: false,
             acquireSessionLock: true,
             transaction,
-            cancellationToken
+            cancellationToken,
+            acquireEquipmentLock: command.TargetEquipmentId.HasValue
         );
         if (earlyError is not null)
         {
@@ -1317,7 +1319,8 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
         bool acquirePlanLock,
         bool acquireSessionLock,
         IUnitOfWorkTransaction transaction,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool acquireEquipmentLock = false
     )
     {
         await InventoryWriteLocks.AcquireIdempotencyLockAsync(
@@ -1404,6 +1407,15 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
         if (acquirePlanLock)
         {
             await BrewPlanWriteLocks.AcquireOwnerPlanLockAsync(
+                this.dbContext,
+                ownerId,
+                cancellationToken
+            );
+        }
+
+        if (acquireEquipmentLock)
+        {
+            await EquipmentWriteLocks.AcquireOwnerEquipmentLockAsync(
                 this.dbContext,
                 ownerId,
                 cancellationToken

@@ -52,7 +52,8 @@ Slice 7C завершает жизненный цикл сессии варки 
   - При `ConfirmCancellation == false` выполняется чистый read-only preview (с `RollbackCleanAsync`) с возвратом текущих не-void `BrewIngredientUsageRow`, активных резервов к освобождению и открытых `BrewEquipmentUseRow`.
   - При `ConfirmCancellation == true`: `BrewSessionRow.Status = "Cancelled"`, `CancelledAt = effectiveCancelledAt`, `BrewPlanRow.Status = "Cancelled"`, все `Active` резервы переходят в `Status = "Cancelled"`, `ReservedAmount = 0m` (`ReservationEventRow` с `Reason = command.Reason ?? "SessionCancelled"`). Фактический расход и физические остатки не меняются.
 - **Порядок блокировок:**
-  - `TransitionStageAsync`, `RecordEquipmentTransferAsync`, `RecordPackagingAsync`: `Idempotency -> OwnerSession`.
+  - `TransitionStageAsync` (с `FillEquipmentId != null`), `RecordEquipmentTransferAsync` (с `TargetEquipmentId != null`: `Fill`, `FullTransfer`, `PartialTransfer`): `Idempotency -> OwnerEquipment -> OwnerSession` (новые команды после replay-проверки).
+  - `TransitionStageAsync` (без `FillEquipmentId`), `RecordEquipmentTransferAsync` (`Release`), `RecordPackagingAsync`: `Idempotency -> OwnerSession`.
   - `CompleteSessionAsync`, `CancelSessionAsync` (при `ConfirmCancellation == true`): `Idempotency -> OwnerStock -> OwnerPlan -> OwnerSession`.
 - **Двухфазный flush для `NOT DEFERRABLE` FK (`fk_brew_equipment_use_user_id_brew_session_id_end_event_id`):**
   - Фаза 1: вставить `DomainOperationRow`, `BrewEventRow`, новые `BrewEquipmentUseRow`/`PackagingEntryRow`, `DomainAuditRow`, обновить `BrewSessionRow`/`BrewPlanRow`/`InventoryReservationRow` и вызвать `SaveChangesAsync()`.
