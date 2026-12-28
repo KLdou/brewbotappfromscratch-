@@ -105,3 +105,9 @@ dotnet $dll select-actual-results-get rollback
   1. Run `select-actual-results-get activate`, verify exact bytes `A == B` with stable `B` and `R`, and run default-path GET (`verify-get-queries.ps1` without `-ReadEnvFile`) confirming the `actual-results-v1` identity.
   2. Run `select-actual-results-get rollback`, verify exact bytes `A == R` with stable `B` and `R`, and run default-path GET confirming the `inventory-history-v1` identity.
   3. Run `select-actual-results-get activate` again, verify exact bytes `A == B` with stable `B` and `R`, and run default-path GET confirming the `actual-results-v1` identity.
+
+## Calibration write-path boundary (`actual-results-v1`)
+
+- In the frozen `actual-results-v1` fixture (`ActualResultFixtureData`), OwnerC's hydrometer density revisions (`RevOg1`, `RevFg1`, `RevFg2`, `RevPreBoil1`, `RevOldPreBoil1`, `RevLegacy1`) have `CalibrationTemperatureC = 20` populated manually without an owned `MeasurementDevice` (`DeviceId = null`, `DeviceNameSnapshot = null`).
+- Normal application writes (`RecordAsync`) copy `CalibrationTemperatureC` only from an active owned measurement device; an explicit `Method = "Hydrometer"` write without `DeviceId` persists `CalibrationTemperatureC = null` and yields `Unavailable` (`MissingCalibrationTemperature`).
+- Therefore, `actual-results-v1` fixture and seed parity verify arithmetic and read/seed parity on the frozen snapshot only — they do **not** prove a reachable deviceless hydrometer write path. The Slice 8B PostgreSQL command test exercises both write paths (compiled only in this review). Offline `BrewMeasurementCorrectionServiceTests` verify the calculation contrast, keeping the frozen `actual-results-v1` identities unchanged.

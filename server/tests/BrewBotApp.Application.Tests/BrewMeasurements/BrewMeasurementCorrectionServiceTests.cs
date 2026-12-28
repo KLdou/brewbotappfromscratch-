@@ -58,6 +58,54 @@ public sealed class BrewMeasurementCorrectionServiceTests
     }
 
     [Fact]
+    public void Hydrometer_20C_with_calibration_calculates_and_without_calibration_returns_MissingCalibrationTemperature()
+    {
+        var sut = CreateRealService();
+
+        var withCalibration = new BrewMeasurementCorrectionInput(
+            revId,
+            "Density",
+            1.050m,
+            "SG",
+            "Hydrometer",
+            "PostBoil",
+            "BeforeAlcohol",
+            TemperatureC: 20m,
+            InstrumentOffset: null,
+            InstrumentOffsetUnit: null,
+            CalibrationTemperatureC: 20m,
+            WortCorrectionFactor: null
+        );
+        var calculated = sut.ComputeCorrection(withCalibration);
+
+        Assert.Equal("Calculated", calculated.State);
+        Assert.Equal("hydrometer_temp_lyons", calculated.FormulaKey);
+        Assert.Equal("1.0.0", calculated.FormulaVersion);
+        Assert.Equal(1.05000m, calculated.CorrectedValue);
+        Assert.Equal("SG", calculated.CorrectedUnit);
+        Assert.Null(calculated.UnavailableReason);
+        Assert.Equal(12.387m, calculated.DerivedExtractBrix);
+
+        var withoutCalibration = sut.ComputeCorrection(
+            withCalibration with
+            {
+                CalibrationTemperatureC = null,
+            }
+        );
+
+        Assert.Equal("Unavailable", withoutCalibration.State);
+        Assert.Equal("hydrometer_temp_lyons", withoutCalibration.FormulaKey);
+        Assert.Equal("1.0.0", withoutCalibration.FormulaVersion);
+        Assert.Null(withoutCalibration.CorrectedValue);
+        Assert.Null(withoutCalibration.CorrectedUnit);
+        Assert.Null(withoutCalibration.DerivedExtractBrix);
+        Assert.Equal(
+            DiagnosticCodes.MissingCalibrationTemperature,
+            withoutCalibration.UnavailableReason
+        );
+    }
+
+    [Fact]
     public void Refractometer_before_alcohol_13_brix_wcf_104_yields_12_500_brix_and_alcohol_present_624_brix_yields_1_01117_SG()
     {
         var sut = CreateRealService();

@@ -152,6 +152,44 @@ public sealed class BrewActualResultVolumeTests
         );
     }
 
+    [Fact]
+    public void Unrepresentable_1e12_ml_volume_preserves_valid_correction_and_independent_og_fg_abv()
+    {
+        var calc = CreateRealCalculator();
+
+        var res = calc.Calculate(
+            new BrewActualResultFacts(
+                UserId,
+                SessionId,
+                [
+                    HydrometerSelection("OG", 1.050m, "PostBoil", "BeforeAlcohol"),
+                    HydrometerSelection("FG", 1.010m, "Fermentation", "AlcoholPresent"),
+                    VolumeSelection("PostBoilVolume", 1_000_000_000_000m, "ml", "PostBoil"),
+                ],
+                null,
+                []
+            )
+        );
+
+        Assert.True(res.IsSuccess);
+        var snap = res.Value!;
+        Assert.Null(snap.PostBoilMl);
+        Assert.Contains("POST_BOIL_VOLUME_UNREPRESENTABLE", snap.MissingInputCodes);
+
+        var volumeInput = Assert.Single(snap.MeasurementInputs, i => i.Role == "PostBoilVolume");
+        Assert.Equal("Calculated", volumeInput.CorrectionOutcome.State);
+        Assert.Equal(1_000_000_000_000m, volumeInput.CorrectionOutcome.CorrectedValue);
+        Assert.Equal("ml", volumeInput.CorrectionOutcome.CorrectedUnit);
+        Assert.Null(volumeInput.CorrectionOutcome.UnavailableReason);
+
+        Assert.Equal(12.387m, snap.OgBrix);
+        Assert.NotNull(snap.FgBrix);
+        Assert.Equal(5.32m, snap.AbvPercent);
+        Assert.Equal("asbc_balling_abv", snap.AbvMethod);
+        Assert.Equal("1.0.0", snap.AbvFormulaVersion);
+        Assert.DoesNotContain("ABV_UNREPRESENTABLE", snap.MissingInputCodes);
+    }
+
     private sealed class StubCorrectionService(BrewMeasurementCorrectionOutcome outcome)
         : IBrewMeasurementCorrectionService
     {

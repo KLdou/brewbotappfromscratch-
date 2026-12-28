@@ -858,6 +858,202 @@ public sealed class BrewMeasurementSlice8BDatabaseTests(OwnedPersistenceFixture 
         Assert.Equal(persistedOgVersionAfterB + 1L, persistedOgAfterA.ConcurrencyVersion);
     }
 
+    [Fact]
+    public async Task Slice8B_owned_hydrometer_persists_calibration_snapshot_and_calculated_correction_while_deviceless_hydrometer_is_unavailable()
+    {
+        var ownerId = Guid.NewGuid();
+        var t0 = new DateTimeOffset(2026, 12, 14, 10, 0, 0, TimeSpan.Zero);
+        var clock = new FixedTimeProvider(t0);
+        var seeded = await this.SeedSessionWithRefractometerAsync(ownerId, t0);
+
+        var hydrometerEquipId = Guid.NewGuid();
+        var hydrometerDeviceId = Guid.NewGuid();
+        const string hydrometerName = "Owned 20C Hydrometer";
+
+        await using (var seedDb = this.fixture.CreateRuntimeContext())
+        {
+            seedDb
+                .Set<EquipmentRow>()
+                .Add(
+                    new EquipmentRow
+                    {
+                        Id = hydrometerEquipId,
+                        UserId = ownerId,
+                        Kind = "MeasuringDevice",
+                        Name = hydrometerName,
+                        OperationalStatus = "Serviceable",
+                        CreatedAt = t0,
+                        UpdatedAt = t0,
+                        ConcurrencyVersion = 1L,
+                    }
+                );
+            seedDb
+                .Set<MeasurementDeviceRow>()
+                .Add(
+                    new MeasurementDeviceRow
+                    {
+                        Id = hydrometerDeviceId,
+                        UserId = ownerId,
+                        EquipmentId = hydrometerEquipId,
+                        Kind = "Hydrometer",
+                        CalibrationTemperatureC = 20m,
+                        CreatedAt = t0,
+                        UpdatedAt = t0,
+                        ConcurrencyVersion = 1L,
+                    }
+                );
+            await seedDb.SaveChangesAsync();
+        }
+
+        Guid ownedMeasurementId;
+        Guid ownedRevisionId;
+        Guid devicelessMeasurementId;
+        Guid devicelessRevisionId;
+
+        await using (
+            var scope = this.fixture.CreateCommandTestSession(
+                ownerId,
+                clock,
+                canMutateDomain: true,
+                new TestPostgresConfirmationContext()
+            )
+        )
+        {
+            var measurements = scope.ServiceProvider.GetRequiredService<IBrewMeasurementCommands>();
+            var selections =
+                scope.ServiceProvider.GetRequiredService<IBrewMeasurementSelectionCommands>();
+
+            // 1. Owned 20 C hydrometer write -> select OG -> Calculated hydrometer_temp_lyons
+            var recOwned = await measurements.RecordAsync(
+                new RecordBrewMeasurementCommand(
+                    "pg-8b-hydro-owned-rec",
+                    seeded.SessionId,
+                    1L,
+                    new BrewObservationInput(
+                        "Density",
+                        1.050m,
+                        new DateOnly(2026, 12, 13),
+                        RawUnit: "SG",
+                        Method: "Hydrometer",
+                        DeviceId: hydrometerDeviceId,
+                        ObservedTimeZone: "UTC",
+                        Stage: "PostBoil",
+                        FermentationContext: "BeforeAlcohol",
+                        TemperatureC: 20m
+                    )
+                )
+            );
+            Assert.True(recOwned.IsSuccess, $"Unexpected error: {recOwned.Error}");
+            ownedMeasurementId = recOwned.Value!.MeasurementId;
+            ownedRevisionId = recOwned.Value.RevisionId!.Value;
+
+            var setOwned = await selections.ChangeSelectionAsync(
+                new ChangeBrewMeasurementSelectionCommand(
+                    "pg-8b-hydro-owned-sel",
+                    seeded.SessionId,
+                    2L,
+                    "OG",
+                    "Set",
+                    ownedMeasurementId,
+                    ownedRevisionId
+                )
+            );
+            Assert.True(setOwned.IsSuccess, $"Unexpected error: {setOwned.Error}");
+            var ownedCorrResult = Assert.Single(setOwned.Value!.Corrections);
+            Assert.Equal("Calculated", ownedCorrResult.State);
+            Assert.Equal("hydrometer_temp_lyons", ownedCorrResult.FormulaKey);
+            Assert.Equal(1.05000m, ownedCorrResult.CorrectedValue);
+            Assert.Equal("SG", ownedCorrResult.CorrectedUnit);
+
+            // 2. Contrast: same reading with explicit Hydrometer and no device -> null calibration & Unavailable
+            var recDeviceless = await measurements.RecordAsync(
+                new RecordBrewMeasurementCommand(
+                    "pg-8b-hydro-nodev-rec",
+                    seeded.SessionId,
+                    3L,
+                    new BrewObservationInput(
+                        "Density",
+                        1.050m,
+                        new DateOnly(2026, 12, 13),
+                        RawUnit: "SG",
+                        Method: "Hydrometer",
+                        DeviceId: null,
+                        ObservedTimeZone: "UTC",
+                        Stage: "PreBoil",
+                        FermentationContext: "BeforeAlcohol",
+                        TemperatureC: 20m
+                    )
+                )
+            );
+            Assert.True(recDeviceless.IsSuccess, $"Unexpected error: {recDeviceless.Error}");
+            devicelessMeasurementId = recDeviceless.Value!.MeasurementId;
+            devicelessRevisionId = recDeviceless.Value.RevisionId!.Value;
+
+            var setDeviceless = await selections.ChangeSelectionAsync(
+                new ChangeBrewMeasurementSelectionCommand(
+                    "pg-8b-hydro-nodev-sel",
+                    seeded.SessionId,
+                    4L,
+                    "PreBoilGravity",
+                    "Set",
+                    devicelessMeasurementId,
+                    devicelessRevisionId
+                )
+            );
+            Assert.True(setDeviceless.IsSuccess, $"Unexpected error: {setDeviceless.Error}");
+            var devicelessCorrResult = Assert.Single(setDeviceless.Value!.Corrections);
+            Assert.Equal("Unavailable", devicelessCorrResult.State);
+            Assert.Equal("MissingCalibrationTemperature", devicelessCorrResult.UnavailableReason);
+        }
+
+        // Verify persisted revision snapshots and corrections from a fresh DbContext
+        await using var verifyDb = this.fixture.CreateRuntimeContext();
+
+        var ownedRev = await verifyDb
+            .Set<MeasurementRevisionRow>()
+            .AsNoTracking()
+            .SingleAsync(r => r.UserId == ownerId && r.Id == ownedRevisionId);
+        Assert.Equal(hydrometerDeviceId, ownedRev.DeviceId);
+        Assert.Equal(hydrometerName, ownedRev.DeviceNameSnapshot);
+        Assert.Equal("Hydrometer", ownedRev.Method);
+        Assert.Equal(20m, ownedRev.TemperatureC);
+        Assert.Equal(20m, ownedRev.CalibrationTemperatureC);
+
+        var ownedCorr = await verifyDb
+            .Set<MeasurementCorrectionRow>()
+            .AsNoTracking()
+            .SingleAsync(c => c.UserId == ownerId && c.MeasurementRevisionId == ownedRevisionId);
+        Assert.Equal("Calculated", ownedCorr.State);
+        Assert.Equal("hydrometer_temp_lyons", ownedCorr.FormulaKey);
+        Assert.Equal("1.0.0", ownedCorr.FormulaVersion);
+        Assert.Equal(1.05000m, ownedCorr.CorrectedValue);
+        Assert.Equal("SG", ownedCorr.CorrectedUnit);
+        Assert.Null(ownedCorr.UnavailableReason);
+
+        var devicelessRev = await verifyDb
+            .Set<MeasurementRevisionRow>()
+            .AsNoTracking()
+            .SingleAsync(r => r.UserId == ownerId && r.Id == devicelessRevisionId);
+        Assert.Null(devicelessRev.DeviceId);
+        Assert.Null(devicelessRev.DeviceNameSnapshot);
+        Assert.Equal("Hydrometer", devicelessRev.Method);
+        Assert.Equal(20m, devicelessRev.TemperatureC);
+        Assert.Null(devicelessRev.CalibrationTemperatureC);
+
+        var devicelessCorr = await verifyDb
+            .Set<MeasurementCorrectionRow>()
+            .AsNoTracking()
+            .SingleAsync(c =>
+                c.UserId == ownerId && c.MeasurementRevisionId == devicelessRevisionId
+            );
+        Assert.Equal("Unavailable", devicelessCorr.State);
+        Assert.Equal("hydrometer_temp_lyons", devicelessCorr.FormulaKey);
+        Assert.Equal("1.0.0", devicelessCorr.FormulaVersion);
+        Assert.Null(devicelessCorr.CorrectedValue);
+        Assert.Null(devicelessCorr.CorrectedUnit);
+        Assert.Equal("MissingCalibrationTemperature", devicelessCorr.UnavailableReason);
+    }
+
     private sealed class FailOnSaveInterceptor
         : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
     {
