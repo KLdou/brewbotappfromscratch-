@@ -308,15 +308,9 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
             if (canScaleViaCalculator && fermentables.Count > 0)
             {
                 var scaleOrigEff = source.EfficiencyPercent;
-                var scaleTargetEff =
-                    source.EfficiencyPercent.HasValue && targetEfficiencyPercent.HasValue
-                        ? targetEfficiencyPercent
-                        : null;
-                if (!scaleOrigEff.HasValue || !scaleTargetEff.HasValue)
-                {
-                    scaleOrigEff = null;
-                    scaleTargetEff = null;
-                }
+                var scaleTargetEff = source.EfficiencyPercent.HasValue
+                    ? targetEfficiencyPercent
+                    : normalized.TargetEfficiencyPercent;
 
                 var effBasisEnum = string.Equals(
                     targetEfficiencyBasis,
@@ -407,7 +401,9 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
         {
             var ing = source.Ingredients[i];
             var effectiveKind = ing.CanonicalKind ?? ing.DeclaredIngredientKind;
-            var roundedAmount = RoundAdaptedAmount(adaptedAmounts[i], ing.Unit);
+            var adaptedAmount = hasScalingError
+                ? ing.Amount
+                : RoundAdaptedAmount(adaptedAmounts[i], ing.Unit);
             adaptedIngredients.Add(
                 new BrewPlanAdaptedIngredientPreview(
                     ing.Position,
@@ -417,7 +413,7 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
                     ing.CanonicalName,
                     ing.OriginalName,
                     ing.Amount,
-                    roundedAmount,
+                    adaptedAmount,
                     ing.Unit,
                     ing.Stage,
                     Math.Round(ingredientFactors[i], 6, MidpointRounding.AwayFromZero),
@@ -1655,6 +1651,7 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
 
         var fermentables = new List<FermentableInput>();
         var hops = new List<HopAdditionInput>();
+        var hasUnknownWhirlpoolHopTiming = false;
         var stepByIngId = steps
             .Where(s => s.IngredientId.HasValue)
             .GroupBy(s => s.IngredientId!.Value)
@@ -1731,6 +1728,7 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
                 );
                 if (!durationSeconds.HasValue)
                 {
+                    hasUnknownWhirlpoolHopTiming = true;
                     missingInputs.Add("MissingHopWhirlpoolTime");
                     diagnostics.Add(
                         new CalculationDiagnostic(
@@ -1767,7 +1765,7 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
                     hasScalingError ? null : source.TargetOgBrix,
                     hasScalingError ? null : source.TargetFgBrix,
                     hasScalingError ? null : source.TargetAbvPercent,
-                    hasScalingError ? null : source.TargetIbu,
+                    hasScalingError || hasUnknownWhirlpoolHopTiming ? null : source.TargetIbu,
                     hasScalingError ? null : source.TargetColorEbc,
                     efficiencyPercent,
                     efficiencyBasis
@@ -1847,10 +1845,12 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
                 or MetricStatus.Partial
             ? summary.Data.FermentationAndAlcohol.AbvPercent.Value
             : source.TargetAbvPercent;
-        var ibu = summary.Data?.Bitterness?.TotalIbu.Status
-            is MetricStatus.Calculated
-                or MetricStatus.Partial
-            ? summary.Data.Bitterness.TotalIbu.Value
+        var ibu =
+            hasUnknownWhirlpoolHopTiming && hops.Count == 0 ? (decimal?)null
+            : summary.Data?.Bitterness?.TotalIbu.Status
+                is MetricStatus.Calculated
+                    or MetricStatus.Partial
+                ? summary.Data.Bitterness.TotalIbu.Value
             : source.TargetIbu;
         var color = summary.Data?.Color?.Ebc.Status
             is MetricStatus.Calculated

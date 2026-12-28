@@ -1196,6 +1196,486 @@ public sealed class BrewPlanAdaptationQueriesTests
     }
 
     [Fact]
+    public async Task PreviewAdaptationAsync_preserves_exact_fractional_amount_and_availability_when_scaling_rejected_while_ordinary_scaling_rounds()
+    {
+        var malt = CreateStandardRecipeVersion(20000m, 75m).Ingredients[0];
+        var wpHopId = Guid.Parse("10000000-0000-0000-0000-000000000191");
+        var microCanonicalId = Guid.Parse("10000000-0000-0000-0000-000000000192");
+        var microIngId = Guid.Parse("10000000-0000-0000-0000-000000000193");
+
+        var wpHop = new BrewPlanSourceRecipeIngredientRead(
+            wpHopId,
+            magnumCanonicalId,
+            "Hop",
+            "Magnum",
+            "Hop",
+            "Magnum Whirlpool",
+            30m,
+            "g",
+            1,
+            "Whirlpool",
+            null,
+            null,
+            "Pellet",
+            2025,
+            12m,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+        );
+        var microAdditive = new BrewPlanSourceRecipeIngredientRead(
+            microIngId,
+            microCanonicalId,
+            "WaterSalt",
+            "Potassium Metabisulfite",
+            "WaterSalt",
+            "Campden Micro Dose",
+            0.004m,
+            "g",
+            2,
+            "Mash",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+        );
+
+        BrewPlanSourceRecipeVersionRead BuildSource(decimal tempC) =>
+            CreateStandardRecipeVersion(20000m, 75m) with
+            {
+                Ingredients = [malt, wpHop, microAdditive],
+                Steps =
+                [
+                    new(
+                        Guid.Parse("20000000-0000-0000-0000-000000000191"),
+                        null,
+                        wpHopId,
+                        "Timed",
+                        0,
+                        "Whirlpool 20m",
+                        null,
+                        1200,
+                        null,
+                        tempC,
+                        tempC,
+                        null,
+                        null,
+                        null
+                    ),
+                ],
+            };
+
+        var stockPools = new List<BrewPlanCanonicalStockPoolRead>
+        {
+            new(microCanonicalId, "g", TotalPhysicalAmount: 0.004m, ReservedAmount: 0m),
+        };
+
+        // 1. Scaling explicitly rejected (Whirlpool 101C): exact 0.004g preserved in adapted line & availability, no shortfall
+        var rejectedRepo = new AdaptationReadRepoFake
+        {
+            SourceRecipeResult = QueryResult<BrewPlanSourceRecipeVersionRead>.Success(
+                BuildSource(101m)
+            ),
+            StockPools = stockPools,
+        };
+        var rejected = await CreateQueries(rejectedRepo, new StyleReadRepoFake(), ownerId)
+            .PreviewAdaptationAsync(
+                new BrewPlanAdaptationPreviewQuery(
+                    recipeVersionId,
+                    TargetVolumeMl: 25000m,
+                    TargetVolumeBasis: "IntoFermenter"
+                )
+            );
+        Assert.True(rejected.IsSuccess);
+        Assert.Equal(CalculationStatus.Unavailable, rejected.Value!.Status);
+        Assert.Null(rejected.Value.VolumeScaleFactor);
+        Assert.Null(rejected.Value.EfficiencyScaleFactor);
+        var rejectedMicro = rejected.Value.Ingredients.Single(i =>
+            i.SourceIngredientId == microIngId
+        );
+        Assert.Equal(0.004m, rejectedMicro.OriginalAmount);
+        Assert.Equal(0.004m, rejectedMicro.AdaptedAmount);
+        Assert.Equal(1m, rejectedMicro.ScaleFactor);
+        var rejectedAvail = rejected.Value.Availability.Single(a => a.Position == 2);
+        Assert.Equal(0.004m, rejectedAvail.RequiredAmount);
+        Assert.Equal(0m, rejectedAvail.ShortfallAmount);
+        Assert.Equal("Sufficient", rejectedAvail.AvailabilityStatus);
+
+        // 2. Control: ordinary successful scaling (80C, even with volume factor 1) still rounds per existing rules
+        var okRepo = new AdaptationReadRepoFake
+        {
+            SourceRecipeResult = QueryResult<BrewPlanSourceRecipeVersionRead>.Success(
+                BuildSource(80m)
+            ),
+            StockPools = stockPools,
+        };
+        var ok = await CreateQueries(okRepo, new StyleReadRepoFake(), ownerId)
+            .PreviewAdaptationAsync(
+                new BrewPlanAdaptationPreviewQuery(
+                    recipeVersionId,
+                    TargetVolumeMl: 20000m,
+                    TargetVolumeBasis: "IntoFermenter"
+                )
+            );
+        Assert.True(ok.IsSuccess);
+        Assert.Equal(1m, ok.Value!.VolumeScaleFactor);
+        var okMicro = ok.Value.Ingredients.Single(i => i.SourceIngredientId == microIngId);
+        Assert.Equal(0.01m, okMicro.AdaptedAmount);
+    }
+
+    [Fact]
+    public async Task PreviewAdaptationAsync_distinguishes_no_hops_and_zero_exposure_from_unknown_whirlpool_time_in_ibu_and_style_comparison()
+    {
+        var styleId = Guid.Parse("30000000-0000-0000-0000-000000000322");
+        var styleRepo = new StyleReadRepoFake
+        {
+            Details = new BeerStyleDetails(
+                styleId,
+                "BJCP",
+                "2021",
+                "2021-v1",
+                "3B",
+                "Czech Premium Pale Lager",
+                null,
+                new BeerStyleRange(11.0m, 14.5m),
+                new BeerStyleRange(2.5m, 5.0m),
+                new BeerStyleRange(4.2m, 5.8m),
+                new BeerStyleRange(30m, 45m),
+                new BeerStyleRange(7m, 12m),
+                new BeerStyleWaterTargets(
+                    new BeerStyleRange(null, null),
+                    new BeerStyleRange(null, null),
+                    new BeerStyleRange(null, null),
+                    new BeerStyleRange(null, null),
+                    new BeerStyleRange(null, null),
+                    new BeerStyleRange(null, null),
+                    null
+                ),
+                null,
+                true,
+                DateTimeOffset.UtcNow
+            ),
+        };
+
+        var malt = CreateStandardRecipeVersion(20000m, 75m).Ingredients[0];
+        var wpHopId = Guid.Parse("10000000-0000-0000-0000-000000000322");
+        var boilHopId = Guid.Parse("10000000-0000-0000-0000-000000000323");
+        var parentId = Guid.Parse("20000000-0000-0000-0000-000000000322");
+        var wpHop = new BrewPlanSourceRecipeIngredientRead(
+            wpHopId,
+            magnumCanonicalId,
+            "Hop",
+            "Magnum",
+            "Hop",
+            "Magnum Whirlpool",
+            30m,
+            "g",
+            1,
+            "Whirlpool",
+            null,
+            null,
+            "Pellet",
+            2025,
+            12m,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+        );
+        var boilHop = new BrewPlanSourceRecipeIngredientRead(
+            boilHopId,
+            magnumCanonicalId,
+            "Hop",
+            "Magnum",
+            "Hop",
+            "Magnum Boil",
+            20m,
+            "g",
+            2,
+            "Boil",
+            null,
+            null,
+            "Pellet",
+            2025,
+            12m,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+        );
+        var parent600 = new BrewPlanSourceRecipeStepRead(
+            parentId,
+            null,
+            null,
+            "Timed",
+            0,
+            "Whirlpool 10m",
+            null,
+            600,
+            null,
+            80m,
+            80m,
+            null,
+            null,
+            null
+        );
+
+        async Task<BrewPlanAdaptationPreview> RunAsync(
+            IReadOnlyList<BrewPlanSourceRecipeIngredientRead> ingredients,
+            IReadOnlyList<BrewPlanSourceRecipeStepRead> steps
+        )
+        {
+            var repo = new AdaptationReadRepoFake
+            {
+                SourceRecipeResult = QueryResult<BrewPlanSourceRecipeVersionRead>.Success(
+                    CreateStandardRecipeVersion(20000m, 75m) with
+                    {
+                        BeerStyleId = styleId,
+                        TargetIbu = 35m,
+                        Ingredients = ingredients,
+                        Steps = steps,
+                    }
+                ),
+            };
+            var res = await CreateQueries(repo, styleRepo, ownerId)
+                .PreviewAdaptationAsync(
+                    new BrewPlanAdaptationPreviewQuery(
+                        recipeVersionId,
+                        PreBoilVolumeMl: 24000m,
+                        YeastApparentAttenuationPercent: 78m
+                    )
+                );
+            Assert.True(res.IsSuccess);
+            return res.Value!;
+        }
+
+        // 1. No hops -> genuine 0 IBU
+        var noHops = await RunAsync([malt], []);
+        Assert.DoesNotContain("MissingHopWhirlpoolTime", noHops.MissingInputs);
+        Assert.Equal(0m, noHops.CalculatedTargets.TargetIbu);
+        Assert.Equal(BrewPlanStyleMetricStatus.BelowRange, noHops.StyleComparison!.Ibu.Status);
+
+        // 2. Offset 600 of 600 -> genuine 0s exposure -> 0 IBU
+        var offset600 = await RunAsync(
+            [malt, wpHop],
+            [
+                parent600,
+                new(
+                    Guid.NewGuid(),
+                    parentId,
+                    wpHopId,
+                    "Action",
+                    1,
+                    "Add at 600s",
+                    null,
+                    null,
+                    600,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null
+                ),
+            ]
+        );
+        Assert.DoesNotContain("MissingHopWhirlpoolTime", offset600.MissingInputs);
+        Assert.Equal(0m, offset600.CalculatedTargets.TargetIbu);
+        Assert.Equal(BrewPlanStyleMetricStatus.BelowRange, offset600.StyleComparison!.Ibu.Status);
+
+        // 3. Offset 700 of 600 (no usable step) -> MissingHopWhirlpoolTime, null IBU, Unknown style comparison, OG & color retained
+        var offset700 = await RunAsync(
+            [malt, wpHop],
+            [
+                parent600,
+                new(
+                    Guid.NewGuid(),
+                    parentId,
+                    wpHopId,
+                    "Action",
+                    1,
+                    "Add at 700s",
+                    null,
+                    null,
+                    700,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null
+                ),
+            ]
+        );
+        Assert.Equal(CalculationStatus.Partial, offset700.Status);
+        Assert.Contains("MissingHopWhirlpoolTime", offset700.MissingInputs);
+        Assert.Null(offset700.CalculatedTargets.TargetIbu);
+        Assert.Equal(BrewPlanStyleMetricStatus.Unknown, offset700.StyleComparison!.Ibu.Status);
+        Assert.True(offset700.CalculatedTargets.TargetOgBrix > 0m);
+        Assert.True(offset700.CalculatedTargets.TargetColorEbc > 0m);
+
+        // 4. Offset 700 + valid second hop -> partial known contribution preserved
+        var partialKnown = await RunAsync(
+            [malt, wpHop, boilHop],
+            [
+                parent600,
+                new(
+                    Guid.NewGuid(),
+                    parentId,
+                    wpHopId,
+                    "Action",
+                    1,
+                    "Add at 700s",
+                    null,
+                    null,
+                    700,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null
+                ),
+                new(
+                    Guid.NewGuid(),
+                    null,
+                    boilHopId,
+                    "Timed",
+                    2,
+                    "Boil 60m",
+                    null,
+                    3600,
+                    null,
+                    100m,
+                    100m,
+                    null,
+                    null,
+                    null
+                ),
+            ]
+        );
+        Assert.Equal(CalculationStatus.Partial, partialKnown.Status);
+        Assert.Contains("MissingHopWhirlpoolTime", partialKnown.MissingInputs);
+        Assert.True(partialKnown.CalculatedTargets.TargetIbu > 0m);
+    }
+
+    [Fact]
+    public async Task PreviewAdaptationAsync_passes_explicit_target_efficiency_to_ScaleRecipe_when_source_unknown_while_preserving_unset_and_policy_default()
+    {
+        var malt = CreateStandardRecipeVersion(20000m, 75m).Ingredients[0] with { Amount = 4000m };
+        var sourceNoEff = CreateStandardRecipeVersion(20000m, null) with
+        {
+            EfficiencyPercent = null,
+            EfficiencyBasis = null,
+            Ingredients = [malt],
+            Steps = [],
+        };
+
+        // 1. Explicit target 80% + unknown source efficiency, 20->25L, 4kg malt, no hops, attenuation 78%
+        var explicitRepo = new AdaptationReadRepoFake
+        {
+            SourceRecipeResult = QueryResult<BrewPlanSourceRecipeVersionRead>.Success(sourceNoEff),
+        };
+        var explicitRes = await CreateQueries(explicitRepo, new StyleReadRepoFake(), ownerId)
+            .PreviewAdaptationAsync(
+                new BrewPlanAdaptationPreviewQuery(
+                    recipeVersionId,
+                    TargetVolumeMl: 25000m,
+                    TargetVolumeBasis: "IntoFermenter",
+                    TargetEfficiencyPercent: 80m,
+                    TargetEfficiencyBasis: "IntoFermenter",
+                    YeastApparentAttenuationPercent: 78m
+                )
+            );
+        Assert.True(explicitRes.IsSuccess);
+        Assert.Equal(CalculationStatus.Partial, explicitRes.Value!.Status);
+        Assert.Contains("MissingEfficiency", explicitRes.Value.MissingInputs);
+        var missEff = Assert.Single(
+            explicitRes.Value.Diagnostics,
+            d => d.Code == "MissingEfficiency"
+        );
+        Assert.Equal("OriginalEfficiencyPercent", missEff.Field);
+        Assert.Equal(1.25m, explicitRes.Value.VolumeScaleFactor);
+        Assert.Equal(5000m, Assert.Single(explicitRes.Value.Ingredients).AdaptedAmount);
+        Assert.True(explicitRes.Value.CalculatedTargets.TargetOgBrix > 0m);
+        Assert.True(explicitRes.Value.CalculatedTargets.TargetFgBrix > 0m);
+        Assert.True(explicitRes.Value.CalculatedTargets.TargetAbvPercent > 0m);
+
+        // 2. Control: both source and target unset (no policy) -> ScaleRecipe omits OriginalEfficiencyPercent MissingEfficiency, linear 4->5kg
+        var unsetRepo = new AdaptationReadRepoFake
+        {
+            SourceRecipeResult = QueryResult<BrewPlanSourceRecipeVersionRead>.Success(sourceNoEff),
+        };
+        var unsetRes = await CreateQueries(unsetRepo, new StyleReadRepoFake(), ownerId)
+            .PreviewAdaptationAsync(
+                new BrewPlanAdaptationPreviewQuery(
+                    recipeVersionId,
+                    TargetVolumeMl: 25000m,
+                    TargetVolumeBasis: "IntoFermenter",
+                    YeastApparentAttenuationPercent: 78m
+                )
+            );
+        Assert.True(unsetRes.IsSuccess);
+        Assert.DoesNotContain(
+            unsetRes.Value!.Diagnostics,
+            d => d.Code == "MissingEfficiency" && d.Field == "OriginalEfficiencyPercent"
+        );
+        Assert.Equal(5000m, Assert.Single(unsetRes.Value.Ingredients).AdaptedAmount);
+
+        // 3. Control: source unset, target unset, policy default 75% -> no MissingEfficiency, Success, linear 4->5kg
+        var policyId = Guid.Parse("40000000-0000-0000-0000-000000000323");
+        var policyRepo = new AdaptationReadRepoFake
+        {
+            SourceRecipeResult = QueryResult<BrewPlanSourceRecipeVersionRead>.Success(
+                sourceNoEff with
+                {
+                    CalculationPolicyId = policyId,
+                }
+            ),
+            Policy = new BrewPlanCalculationPolicyRead(
+                policyId,
+                "default-75",
+                1,
+                75m,
+                "IntoFermenter",
+                "Tinseth"
+            ),
+        };
+        var policyRes = await CreateQueries(policyRepo, new StyleReadRepoFake(), ownerId)
+            .PreviewAdaptationAsync(
+                new BrewPlanAdaptationPreviewQuery(
+                    recipeVersionId,
+                    TargetVolumeMl: 25000m,
+                    TargetVolumeBasis: "IntoFermenter",
+                    YeastApparentAttenuationPercent: 78m
+                )
+            );
+        Assert.True(policyRes.IsSuccess);
+        Assert.Equal(CalculationStatus.Success, policyRes.Value!.Status);
+        Assert.DoesNotContain("MissingEfficiency", policyRes.Value.MissingInputs);
+        Assert.Equal(5000m, Assert.Single(policyRes.Value.Ingredients).AdaptedAmount);
+    }
+
+    [Fact]
     public async Task PreviewAdaptationAsync_reports_Unavailable_and_diagnostics_on_whirlpool_101C_without_stale_targets_or_silent_fallback()
     {
         var malt = CreateStandardRecipeVersion(20000m, 75m).Ingredients[0];

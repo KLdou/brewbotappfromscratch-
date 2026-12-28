@@ -189,7 +189,7 @@ public sealed class RecipePreviewQueries : IRecipePreviewQueries
         var warnings = new List<CalculationDiagnostic>();
         var skipped = new List<RecipePreviewSkippedIngredient>();
 
-        var (fermentables, hopAdditions, inputError) = BuildCalculatorInputs(
+        var (fermentables, hopAdditions, unknownThermalHopIds, inputError) = BuildCalculatorInputs(
             ingredients,
             resolvedIngredients,
             steps,
@@ -287,7 +287,12 @@ public sealed class RecipePreviewQueries : IRecipePreviewQueries
                 }
 
                 MergeMetadata(ibuResult, formulas, assumptions, missingInputs, warnings);
-                summaryData = new RecipeSummaryData(null, ibuResult.Data, null, null);
+                var adjustedBitterness = ApplyUnknownThermalHops(
+                    ibuResult.Data,
+                    hopAdditions.Count,
+                    unknownThermalHopIds
+                );
+                summaryData = new RecipeSummaryData(null, adjustedBitterness, null, null);
                 status =
                     ibuResult.Status == CalculationStatus.Unavailable
                         ? CalculationStatus.Unavailable
@@ -325,6 +330,18 @@ public sealed class RecipePreviewQueries : IRecipePreviewQueries
 
             MergeMetadata(summaryResult, formulas, assumptions, missingInputs, warnings);
             summaryData = summaryResult.Data;
+            if (summaryData is not null && unknownThermalHopIds.Count > 0)
+            {
+                summaryData = summaryData with
+                {
+                    Bitterness = ApplyUnknownThermalHops(
+                        summaryData.Bitterness,
+                        hopAdditions.Count,
+                        unknownThermalHopIds
+                    ),
+                };
+            }
+
             status =
                 skipped.Count > 0
                 && summaryResult.Status == CalculationStatus.Success
@@ -510,6 +527,7 @@ public sealed class RecipePreviewQueries : IRecipePreviewQueries
     private static (
         List<FermentableInput> Fermentables,
         List<HopAdditionInput> HopAdditions,
+        List<string> UnknownThermalHopIds,
         QueryError? Error
     ) BuildCalculatorInputs(
         IReadOnlyList<PreparedRecipeIngredient> ingredients,
@@ -522,6 +540,7 @@ public sealed class RecipePreviewQueries : IRecipePreviewQueries
     {
         var fermentables = new List<FermentableInput>();
         var hopAdditions = new List<HopAdditionInput>();
+        var unknownThermalHopIds = new List<string>();
 
         var stepsByIngredientIndex = new Dictionary<int, List<PreparedRecipeStep>>();
         for (var i = 0; i < steps.Count; i++)
@@ -557,7 +576,7 @@ public sealed class RecipePreviewQueries : IRecipePreviewQueries
             {
                 if (!TryResolveMassG(ing, i, assumptions, out var massG, out var massError))
                 {
-                    return (fermentables, hopAdditions, massError);
+                    return (fermentables, hopAdditions, unknownThermalHopIds, massError);
                 }
 
                 if (!massG.HasValue)
@@ -625,7 +644,7 @@ public sealed class RecipePreviewQueries : IRecipePreviewQueries
 
                 if (!TryResolveMassG(ing, i, assumptions, out var massG, out var massError))
                 {
-                    return (fermentables, hopAdditions, massError);
+                    return (fermentables, hopAdditions, unknownThermalHopIds, massError);
                 }
 
                 if (!massG.HasValue)
@@ -656,6 +675,7 @@ public sealed class RecipePreviewQueries : IRecipePreviewQueries
                 {
                     if (!durationSeconds.HasValue)
                     {
+                        unknownThermalHopIds.Add(calcId);
                         skipped.Add(
                             new RecipePreviewSkippedIngredient(
                                 ing.Position,
@@ -690,6 +710,7 @@ public sealed class RecipePreviewQueries : IRecipePreviewQueries
                 {
                     if (!durationSeconds.HasValue)
                     {
+                        unknownThermalHopIds.Add(calcId);
                         skipped.Add(
                             new RecipePreviewSkippedIngredient(
                                 ing.Position,
@@ -725,7 +746,7 @@ public sealed class RecipePreviewQueries : IRecipePreviewQueries
             }
         }
 
-        return (fermentables, hopAdditions, null);
+        return (fermentables, hopAdditions, unknownThermalHopIds, null);
     }
 
     private static bool TryResolveMassG(
@@ -1011,6 +1032,94 @@ public sealed class RecipePreviewQueries : IRecipePreviewQueries
         assumptions.AddRange(source.Assumptions);
         missingInputs.AddRange(source.MissingInputs);
         warnings.AddRange(source.Warnings);
+    }
+
+    private static BitternessData? ApplyUnknownThermalHops(
+        BitternessData? bitterness,
+        int knownHopCount,
+        IReadOnlyList<string> unknownThermalHopIds
+    )
+    {
+        if (unknownThermalHopIds.Count == 0 || bitterness is null)
+        {
+            return bitterness;
+        }
+
+        var mergedExcludedHopIds = MergeExcludedHopIds(
+            bitterness.ExcludedHopIds,
+            unknownThermalHopIds
+        );
+
+        if (knownHopCount == 0)
+        {
+            return new BitternessData(
+                new CalculatedMetric<decimal>(
+                    Value: null,
+                    MetricStatus.Unavailable,
+                    "IBU",
+                    Formula: bitterness.TotalIbu.Formula,
+                    CompletenessNote: "Thermal hop exposure time is unknown; bitterness cannot be calculated."
+                ),
+                Additions: [],
+                ExcludedHopIds: mergedExcludedHopIds
+            );
+        }
+
+        if (bitterness.TotalIbu.Status == MetricStatus.Unavailable)
+        {
+            return bitterness with { ExcludedHopIds = mergedExcludedHopIds };
+        }
+
+        var note = string.IsNullOrWhiteSpace(bitterness.TotalIbu.CompletenessNote)
+            ? string.Create(
+                CultureInfo.InvariantCulture,
+                $"Partial IBU: excluded {mergedExcludedHopIds.Count} hop addition(s) with unknown thermal exposure time ({string.Join(", ", mergedExcludedHopIds)})."
+            )
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $"{bitterness.TotalIbu.CompletenessNote} Also excluded thermal hop addition(s) with unknown exposure time ({string.Join(", ", unknownThermalHopIds)})."
+            );
+
+        return bitterness with
+        {
+            TotalIbu = bitterness.TotalIbu with
+            {
+                Status = MetricStatus.Partial,
+                CompletenessNote = note,
+            },
+            ExcludedHopIds = mergedExcludedHopIds,
+        };
+    }
+
+    private static IReadOnlyList<string> MergeExcludedHopIds(
+        IReadOnlyList<string> existing,
+        IReadOnlyList<string> additional
+    )
+    {
+        if (existing.Count == 0)
+        {
+            return additional;
+        }
+
+        var merged = new List<string>(existing.Count + additional.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < existing.Count; i++)
+        {
+            if (seen.Add(existing[i]))
+            {
+                merged.Add(existing[i]);
+            }
+        }
+
+        for (var i = 0; i < additional.Count; i++)
+        {
+            if (seen.Add(additional[i]))
+            {
+                merged.Add(additional[i]);
+            }
+        }
+
+        return merged;
     }
 
     private static QueryError MapCalculatorInvalidInput(

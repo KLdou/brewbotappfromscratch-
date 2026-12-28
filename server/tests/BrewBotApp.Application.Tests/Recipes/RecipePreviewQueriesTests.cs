@@ -838,6 +838,11 @@ public sealed class RecipePreviewQueriesTests
             ),
         ]);
         Assert.Contains(offset700.MissingInputs, m => m.Code == "MissingHopWhirlpoolTime");
+        Assert.Equal(CalculationStatus.Partial, offset700.Status);
+        Assert.Equal(MetricStatus.Unavailable, offset700.Summary!.Bitterness!.TotalIbu.Status);
+        Assert.Null(offset700.Summary.Bitterness.TotalIbu.Value);
+        Assert.True(offset700.Summary.OriginalGravity!.OriginalGravityBrix.Value > 0m);
+        Assert.True(offset700.Summary.Color!.Ebc.Value > 0m);
 
         var fallbackToSecond = await RunWithSteps([
             parent600 with
@@ -957,6 +962,436 @@ public sealed class RecipePreviewQueriesTests
         public Guid UserId { get; } = userId;
 
         public bool CanMutateDomain => false;
+    }
+
+    [Fact]
+    public async Task PreviewAndCalculateAsync_distinguishes_no_hops_and_zero_exposure_from_unknown_whirlpool_time_with_style_comparison()
+    {
+        var styleId = Guid.Parse("30000000-0000-0000-0000-000000000322");
+        var styleRepo = new StyleRepoFake
+        {
+            Style = new BeerStyleDetails(
+                styleId,
+                "BJCP",
+                "2021",
+                "2021-v1",
+                "3B",
+                "Czech Premium Pale Lager",
+                null,
+                new BeerStyleRange(11.0m, 14.5m),
+                new BeerStyleRange(2.5m, 5.0m),
+                new BeerStyleRange(4.2m, 5.8m),
+                new BeerStyleRange(30m, 45m),
+                new BeerStyleRange(7m, 12m),
+                new BeerStyleWaterTargets(
+                    new BeerStyleRange(null, null),
+                    new BeerStyleRange(null, null),
+                    new BeerStyleRange(null, null),
+                    new BeerStyleRange(null, null),
+                    new BeerStyleRange(null, null),
+                    new BeerStyleRange(null, null),
+                    null
+                ),
+                null,
+                true,
+                DateTimeOffset.UtcNow
+            ),
+        };
+        var queries = CreateQueries(new PreviewRepoFake(), styleRepo);
+
+        var malt = new RecipeIngredientInput(
+            "Pilsner Malt",
+            4000m,
+            "g",
+            0,
+            "Mash",
+            ClientKey: "malt-1",
+            IngredientKind: "Malt",
+            ExtractPercent: 80m,
+            ExtractBasis: "DryBasis",
+            MoisturePercent: 4m,
+            ColorEbc: 3.5m
+        );
+        var wpHop = new RecipeIngredientInput(
+            "Magnum Whirlpool",
+            30m,
+            "g",
+            1,
+            "Whirlpool",
+            ClientKey: "wp-hop",
+            IngredientKind: "Hop",
+            Form: "Pellet",
+            AlphaAcidPercent: 12m
+        );
+        var boilHop = new RecipeIngredientInput(
+            "Magnum Boil",
+            20m,
+            "g",
+            2,
+            "Boil",
+            ClientKey: "boil-hop",
+            IngredientKind: "Hop",
+            Form: "Pellet",
+            AlphaAcidPercent: 12m
+        );
+        var parent600 = new RecipeStepInput(
+            "Timed",
+            0,
+            "Whirlpool 10m",
+            ClientKey: "wp-parent",
+            DurationSeconds: 600,
+            TemperatureMinC: 80m,
+            TemperatureMaxC: 80m
+        );
+
+        async Task<RecipePreviewResult> RunAsync(
+            IReadOnlyList<RecipeIngredientInput> ingredients,
+            IReadOnlyList<RecipeStepInput> steps
+        )
+        {
+            var res = await queries.PreviewAndCalculateAsync(
+                new RecipePreviewQuery(
+                    Name: "Whirlpool IBU Preview",
+                    BeerStyleId: styleId,
+                    Targets: new RecipeTargetsInput(
+                        20000m,
+                        "IntoFermenter",
+                        EfficiencyPercent: 75m,
+                        EfficiencyBasis: "IntoFermenter"
+                    ),
+                    Ingredients: ingredients,
+                    Steps: steps,
+                    PreBoilVolumeMl: 24000m,
+                    YeastApparentAttenuationPercent: 78m
+                )
+            );
+            Assert.True(res.IsSuccess, $"Unexpected error: {res.Error}");
+            return res.Value!;
+        }
+
+        // 1. No hops -> genuine 0 IBU
+        var noHops = await RunAsync([malt], []);
+        Assert.Equal(MetricStatus.Calculated, noHops.Summary!.Bitterness!.TotalIbu.Status);
+        Assert.Equal(0m, noHops.Summary.Bitterness.TotalIbu.Value);
+        Assert.Equal(RecipeStyleMetricStatus.BelowRange, noHops.StyleComparison!.Ibu.Status);
+
+        // 2. Offset 600 of 600 -> genuine 0s exposure -> 0 IBU
+        var offset600 = await RunAsync(
+            [malt, wpHop],
+            [
+                parent600,
+                new(
+                    "Action",
+                    1,
+                    "Add at 600s",
+                    ParentStepClientKey: "wp-parent",
+                    IngredientClientKey: "wp-hop",
+                    RelativeOffsetSeconds: 600
+                ),
+            ]
+        );
+        Assert.DoesNotContain(offset600.MissingInputs, m => m.Code == "MissingHopWhirlpoolTime");
+        Assert.Equal(MetricStatus.Calculated, offset600.Summary!.Bitterness!.TotalIbu.Status);
+        Assert.Equal(0m, offset600.Summary.Bitterness.TotalIbu.Value);
+        Assert.Equal(RecipeStyleMetricStatus.BelowRange, offset600.StyleComparison!.Ibu.Status);
+
+        // 3. Offset 700 of 600 (no usable step) -> MissingHopWhirlpoolTime, Unavailable IBU (null), Unknown style comparison, OG & Color retained
+        var offset700 = await RunAsync(
+            [malt, wpHop],
+            [
+                parent600,
+                new(
+                    "Action",
+                    1,
+                    "Add at 700s",
+                    ParentStepClientKey: "wp-parent",
+                    IngredientClientKey: "wp-hop",
+                    RelativeOffsetSeconds: 700
+                ),
+            ]
+        );
+        Assert.Equal(CalculationStatus.Partial, offset700.Status);
+        Assert.Contains(offset700.MissingInputs, m => m.Code == "MissingHopWhirlpoolTime");
+        Assert.Equal(MetricStatus.Unavailable, offset700.Summary!.Bitterness!.TotalIbu.Status);
+        Assert.Null(offset700.Summary.Bitterness.TotalIbu.Value);
+        Assert.Equal(RecipeStyleMetricStatus.Unknown, offset700.StyleComparison!.Ibu.Status);
+        Assert.True(offset700.Summary.OriginalGravity!.OriginalGravityBrix.Value > 0m);
+        Assert.True(offset700.Summary.Color!.Ebc.Value > 0m);
+
+        // 4. Offset 700 + valid second hop -> partial known contribution preserved with MetricStatus.Partial and excluded ID
+        var partialKnown = await RunAsync(
+            [malt, wpHop, boilHop],
+            [
+                parent600,
+                new(
+                    "Action",
+                    1,
+                    "Add at 700s",
+                    ParentStepClientKey: "wp-parent",
+                    IngredientClientKey: "wp-hop",
+                    RelativeOffsetSeconds: 700
+                ),
+                new(
+                    "Timed",
+                    2,
+                    "Boil 60m",
+                    IngredientClientKey: "boil-hop",
+                    DurationSeconds: 3600,
+                    TemperatureMinC: 100m,
+                    TemperatureMaxC: 100m
+                ),
+            ]
+        );
+        Assert.Equal(CalculationStatus.Partial, partialKnown.Status);
+        Assert.Contains(partialKnown.MissingInputs, m => m.Code == "MissingHopWhirlpoolTime");
+        Assert.Equal(MetricStatus.Partial, partialKnown.Summary!.Bitterness!.TotalIbu.Status);
+        Assert.True(partialKnown.Summary.Bitterness.TotalIbu.Value > 0m);
+        Assert.Contains("wp-hop", partialKnown.Summary.Bitterness.ExcludedHopIds);
+
+        // 5. Offset 700 + valid boil hop + boil hop missing AA% -> Partial with both excluded IDs
+        var missingAaBoilHop = new RecipeIngredientInput(
+            "Mystery Boil",
+            15m,
+            "g",
+            3,
+            "Boil",
+            ClientKey: "no-aa-hop",
+            IngredientKind: "Hop",
+            Form: "Pellet",
+            AlphaAcidPercent: null
+        );
+        var partialWithExistingExclusion = await RunAsync(
+            [malt, wpHop, boilHop, missingAaBoilHop],
+            [
+                parent600,
+                new(
+                    "Action",
+                    1,
+                    "Add at 700s",
+                    ParentStepClientKey: "wp-parent",
+                    IngredientClientKey: "wp-hop",
+                    RelativeOffsetSeconds: 700
+                ),
+                new(
+                    "Timed",
+                    2,
+                    "Boil 60m",
+                    IngredientClientKey: "boil-hop",
+                    DurationSeconds: 3600,
+                    TemperatureMinC: 100m,
+                    TemperatureMaxC: 100m
+                ),
+                new(
+                    "Timed",
+                    3,
+                    "Boil 30m",
+                    IngredientClientKey: "no-aa-hop",
+                    DurationSeconds: 1800,
+                    TemperatureMinC: 100m,
+                    TemperatureMaxC: 100m
+                ),
+            ]
+        );
+        Assert.Equal(CalculationStatus.Partial, partialWithExistingExclusion.Status);
+        Assert.Equal(
+            MetricStatus.Partial,
+            partialWithExistingExclusion.Summary!.Bitterness!.TotalIbu.Status
+        );
+        Assert.True(partialWithExistingExclusion.Summary.Bitterness.TotalIbu.Value > 0m);
+        Assert.Contains(
+            "no-aa-hop",
+            partialWithExistingExclusion.Summary.Bitterness.ExcludedHopIds
+        );
+        Assert.Contains("wp-hop", partialWithExistingExclusion.Summary.Bitterness.ExcludedHopIds);
+
+        // 6. Offset 700 + only boil hop missing AA% -> Unavailable preserved with both excluded IDs
+        var unavailableWithSkipped = await RunAsync(
+            [malt, wpHop, missingAaBoilHop],
+            [
+                parent600,
+                new(
+                    "Action",
+                    1,
+                    "Add at 700s",
+                    ParentStepClientKey: "wp-parent",
+                    IngredientClientKey: "wp-hop",
+                    RelativeOffsetSeconds: 700
+                ),
+                new(
+                    "Timed",
+                    2,
+                    "Boil 30m",
+                    IngredientClientKey: "no-aa-hop",
+                    DurationSeconds: 1800,
+                    TemperatureMinC: 100m,
+                    TemperatureMaxC: 100m
+                ),
+            ]
+        );
+        Assert.Equal(CalculationStatus.Partial, unavailableWithSkipped.Status);
+        Assert.Equal(
+            MetricStatus.Unavailable,
+            unavailableWithSkipped.Summary!.Bitterness!.TotalIbu.Status
+        );
+        Assert.Null(unavailableWithSkipped.Summary.Bitterness.TotalIbu.Value);
+        Assert.Equal(
+            RecipeStyleMetricStatus.Unknown,
+            unavailableWithSkipped.StyleComparison!.Ibu.Status
+        );
+        Assert.Contains("no-aa-hop", unavailableWithSkipped.Summary.Bitterness.ExcludedHopIds);
+        Assert.Contains("wp-hop", unavailableWithSkipped.Summary.Bitterness.ExcludedHopIds);
+    }
+
+    [Fact]
+    public async Task PreviewAndCalculateAsync_marks_mixed_unknown_thermal_hops_partial_and_preserves_exclusions_in_hop_only_branch()
+    {
+        var queries = CreateQueries(new PreviewRepoFake(), new StyleRepoFake());
+
+        var wpHop = new RecipeIngredientInput(
+            "Magnum Whirlpool",
+            30m,
+            "g",
+            0,
+            "Whirlpool",
+            ClientKey: "wp-hop",
+            IngredientKind: "Hop",
+            Form: "Pellet",
+            AlphaAcidPercent: 12m
+        );
+        var boilHop = new RecipeIngredientInput(
+            "Magnum Boil",
+            20m,
+            "g",
+            1,
+            "Boil",
+            ClientKey: "boil-hop",
+            IngredientKind: "Hop",
+            Form: "Pellet",
+            AlphaAcidPercent: 12m
+        );
+        var missingAaBoilHop = new RecipeIngredientInput(
+            "Mystery Boil",
+            15m,
+            "g",
+            2,
+            "Boil",
+            ClientKey: "no-aa-hop",
+            IngredientKind: "Hop",
+            Form: "Pellet",
+            AlphaAcidPercent: null
+        );
+        var parent600 = new RecipeStepInput(
+            "Timed",
+            0,
+            "Whirlpool 10m",
+            ClientKey: "wp-parent",
+            DurationSeconds: 600,
+            TemperatureMinC: 80m,
+            TemperatureMaxC: 80m
+        );
+
+        async Task<RecipePreviewResult> RunHopOnlyAsync(
+            IReadOnlyList<RecipeIngredientInput> ingredients,
+            IReadOnlyList<RecipeStepInput> steps
+        )
+        {
+            var res = await queries.PreviewAndCalculateAsync(
+                new RecipePreviewQuery(
+                    Name: "Hop-Only Thermal Preview",
+                    Targets: new RecipeTargetsInput(20000m, "IntoFermenter"),
+                    Ingredients: ingredients,
+                    Steps: steps,
+                    BoilGravitySg: 1.045m
+                )
+            );
+            Assert.True(res.IsSuccess, $"Unexpected error: {res.Error}");
+            return res.Value!;
+        }
+
+        // 1. Mixed skipped whirlpool + valid boil hop -> Partial metric with excluded wp-hop
+        var mixed = await RunHopOnlyAsync(
+            [wpHop, boilHop],
+            [
+                parent600,
+                new(
+                    "Action",
+                    1,
+                    "Add at 700s",
+                    ParentStepClientKey: "wp-parent",
+                    IngredientClientKey: "wp-hop",
+                    RelativeOffsetSeconds: 700
+                ),
+                new("Timed", 2, "Boil 60m", IngredientClientKey: "boil-hop", DurationSeconds: 3600),
+            ]
+        );
+        Assert.Equal(CalculationStatus.Partial, mixed.Status);
+        Assert.Contains(mixed.MissingInputs, m => m.Code == "MissingHopWhirlpoolTime");
+        Assert.Equal(MetricStatus.Partial, mixed.Summary!.Bitterness!.TotalIbu.Status);
+        Assert.True(mixed.Summary.Bitterness.TotalIbu.Value > 0m);
+        Assert.Contains("wp-hop", mixed.Summary.Bitterness.ExcludedHopIds);
+
+        // 2. Mixed skipped whirlpool + valid boil hop + boil hop missing AA% -> Partial with both excluded IDs
+        var mixedWithExistingExclusion = await RunHopOnlyAsync(
+            [wpHop, boilHop, missingAaBoilHop],
+            [
+                parent600,
+                new(
+                    "Action",
+                    1,
+                    "Add at 700s",
+                    ParentStepClientKey: "wp-parent",
+                    IngredientClientKey: "wp-hop",
+                    RelativeOffsetSeconds: 700
+                ),
+                new("Timed", 2, "Boil 60m", IngredientClientKey: "boil-hop", DurationSeconds: 3600),
+                new(
+                    "Timed",
+                    3,
+                    "Boil 30m",
+                    IngredientClientKey: "no-aa-hop",
+                    DurationSeconds: 1800
+                ),
+            ]
+        );
+        Assert.Equal(CalculationStatus.Partial, mixedWithExistingExclusion.Status);
+        Assert.Equal(
+            MetricStatus.Partial,
+            mixedWithExistingExclusion.Summary!.Bitterness!.TotalIbu.Status
+        );
+        Assert.True(mixedWithExistingExclusion.Summary.Bitterness.TotalIbu.Value > 0m);
+        Assert.Contains("no-aa-hop", mixedWithExistingExclusion.Summary.Bitterness.ExcludedHopIds);
+        Assert.Contains("wp-hop", mixedWithExistingExclusion.Summary.Bitterness.ExcludedHopIds);
+
+        // 3. Skipped whirlpool + only boil hop missing AA% -> Unavailable preserved with both excluded IDs
+        var unavailableHopOnly = await RunHopOnlyAsync(
+            [wpHop, missingAaBoilHop],
+            [
+                parent600,
+                new(
+                    "Action",
+                    1,
+                    "Add at 700s",
+                    ParentStepClientKey: "wp-parent",
+                    IngredientClientKey: "wp-hop",
+                    RelativeOffsetSeconds: 700
+                ),
+                new(
+                    "Timed",
+                    2,
+                    "Boil 30m",
+                    IngredientClientKey: "no-aa-hop",
+                    DurationSeconds: 1800
+                ),
+            ]
+        );
+        Assert.Equal(CalculationStatus.Unavailable, unavailableHopOnly.Status);
+        Assert.Equal(
+            MetricStatus.Unavailable,
+            unavailableHopOnly.Summary!.Bitterness!.TotalIbu.Status
+        );
+        Assert.Null(unavailableHopOnly.Summary.Bitterness.TotalIbu.Value);
+        Assert.Contains("no-aa-hop", unavailableHopOnly.Summary.Bitterness.ExcludedHopIds);
+        Assert.Contains("wp-hop", unavailableHopOnly.Summary.Bitterness.ExcludedHopIds);
     }
 
     private sealed class PreviewRepoFake : IRecipePreviewReadRepository
