@@ -120,7 +120,7 @@
 | `AuthenticationRequired` | Trusted actor отсутствует (`UserId == Guid.Empty`), без SQL. |
 | `InvalidRequest` | `query` (`null`) или `BrewSessionId` (`Guid.Empty`), без SQL. |
 | `NotFound` | `Field = null` — сессия не найдена, чужая или архивная без `includeArchived = true`. |
-| `InvalidData` | `CurrentCalculationId` (повреждённый ненулевой указатель: пустой GUID, нет строки, чужая запись, другой план/ревизия/сессия, `Plan` или неизвестный scope; проверка контекста выполняется до обработки `ActualForecast`), `MeasurementInputs` или `UsageInputs` (повреждённые дочерние связи, без выдачи частичного снимка или чужих данных). |
+| `InvalidData` | `CurrentCalculationId` (повреждённый ненулевой указатель: пустой GUID, нет строки, чужая запись, другой план/ревизия/сессия, `Plan` или неизвестный scope; проверка контекста выполняется до обработки `ActualForecast`), `MeasurementInputs` или `UsageInputs` (повреждённые дочерние связи, без выдачи частичного снимка или чужих данных). Для `MeasurementInputs` ссылка зависимой поправки FG должна указывать на единственную ревизию OG в том же расчёте, а не на текущую OG сессии. Если явной роли OG нет, допускается одно совпадение по ID среди входов без роли. |
 
 ### Пример вызова
 
@@ -226,7 +226,7 @@
 | `AuthenticationRequired` | Trusted actor отсутствует (`UserId == Guid.Empty`), без SQL. |
 | `InvalidRequest` | `query`, `BrewSessionId`, `CalculationId`, без SQL. |
 | `NotFound` | `Field = null` — сессия или расчёт не найдены, чужие, архивные без opt-in, относятся к другой сессии/плану/ревизии или имеют scope отличный от `ActualResult`. |
-| `InvalidData` | `MeasurementInputs` или `UsageInputs` (повреждённые дочерние связи, без выдачи частичного снимка или чужих данных). |
+| `InvalidData` | `MeasurementInputs` или `UsageInputs` (повреждённые дочерние связи, без выдачи частичного снимка или чужих данных). Для `MeasurementInputs` ссылка зависимой поправки FG должна указывать на единственную ревизию OG в том же расчёте, а не на текущую OG сессии. Если явной роли OG нет, допускается одно совпадение по ID среди входов без роли. |
 
 ### Пример вызова
 

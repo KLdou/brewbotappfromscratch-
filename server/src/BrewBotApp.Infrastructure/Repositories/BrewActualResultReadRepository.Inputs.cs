@@ -183,6 +183,13 @@ public sealed partial class BrewActualResultReadRepository
             );
         }
 
+        if (!AreOriginalExtractDependenciesValid(measurementInputs))
+        {
+            return InputsLoadResult.Fail(
+                new QueryError(QueryFailureKind.InvalidData, "MeasurementInputs")
+            );
+        }
+
         var usageRows = await this
             .unitOfWork.GetTable<CalculationUsageInputRow>()
             .AsNoTracking()
@@ -307,5 +314,68 @@ public sealed partial class BrewActualResultReadRepository
         }
 
         return InputsLoadResult.Ok(measurementInputs, usageInputs);
+    }
+
+    private static bool AreOriginalExtractDependenciesValid(
+        IReadOnlyList<BrewActualResultMeasurementDetails> measurementInputs
+    )
+    {
+        Guid? explicitOgRevisionId = null;
+        var explicitOgCount = 0;
+        foreach (var input in measurementInputs)
+        {
+            if (string.Equals(input.Role, "OG", StringComparison.Ordinal))
+            {
+                explicitOgCount++;
+                explicitOgRevisionId = input.MeasurementRevisionId;
+            }
+        }
+
+        foreach (var input in measurementInputs)
+        {
+            var origRevId = input.Correction?.OriginalExtractRevisionId;
+            if (!origRevId.HasValue)
+            {
+                continue;
+            }
+
+            if (
+                origRevId.Value == Guid.Empty
+                || origRevId.Value == input.MeasurementRevisionId
+                || (
+                    input.Role is not null
+                    && !string.Equals(input.Role, "FG", StringComparison.Ordinal)
+                )
+            )
+            {
+                return false;
+            }
+
+            if (explicitOgCount > 0)
+            {
+                if (explicitOgCount != 1 || origRevId.Value != explicitOgRevisionId!.Value)
+                {
+                    return false;
+                }
+
+                continue;
+            }
+
+            var matchingNullRoleCount = 0;
+            foreach (var candidate in measurementInputs)
+            {
+                if (candidate.Role is null && candidate.MeasurementRevisionId == origRevId.Value)
+                {
+                    matchingNullRoleCount++;
+                }
+            }
+
+            if (matchingNullRoleCount != 1)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

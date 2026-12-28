@@ -765,6 +765,444 @@ public sealed class BrewActualResultReadRepositoryTests
         Assert.Contains("SELECT", usageSql, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Dependent_fg_correction_referencing_different_og_revision_returns_InvalidData_for_current_and_details(
+        bool reversedInputOrder
+    )
+    {
+        var ogRev1Id = Guid.Parse("88888888-0000-0000-0000-000000000101");
+        var ogRev2Id = Guid.Parse("88888888-0000-0000-0000-000000000102");
+        var fgRevId = Guid.Parse("88888888-0000-0000-0000-000000000103");
+        var fgCorrId = Guid.Parse("88888888-0000-0000-0000-000000000121");
+
+        var uow = new RepositoryTestUnitOfWork();
+        uow.RegisterTable([CreateSession(sessionId, ownerId, planId, planRevId, calcEarlierId)]);
+        uow.RegisterTable([
+            CreateCalc(calcEarlierId, ownerId, planId, planRevId, sessionId, "ActualResult", t0),
+        ]);
+        uow.RegisterTable([
+            CreateMeasurementRevision(ogRev1Id, measId1, ownerId, sessionId, 1, 12.0m, "Brix"),
+            CreateMeasurementRevision(ogRev2Id, measId1, ownerId, sessionId, 2, 13.0m, "Brix"),
+            CreateMeasurementRevision(fgRevId, measId2, ownerId, sessionId, 1, 6.2m, "Brix"),
+        ]);
+        uow.RegisterTable([
+            new MeasurementCorrectionRow
+            {
+                Id = fgCorrId,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                MeasurementRevisionId = fgRevId,
+                OriginalExtractRevisionId = ogRev1Id, // points to R1 while explicit OG input is R2
+                OriginalExtractBrix = 12.0m,
+                FormulaKey = "refractometer_fg_novotny",
+                FormulaVersion = "1.0.0",
+                State = "Calculated",
+                CorrectedValue = 2.5m,
+                CorrectedUnit = "Brix",
+                CreatedAt = t0.AddMinutes(5),
+            },
+        ]);
+
+        var ogInputId = reversedInputOrder ? inputM2 : inputM1;
+        var fgInputId = reversedInputOrder ? inputM1 : inputM2;
+        uow.RegisterTable([
+            new CalculationMeasurementInputRow
+            {
+                Id = ogInputId,
+                UserId = ownerId,
+                CalculationId = calcEarlierId,
+                BrewSessionId = sessionId,
+                MeasurementRevisionId = ogRev2Id,
+                CorrectionId = null,
+                Role = "OG",
+                CreatedAt = t0,
+            },
+            new CalculationMeasurementInputRow
+            {
+                Id = fgInputId,
+                UserId = ownerId,
+                CalculationId = calcEarlierId,
+                BrewSessionId = sessionId,
+                MeasurementRevisionId = fgRevId,
+                CorrectionId = fgCorrId,
+                Role = "FG",
+                CreatedAt = t0,
+            },
+        ]);
+
+        var repo = new BrewActualResultReadRepository(uow);
+        var cur = await repo.GetCurrentAsync(ownerId, new BrewActualResultCurrentQuery(sessionId));
+        var det = await repo.GetDetailsAsync(
+            ownerId,
+            new BrewActualResultDetailsQuery(sessionId, calcEarlierId)
+        );
+
+        var expected = new QueryError(QueryFailureKind.InvalidData, "MeasurementInputs");
+        Assert.False(cur.IsSuccess);
+        Assert.Null(cur.Value);
+        Assert.Equal(expected, cur.Error);
+        Assert.False(det.IsSuccess);
+        Assert.Null(det.Value);
+        Assert.Equal(expected, det.Error);
+        Assert.Empty(uow.AddedEntities);
+        Assert.Empty(uow.RemovedEntities);
+        Assert.Equal(0, uow.SaveChangesCallCount);
+        Assert.Equal(0, uow.BeginTransactionCallCount);
+        Assert.Equal(0, uow.CommitCallCount);
+    }
+
+    [Theory]
+    [InlineData("missing-og")]
+    [InlineData("ambiguous-explicit-og")]
+    [InlineData("non-og-explicit-role-matches-id")]
+    [InlineData("empty-dependency-id")]
+    [InlineData("self-reference")]
+    [InlineData("non-fg-role-with-dependency")]
+    [InlineData("legacy-null-missing-referenced-og")]
+    [InlineData("explicit-og-r2-plus-null-r1-mismatch")]
+    public async Task Malformed_original_extract_dependencies_return_InvalidData_without_partial_result(
+        string scenario
+    )
+    {
+        var ogRev1Id = Guid.Parse("88888888-0000-0000-0000-000000000201");
+        var ogRev2Id = Guid.Parse("88888888-0000-0000-0000-000000000202");
+        var fgRevId = Guid.Parse("88888888-0000-0000-0000-000000000203");
+        var fgCorrId = Guid.Parse("88888888-0000-0000-0000-000000000221");
+        var inputM3 = Guid.Parse("88888888-0000-0000-0000-000000000033");
+
+        var uow = new RepositoryTestUnitOfWork();
+        uow.RegisterTable([CreateSession(sessionId, ownerId, planId, planRevId, calcEarlierId)]);
+        uow.RegisterTable([
+            CreateCalc(calcEarlierId, ownerId, planId, planRevId, sessionId, "ActualResult", t0),
+        ]);
+        uow.RegisterTable([
+            CreateMeasurementRevision(ogRev1Id, measId1, ownerId, sessionId, 1, 12.0m, "Brix"),
+            CreateMeasurementRevision(ogRev2Id, measId1, ownerId, sessionId, 2, 13.0m, "Brix"),
+            CreateMeasurementRevision(fgRevId, measId2, ownerId, sessionId, 1, 6.2m, "Brix"),
+        ]);
+
+        var depTarget = scenario switch
+        {
+            "empty-dependency-id" => Guid.Empty,
+            "self-reference" => fgRevId,
+            _ => ogRev1Id,
+        };
+
+        uow.RegisterTable([
+            new MeasurementCorrectionRow
+            {
+                Id = fgCorrId,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                MeasurementRevisionId = fgRevId,
+                OriginalExtractRevisionId = depTarget,
+                OriginalExtractBrix = 12.0m,
+                FormulaKey = "refractometer_fg_novotny",
+                FormulaVersion = "1.0.0",
+                State = "Calculated",
+                CorrectedValue = 2.5m,
+                CorrectedUnit = "Brix",
+                CreatedAt = t0.AddMinutes(5),
+            },
+        ]);
+
+        var inputs = new List<CalculationMeasurementInputRow>();
+        switch (scenario)
+        {
+            case "missing-og":
+            case "empty-dependency-id":
+            case "self-reference":
+                inputs.Add(
+                    new CalculationMeasurementInputRow
+                    {
+                        Id = inputM1,
+                        UserId = ownerId,
+                        CalculationId = calcEarlierId,
+                        BrewSessionId = sessionId,
+                        MeasurementRevisionId = fgRevId,
+                        CorrectionId = fgCorrId,
+                        Role = "FG",
+                        CreatedAt = t0,
+                    }
+                );
+                break;
+
+            case "ambiguous-explicit-og":
+                inputs.AddRange([
+                    new CalculationMeasurementInputRow
+                    {
+                        Id = inputM1,
+                        UserId = ownerId,
+                        CalculationId = calcEarlierId,
+                        BrewSessionId = sessionId,
+                        MeasurementRevisionId = ogRev1Id,
+                        CorrectionId = null,
+                        Role = "OG",
+                        CreatedAt = t0,
+                    },
+                    new CalculationMeasurementInputRow
+                    {
+                        Id = inputM2,
+                        UserId = ownerId,
+                        CalculationId = calcEarlierId,
+                        BrewSessionId = sessionId,
+                        MeasurementRevisionId = ogRev2Id,
+                        CorrectionId = null,
+                        Role = "OG",
+                        CreatedAt = t0,
+                    },
+                    new CalculationMeasurementInputRow
+                    {
+                        Id = inputM3,
+                        UserId = ownerId,
+                        CalculationId = calcEarlierId,
+                        BrewSessionId = sessionId,
+                        MeasurementRevisionId = fgRevId,
+                        CorrectionId = fgCorrId,
+                        Role = "FG",
+                        CreatedAt = t0,
+                    },
+                ]);
+                break;
+
+            case "non-og-explicit-role-matches-id":
+                inputs.AddRange([
+                    new CalculationMeasurementInputRow
+                    {
+                        Id = inputM1,
+                        UserId = ownerId,
+                        CalculationId = calcEarlierId,
+                        BrewSessionId = sessionId,
+                        MeasurementRevisionId = ogRev1Id,
+                        CorrectionId = null,
+                        Role = "PreBoilGravity",
+                        CreatedAt = t0,
+                    },
+                    new CalculationMeasurementInputRow
+                    {
+                        Id = inputM2,
+                        UserId = ownerId,
+                        CalculationId = calcEarlierId,
+                        BrewSessionId = sessionId,
+                        MeasurementRevisionId = fgRevId,
+                        CorrectionId = fgCorrId,
+                        Role = "FG",
+                        CreatedAt = t0,
+                    },
+                ]);
+                break;
+
+            case "non-fg-role-with-dependency":
+                inputs.AddRange([
+                    new CalculationMeasurementInputRow
+                    {
+                        Id = inputM1,
+                        UserId = ownerId,
+                        CalculationId = calcEarlierId,
+                        BrewSessionId = sessionId,
+                        MeasurementRevisionId = ogRev1Id,
+                        CorrectionId = null,
+                        Role = "OG",
+                        CreatedAt = t0,
+                    },
+                    new CalculationMeasurementInputRow
+                    {
+                        Id = inputM2,
+                        UserId = ownerId,
+                        CalculationId = calcEarlierId,
+                        BrewSessionId = sessionId,
+                        MeasurementRevisionId = fgRevId,
+                        CorrectionId = fgCorrId,
+                        Role = "PreBoilGravity",
+                        CreatedAt = t0,
+                    },
+                ]);
+                break;
+
+            case "legacy-null-missing-referenced-og":
+                inputs.AddRange([
+                    new CalculationMeasurementInputRow
+                    {
+                        Id = inputM1,
+                        UserId = ownerId,
+                        CalculationId = calcEarlierId,
+                        BrewSessionId = sessionId,
+                        MeasurementRevisionId = ogRev2Id,
+                        CorrectionId = null,
+                        Role = null,
+                        CreatedAt = t0,
+                    },
+                    new CalculationMeasurementInputRow
+                    {
+                        Id = inputM2,
+                        UserId = ownerId,
+                        CalculationId = calcEarlierId,
+                        BrewSessionId = sessionId,
+                        MeasurementRevisionId = fgRevId,
+                        CorrectionId = fgCorrId,
+                        Role = null,
+                        CreatedAt = t0,
+                    },
+                ]);
+                break;
+
+            case "explicit-og-r2-plus-null-r1-mismatch":
+                inputs.AddRange([
+                    new CalculationMeasurementInputRow
+                    {
+                        Id = inputM1,
+                        UserId = ownerId,
+                        CalculationId = calcEarlierId,
+                        BrewSessionId = sessionId,
+                        MeasurementRevisionId = ogRev1Id,
+                        CorrectionId = null,
+                        Role = null,
+                        CreatedAt = t0,
+                    },
+                    new CalculationMeasurementInputRow
+                    {
+                        Id = inputM2,
+                        UserId = ownerId,
+                        CalculationId = calcEarlierId,
+                        BrewSessionId = sessionId,
+                        MeasurementRevisionId = ogRev2Id,
+                        CorrectionId = null,
+                        Role = "OG",
+                        CreatedAt = t0,
+                    },
+                    new CalculationMeasurementInputRow
+                    {
+                        Id = inputM3,
+                        UserId = ownerId,
+                        CalculationId = calcEarlierId,
+                        BrewSessionId = sessionId,
+                        MeasurementRevisionId = fgRevId,
+                        CorrectionId = fgCorrId,
+                        Role = "FG",
+                        CreatedAt = t0,
+                    },
+                ]);
+                break;
+        }
+
+        uow.RegisterTable(inputs);
+
+        var repo = new BrewActualResultReadRepository(uow);
+        var cur = await repo.GetCurrentAsync(ownerId, new BrewActualResultCurrentQuery(sessionId));
+        var det = await repo.GetDetailsAsync(
+            ownerId,
+            new BrewActualResultDetailsQuery(sessionId, calcEarlierId)
+        );
+
+        var expected = new QueryError(QueryFailureKind.InvalidData, "MeasurementInputs");
+        Assert.False(cur.IsSuccess, $"Expected current failure for {scenario}");
+        Assert.Null(cur.Value);
+        Assert.Equal(expected, cur.Error);
+        Assert.False(det.IsSuccess, $"Expected details failure for {scenario}");
+        Assert.Null(det.Value);
+        Assert.Equal(expected, det.Error);
+        Assert.Empty(uow.AddedEntities);
+        Assert.Empty(uow.RemovedEntities);
+        Assert.Equal(0, uow.SaveChangesCallCount);
+    }
+
+    [Theory]
+    [InlineData("explicit-matching-ids-different-brix")]
+    [InlineData("explicit-matching-ids-reversed-order")]
+    [InlineData("independent-fg-no-dependency")]
+    [InlineData("legacy-all-null-roles-matching-id")]
+    public async Task Valid_original_extract_dependency_controls_succeed_for_current_and_details(
+        string scenario
+    )
+    {
+        var ogRevId = Guid.Parse("88888888-0000-0000-0000-000000000301");
+        var fgRevId = Guid.Parse("88888888-0000-0000-0000-000000000302");
+        var fgCorrId = Guid.Parse("88888888-0000-0000-0000-000000000321");
+
+        var uow = new RepositoryTestUnitOfWork();
+        uow.RegisterTable([CreateSession(sessionId, ownerId, planId, planRevId, calcEarlierId)]);
+        var calc = CreateCalc(
+            calcEarlierId,
+            ownerId,
+            planId,
+            planRevId,
+            sessionId,
+            "ActualResult",
+            t0
+        );
+        calc.OgBrix = 12.500m; // intentionally different from correction OriginalExtractBrix (12.750m)
+        uow.RegisterTable([calc]);
+        uow.RegisterTable([
+            CreateMeasurementRevision(ogRevId, measId1, ownerId, sessionId, 1, 12.5m, "Brix"),
+            CreateMeasurementRevision(fgRevId, measId2, ownerId, sessionId, 1, 6.1m, "Brix"),
+        ]);
+
+        var hasDep = scenario != "independent-fg-no-dependency";
+        uow.RegisterTable([
+            new MeasurementCorrectionRow
+            {
+                Id = fgCorrId,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                MeasurementRevisionId = fgRevId,
+                OriginalExtractRevisionId = hasDep ? ogRevId : null,
+                OriginalExtractBrix = hasDep ? 12.750m : null,
+                FormulaKey = hasDep ? "refractometer_fg_novotny" : "hydrometer_temp_lyons",
+                FormulaVersion = "1.0.0",
+                State = "Calculated",
+                CorrectedValue = 2.4m,
+                CorrectedUnit = "Brix",
+                CreatedAt = t0.AddMinutes(5),
+            },
+        ]);
+
+        var isLegacyNull = scenario == "legacy-all-null-roles-matching-id";
+        var reversed = scenario == "explicit-matching-ids-reversed-order";
+        uow.RegisterTable([
+            new CalculationMeasurementInputRow
+            {
+                Id = reversed ? inputM2 : inputM1,
+                UserId = ownerId,
+                CalculationId = calcEarlierId,
+                BrewSessionId = sessionId,
+                MeasurementRevisionId = ogRevId,
+                CorrectionId = null,
+                Role = isLegacyNull ? null : "OG",
+                CreatedAt = t0,
+            },
+            new CalculationMeasurementInputRow
+            {
+                Id = reversed ? inputM1 : inputM2,
+                UserId = ownerId,
+                CalculationId = calcEarlierId,
+                BrewSessionId = sessionId,
+                MeasurementRevisionId = fgRevId,
+                CorrectionId = fgCorrId,
+                Role = isLegacyNull ? null : "FG",
+                CreatedAt = t0,
+            },
+        ]);
+
+        var repo = new BrewActualResultReadRepository(uow);
+        var cur = await repo.GetCurrentAsync(ownerId, new BrewActualResultCurrentQuery(sessionId));
+        var det = await repo.GetDetailsAsync(
+            ownerId,
+            new BrewActualResultDetailsQuery(sessionId, calcEarlierId)
+        );
+
+        Assert.True(cur.IsSuccess, $"Expected current success for {scenario}: {cur.Error}");
+        Assert.NotNull(cur.Value?.Result);
+        Assert.True(det.IsSuccess, $"Expected details success for {scenario}: {det.Error}");
+        Assert.NotNull(det.Value);
+        Assert.Equal(2, cur.Value!.Result!.MeasurementInputs.Count);
+        Assert.Equal(2, det.Value!.MeasurementInputs.Count);
+        Assert.Empty(uow.AddedEntities);
+        Assert.Empty(uow.RemovedEntities);
+        Assert.Equal(0, uow.SaveChangesCallCount);
+    }
+
     private static RepositoryTestUnitOfWork CreateTwoActualResultsUow(Guid? pointerId)
     {
         var uow = new RepositoryTestUnitOfWork();
