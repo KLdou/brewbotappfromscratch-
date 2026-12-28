@@ -57,7 +57,10 @@ Slice 7B implements actual ingredient usage tracking, stock/reservation coupling
    - `ck_brew_ingredient_usage_tracking`: `(stock_mode = 'Tracked') = (inventory_item_id IS NOT NULL)`.
    - `ck_brew_usage_revision_extract_basis` / `ck_brew_usage_revision_concentration_basis` / `ck_brew_usage_revision_density_positive`.
 6. **Clean Rollback on Early Exits:**
-   - All early failure returns (`NotFound`, `Conflict`, `InvalidRequest`, `InvalidData`) and all non-writing preview/shortage gates call `await transaction.RollbackCleanAsync(ct)` so scoped `IUnitOfWork` is never poisoned.
+   - Use `await transaction.RollbackCleanAsync(ct)` only for clean exits before changes or flush,
+     including non-writing previews and shortage gates. After a domain flush, preserve a recalculation
+     failure and let transaction disposal roll back. A failed flush already triggers rollback in
+     `EfUnitOfWork`; never roll back twice. Retry failed writes in a fresh scope.
 
 ---
 

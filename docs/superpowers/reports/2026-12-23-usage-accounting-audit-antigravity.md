@@ -176,7 +176,7 @@
 
 ## 5. Draft Sequence of Bounded Remediation Tasks
 
-All tasks stay in existing schema (zero migrations), preserve advisory lock ordering (`Idempotency -> OwnerStock -> OwnerPlan -> OwnerSession`), enforce actor ownership (`UserId == ownerId`), use `RollbackCleanAsync` on all early exits, and require **no mutating DB runs** unless explicitly requested (targeted GET check `sessions.forecast` only if read contracts change; `sessions.timeline` remains deferred pending `GRANT SELECT` on `brew_event`).
+All tasks stay in existing schema (zero migrations), preserve advisory lock ordering (`Idempotency -> OwnerStock -> OwnerPlan -> OwnerSession`), enforce actor ownership (`UserId == ownerId`), use `RollbackCleanAsync` only on clean pre-write exits (clarified 2026-12-28: after flush preserve the original failure and let the transaction owner handle rollback once), and require **no mutating DB runs** unless explicitly requested (targeted GET check `sessions.forecast` only if read contracts change; `sessions.timeline` remains deferred pending `GRANT SELECT` on `brew_event`).
 
 ### Slice A — Unified Projected Reservation & Fulfillment Calculator + Own/Sibling Pool Accounting (`#1`, `#3`, `#4`, `#5`, `#6`)
 - **Paths:**
