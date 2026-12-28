@@ -1452,4 +1452,255 @@ public sealed class BrewRecipeAndBatchCalculatorTests
             f => f.FormulaKey == "rager_ibu" && f.FormulaVersion == "1.0.0"
         );
     }
+
+    [Fact]
+    public void CalculateRecipeSummary_AndDirectFermentation_DistinguishesCalculatedOgPredictedFgAndMeasuredFgProvenance()
+    {
+        static RecipeSummaryRequest BuildSummaryRequest(
+            decimal? attenuationPercent,
+            decimal? measuredFgSg
+        ) =>
+            new(
+                TargetVolumeMl: 20000m,
+                Fermentables:
+                [
+                    new FermentableInput(
+                        "pils",
+                        "Pilsner Malt",
+                        4500m,
+                        80.0m,
+                        ExtractBasis.DryBasis,
+                        MoisturePercent: 4.0m,
+                        ColorEbc: 3.5m
+                    ),
+                ],
+                HopAdditions:
+                [
+                    new HopAdditionInput(
+                        "magnum",
+                        "Magnum",
+                        25m,
+                        12.0m,
+                        TimeSpan.FromMinutes(60),
+                        HopForm.Pellet
+                    ),
+                ],
+                EfficiencyPercent: 75.0m,
+                EfficiencyBasis: EfficiencyBasis.IntoFermenter,
+                EfficiencySource: AssumptionSource.ExplicitInput,
+                PreBoilVolumeMl: 24000m,
+                YeastApparentAttenuationPercent: attenuationPercent,
+                MeasuredFinalGravitySg: measuredFgSg
+            );
+
+        // 1. Neither attenuation nor measured FG -> Partial, MissingYeastAttenuation, OG/IBU/Color calculated, FG/ABV unavailable, no AbvBasis
+        var neither = this.calculator.CalculateRecipeSummary(BuildSummaryRequest(null, null));
+        Assert.Equal(CalculationStatus.Partial, neither.Status);
+        Assert.Contains(
+            neither.MissingInputs,
+            m => m.Code == DiagnosticCodes.MissingYeastAttenuation
+        );
+        Assert.Equal(
+            MetricStatus.Calculated,
+            neither.Data!.OriginalGravity!.OriginalGravitySg.Status
+        );
+        Assert.True(neither.Data.Bitterness!.TotalIbu.Value > 0m);
+        Assert.True(neither.Data.Color!.Ebc.Value > 0m);
+        Assert.Equal(
+            MetricStatus.Unavailable,
+            neither.Data.FermentationAndAlcohol!.PredictedFinalGravitySg.Status
+        );
+        Assert.Null(neither.Data.FermentationAndAlcohol.PredictedFinalGravitySg.Value);
+        Assert.Equal(
+            MetricStatus.Unavailable,
+            neither.Data.FermentationAndAlcohol.PredictedFinalGravityBrix.Status
+        );
+        Assert.Null(neither.Data.FermentationAndAlcohol.PredictedFinalGravityBrix.Value);
+        Assert.Equal(
+            MetricStatus.Unavailable,
+            neither.Data.FermentationAndAlcohol.MeasuredFinalGravitySg.Status
+        );
+        Assert.Null(neither.Data.FermentationAndAlcohol.MeasuredFinalGravitySg.Value);
+        Assert.Equal(
+            MetricStatus.Unavailable,
+            neither.Data.FermentationAndAlcohol.AbvPercent.Status
+        );
+        Assert.False(neither.Data.FermentationAndAlcohol.IsAlcoholFromMeasuredFg);
+        Assert.DoesNotContain(neither.Assumptions, a => a.ParameterName == "AbvBasis");
+
+        // 2. Attenuation only (75%) -> Success, predicted FG calculated, measured FG unavailable, AbvBasis names calculated OG + predicted FG
+        var attenuationOnly = this.calculator.CalculateRecipeSummary(
+            BuildSummaryRequest(75.0m, null)
+        );
+        Assert.Equal(CalculationStatus.Success, attenuationOnly.Status);
+        Assert.Empty(attenuationOnly.MissingInputs);
+        var attFerm = attenuationOnly.Data!.FermentationAndAlcohol!;
+        Assert.Equal(MetricStatus.Calculated, attFerm.PredictedFinalGravitySg.Status);
+        Assert.NotNull(attFerm.PredictedFinalGravitySg.Value);
+        Assert.Equal(MetricStatus.Calculated, attFerm.PredictedFinalGravityBrix.Status);
+        Assert.NotNull(attFerm.PredictedFinalGravityBrix.Value);
+        Assert.Equal(MetricStatus.Unavailable, attFerm.MeasuredFinalGravitySg.Status);
+        Assert.Null(attFerm.MeasuredFinalGravitySg.Value);
+        Assert.Equal(MetricStatus.Calculated, attFerm.AbvPercent.Status);
+        Assert.False(attFerm.IsAlcoholFromMeasuredFg);
+        var attBasis = Assert.Single(
+            attenuationOnly.Assumptions,
+            a => a.ParameterName == "AbvBasis"
+        );
+        Assert.Equal(AssumptionSource.Derived, attBasis.Source);
+        Assert.Contains(
+            "calculated OG",
+            attBasis.ValueDescription,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.Contains(
+            "predicted FG",
+            attBasis.ValueDescription,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.DoesNotContain(
+            "measured OG",
+            attBasis.ValueDescription,
+            StringComparison.OrdinalIgnoreCase
+        );
+
+        // 3. Measured FG only (1.018 SG, distinct from predicted ~1.012) -> Success, no MissingYeastAttenuation,
+        //    predicted FG unavailable, measured FG calculated, ABV from measured FG, AbvBasis names calculated OG + measured FG (Derived)
+        const decimal distinctMeasuredFgSg = 1.018m;
+        Assert.NotEqual(distinctMeasuredFgSg, attFerm.PredictedFinalGravitySg.Value);
+        var measuredOnly = this.calculator.CalculateRecipeSummary(
+            BuildSummaryRequest(null, distinctMeasuredFgSg)
+        );
+        Assert.Equal(CalculationStatus.Success, measuredOnly.Status);
+        Assert.Empty(measuredOnly.MissingInputs);
+        var measFerm = measuredOnly.Data!.FermentationAndAlcohol!;
+        Assert.Equal(MetricStatus.Unavailable, measFerm.PredictedFinalGravitySg.Status);
+        Assert.Null(measFerm.PredictedFinalGravitySg.Value);
+        Assert.Equal(MetricStatus.Unavailable, measFerm.PredictedFinalGravityBrix.Status);
+        Assert.Null(measFerm.PredictedFinalGravityBrix.Value);
+        Assert.Equal(MetricStatus.Calculated, measFerm.MeasuredFinalGravitySg.Status);
+        Assert.Equal(distinctMeasuredFgSg, measFerm.MeasuredFinalGravitySg.Value);
+        Assert.Equal(MetricStatus.Calculated, measFerm.AbvPercent.Status);
+        Assert.True(measFerm.IsAlcoholFromMeasuredFg);
+        Assert.NotEqual(attFerm.AbvPercent.Value, measFerm.AbvPercent.Value);
+        var measBasis = Assert.Single(measuredOnly.Assumptions, a => a.ParameterName == "AbvBasis");
+        Assert.Equal(AssumptionSource.Derived, measBasis.Source);
+        Assert.Contains(
+            "calculated OG",
+            measBasis.ValueDescription,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.Contains(
+            "measured FG",
+            measBasis.ValueDescription,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.DoesNotContain(
+            "measured OG",
+            measBasis.ValueDescription,
+            StringComparison.OrdinalIgnoreCase
+        );
+
+        // 4. Both attenuation (75%) and measured FG (1.018) -> Success, predicted FG != measured FG, ABV matches measured FG,
+        //    single AbvBasis naming calculated OG + measured FG (Derived)
+        var both = this.calculator.CalculateRecipeSummary(
+            BuildSummaryRequest(75.0m, distinctMeasuredFgSg)
+        );
+        Assert.Equal(CalculationStatus.Success, both.Status);
+        Assert.Empty(both.MissingInputs);
+        var bothFerm = both.Data!.FermentationAndAlcohol!;
+        Assert.Equal(MetricStatus.Calculated, bothFerm.PredictedFinalGravitySg.Status);
+        Assert.Equal(attFerm.PredictedFinalGravitySg.Value, bothFerm.PredictedFinalGravitySg.Value);
+        Assert.Equal(
+            attFerm.PredictedFinalGravityBrix.Value,
+            bothFerm.PredictedFinalGravityBrix.Value
+        );
+        Assert.Equal(MetricStatus.Calculated, bothFerm.MeasuredFinalGravitySg.Status);
+        Assert.Equal(distinctMeasuredFgSg, bothFerm.MeasuredFinalGravitySg.Value);
+        Assert.NotEqual(
+            bothFerm.PredictedFinalGravitySg.Value,
+            bothFerm.MeasuredFinalGravitySg.Value
+        );
+        Assert.Equal(measFerm.AbvPercent.Value, bothFerm.AbvPercent.Value);
+        Assert.True(bothFerm.IsAlcoholFromMeasuredFg);
+        var bothBasis = Assert.Single(both.Assumptions, a => a.ParameterName == "AbvBasis");
+        Assert.Equal(AssumptionSource.Derived, bothBasis.Source);
+        Assert.Contains(
+            "calculated OG",
+            bothBasis.ValueDescription,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.Contains(
+            "measured FG",
+            bothBasis.ValueDescription,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.DoesNotContain(
+            "measured OG",
+            bothBasis.ValueDescription,
+            StringComparison.OrdinalIgnoreCase
+        );
+
+        // 5. Direct CalculateFermentationAndAlcohol API: does not claim caller's OG is necessarily measured; preserves numeric results & ExplicitInput source
+        var directMeasured = this.calculator.CalculateFermentationAndAlcohol(
+            new FermentationAndAlcoholRequest(
+                OriginalGravitySg: 1.050m,
+                MeasuredFinalGravitySg: 1.010m
+            )
+        );
+        Assert.Equal(CalculationStatus.Success, directMeasured.Status);
+        Assert.Equal(5.32m, directMeasured.Data!.AbvPercent.Value);
+        Assert.True(directMeasured.Data.IsAlcoholFromMeasuredFg);
+        Assert.Equal(MetricStatus.Unavailable, directMeasured.Data.PredictedFinalGravitySg.Status);
+        Assert.Equal(1.010m, directMeasured.Data.MeasuredFinalGravitySg.Value);
+        var directMeasBasis = Assert.Single(
+            directMeasured.Assumptions,
+            a => a.ParameterName == "AbvBasis"
+        );
+        Assert.Equal(AssumptionSource.ExplicitInput, directMeasBasis.Source);
+        Assert.Contains(
+            "provided OG",
+            directMeasBasis.ValueDescription,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.Contains(
+            "measured FG",
+            directMeasBasis.ValueDescription,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.DoesNotContain(
+            "measured OG",
+            directMeasBasis.ValueDescription,
+            StringComparison.OrdinalIgnoreCase
+        );
+
+        var directPredicted = this.calculator.CalculateFermentationAndAlcohol(
+            new FermentationAndAlcoholRequest(
+                OriginalGravitySg: 1.050m,
+                YeastApparentAttenuationPercent: 78.0m
+            )
+        );
+        Assert.Equal(CalculationStatus.Success, directPredicted.Status);
+        Assert.False(directPredicted.Data!.IsAlcoholFromMeasuredFg);
+        var directPredBasis = Assert.Single(
+            directPredicted.Assumptions,
+            a => a.ParameterName == "AbvBasis"
+        );
+        Assert.Equal(AssumptionSource.Derived, directPredBasis.Source);
+        Assert.Contains(
+            "provided OG",
+            directPredBasis.ValueDescription,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.Contains(
+            "predicted FG",
+            directPredBasis.ValueDescription,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.DoesNotContain(
+            "measured OG",
+            directPredBasis.ValueDescription,
+            StringComparison.OrdinalIgnoreCase
+        );
+    }
 }

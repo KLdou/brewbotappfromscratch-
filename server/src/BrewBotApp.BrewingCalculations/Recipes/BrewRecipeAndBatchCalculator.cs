@@ -1676,6 +1676,11 @@ public sealed class BrewRecipeAndBatchCalculator : IBrewRecipeAndBatchCalculator
 
     public CalculationResult<FermentationAndAlcoholData> CalculateFermentationAndAlcohol(
         FermentationAndAlcoholRequest request
+    ) => this.CalculateFermentationAndAlcoholCore(request, ogIsCalculated: false);
+
+    private CalculationResult<FermentationAndAlcoholData> CalculateFermentationAndAlcoholCore(
+        FermentationAndAlcoholRequest request,
+        bool ogIsCalculated
     )
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -1960,13 +1965,16 @@ public sealed class BrewRecipeAndBatchCalculator : IBrewRecipeAndBatchCalculator
 
         formulas.Add(GravityMath.BallingAbvFormula);
         formulas.Add(asbcCaloriesFormula);
+        string ogLabel = ogIsCalculated ? "calculated OG" : "provided OG";
         assumptions.Add(
             new CalculationAssumption(
                 "AbvBasis",
                 isFromMeasuredFg
-                    ? "Calculated from measured OG and measured FG (ASBC Beer-6 / Balling)."
-                    : "Forecasted from OG and predicted FG derived from YeastApparentAttenuationPercent.",
-                isFromMeasuredFg ? AssumptionSource.ExplicitInput : AssumptionSource.Derived
+                    ? $"Calculated from {ogLabel} and measured FG (ASBC Beer-6 / Balling)."
+                    : $"Forecasted from {ogLabel} and predicted FG derived from YeastApparentAttenuationPercent.",
+                isFromMeasuredFg && !ogIsCalculated
+                    ? AssumptionSource.ExplicitInput
+                    : AssumptionSource.Derived
             )
         );
 
@@ -3975,13 +3983,14 @@ public sealed class BrewRecipeAndBatchCalculator : IBrewRecipeAndBatchCalculator
         CalculationResult<FermentationAndAlcoholData>? fermentationResult = null;
         if (ogResult.Data?.OriginalGravitySg.Value is decimal calculatedOgSg)
         {
-            fermentationResult = this.CalculateFermentationAndAlcohol(
+            fermentationResult = this.CalculateFermentationAndAlcoholCore(
                 new FermentationAndAlcoholRequest(
                     OriginalGravitySg: calculatedOgSg,
                     MeasuredFinalGravitySg: request.MeasuredFinalGravitySg,
                     MeasuredFinalGravityBrix: request.MeasuredFinalGravityBrix,
                     YeastApparentAttenuationPercent: request.YeastApparentAttenuationPercent
-                )
+                ),
+                ogIsCalculated: true
             );
 
             MergeDiagnosticsAndMetadata(
