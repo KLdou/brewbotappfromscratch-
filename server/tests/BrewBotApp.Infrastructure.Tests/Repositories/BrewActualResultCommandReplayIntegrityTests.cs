@@ -569,19 +569,7 @@ public sealed class BrewActualResultCommandReplayIntegrityTests
         );
         SeedStandardBrewFacts(session);
 
-        // Configure FG as Refractometer AlcoholPresent (creates alcohol-corrected SG with OriginalExtract dependency)
-        var fgSel = Assert.Single(session.Selections, s => s.Role == "FG");
-        var fgMeas = Assert.Single(session.Measurements, m => m.Id == fgSel.MeasurementId);
-        var fgRev = Assert.Single(
-            session.MeasurementRevisions,
-            r => r.Id == fgMeas.CurrentRevisionId
-        );
-        fgRev.Method = "Refractometer";
-        fgRev.RawValue = 6.2m;
-        fgRev.RawUnit = "Brix";
-        fgRev.FermentationContext = "AlcoholPresent";
-        fgRev.WortCorrectionFactor = 1.04m;
-
+        // Keep FG as standard Hydrometer (no OriginalExtract dependency) so OG SG boundary tests are genuinely independent.
         // Configure PreBoilGravity as Refractometer BeforeAlcohol (produces Calculated Brix output with matching DerivedExtractBrix)
         var preSel = Assert.Single(session.Selections, s => s.Role == "PreBoilGravity");
         var preMeas = Assert.Single(session.Measurements, m => m.Id == preSel.MeasurementId);
@@ -631,7 +619,6 @@ public sealed class BrewActualResultCommandReplayIntegrityTests
         await AssertDerivedTamperRejected("OG", JsonValue.Create("100.000001")); // > 100
         await AssertDerivedTamperRejected("OG", JsonValue.Create("12.3456789")); // 7th nonzero fractional digit
         await AssertDerivedTamperRejected("PostBoilVolume", JsonValue.Create("10")); // volume (ml) must be null
-        await AssertDerivedTamperRejected("FG", JsonValue.Create("6.2")); // alcohol-corrected SG with original extract dependency must be null
         await AssertDerivedTamperRejected("PreBoilGravity", JsonValue.Create("12.0")); // Brix output mismatch
         await AssertDerivedTamperRejected("PreBoilGravity", null); // eligible Brix output must match, not be null
 
@@ -709,6 +696,246 @@ public sealed class BrewActualResultCommandReplayIntegrityTests
             preCorr.CorrectedValue = origPreCorrVal;
         }
 
+        Assert.Equal(1, session.CommitCount);
+    }
+
+    [Fact]
+    public async Task RecalculateAsync_v2_replay_cross_checks_og_derived_extract_against_fg_original_extract_dependency()
+    {
+        var session = new BrewActualResultCommandTestSession();
+        var clock = new AdjustableTimeProvider(BaseNow);
+        session.Sessions.Add(
+            MakeSession(status: "Fermenting", concurrencyVersion: 4L, boilStepId: BoilStepId)
+        );
+        SeedStandardBrewFacts(session);
+
+        // Configure FG as Refractometer AlcoholPresent (links FG to OG revision + OriginalExtractBrix)
+        var fgSel = Assert.Single(session.Selections, s => s.Role == "FG");
+        var fgMeas = Assert.Single(session.Measurements, m => m.Id == fgSel.MeasurementId);
+        var fgRev = Assert.Single(
+            session.MeasurementRevisions,
+            r => r.Id == fgMeas.CurrentRevisionId
+        );
+        fgRev.Method = "Refractometer";
+        fgRev.RawValue = 6.2m;
+        fgRev.RawUnit = "Brix";
+        fgRev.FermentationContext = "AlcoholPresent";
+        fgRev.WortCorrectionFactor = 1.04m;
+
+        var repo = CreateRepo(session, clock: clock);
+        var cmd1 = PrepareRecalculate("linked-og-fg-1", SessionId, 4L);
+        var initial1 = await repo.RecalculateAsync(OwnerId, cmd1);
+        Assert.True(initial1.IsSuccess, $"Unexpected error: {initial1.Error}");
+
+        var og1 = Assert.Single(initial1.Value!.Snapshot.MeasurementInputs, m => m.Role == "OG");
+        var fg1 = Assert.Single(initial1.Value.Snapshot.MeasurementInputs, m => m.Role == "FG");
+        Assert.True(og1.CorrectionOutcome.DerivedExtractBrix.HasValue);
+        Assert.Equal(og1.MeasurementRevisionId, fg1.CorrectionOutcome.OriginalExtractRevisionId);
+        Assert.Equal(
+            og1.CorrectionOutcome.DerivedExtractBrix.Value,
+            fg1.CorrectionOutcome.OriginalExtractBrix
+        );
+
+        var auditMain = Assert.Single(
+            session.Audits,
+            a => a.OperationId == initial1.Value.OperationId && a.EntityKind == "BrewCalculation"
+        );
+        var validAuditJson = auditMain.Details!.RootElement.GetRawText();
+
+        async Task AssertDerivedTamperRejected(string role, JsonNode? value)
+        {
+            var root = JsonNode.Parse(validAuditJson)!.AsObject();
+            var target = root["measurementInputs"]!
+                .AsArray()
+                .Select(n => n!.AsObject())
+                .Single(o => o["role"]!.GetValue<string>() == role);
+            target["derivedExtractBrix"] = value;
+            auditMain.Details = JsonDocument.Parse(root.ToJsonString());
+
+            var res = await repo.RecalculateAsync(OwnerId, cmd1);
+            Assert.False(res.IsSuccess);
+            Assert.Equal(CommandFailureKind.InvalidData, res.Error?.Kind);
+            Assert.Equal("IdempotencyKey", res.Error?.Field);
+            Assert.Throws<ObjectDisposedException>(() =>
+                auditMain.Details!.RootElement.GetRawText()
+            );
+        }
+
+        // Alcohol-corrected SG with original extract dependency must have null derivedExtractBrix
+        await AssertDerivedTamperRejected("FG", JsonValue.Create("6.2"));
+
+        // Tampered differing or null OG derivedExtractBrix must fail against FG.OriginalExtractBrix
+        var perturbedOgBrix = (og1.CorrectionOutcome.DerivedExtractBrix.Value + 0.000001m).ToString(
+            System.Globalization.CultureInfo.InvariantCulture
+        );
+        await AssertDerivedTamperRejected("OG", JsonValue.Create("0"));
+        await AssertDerivedTamperRejected("OG", JsonValue.Create("100"));
+        await AssertDerivedTamperRejected("OG", JsonValue.Create(perturbedOgBrix));
+        await AssertDerivedTamperRejected("OG", null);
+
+        // Revision mismatch (FG row + audit both point to a different OG revision than the snapshot's OG)
+        var fgInputRow = Assert.Single(
+            session.CalculationMeasurementInputs,
+            mi => mi.CalculationId == initial1.Value.CalculationId && mi.Role == "FG"
+        );
+        var fgCorr = Assert.Single(
+            session.MeasurementCorrections,
+            c => c.Id == fgInputRow.CorrectionId
+        );
+        var origFgDepRevId = fgCorr.OriginalExtractRevisionId;
+        var mismatchedOgRevId = DeterministicGuid("rev-og-mismatched");
+        try
+        {
+            fgCorr.OriginalExtractRevisionId = mismatchedOgRevId;
+            var root = JsonNode.Parse(validAuditJson)!.AsObject();
+            var fgNode = root["measurementInputs"]!
+                .AsArray()
+                .Select(n => n!.AsObject())
+                .Single(o => o["role"]!.GetValue<string>() == "FG");
+            fgNode["originalExtractRevisionId"] = mismatchedOgRevId.ToString("D");
+            auditMain.Details = JsonDocument.Parse(root.ToJsonString());
+
+            var revMismatchRes = await repo.RecalculateAsync(OwnerId, cmd1);
+            Assert.False(revMismatchRes.IsSuccess);
+            Assert.Equal(CommandFailureKind.InvalidData, revMismatchRes.Error?.Kind);
+            Assert.Equal("IdempotencyKey", revMismatchRes.Error?.Field);
+            Assert.Throws<ObjectDisposedException>(() =>
+                auditMain.Details!.RootElement.GetRawText()
+            );
+        }
+        finally
+        {
+            fgCorr.OriginalExtractRevisionId = origFgDepRevId;
+        }
+
+        // Exact decimal equality with trailing zeroes on OG derivedExtractBrix succeeds
+        {
+            var root = JsonNode.Parse(validAuditJson)!.AsObject();
+            var ogNode = root["measurementInputs"]!
+                .AsArray()
+                .Select(n => n!.AsObject())
+                .Single(o => o["role"]!.GetValue<string>() == "OG");
+            var ogText = og1.CorrectionOutcome.DerivedExtractBrix.Value.ToString(
+                System.Globalization.CultureInfo.InvariantCulture
+            );
+            ogNode["derivedExtractBrix"] = ogText.Contains('.', StringComparison.Ordinal)
+                ? ogText + "000"
+                : ogText + ".000";
+            auditMain.Details = JsonDocument.Parse(root.ToJsonString());
+
+            var trailingZeroReplay = await repo.RecalculateAsync(OwnerId, cmd1);
+            Assert.True(
+                trailingZeroReplay.IsSuccess,
+                $"Expected trailing-zero exact match to succeed, got {trailingZeroReplay.Error}"
+            );
+            AssertDeepEqualExceptWasReplayed(initial1.Value, trailingZeroReplay.Value!);
+        }
+
+        // Valid historical replay succeeds even after live OG changes and a newer calculation commits
+        var ogSel = Assert.Single(session.Selections, s => s.Role == "OG");
+        var ogMeas = Assert.Single(session.Measurements, m => m.Id == ogSel.MeasurementId);
+        var newOgRevId = DeterministicGuid("rev-og-updated-live");
+        session.MeasurementRevisions.Add(
+            new MeasurementRevisionRow
+            {
+                Id = newOgRevId,
+                UserId = OwnerId,
+                BrewSessionId = SessionId,
+                MeasurementId = ogMeas.Id,
+                RevisionNumber = 2,
+                OperationId = DeterministicGuid("op-og-rev2"),
+                RawValue = 1.072m,
+                RawUnit = "SG",
+                Stage = "PostBoil",
+                Method = "Hydrometer",
+                TemperatureC = 20m,
+                CalibrationTemperatureC = 20m,
+                ObservedOn = DateOnly.FromDateTime(BoilStartUtc.UtcDateTime),
+                ObservedTimeZone = "UTC",
+                TimePrecision = "Date",
+                FermentationContext = "BeforeAlcohol",
+                IsVoid = false,
+                CreatedAt = BaseNow.AddMinutes(2),
+            }
+        );
+        ogMeas.CurrentRevisionId = newOgRevId;
+
+        clock.UtcNow = BaseNow.AddMinutes(5);
+        var cmd2 = PrepareRecalculate("linked-og-fg-2", SessionId, 5L);
+        var initial2 = await repo.RecalculateAsync(OwnerId, cmd2);
+        Assert.True(initial2.IsSuccess, $"Unexpected cmd2 error: {initial2.Error}");
+        Assert.Equal(2, session.CommitCount);
+
+        var forbiddenTablesAccessed = new List<Type>();
+        session.OnTableAccess = t =>
+        {
+            if (
+                t == typeof(BrewSessionRow)
+                || t == typeof(BrewMeasurementSelectionRow)
+                || t == typeof(BrewSessionStepRow)
+                || t == typeof(BrewIngredientUsageRow)
+            )
+            {
+                forbiddenTablesAccessed.Add(t);
+            }
+        };
+
+        auditMain.Details = JsonDocument.Parse(validAuditJson);
+        var replayAfterOgChange = await repo.RecalculateAsync(OwnerId, cmd1);
+        Assert.True(
+            replayAfterOgChange.IsSuccess,
+            $"Unexpected replay error after live OG change: {replayAfterOgChange.Error}"
+        );
+        Assert.Empty(forbiddenTablesAccessed);
+        AssertDeepEqualExceptWasReplayed(initial1.Value, replayAfterOgChange.Value!);
+        Assert.Equal(2, session.CommitCount);
+    }
+
+    [Fact]
+    public async Task RecalculateAsync_v2_replay_preserves_unavailable_fg_with_missing_original_extract()
+    {
+        var session = new BrewActualResultCommandTestSession();
+        session.Sessions.Add(
+            MakeSession(status: "Fermenting", concurrencyVersion: 4L, boilStepId: BoilStepId)
+        );
+        SeedStandardBrewFacts(session);
+
+        // Make OG Unavailable (Refractometer with RawUnit="SG" -> RefractometerRequiresRawBrix)
+        // so FG gets OriginalExtractRevisionId with null OriginalExtractBrix.
+        var ogSel = Assert.Single(session.Selections, s => s.Role == "OG");
+        var ogMeas = Assert.Single(session.Measurements, m => m.Id == ogSel.MeasurementId);
+        var ogRev = Assert.Single(
+            session.MeasurementRevisions,
+            r => r.Id == ogMeas.CurrentRevisionId
+        );
+        ogRev.Method = "Refractometer";
+        ogRev.RawUnit = "SG";
+
+        var fgSel = Assert.Single(session.Selections, s => s.Role == "FG");
+        var fgMeas = Assert.Single(session.Measurements, m => m.Id == fgSel.MeasurementId);
+        var fgRev = Assert.Single(
+            session.MeasurementRevisions,
+            r => r.Id == fgMeas.CurrentRevisionId
+        );
+        fgRev.Method = "Refractometer";
+        fgRev.RawValue = 6.2m;
+        fgRev.RawUnit = "Brix";
+        fgRev.FermentationContext = "AlcoholPresent";
+        fgRev.WortCorrectionFactor = 1.04m;
+
+        var repo = CreateRepo(session);
+        var cmd = PrepareRecalculate("unavail-fg-missing-og-extract", SessionId, 4L);
+        var initial = await repo.RecalculateAsync(OwnerId, cmd);
+        Assert.True(initial.IsSuccess, $"Unexpected error: {initial.Error}");
+
+        var fg = Assert.Single(initial.Value!.Snapshot.MeasurementInputs, m => m.Role == "FG");
+        Assert.Equal("Unavailable", fg.CorrectionOutcome.State);
+        Assert.Equal(ogRev.Id, fg.CorrectionOutcome.OriginalExtractRevisionId);
+        Assert.Null(fg.CorrectionOutcome.OriginalExtractBrix);
+
+        var replay = await repo.RecalculateAsync(OwnerId, cmd);
+        Assert.True(replay.IsSuccess, $"Unexpected replay error: {replay.Error}");
+        AssertDeepEqualExceptWasReplayed(initial.Value, replay.Value!);
         Assert.Equal(1, session.CommitCount);
     }
 

@@ -493,8 +493,51 @@ public sealed partial class BrewActualResultWriteRepository
             );
         }
 
+        if (
+            schemaVersion == BrewActualResultAuditSnapshots.CurrentSchemaVersion
+            && !HasConsistentOriginalExtractDependency(built)
+        )
+        {
+            return false;
+        }
+
         inputs = built.OrderBy(i => i.Role, StringComparer.Ordinal).ToArray();
         return true;
+    }
+
+    private static bool HasConsistentOriginalExtractDependency(
+        IReadOnlyList<BrewActualResultMeasurementInput> built
+    )
+    {
+        BrewActualResultMeasurementInput? fg = null;
+        BrewActualResultMeasurementInput? og = null;
+
+        foreach (var input in built)
+        {
+            if (string.Equals(input.Role, "FG", StringComparison.Ordinal))
+            {
+                fg = input;
+            }
+            else if (string.Equals(input.Role, "OG", StringComparison.Ordinal))
+            {
+                og = input;
+            }
+        }
+
+        if (
+            fg is null
+            || !fg.CorrectionOutcome.OriginalExtractRevisionId.HasValue
+            || !fg.CorrectionOutcome.OriginalExtractBrix.HasValue
+        )
+        {
+            return true;
+        }
+
+        return og is not null
+            && og.MeasurementRevisionId == fg.CorrectionOutcome.OriginalExtractRevisionId.Value
+            && og.CorrectionOutcome.DerivedExtractBrix.HasValue
+            && og.CorrectionOutcome.DerivedExtractBrix.Value
+                == fg.CorrectionOutcome.OriginalExtractBrix.Value;
     }
 
     private static bool DoesCorrectionRowMatchAuditOutcome(
