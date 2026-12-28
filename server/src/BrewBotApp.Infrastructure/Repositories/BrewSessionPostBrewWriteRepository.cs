@@ -220,6 +220,20 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
                     );
                 }
 
+                var effectiveEstimatedStart = completeStep.ActualStartAt ?? effectiveOccurredAt;
+                if (
+                    !completeStep.EstimatedStartAt.HasValue
+                    && completeStep.EstimatedEndAt.HasValue
+                    && completeStep.EstimatedEndAt.Value < effectiveEstimatedStart
+                )
+                {
+                    return await RollbackCleanAndFailAsync<TransitionBrewSessionStageResult>(
+                        transaction,
+                        new CommandError(CommandFailureKind.InvalidData, "EstimatedEndAt"),
+                        cancellationToken
+                    );
+                }
+
                 if (completeStep.ConcurrencyVersion == long.MaxValue)
                 {
                     return await RollbackCleanAndFailAsync<TransitionBrewSessionStageResult>(

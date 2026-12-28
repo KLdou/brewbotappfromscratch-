@@ -46,7 +46,9 @@
 | `fillEquipmentId` / `fillPlanEquipmentId` / `fillRole` | `string?` | Опциональное заполнение ёмкости (`fillRole` по умолчанию `"Fermenter"`, до `100` символов; `fillPlanEquipmentId` и `fillRole` требуют `fillEquipmentId`). |
 | `notes` | `string?` | Необязательный, до `4000` символов, без `\0`. |
 
-**Ошибки:** `AuthenticationRequired`, `PermissionDenied`, `InvalidRequest`, `NotFound`, `Conflict` (`ArchivedAt`, `Status`, `ExpectedSessionConcurrencyVersion`, `IdempotencyKey`, `FillEquipmentId`), а также ошибки целостности автопересчёта `ActualResult` (`InvalidData`, с полным откатом транзакции при затрагивании выбранного `BoilStepId`).
+При `completeStepId` отсутствующее `EstimatedStartAt` заполняется эффективным фактическим началом. Если сохранённое `EstimatedEndAt` раньше нового начала, запрос отклоняется с `InvalidData` (`Field = EstimatedEndAt`) до изменений; равные границы допустимы, сохранённый `EstimatedEndAt` не перезаписывается.
+
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied`, `InvalidRequest`, `NotFound`, `Conflict` (`ArchivedAt`, `Status`, `ExpectedSessionConcurrencyVersion`, `IdempotencyKey`, `FillEquipmentId`), а также `InvalidData` (`EstimatedEndAt` при противоречивой сохранённой оценке или ошибка целостности автопересчёта `ActualResult` с полным откатом транзакции при затрагивании выбранного `BoilStepId`).
 
 **Успешный ответ:** [`TransitionBrewSessionStageResult`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Results/TransitionBrewSessionStageResult.cs).
 `Warnings` содержит неблокирующие предупреждения (`EquipmentCurrentlyOccupied`, `EquipmentOperationalStatus`). При передаче `completeStepId` или `startStepId`, равного выбранному `BoilStepId` сессии, в той же транзакции автоматически пересчитывается `ActualResult` и обновляется `CurrentCalculationId` без повторного продвижения версии. Идемпотентный повтор возвращает сохранённый снимок без записи в БД и без повторного автопересчёта.

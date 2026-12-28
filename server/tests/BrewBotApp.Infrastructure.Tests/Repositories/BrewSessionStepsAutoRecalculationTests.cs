@@ -446,6 +446,177 @@ public sealed class BrewSessionStepsAutoRecalculationTests
     }
 
     [Fact]
+    public async Task CompleteStep_rejects_only_a_newly_inverted_estimated_interval_and_allows_equality()
+    {
+        var effectiveStart = baseNow.AddHours(-1);
+        var invertedSession = CreateStandardSession(
+            status: "Brewing",
+            concurrencyVersion: 1L,
+            boilStepId: null
+        );
+        var invertedStep = CreateStep(
+            mashStepId,
+            planMashStepId,
+            "Mash",
+            position: 0,
+            status: "Active",
+            concurrencyVersion: 1L,
+            actualStartAt: effectiveStart
+        );
+        invertedStep.EstimatedStartAt = null;
+        invertedStep.EstimatedEndAt = effectiveStart.AddMinutes(-10);
+        invertedSession.Steps.Add(invertedStep);
+
+        var invertedRepo = CreateRealRepo(invertedSession);
+        var invertedCommands = CreateStepCommands(invertedRepo);
+        var invalid = await invertedCommands.CompleteStepAsync(
+            new CompleteBrewSessionStepCommand(
+                "steps-new-inverted-estimate",
+                sessionId,
+                mashStepId,
+                1L,
+                1L,
+                effectiveStart.AddMinutes(10)
+            )
+        );
+
+        Assert.Equal(CommandFailureKind.InvalidData, invalid.Error?.Kind);
+        Assert.Equal("EstimatedEndAt", invalid.Error?.Field);
+        Assert.Equal(0, invertedSession.FlushCount);
+        Assert.Equal(0, invertedSession.CommitCount);
+        Assert.Equal(1, invertedSession.RollbackCount);
+        Assert.Equal(1L, invertedSession.Sessions[0].ConcurrencyVersion);
+        Assert.Equal("Active", invertedStep.Status);
+        Assert.Equal(effectiveStart, invertedStep.ActualStartAt);
+        Assert.Null(invertedStep.ActualEndAt);
+        Assert.Null(invertedStep.EstimatedStartAt);
+        Assert.Equal(effectiveStart.AddMinutes(-10), invertedStep.EstimatedEndAt);
+        Assert.Empty(invertedSession.Operations);
+        Assert.Empty(invertedSession.Audits);
+
+        var equalSession = CreateStandardSession(
+            status: "Brewing",
+            concurrencyVersion: 1L,
+            boilStepId: null
+        );
+        var equalStep = CreateStep(
+            mashStepId,
+            planMashStepId,
+            "Mash",
+            position: 0,
+            status: "Active",
+            concurrencyVersion: 1L,
+            actualStartAt: effectiveStart
+        );
+        equalStep.EstimatedStartAt = null;
+        equalStep.EstimatedEndAt = effectiveStart;
+        equalSession.Steps.Add(equalStep);
+        var equalResult = await CreateStepCommands(CreateRealRepo(equalSession))
+            .CompleteStepAsync(
+                new CompleteBrewSessionStepCommand(
+                    "steps-equal-estimate",
+                    sessionId,
+                    mashStepId,
+                    1L,
+                    1L,
+                    effectiveStart
+                )
+            );
+
+        Assert.True(equalResult.IsSuccess, $"Equality should remain valid: {equalResult.Error}");
+        Assert.Equal(effectiveStart, equalResult.Value!.UpdatedStep.EstimatedStartAt);
+        Assert.Equal(effectiveStart, equalResult.Value.UpdatedStep.EstimatedEndAt);
+    }
+
+    [Fact]
+    public async Task ReportTemperatureReached_rejects_newly_inverted_estimated_interval_but_allows_equality()
+    {
+        var effectiveStart = baseNow.AddHours(-1);
+        var invalidSession = CreateStandardSession(
+            status: "Brewing",
+            concurrencyVersion: 1L,
+            boilStepId: null
+        );
+        var invalidStep = CreateStep(
+            mashStepId,
+            planMashStepId,
+            "Mash",
+            position: 0,
+            status: "Active",
+            concurrencyVersion: 1L,
+            actualStartAt: effectiveStart
+        );
+        invalidStep.EstimatedStartAt = null;
+        invalidStep.EstimatedEndAt = effectiveStart.AddMinutes(-10);
+        invalidSession.Steps.Add(invalidStep);
+        var invalidCommands = CreateStepCommands(CreateRealRepo(invalidSession));
+        var rejected = await invalidCommands.ReportTemperatureReachedAsync(
+            new ReportBrewTemperatureReachedCommand(
+                "steps-temp-new-inverted-estimate",
+                sessionId,
+                mashStepId,
+                1L,
+                1L,
+                effectiveStart,
+                ReportedTemperatureC: 100m,
+                AutoStartNextStep: false
+            )
+        );
+
+        Assert.Equal(CommandFailureKind.InvalidData, rejected.Error?.Kind);
+        Assert.Equal("EstimatedEndAt", rejected.Error?.Field);
+        Assert.Equal(0, invalidSession.FlushCount);
+        Assert.Equal(0, invalidSession.CommitCount);
+        Assert.Equal(1, invalidSession.RollbackCount);
+        Assert.Equal(1L, invalidSession.Sessions[0].ConcurrencyVersion);
+        Assert.Equal("Active", invalidStep.Status);
+        Assert.Equal(effectiveStart, invalidStep.ActualStartAt);
+        Assert.Null(invalidStep.ActualEndAt);
+        Assert.Null(invalidStep.EstimatedStartAt);
+        Assert.Equal(effectiveStart.AddMinutes(-10), invalidStep.EstimatedEndAt);
+        Assert.Empty(invalidSession.Operations);
+        Assert.Empty(invalidSession.Audits);
+        Assert.Empty(invalidSession.Events);
+
+        var equalSession = CreateStandardSession(
+            status: "Brewing",
+            concurrencyVersion: 1L,
+            boilStepId: null
+        );
+        var equalStep = CreateStep(
+            mashStepId,
+            planMashStepId,
+            "Mash",
+            position: 0,
+            status: "Active",
+            concurrencyVersion: 1L,
+            actualStartAt: effectiveStart
+        );
+        equalStep.EstimatedStartAt = null;
+        equalStep.EstimatedEndAt = effectiveStart;
+        equalSession.Steps.Add(equalStep);
+        var accepted = await CreateStepCommands(CreateRealRepo(equalSession))
+            .ReportTemperatureReachedAsync(
+                new ReportBrewTemperatureReachedCommand(
+                    "steps-temp-equal-estimate",
+                    sessionId,
+                    mashStepId,
+                    1L,
+                    1L,
+                    effectiveStart,
+                    ReportedTemperatureC: 100m,
+                    AutoStartNextStep: false
+                )
+            );
+
+        Assert.True(accepted.IsSuccess, $"Equality should remain valid: {accepted.Error}");
+        Assert.Equal(mashStepId, accepted.Value!.UpdatedStep.StepId);
+        Assert.Equal("Completed", accepted.Value.UpdatedStep.Status);
+        Assert.Equal(effectiveStart, accepted.Value.UpdatedStep.EstimatedStartAt);
+        Assert.Equal(effectiveStart, accepted.Value.UpdatedStep.EstimatedEndAt);
+    }
+
+    [Fact]
     public async Task ReportTemperatureReachedAsync_only_recalculates_when_AutoStartNextStep_starts_selected_boil_step()
     {
         // 1. AutoStartNextStep = false (even when next sibling is BoilStep) -> 0 new calcs

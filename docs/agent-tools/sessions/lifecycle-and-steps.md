@@ -187,7 +187,9 @@
 | `actualStartAt` | `string?` (`DateTimeOffset`) | Необязательный (не `default`, диапазон UTC `1970-01-01..2999-12-31`; используется, если шаг ещё был `Pending` и не имел `ActualStartAt`; на уже `Active` шаге игнорируется, но остаётся частью хэша запроса для replay). |
 | `notes` | `string?` | Необязательный, до `4000` символов, без `\0`. Непустое значение перезаписывает `Notes` шага; `null`/пробелы оставляют существующее значение без изменений. |
 
-**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `BrewSessionId`, `StepId`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `OccurredAt`, `ActualStartAt`, `Notes`), `NotFound` (`BrewSessionId`, `StepId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`).
+**Оценка времени:** при завершении отсутствующее `EstimatedStartAt` заполняется эффективным фактическим началом. Если сохранённый `EstimatedEndAt` оказался раньше этого нового начала, команда возвращает `InvalidData` (`Field = EstimatedEndAt`) без изменения данных; равные границы допустимы, сохранённый `EstimatedEndAt` не перезаписывается.
+
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `BrewSessionId`, `StepId`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `OccurredAt`, `ActualStartAt`, `Notes`), `NotFound` (`BrewSessionId`, `StepId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`, `EstimatedEndAt`).
 
 **Успешный ответ:** [`BrewSessionStepTransitionResult`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Results/BrewSessionStepTransitionResult.cs).
 
@@ -223,7 +225,9 @@
 | `autoStartNextStep` | `bool` | Необязательный, по умолчанию `true`. |
 | `notes` | `string?` | Необязательный, до `4000` символов, без `\0`. Непустое значение перезаписывает `Notes` шага; `null`/пробелы оставляют существующее значение без изменений. |
 
-**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `BrewSessionId`, `StepId`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `ReachedAt`, `ReportedTemperatureC`, `Notes`), `NotFound` (`BrewSessionId`, `StepId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`).
+**Оценка времени:** при завершении отсутствующее `EstimatedStartAt` заполняется эффективным фактическим началом. Если сохранённый `EstimatedEndAt` раньше этого нового начала, команда возвращает `InvalidData` (`Field = EstimatedEndAt`) без изменения данных; равные границы допустимы, сохранённый `EstimatedEndAt` не перезаписывается.
+
+**Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `BrewSessionId`, `StepId`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `ReachedAt`, `ReportedTemperatureC`, `Notes`), `NotFound` (`BrewSessionId`, `StepId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`, `EstimatedEndAt`).
 
 **Успешный ответ:** [`BrewSessionStepTransitionResult`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Results/BrewSessionStepTransitionResult.cs):
 `StartedNextStep` содержит следующий переведённый в `Active` шаг (если `autoStartNextStep == true` и такой шаг есть), а `Events` содержит `TemperatureReached` и (при автостарте) `StepStarted`.

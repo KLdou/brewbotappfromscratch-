@@ -22,6 +22,14 @@ namespace BrewBotApp.Infrastructure.Repositories;
 
 public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteRepository
 {
+    private static bool HasNewlyInvertedEstimatedInterval(
+        BrewSessionStepRow step,
+        DateTimeOffset effectiveStart
+    ) =>
+        !step.EstimatedStartAt.HasValue
+        && step.EstimatedEndAt.HasValue
+        && step.EstimatedEndAt.Value < effectiveStart;
+
     public async Task<CommandResult<BrewSessionStepTransitionResult>> StartStepAsync(
         Guid ownerId,
         PreparedStartBrewSessionStep command,
@@ -211,6 +219,15 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
             );
         }
 
+        if (HasNewlyInvertedEstimatedInterval(targetStep, effectiveStart))
+        {
+            return await RollbackCleanAndFailAsync<BrewSessionStepTransitionResult>(
+                transaction,
+                new CommandError(CommandFailureKind.InvalidData, "EstimatedEndAt"),
+                cancellationToken
+            );
+        }
+
         var planStepMap = await this.LoadPlanStepTargetMapAsync(
             ownerId,
             sessionRow.BrewPlanId,
@@ -333,6 +350,16 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
             );
         }
 
+        var effectiveActualStart = targetStep.ActualStartAt ?? reachedAt;
+        if (HasNewlyInvertedEstimatedInterval(targetStep, effectiveActualStart))
+        {
+            return await RollbackCleanAndFailAsync<BrewSessionStepTransitionResult>(
+                transaction,
+                new CommandError(CommandFailureKind.InvalidData, "EstimatedEndAt"),
+                cancellationToken
+            );
+        }
+
         var planStepMap = await this.LoadPlanStepTargetMapAsync(
             ownerId,
             sessionRow.BrewPlanId,
@@ -341,7 +368,6 @@ public sealed partial class BrewSessionWriteRepository : IBrewSessionWriteReposi
         );
 
         var operationId = Guid.NewGuid();
-        var effectiveActualStart = targetStep.ActualStartAt ?? reachedAt;
         var plannedMutations = new List<StepMutation>
         {
             new(
