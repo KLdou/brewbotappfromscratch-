@@ -1467,6 +1467,134 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         Assert.False(nmDenied.IsSuccess);
         Assert.Equal(CommandFailureKind.PermissionDenied, nmDenied.Error!.Kind);
 
+        // --- 3b. Correction expiry during EfUnitOfWork implicit final flush (#56.2) -> Conflict, CommitCount==0 ---
+        var (probeCorrSession, _, _, _, _) = Create100gDecisionSession();
+        var probeCorrCtx = new TestUsageConfirmationContext();
+        var probeCorrClock = new MutableTimeProvider(baseNow);
+        using var probeCorrDb = CreateDummyDbContext(baseNow);
+        var probeCorrRepo = CreateRecordImpactRepo(
+            probeCorrSession,
+            probeCorrDb,
+            probeCorrCtx,
+            probeCorrClock
+        );
+        var probeInit = await probeCorrRepo.RecordIngredientUsageAsync(
+            ownerId,
+            CreateRecordCmd(
+                "corr-ef-init-probe",
+                1L,
+                "Tracked",
+                package1Id,
+                amount: 20m,
+                alphaAcid: 12m,
+                occurredAt: boilStart
+            )
+        );
+        var probeFlushesAfterInit = probeCorrSession.FlushCount;
+        var probeCorrCmd = CreateCorrectCmd(
+            "corr-ef-flush-exp",
+            probeInit.Value!.Usage!.UsageId,
+            2L,
+            newAmount: 70m
+        ) with
+        {
+            ConfirmCrossPlanReservationImpact = true,
+            ConfirmSiblingReservationImpact = true,
+        };
+        var probeCorrPrev = (await probeCorrRepo.CorrectIngredientUsageAsync(ownerId, probeCorrCmd))
+            .Value!
+            .ReservationImpactPreview!;
+        probeCorrCtx.Current = new BrewSessionUsageConfirmation(
+            ownerId,
+            "CorrectBrewIngredientUsage",
+            "corr-ef-flush-exp",
+            sessionId,
+            probeCorrPrev.PreviewHash,
+            probeCorrPrev.IssuedAtUtc,
+            probeCorrPrev.ExpiresAtUtc,
+            baseNow,
+            null,
+            Enumerable.Repeat((byte)0x52, 32).ToArray()
+        );
+        var probeCorrCommitted = await probeCorrRepo.CorrectIngredientUsageAsync(
+            ownerId,
+            probeCorrCmd with
+            {
+                ConfirmedPreviewHash = probeCorrPrev.PreviewHash,
+            }
+        );
+        Assert.True(probeCorrCommitted.IsSuccess);
+        var corrFinalFlushIndex = probeCorrSession.FlushCount;
+
+        var (expCorrSession, _, _, _, _) = Create100gDecisionSession();
+        var expCorrCtx = new TestUsageConfirmationContext();
+        var expCorrClock = new MutableTimeProvider(baseNow);
+        using var expCorrDb = CreateDummyDbContext(baseNow);
+        var expCorrRepo = CreateRecordImpactRepo(
+            expCorrSession,
+            expCorrDb,
+            expCorrCtx,
+            expCorrClock
+        );
+        var expInit = await expCorrRepo.RecordIngredientUsageAsync(
+            ownerId,
+            CreateRecordCmd(
+                "corr-ef-init-exp",
+                1L,
+                "Tracked",
+                package1Id,
+                amount: 20m,
+                alphaAcid: 12m,
+                occurredAt: boilStart
+            )
+        );
+        Assert.Equal(probeFlushesAfterInit, expCorrSession.FlushCount);
+        var commitsAfterInit = expCorrSession.CommitCount;
+        var expCorrCmd = CreateCorrectCmd(
+            "corr-ef-flush-exp",
+            expInit.Value!.Usage!.UsageId,
+            2L,
+            newAmount: 70m
+        ) with
+        {
+            ConfirmCrossPlanReservationImpact = true,
+            ConfirmSiblingReservationImpact = true,
+        };
+        var expCorrPrev = (await expCorrRepo.CorrectIngredientUsageAsync(ownerId, expCorrCmd))
+            .Value!
+            .ReservationImpactPreview!;
+        expCorrSession.OnFlush = count =>
+        {
+            if (count == corrFinalFlushIndex)
+            {
+                expCorrClock.Now = expCorrPrev.ExpiresAtUtc;
+            }
+        };
+        expCorrCtx.Current = new BrewSessionUsageConfirmation(
+            ownerId,
+            "CorrectBrewIngredientUsage",
+            "corr-ef-flush-exp",
+            sessionId,
+            expCorrPrev.PreviewHash,
+            expCorrPrev.IssuedAtUtc,
+            expCorrPrev.ExpiresAtUtc,
+            baseNow,
+            null,
+            Enumerable.Repeat((byte)0x52, 32).ToArray()
+        );
+        var expCorrRes = await expCorrRepo.CorrectIngredientUsageAsync(
+            ownerId,
+            expCorrCmd with
+            {
+                ConfirmedPreviewHash = expCorrPrev.PreviewHash,
+            }
+        );
+        Assert.False(expCorrRes.IsSuccess);
+        Assert.Equal(CommandFailureKind.Conflict, expCorrRes.Error!.Kind);
+        Assert.Equal("ConfirmedPreviewHash", expCorrRes.Error.Field);
+        Assert.Equal(corrFinalFlushIndex, expCorrSession.FlushCount);
+        Assert.Equal(commitsAfterInit, expCorrSession.CommitCount);
+
         // --- 4. Inconsistent allocations fail closed (InvalidData, zero writes) ---
         foreach (
             var badKind in new[]

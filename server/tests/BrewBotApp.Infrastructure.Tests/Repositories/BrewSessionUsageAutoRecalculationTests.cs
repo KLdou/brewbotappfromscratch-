@@ -1361,6 +1361,7 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         public bool HasPendingChanges => this.TrackedContext?.ChangeTracker.HasChanges() == true;
         public int BeginCount { get; private set; }
         public int FlushCount { get; private set; }
+        public Action<int>? OnFlush { get; set; }
         public int CommitCount { get; private set; }
         public int RollbackCount { get; private set; }
         public UsageDurableSnapshot? TentativeSnapshot { get; private set; }
@@ -1734,6 +1735,7 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             this.FlushCount++;
+            this.OnFlush?.Invoke(this.FlushCount);
             foreach (var audit in this.Audits)
             {
                 if (!this.capturedAuditJson.ContainsKey(audit.Id) && audit.Details is not null)

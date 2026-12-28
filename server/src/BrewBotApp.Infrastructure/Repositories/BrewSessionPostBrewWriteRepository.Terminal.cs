@@ -951,7 +951,21 @@ public sealed partial class BrewSessionPostBrewWriteRepository
             );
         }
 
-        await transaction.CommitAsync(cancellationToken);
+        if (
+            !await transaction.TryCommitBeforeAsync(
+                verifiedConfirmation.ExpiresAtUtc,
+                this.timeProvider,
+                cancellationToken
+            )
+        )
+        {
+            this.DetachIfTracked(auditRow);
+            this.DetachIfTracked(eventRow);
+            return CommandResult<CancelBrewSessionResult>.Failure(
+                new CommandError(CommandFailureKind.Conflict, "ConfirmedPreviewHash")
+            );
+        }
+
         this.DetachIfTracked(auditRow);
         this.DetachIfTracked(eventRow);
 

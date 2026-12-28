@@ -480,6 +480,19 @@ public sealed partial class BrewSessionUsageWriteRepository
                 await transaction.DisposeAsync();
                 return new CommandError(CommandFailureKind.Conflict, "ConfirmedPreviewHash");
             }
+
+            if (
+                !await transaction.TryCommitBeforeAsync(
+                    expiresAt,
+                    this.timeProvider,
+                    cancellationToken
+                )
+            )
+            {
+                return new CommandError(CommandFailureKind.Conflict, "ConfirmedPreviewHash");
+            }
+
+            return null;
         }
 
         await transaction.CommitAsync(cancellationToken);

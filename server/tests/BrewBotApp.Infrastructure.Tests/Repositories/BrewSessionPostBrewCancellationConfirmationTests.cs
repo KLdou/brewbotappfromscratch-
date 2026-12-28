@@ -854,6 +854,284 @@ public sealed class BrewSessionPostBrewCancellationConfirmationTests
         Assert.Equal("Brewing", uow.Sessions[0].Status);
     }
 
+    [Fact]
+    public async Task CancelSessionAsync_with_real_EfUnitOfWork_aborts_before_provider_commit_when_clock_expires_during_implicit_final_flush()
+    {
+        var clock = new MutableTimeProvider(fixedNow);
+        var session = new CancelEfUnitOfWorkSession();
+        SeedSessionData(session);
+        var ctx = new MutableConfirmationContext();
+        using var db = CreateDummyDbContext(fixedNow);
+
+        var previewUow = new EfUnitOfWork(session, clock);
+        var previewRepo = new BrewSessionPostBrewWriteRepository(
+            previewUow,
+            db,
+            new NoOpAutoRecalculator(),
+            clock,
+            ctx
+        );
+        var preview = await previewRepo.CancelSessionAsync(
+            ownerId,
+            new PreparedCancelBrewSession(
+                "k-prev-ef-flush",
+                hashA,
+                sessionId,
+                1L,
+                ConfirmCancellation: false,
+                CancelledAt: fixedNow,
+                Reason: "EF implicit flush expiry",
+                Notes: null
+            )
+        );
+        Assert.True(preview.IsSuccess);
+        var meta = preview.Value!.CancellationPreview!;
+
+        // Advance clock to exact expiry ONLY during the 2nd flush (the implicit final flush inside EfUnitOfWork commit).
+        session.ResetCounters();
+        session.OnFlush = flushNum =>
+        {
+            if (flushNum == 2)
+            {
+                clock.UtcNow = meta.ExpiresAtUtc;
+            }
+        };
+
+        var confirmUow = new EfUnitOfWork(session, clock);
+        ctx.Current = new BrewSessionCancellationConfirmation(
+            ownerId,
+            "BrewSessionCancel",
+            "k-conf-ef-flush",
+            sessionId,
+            meta.PreviewHash,
+            meta.IssuedAtUtc,
+            meta.ExpiresAtUtc,
+            fixedNow,
+            SourceMessageId: null,
+            CallbackDigest: Enumerable.Repeat((byte)0x77, 32).ToArray()
+        );
+        var confirmRepo = new BrewSessionPostBrewWriteRepository(
+            confirmUow,
+            db,
+            new NoOpAutoRecalculator(),
+            clock,
+            ctx
+        );
+
+        var confirm = await confirmRepo.CancelSessionAsync(
+            ownerId,
+            new PreparedCancelBrewSession(
+                "k-conf-ef-flush",
+                hashB,
+                sessionId,
+                1L,
+                ConfirmCancellation: true,
+                CancelledAt: fixedNow,
+                Reason: "EF implicit flush expiry",
+                Notes: null,
+                ConfirmedPreviewHash: meta.PreviewHash
+            )
+        );
+
+        Assert.False(confirm.IsSuccess);
+        Assert.Equal(CommandFailureKind.Conflict, confirm.Error!.Kind);
+        Assert.Equal("ConfirmedPreviewHash", confirm.Error.Field);
+        Assert.Equal(2, session.FlushCount);
+        Assert.Equal(0, session.CommitCount);
+        Assert.Equal(1, session.RollbackCount);
+        Assert.Equal(1, session.DisposeTransactionCount);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => confirmUow.SaveChangesAsync());
+    }
+
+    private static void SeedSessionData(CancelEfUnitOfWorkSession session)
+    {
+        session.Plans.Add(
+            new BrewPlanRow
+            {
+                Id = planId,
+                UserId = ownerId,
+                SourceRecipeVersionId = Guid.NewGuid(),
+                SourceRecipeName = "Czech Pilsner",
+                Name = "Pilsner Plan",
+                Status = "Started",
+                SchedulePrecision = "Unscheduled",
+                CurrentRevisionId = revisionId,
+                FrozenRevisionId = revisionId,
+                FrozenAt = t0,
+                CreatedAt = t0,
+                UpdatedAt = t0,
+                ConcurrencyVersion = 2L,
+            }
+        );
+        session.Sessions.Add(
+            new BrewSessionRow
+            {
+                Id = sessionId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = revisionId,
+                Status = "Brewing",
+                StartedAt = t0,
+                CreatedAt = t0,
+                UpdatedAt = t0,
+                ConcurrencyVersion = 1L,
+            }
+        );
+        session.Reservations.Add(
+            new InventoryReservationRow
+            {
+                Id = reservationId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = revisionId,
+                PlanIngredientId = planIngId,
+                RequiredAmount = 5000m,
+                RequiredUnit = "g",
+                FulfilledAmount = 4800m,
+                ReservedAmount = 200m,
+                Status = "Active",
+                CreatedAt = t0,
+                UpdatedAt = t0,
+                ConcurrencyVersion = 1L,
+            }
+        );
+    }
+
+    private sealed class CancelEfUnitOfWorkSession : IUnitOfWorkSession
+    {
+        public List<DomainOperationRow> Operations { get; } = [];
+        public List<DomainAuditRow> Audits { get; } = [];
+        public List<BrewPlanRow> Plans { get; } = [];
+        public List<BrewSessionRow> Sessions { get; } = [];
+        public List<EquipmentRow> Equipment { get; } = [];
+        public List<BrewEquipmentUseRow> EquipmentUses { get; } = [];
+        public List<BrewEventRow> Events { get; } = [];
+        public List<BrewIngredientUsageRow> Usages { get; } = [];
+        public List<BrewUsageRevisionRow> UsageRevisions { get; } = [];
+        public List<InventoryReservationRow> Reservations { get; } = [];
+        public List<ReservationEventRow> ReservationEvents { get; } = [];
+        public List<ConversationMessageRow> Messages { get; } = [];
+
+        public Action<int>? OnFlush { get; set; }
+        public int FlushCount { get; private set; }
+        public int CommitCount { get; private set; }
+        public int RollbackCount { get; private set; }
+        public int DisposeTransactionCount { get; private set; }
+        public bool HasQueryFault => false;
+        public bool HasPendingChanges => false;
+
+        public void ResetCounters()
+        {
+            this.FlushCount = 0;
+            this.CommitCount = 0;
+            this.RollbackCount = 0;
+            this.DisposeTransactionCount = 0;
+        }
+
+        public IRepository<T> GetRepository<T>()
+            where T : class => throw new NotSupportedException();
+
+        public IQueryable<TEntity> GetTable<TEntity>()
+            where TEntity : class
+        {
+            object table = typeof(TEntity) switch
+            {
+                var t when t == typeof(DomainOperationRow) => this.Operations,
+                var t when t == typeof(DomainAuditRow) => this.Audits,
+                var t when t == typeof(BrewPlanRow) => this.Plans,
+                var t when t == typeof(BrewSessionRow) => this.Sessions,
+                var t when t == typeof(EquipmentRow) => this.Equipment,
+                var t when t == typeof(BrewEquipmentUseRow) => this.EquipmentUses,
+                var t when t == typeof(BrewEventRow) => this.Events,
+                var t when t == typeof(BrewIngredientUsageRow) => this.Usages,
+                var t when t == typeof(BrewUsageRevisionRow) => this.UsageRevisions,
+                var t when t == typeof(InventoryReservationRow) => this.Reservations,
+                var t when t == typeof(ReservationEventRow) => this.ReservationEvents,
+                var t when t == typeof(ConversationMessageRow) => this.Messages,
+                _ => throw new NotSupportedException($"Unexpected entity {typeof(TEntity).Name}"),
+            };
+            return new TestAsyncEnumerable<TEntity>((IEnumerable<TEntity>)table);
+        }
+
+        public void Add<TEntity>(TEntity entity)
+            where TEntity : class
+        {
+            switch (entity)
+            {
+                case DomainOperationRow op:
+                    this.Operations.Add(op);
+                    break;
+                case DomainAuditRow audit:
+                    this.Audits.Add(
+                        new DomainAuditRow
+                        {
+                            Id = audit.Id,
+                            UserId = audit.UserId,
+                            OperationId = audit.OperationId,
+                            EntityKind = audit.EntityKind,
+                            EntityId = audit.EntityId,
+                            Action = audit.Action,
+                            Details = audit.Details is null
+                                ? null
+                                : JsonDocument.Parse(audit.Details.RootElement.GetRawText()),
+                            CreatedAt = audit.CreatedAt,
+                        }
+                    );
+                    break;
+                case BrewEventRow ev:
+                    this.Events.Add(ev);
+                    break;
+                case ReservationEventRow resEv:
+                    this.ReservationEvents.Add(resEv);
+                    break;
+            }
+        }
+
+        public void AddRange<TEntity>(IReadOnlyCollection<TEntity> entities)
+            where TEntity : class
+        {
+            foreach (var e in entities)
+            {
+                this.Add(e);
+            }
+        }
+
+        public void Remove<TEntity>(TEntity entity)
+            where TEntity : class { }
+
+        public void RemoveRange<TEntity>(IReadOnlyCollection<TEntity> entities)
+            where TEntity : class { }
+
+        public Task BeginAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task FlushAsync(CancellationToken cancellationToken)
+        {
+            this.FlushCount++;
+            this.OnFlush?.Invoke(this.FlushCount);
+            return Task.CompletedTask;
+        }
+
+        public Task CommitAsync(CancellationToken cancellationToken)
+        {
+            this.CommitCount++;
+            return Task.CompletedTask;
+        }
+
+        public Task RollbackAsync(CancellationToken cancellationToken)
+        {
+            this.RollbackCount++;
+            return Task.CompletedTask;
+        }
+
+        public Task DisposeTransactionAsync(CancellationToken cancellationToken)
+        {
+            this.DisposeTransactionCount++;
+            return Task.CompletedTask;
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
     private static void SeedActiveSessionAndReservation(CancelConfirmationUnitOfWork uow)
     {
         uow.Plans.Add(

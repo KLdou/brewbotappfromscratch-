@@ -725,6 +725,101 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         Assert.True(sessionExp.FlushCount >= 1);
     }
 
+    [Fact]
+    public async Task Record_impact_aborts_before_provider_commit_when_clock_expires_during_implicit_final_flush()
+    {
+        var (session, _, _, _, _) = Create100gDecisionSession();
+        var confirmCtx = new TestUsageConfirmationContext();
+        var clock = new MutableTimeProvider(baseNow);
+        using var db = CreateDummyDbContext(baseNow);
+        var repo = CreateRecordImpactRepo(session, db, confirmCtx, clock);
+        var cmd = CreateRecordCmd(
+            "rec-ef-final-flush-exp",
+            1L,
+            "Tracked",
+            package1Id,
+            amount: 70m,
+            alphaAcid: 12m,
+            occurredAt: boilStart
+        ) with
+        {
+            ConfirmCrossPlanReservationImpact = true,
+            ConfirmSiblingReservationImpact = true,
+        };
+
+        var preview = (await repo.RecordIngredientUsageAsync(ownerId, cmd))
+            .Value!
+            .ReservationImpactPreview!;
+
+        // RecordIngredientUsageAsync performs 2 explicit SaveChangesAsync flushes (+1 recalc flush) before
+        // EfUnitOfWork.TryCommitBeforeAsync performs the final implicit flush. Expire on that final flush!
+        var flushesBeforeCommit = 0;
+        var probeSession = Create100gDecisionSession().Session;
+        var probeCtx = new TestUsageConfirmationContext();
+        var probeClock = new MutableTimeProvider(baseNow);
+        using var probeDb = CreateDummyDbContext(baseNow);
+        var probeRepo = CreateRecordImpactRepo(probeSession, probeDb, probeCtx, probeClock);
+        var probePreview = (await probeRepo.RecordIngredientUsageAsync(ownerId, cmd))
+            .Value!
+            .ReservationImpactPreview!;
+        probeCtx.Current = new BrewSessionUsageConfirmation(
+            ownerId,
+            "RecordBrewIngredientUsage",
+            "rec-ef-final-flush-exp",
+            sessionId,
+            probePreview.PreviewHash,
+            probePreview.IssuedAtUtc,
+            probePreview.ExpiresAtUtc,
+            baseNow,
+            null,
+            Enumerable.Repeat((byte)0x51, 32).ToArray()
+        );
+        var probeRes = await probeRepo.RecordIngredientUsageAsync(
+            ownerId,
+            cmd with
+            {
+                ConfirmedPreviewHash = probePreview.PreviewHash,
+            }
+        );
+        Assert.True(probeRes.IsSuccess);
+        flushesBeforeCommit = probeSession.FlushCount;
+
+        // Now expire ONLY on the exact final implicit flush (flushesBeforeCommit) of a fresh confirmed run.
+        session.OnFlush = count =>
+        {
+            if (count == flushesBeforeCommit)
+            {
+                clock.Now = preview.ExpiresAtUtc;
+            }
+        };
+        confirmCtx.Current = new BrewSessionUsageConfirmation(
+            ownerId,
+            "RecordBrewIngredientUsage",
+            "rec-ef-final-flush-exp",
+            sessionId,
+            preview.PreviewHash,
+            preview.IssuedAtUtc,
+            preview.ExpiresAtUtc,
+            baseNow,
+            null,
+            Enumerable.Repeat((byte)0x51, 32).ToArray()
+        );
+
+        var expired = await repo.RecordIngredientUsageAsync(
+            ownerId,
+            cmd with
+            {
+                ConfirmedPreviewHash = preview.PreviewHash,
+            }
+        );
+
+        Assert.False(expired.IsSuccess);
+        Assert.Equal(CommandFailureKind.Conflict, expired.Error!.Kind);
+        Assert.Equal("ConfirmedPreviewHash", expired.Error.Field);
+        Assert.Equal(flushesBeforeCommit, session.FlushCount);
+        Assert.Equal(0, session.CommitCount);
+    }
+
     private static BrewSessionUsageWriteRepository CreateRecordImpactRepo(
         UsageAutoRecalcTestSession session,
         BrewBotDbContext db,

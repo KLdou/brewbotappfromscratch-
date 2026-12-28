@@ -385,10 +385,12 @@ public sealed class EfUnitOfWork : IUnitOfWork
         }
     }
 
-    private async Task CommitCoreAsync(
+    private async Task<bool> CommitCoreAsync(
         TransactionHandle transaction,
         CancellationToken cancellationToken,
-        bool callbackInternal
+        bool callbackInternal,
+        DateTimeOffset? expiresAtUtc = null,
+        TimeProvider? expiryClock = null
     )
     {
         CheckAccess(callbackInternal);
@@ -417,6 +419,21 @@ public sealed class EfUnitOfWork : IUnitOfWork
         if (this.poisoned || this.session.HasQueryFault)
         {
             throw new InvalidOperationException("The Unit of Work has failed and cannot commit.");
+        }
+
+        if (expiresAtUtc is DateTimeOffset deadline)
+        {
+            var clock = expiryClock ?? this.timeProvider;
+            var utc = clock.GetUtcNow().ToUniversalTime();
+            var nowMicros = new DateTimeOffset(utc.UtcTicks - (utc.UtcTicks % 10L), TimeSpan.Zero);
+            if (nowMicros >= deadline.ToUniversalTime())
+            {
+                await RollbackTransactionBestEffortAsync(
+                    transaction,
+                    "guarded commit confirmation expiry"
+                );
+                return false;
+            }
         }
 
         using var commitTimeout = new CancellationTokenSource(
@@ -499,6 +516,8 @@ public sealed class EfUnitOfWork : IUnitOfWork
 
             PersistenceDiagnostics.ReportCleanupFailure("post-commit session cleanup", failure);
         }
+
+        return true;
     }
 
     private async Task RollbackCleanCoreAsync(
@@ -873,6 +892,39 @@ public sealed class EfUnitOfWork : IUnitOfWork
             try
             {
                 await owner.CommitCoreAsync(this, cancellationToken, callbackInternal: false);
+            }
+            finally
+            {
+                owner.ExitOperation();
+            }
+        }
+
+        public Task<bool> TryCommitBeforeAsync(
+            DateTimeOffset expiresAtUtc,
+            TimeProvider timeProvider,
+            CancellationToken cancellationToken = default
+        )
+        {
+            ArgumentNullException.ThrowIfNull(timeProvider);
+            owner.EnterOperation();
+            return TryCommitBeforeAsyncCore(expiresAtUtc, timeProvider, cancellationToken);
+        }
+
+        private async Task<bool> TryCommitBeforeAsyncCore(
+            DateTimeOffset expiresAtUtc,
+            TimeProvider timeProvider,
+            CancellationToken cancellationToken
+        )
+        {
+            try
+            {
+                return await owner.CommitCoreAsync(
+                    this,
+                    cancellationToken,
+                    callbackInternal: false,
+                    expiresAtUtc: expiresAtUtc,
+                    expiryClock: timeProvider
+                );
             }
             finally
             {

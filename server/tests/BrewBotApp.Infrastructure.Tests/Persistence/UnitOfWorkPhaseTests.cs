@@ -25,6 +25,50 @@ public sealed class UnitOfWorkPhaseTests
         await next.CommitAsync();
     }
 
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(10L)]
+    public async Task TryCommitBeforeAsync_aborts_before_provider_commit_when_clock_reaches_or_exceeds_expiry_during_final_flush(
+        long extraTicksPastExpiry
+    )
+    {
+        var clock = new ControllableTimeProvider(
+            new DateTimeOffset(2026, 12, 20, 12, 0, 0, TimeSpan.Zero)
+        );
+        var expiresAt = clock.GetUtcNow().AddMinutes(30);
+        var session = new RecordingSession();
+        session.OnFlush = _ =>
+            clock.Advance(TimeSpan.FromMinutes(30) + TimeSpan.FromTicks(extraTicksPastExpiry));
+        var unitOfWork = new EfUnitOfWork(session, clock);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+
+        var committed = await transaction.TryCommitBeforeAsync(expiresAt, clock);
+
+        Assert.False(committed);
+        Assert.Equal(new[] { "begin", "flush", "rollback", "transaction-dispose" }, session.Events);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transaction.CommitAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => unitOfWork.SaveChangesAsync());
+    }
+
+    [Fact]
+    public async Task TryCommitBeforeAsync_commits_when_clock_remains_before_expiry_after_final_flush()
+    {
+        var clock = new ControllableTimeProvider(
+            new DateTimeOffset(2026, 12, 20, 12, 0, 0, TimeSpan.Zero)
+        );
+        var expiresAt = clock.GetUtcNow().AddMinutes(30);
+        var session = new RecordingSession();
+        session.OnFlush = _ => clock.Advance(TimeSpan.FromMinutes(30) - TimeSpan.FromTicks(10L));
+        var unitOfWork = new EfUnitOfWork(session, clock);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+
+        var committed = await transaction.TryCommitBeforeAsync(expiresAt, clock);
+
+        Assert.True(committed);
+        Assert.Equal(new[] { "begin", "flush", "commit", "transaction-dispose" }, session.Events);
+        await unitOfWork.SaveChangesAsync();
+    }
+
     [Fact]
     public async Task Rollback_clean_fails_and_poisons_when_changes_are_pending()
     {
@@ -883,6 +927,7 @@ public sealed class UnitOfWorkPhaseTests
         public bool IgnoreCommitCancellation { get; init; }
         public TaskCompletionSource? FlushEntered { get; init; }
         public Task? FlushGate { get; init; }
+        public Action<int>? OnFlush { get; set; }
         public CancellationToken CommitToken { get; private set; }
         public CancellationToken RollbackToken { get; private set; }
         private int flushCount;
@@ -897,6 +942,7 @@ public sealed class UnitOfWorkPhaseTests
         {
             Events.Add("flush");
             this.flushCount++;
+            this.OnFlush?.Invoke(this.flushCount);
             if (this.flushCount == FlushFailureAt)
             {
                 throw FlushFailure!;
