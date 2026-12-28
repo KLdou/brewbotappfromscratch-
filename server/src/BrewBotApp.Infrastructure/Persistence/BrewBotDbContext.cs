@@ -96,6 +96,8 @@ public sealed class BrewBotDbContext(
         return new ConcurrencyVersionSuppressionScope(this);
     }
 
+    internal CommitCleanup? DeferredCommitCleanup => Volatile.Read(ref this.deferredCommitCleanup);
+
     internal void AttachDeferredCommitCleanup(CommitCleanup cleanup)
     {
         ArgumentNullException.ThrowIfNull(cleanup);
@@ -111,10 +113,8 @@ public sealed class BrewBotDbContext(
                 return;
             }
 
-            if (cleanup.TryDeferContextDisposal(DisposeBaseAsync))
-            {
-                return;
-            }
+            cleanup.DisposeContextOrDefer(DisposeBase, DisposeBaseAsync);
+            return;
         }
 
         base.Dispose();
@@ -129,14 +129,13 @@ public sealed class BrewBotDbContext(
                 return ValueTask.CompletedTask;
             }
 
-            if (cleanup.TryDeferContextDisposal(DisposeBaseAsync))
-            {
-                return ValueTask.CompletedTask;
-            }
+            return cleanup.DisposeContextOrDeferAsync(DisposeBaseAsync);
         }
 
         return base.DisposeAsync();
     }
+
+    private void DisposeBase() => base.Dispose();
 
     private ValueTask DisposeBaseAsync() => base.DisposeAsync();
 

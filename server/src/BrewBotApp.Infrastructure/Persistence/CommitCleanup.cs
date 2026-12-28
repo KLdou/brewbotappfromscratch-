@@ -13,12 +13,31 @@ internal sealed class CommitCleanup
     private readonly TimeProvider timeProvider;
     private readonly TimeSpan cleanupTimeout;
     private readonly object gate = new();
+    private readonly TaskCompletionSource stepWaitingAfterTimeout = new(
+        TaskCreationOptions.RunContinuationsAsynchronously
+    );
+    private TaskCompletionSource drainIdle = new(
+        TaskCreationOptions.RunContinuationsAsynchronously
+    );
     private bool drainLoopRunning = true;
     private bool isReleased;
     private bool sessionDisposeRequested;
     private bool sessionDisposed;
     private Func<ValueTask>? contextDisposeCallback;
     private bool contextDisposed;
+
+    internal Task StepWaitingAfterTimeoutTask => this.stepWaitingAfterTimeout.Task;
+
+    internal Task DrainIdleTask
+    {
+        get
+        {
+            lock (this.gate)
+            {
+                return this.drainIdle.Task;
+            }
+        }
+    }
 
     private CommitCleanup(
         IUnitOfWorkSession session,
@@ -64,12 +83,15 @@ internal sealed class CommitCleanup
             }
 
             this.drainLoopRunning = true;
+            this.drainIdle = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously
+            );
         }
 
         return DrainPendingDisposalsAsync();
     }
 
-    internal bool TryDeferContextDisposal(Func<ValueTask> disposeBaseAsync)
+    internal ValueTask DisposeContextOrDeferAsync(Func<ValueTask> disposeBaseAsync)
     {
         ArgumentNullException.ThrowIfNull(disposeBaseAsync);
 
@@ -77,19 +99,79 @@ internal sealed class CommitCleanup
         {
             if (this.contextDisposed || this.contextDisposeCallback is not null)
             {
-                return true;
+                return ValueTask.CompletedTask;
             }
 
-            // By drain-loop invariant, isReleased && !drainLoopRunning guarantees no pending
-            // transaction or session disposal remains, so the caller can dispose immediately.
-            if (this.isReleased && !this.drainLoopRunning)
+            if (!this.isReleased || this.drainLoopRunning)
             {
-                this.contextDisposed = true;
-                return false;
+                this.contextDisposeCallback = disposeBaseAsync;
+                return ValueTask.CompletedTask;
             }
 
             this.contextDisposeCallback = disposeBaseAsync;
-            return true;
+            this.drainLoopRunning = true;
+            this.drainIdle = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously
+            );
+        }
+
+        return new ValueTask(DrainPendingDisposalsAsync());
+    }
+
+    internal void DisposeContextOrDefer(Action disposeBase, Func<ValueTask> disposeBaseAsync)
+    {
+        ArgumentNullException.ThrowIfNull(disposeBase);
+        ArgumentNullException.ThrowIfNull(disposeBaseAsync);
+
+        lock (this.gate)
+        {
+            if (this.contextDisposed || this.contextDisposeCallback is not null)
+            {
+                return;
+            }
+
+            if (!this.isReleased || this.drainLoopRunning)
+            {
+                this.contextDisposeCallback = disposeBaseAsync;
+                return;
+            }
+
+            this.contextDisposed = true;
+            this.drainLoopRunning = true;
+            this.drainIdle = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously
+            );
+        }
+
+        try
+        {
+            disposeBase();
+        }
+        catch (Exception failure)
+        {
+            PersistenceDiagnostics.ReportCleanupFailure("deferred context disposal", failure);
+        }
+        finally
+        {
+            bool hasMoreWork;
+            TaskCompletionSource? idleToSignal = null;
+            lock (this.gate)
+            {
+                hasMoreWork =
+                    (this.sessionDisposeRequested && !this.sessionDisposed)
+                    || (this.contextDisposeCallback is not null && !this.contextDisposed);
+                if (!hasMoreWork)
+                {
+                    this.drainLoopRunning = false;
+                    idleToSignal = this.drainIdle;
+                }
+            }
+
+            idleToSignal?.TrySetResult();
+            if (hasMoreWork)
+            {
+                _ = DrainPendingDisposalsAsync();
+            }
         }
     }
 
@@ -112,11 +194,15 @@ internal sealed class CommitCleanup
         catch (Exception failure)
         {
             PersistenceDiagnostics.ReportCleanupFailure("deferred commit cleanup", failure);
+            TaskCompletionSource idleToSignal;
             lock (this.gate)
             {
                 this.drainLoopRunning = false;
                 this.isReleased = true;
+                idleToSignal = this.drainIdle;
             }
+
+            idleToSignal.TrySetResult();
         }
     }
 
@@ -126,6 +212,7 @@ internal sealed class CommitCleanup
         {
             bool shouldDisposeSession = false;
             Func<ValueTask>? contextDispose = null;
+            TaskCompletionSource? idleToSignal = null;
 
             lock (this.gate)
             {
@@ -144,8 +231,14 @@ internal sealed class CommitCleanup
                 {
                     this.drainLoopRunning = false;
                     this.isReleased = true;
-                    return;
+                    idleToSignal = this.drainIdle;
                 }
+            }
+
+            if (idleToSignal is not null)
+            {
+                idleToSignal.TrySetResult();
+                return;
             }
 
             if (shouldDisposeSession)
@@ -193,6 +286,7 @@ internal sealed class CommitCleanup
             PersistenceDiagnostics.ReportCleanupFailure(operation, failure);
             if (stepTask is not null && !stepTask.IsCompleted)
             {
+                this.stepWaitingAfterTimeout.TrySetResult();
                 // Do not release subsequent resources concurrently while this cleanup step is still in flight.
                 try
                 {

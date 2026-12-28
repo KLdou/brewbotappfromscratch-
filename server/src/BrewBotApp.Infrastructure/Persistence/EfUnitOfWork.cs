@@ -441,10 +441,12 @@ public sealed class EfUnitOfWork : IUnitOfWork
             this.timeProvider
         );
         Task? commitTask = null;
+        Task? commitWaitTask = null;
         try
         {
             commitTask = this.session.CommitAsync(commitTimeout.Token);
-            await commitTask.WaitAsync(commitTimeout.Token);
+            commitWaitTask = commitTask.WaitAsync(commitTimeout.Token);
+            await commitWaitTask;
         }
         catch (Exception failure)
         {
@@ -456,10 +458,22 @@ public sealed class EfUnitOfWork : IUnitOfWork
                 transaction.MarkCompleted();
             }
 
-            if (commitTask is not null && !commitTask.IsCompleted)
+            var deadlineWon =
+                commitTask is not null
+                && (
+                    !commitTask.IsCompleted
+                    || (
+                        commitWaitTask is { IsCanceled: true }
+                        && commitTimeout.IsCancellationRequested
+                        && failure is OperationCanceledException canceled
+                        && canceled.CancellationToken == commitTimeout.Token
+                    )
+                );
+
+            if (deadlineWon)
             {
                 var deferredCleanup = CommitCleanup.Start(
-                    commitTask,
+                    commitTask!,
                     this.session,
                     this.timeProvider,
                     cleanupTimeout

@@ -60,7 +60,11 @@ internal sealed class EfUnitOfWorkSession(BrewBotDbContext context) : IUnitOfWor
         this.transaction = null;
         if (transaction is not null)
         {
-            await transaction.DisposeAsync().AsTask().WaitAsync(cancellationToken);
+            await transaction
+                .DisposeAsync()
+                .AsTask()
+                .WaitAsync(cancellationToken)
+                .ConfigureAwait(false);
         }
     }
 
@@ -68,7 +72,7 @@ internal sealed class EfUnitOfWorkSession(BrewBotDbContext context) : IUnitOfWor
     {
         if (this.transaction is not null)
         {
-            await DisposeTransactionAsync(CancellationToken.None);
+            await DisposeTransactionAsync(CancellationToken.None).ConfigureAwait(false);
         }
     }
 }

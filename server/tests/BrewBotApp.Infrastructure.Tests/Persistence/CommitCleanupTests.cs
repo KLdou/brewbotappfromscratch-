@@ -493,27 +493,27 @@ public sealed class CommitCleanupTests
                 timeoutDiagnosticSeen.TrySetResult();
             }
         });
+        var commitEntered = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var commitGate = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var txDisposeEntered = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var txDisposeGate = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var txDisposeCompleted = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
         try
         {
             var events = new ConcurrentQueue<string>();
-            var commitEntered = new TaskCompletionSource(
-                TaskCreationOptions.RunContinuationsAsynchronously
-            );
-            var commitGate = new TaskCompletionSource(
-                TaskCreationOptions.RunContinuationsAsynchronously
-            );
-            var txDisposeEntered = new TaskCompletionSource(
-                TaskCreationOptions.RunContinuationsAsynchronously
-            );
-            var txDisposeGate = new TaskCompletionSource(
-                TaskCreationOptions.RunContinuationsAsynchronously
-            );
-            var txDisposeCompleted = new TaskCompletionSource(
-                TaskCreationOptions.RunContinuationsAsynchronously
-            );
             var clock = new ControllableTimeProvider(baseUtc);
 
-            await using var fakeConnection = new ControllableDbConnection(
+            var fakeConnection = new ControllableDbConnection(
                 events,
                 commitEntered,
                 commitGate,
@@ -536,7 +536,9 @@ public sealed class CommitCleanupTests
             }
 
             services.AddScoped<DbContextOptions<BrewBotDbContext>>(_ =>
-                new DbContextOptionsBuilder<BrewBotDbContext>().UseNpgsql(fakeConnection).Options
+                new DbContextOptionsBuilder<BrewBotDbContext>()
+                    .UseNpgsql(fakeConnection, contextOwnsConnection: true)
+                    .Options
             );
 
             await using var provider = services.BuildServiceProvider(validateScopes: true);
@@ -558,54 +560,585 @@ public sealed class CommitCleanupTests
                 );
             }
 
+            var cleanup = capturedContext.DeferredCommitCleanup;
+            Assert.NotNull(cleanup);
+            var drainIdleBeforeRelease = cleanup.DrainIdleTask;
+
             // Scope exited; provider COMMIT is still in flight.
             Assert.False(IsContextDisposed(capturedContext));
             Assert.Equal(0, fakeConnection.LastTransaction!.DisposeCount);
+            Assert.Equal(0, fakeConnection.DisposeCount);
 
             // Late provider COMMIT completes -> enters real DbTransaction.DisposeAsync which is gated.
             commitGate.TrySetResult();
             await txDisposeEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
             Assert.False(IsContextDisposed(capturedContext));
 
-            // Advance clock past 5s cleanup timeout and wait for deterministic diagnostic signal.
+            // Advance clock past 5s cleanup timeout and prove post-diagnostic decision waits for real tx dispose
+            // rather than advancing to session/context disposal (no yield-count assumptions).
             clock.Advance(TimeSpan.FromSeconds(6));
             await timeoutDiagnosticSeen.Task.WaitAsync(TimeSpan.FromSeconds(2));
-            for (var i = 0; i < 16; i++)
-            {
-                await Task.Yield();
-            }
+            var postDiagnosticWinner = await Task.WhenAny(
+                    cleanup.StepWaitingAfterTimeoutTask,
+                    drainIdleBeforeRelease
+                )
+                .WaitAsync(TimeSpan.FromSeconds(2));
 
             // Real DbTransaction.DisposeAsync is STILL running:
-            // no subsequent session/context cleanup step may start and BrewBotDbContext MUST NOT be disposed!
+            // coordinator MUST enter the post-timeout real-completion wait and MUST NOT reach drain idle or dispose context!
+            Assert.Same(cleanup.StepWaitingAfterTimeoutTask, postDiagnosticWinner);
+            Assert.False(drainIdleBeforeRelease.IsCompleted);
             Assert.Equal(1, Volatile.Read(ref diagCount));
             Assert.Equal(2, clock.TimerCount);
             Assert.Equal(0, fakeConnection.CloseCount);
+            Assert.Equal(0, fakeConnection.DisposeCount);
             Assert.False(IsContextDisposed(capturedContext));
 
-            // Release DbTransaction.DisposeAsync -> finishes while context is alive, then context disposes once.
+            // Release DbTransaction.DisposeAsync -> finishes while context is alive, then context/connection disposes once.
             txDisposeGate.TrySetResult();
             await txDisposeCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
-            await WaitUntilAsync(
-                () => IsContextDisposed(capturedContext),
-                TimeSpan.FromSeconds(2),
-                "BrewBotDbContext deferred disposal did not complete after tx dispose finished."
-            );
+            await drainIdleBeforeRelease.WaitAsync(TimeSpan.FromSeconds(2));
 
             Assert.True(fakeConnection.ContextWasAliveDuringTxDispose);
             Assert.Equal(1, fakeConnection.LastTransaction.CommitCount);
             Assert.Equal(0, fakeConnection.LastTransaction.RollbackCount);
             Assert.Equal(1, fakeConnection.LastTransaction.DisposeCount);
+            Assert.Equal(1, fakeConnection.DisposeCount);
             Assert.True(IsContextDisposed(capturedContext));
             Assert.Equal(
-                ["dbtx:commit-start", "dbtx:commit-end", "dbtx:dispose-start", "dbtx:dispose-end"],
+                [
+                    "dbtx:commit-start",
+                    "dbtx:commit-end",
+                    "dbtx:dispose-start",
+                    "dbtx:dispose-end",
+                    "conn:close-async",
+                    "conn:dispose-async",
+                ],
                 events.ToArray()
             );
             Assert.NotEmpty(listener.Messages);
         }
         finally
         {
+            commitGate.TrySetResult();
+            txDisposeGate.TrySetResult();
             cleanupTrace();
         }
+    }
+
+    [Theory]
+    [InlineData("success")]
+    [InlineData("fault")]
+    public async Task Real_di_deadline_winning_before_late_provider_completion_still_uses_deferred_cleanup(
+        string lateOutcome
+    )
+    {
+        var timeoutDiagCount = 0;
+        var lateFaultDiagCount = 0;
+        var timeoutDiagnosticSeen = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var (listener, cleanupTrace) = InstallRecordingTraceListener(message =>
+        {
+            if (message.Contains("deferred transaction disposal", StringComparison.Ordinal))
+            {
+                Interlocked.Increment(ref timeoutDiagCount);
+                timeoutDiagnosticSeen.TrySetResult();
+            }
+
+            if (message.Contains("deferred commit completion", StringComparison.Ordinal))
+            {
+                Interlocked.Increment(ref lateFaultDiagCount);
+            }
+        });
+
+        var commitEntered = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var commitGate = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var commitExited = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var txDisposeEntered = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var txDisposeGate = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var txDisposeCompleted = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var events = new ConcurrentQueue<string>();
+        var clock = new ControllableTimeProvider(baseUtc);
+
+        try
+        {
+            var fakeConnection = new ControllableDbConnection(
+                events,
+                commitEntered,
+                commitGate,
+                txDisposeCompleted,
+                txDisposeEntered,
+                txDisposeGate,
+                commitExited: commitExited
+            );
+
+            var services = new ServiceCollection();
+            services.AddSingleton<TimeProvider>(clock);
+            services.AddBrewBotPersistence(
+                "Host=localhost;Database=brewbot_commit_cleanup_47_1;Username=test;Password=test"
+            );
+            var existingOptions = services
+                .Where(d => d.ServiceType == typeof(DbContextOptions<BrewBotDbContext>))
+                .ToList();
+            foreach (var d in existingOptions)
+            {
+                services.Remove(d);
+            }
+
+            services.AddScoped<DbContextOptions<BrewBotDbContext>>(_ =>
+                new DbContextOptionsBuilder<BrewBotDbContext>()
+                    .UseNpgsql(fakeConnection, contextOwnsConnection: true)
+                    .Options
+            );
+
+            await using var provider = services.BuildServiceProvider(validateScopes: true);
+            BrewBotDbContext capturedContext;
+
+            await using (var scope = provider.CreateAsyncScope())
+            {
+                capturedContext = scope.ServiceProvider.GetRequiredService<BrewBotDbContext>();
+                var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                fakeConnection.ContextAliveCheck = () => !IsContextDisposed(capturedContext);
+
+                var tx = await uow.BeginTransactionAsync();
+
+                var manualSync = new ManualSynchronizationContext();
+                var previousSync = SynchronizationContext.Current;
+                Task commitTask;
+                try
+                {
+                    SynchronizationContext.SetSynchronizationContext(manualSync);
+                    commitTask = tx.CommitAsync();
+                }
+                finally
+                {
+                    SynchronizationContext.SetSynchronizationContext(previousSync);
+                }
+
+                // Drive continuations until provider CommitAsync has been entered and suspended on commitGate.
+                while (!commitEntered.Task.IsCompleted)
+                {
+                    await manualSync.DrainOneOrWaitAsync(
+                        commitEntered.Task,
+                        TimeSpan.FromSeconds(2)
+                    );
+                }
+
+                // Advance past 20s deadline so WaitAsync cancels and posts CommitCoreAsync's catch continuation.
+                clock.Advance(TimeSpan.FromSeconds(21));
+                var heldCatchContinuation = await manualSync.DequeueNextAsync(
+                    TimeSpan.FromSeconds(2)
+                );
+
+                // While CommitCoreAsync's catch continuation is held, complete the provider commit task
+                // AND drain EfUnitOfWorkSession.CommitAsync's own continuations so commitTask.IsCompleted == true!
+                if (lateOutcome == "fault")
+                {
+                    commitGate.TrySetException(new IOException("secret-late-commit-fault"));
+                }
+                else
+                {
+                    commitGate.TrySetResult();
+                }
+
+                await commitExited.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                // Drain the post posted by RelationalTransaction/EfUnitOfWorkSession.CommitAsync completion.
+                var sessionCompletion = await manualSync.DequeueNextAsync(TimeSpan.FromSeconds(2));
+                manualSync.Invoke(sessionCompletion);
+                manualSync.DrainAll();
+
+                // Now release CommitCoreAsync's held catch continuation (after commitTask is already completed).
+                manualSync.Invoke(heldCatchContinuation);
+                manualSync.DrainAll();
+
+                // Caller MUST receive CommitOutcomeUnknownException immediately BEFORE txDisposeGate opens!
+                var ex = await Assert.ThrowsAsync<CommitOutcomeUnknownException>(() =>
+                    commitTask.WaitAsync(TimeSpan.FromSeconds(2))
+                );
+                Assert.IsAssignableFrom<OperationCanceledException>(ex.InnerException);
+                Assert.False(txDisposeGate.Task.IsCompleted);
+                Assert.False(IsContextDisposed(capturedContext));
+            }
+
+            var cleanup = capturedContext.DeferredCommitCleanup;
+            Assert.NotNull(cleanup);
+            var drainIdleBeforeRelease = cleanup.DrainIdleTask;
+
+            // Scope has exited while DbTransaction.DisposeAsync is still gated.
+            await txDisposeEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.False(IsContextDisposed(capturedContext));
+            Assert.Equal(0, fakeConnection.CloseCount);
+            Assert.Equal(0, fakeConnection.DisposeCount);
+
+            // Advance past 5s cleanup timeout: diagnostic fires, coordinator waits for real tx dispose.
+            clock.Advance(TimeSpan.FromSeconds(6));
+            await timeoutDiagnosticSeen.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            var postDiagnosticWinner = await Task.WhenAny(
+                    cleanup.StepWaitingAfterTimeoutTask,
+                    drainIdleBeforeRelease
+                )
+                .WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Same(cleanup.StepWaitingAfterTimeoutTask, postDiagnosticWinner);
+            Assert.False(drainIdleBeforeRelease.IsCompleted);
+            Assert.Equal(1, Volatile.Read(ref timeoutDiagCount));
+            Assert.False(IsContextDisposed(capturedContext));
+            Assert.Equal(0, fakeConnection.CloseCount);
+            Assert.Equal(0, fakeConnection.DisposeCount);
+
+            // Release real tx dispose -> completes while context is alive, then context/connection disposes once.
+            txDisposeGate.TrySetResult();
+            await txDisposeCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await drainIdleBeforeRelease.WaitAsync(TimeSpan.FromSeconds(2));
+
+            Assert.True(fakeConnection.ContextWasAliveDuringTxDispose);
+            Assert.Equal(1, fakeConnection.LastTransaction!.CommitCount);
+            Assert.Equal(0, fakeConnection.LastTransaction.RollbackCount);
+            Assert.Equal(1, fakeConnection.LastTransaction.DisposeCount);
+            Assert.Equal(1, fakeConnection.DisposeCount);
+            Assert.True(IsContextDisposed(capturedContext));
+            Assert.Equal(
+                [
+                    "dbtx:commit-start",
+                    "dbtx:commit-end",
+                    "dbtx:dispose-start",
+                    "dbtx:dispose-end",
+                    "conn:close-async",
+                    "conn:dispose-async",
+                ],
+                events.ToArray()
+            );
+
+            if (lateOutcome == "fault")
+            {
+                Assert.Equal(1, Volatile.Read(ref lateFaultDiagCount));
+                Assert.All(
+                    listener.Messages,
+                    m =>
+                        Assert.DoesNotContain(
+                            "secret-late-commit-fault",
+                            m,
+                            StringComparison.Ordinal
+                        )
+                );
+            }
+        }
+        finally
+        {
+            commitGate.TrySetResult();
+            txDisposeGate.TrySetResult();
+            cleanupTrace();
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Real_di_context_dispose_failure_before_and_after_drain_preserves_unknown_outcome_and_diagnoses_once(
+        bool disposeBeforeDrain,
+        bool useSyncDispose
+    )
+    {
+        var contextDiagCount = 0;
+        var contextDiagSeen = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var (listener, cleanupTrace) = InstallRecordingTraceListener(message =>
+        {
+            if (message.Contains("deferred context disposal", StringComparison.Ordinal))
+            {
+                Interlocked.Increment(ref contextDiagCount);
+                contextDiagSeen.TrySetResult();
+            }
+        });
+
+        var commitEntered = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var commitGate = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var txDisposeCompleted = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var events = new ConcurrentQueue<string>();
+        var clock = new ControllableTimeProvider(baseUtc);
+
+        try
+        {
+            var fakeConnection = new ControllableDbConnection(
+                events,
+                commitEntered,
+                commitGate,
+                txDisposeCompleted,
+                disposeFailure: new IOException("secret-dispose-failure")
+            );
+
+            BrewBotDbContext? capturedContext = null;
+
+            Exception escaped;
+            if (useSyncDispose)
+            {
+                var options = new DbContextOptionsBuilder<BrewBotDbContext>()
+                    .UseNpgsql(fakeConnection, contextOwnsConnection: true)
+                    .Options;
+                EfUnitOfWork? uowToDispose = null;
+                try
+                {
+                    escaped = await Assert.ThrowsAsync<CommitOutcomeUnknownException>(async () =>
+                    {
+                        using var context = new BrewBotDbContext(options, clock);
+                        capturedContext = context;
+                        var uow = new EfUnitOfWork(context, clock);
+                        uowToDispose = uow;
+
+                        var tx = await uow.BeginTransactionAsync();
+                        var commitTask = tx.CommitAsync();
+                        await commitEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+                        clock.Advance(TimeSpan.FromSeconds(21));
+                        try
+                        {
+                            await commitTask.WaitAsync(TimeSpan.FromSeconds(2));
+                        }
+                        catch (CommitOutcomeUnknownException)
+                        {
+                            if (!disposeBeforeDrain)
+                            {
+                                commitGate.TrySetResult();
+                                await txDisposeCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                                await capturedContext.DeferredCommitCleanup!.DrainIdleTask.WaitAsync(
+                                    TimeSpan.FromSeconds(2)
+                                );
+                                await uow.DisposeAsync()
+                                    .AsTask()
+                                    .WaitAsync(TimeSpan.FromSeconds(2));
+                                await capturedContext.DeferredCommitCleanup!.DrainIdleTask.WaitAsync(
+                                    TimeSpan.FromSeconds(2)
+                                );
+                            }
+
+                            throw;
+                        }
+                    });
+                }
+                finally
+                {
+                    if (uowToDispose is not null)
+                    {
+                        await uowToDispose
+                            .DisposeAsync()
+                            .AsTask()
+                            .WaitAsync(TimeSpan.FromSeconds(2));
+                    }
+                }
+            }
+            else
+            {
+                var services = new ServiceCollection();
+                services.AddSingleton<TimeProvider>(clock);
+                services.AddBrewBotPersistence(
+                    "Host=localhost;Database=brewbot_commit_cleanup_47_2;Username=test;Password=test"
+                );
+                var existingOptions = services
+                    .Where(d => d.ServiceType == typeof(DbContextOptions<BrewBotDbContext>))
+                    .ToList();
+                foreach (var d in existingOptions)
+                {
+                    services.Remove(d);
+                }
+
+                services.AddScoped<DbContextOptions<BrewBotDbContext>>(_ =>
+                    new DbContextOptionsBuilder<BrewBotDbContext>()
+                        .UseNpgsql(fakeConnection, contextOwnsConnection: true)
+                        .Options
+                );
+
+                await using var provider = services.BuildServiceProvider(validateScopes: true);
+                escaped = await Assert.ThrowsAsync<CommitOutcomeUnknownException>(async () =>
+                {
+                    await using var scope = provider.CreateAsyncScope();
+                    capturedContext = scope.ServiceProvider.GetRequiredService<BrewBotDbContext>();
+                    var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+
+                    var tx = await uow.BeginTransactionAsync();
+                    var commitTask = tx.CommitAsync();
+                    await commitEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+                    clock.Advance(TimeSpan.FromSeconds(21));
+                    try
+                    {
+                        await commitTask.WaitAsync(TimeSpan.FromSeconds(2));
+                    }
+                    catch (CommitOutcomeUnknownException)
+                    {
+                        if (!disposeBeforeDrain)
+                        {
+                            commitGate.TrySetResult();
+                            await txDisposeCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                            await capturedContext.DeferredCommitCleanup!.DrainIdleTask.WaitAsync(
+                                TimeSpan.FromSeconds(2)
+                            );
+                            await uow.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2));
+                            await capturedContext.DeferredCommitCleanup!.DrainIdleTask.WaitAsync(
+                                TimeSpan.FromSeconds(2)
+                            );
+                        }
+
+                        throw;
+                    }
+                });
+            }
+
+            Assert.IsType<CommitOutcomeUnknownException>(escaped);
+            Assert.NotNull(capturedContext);
+
+            if (disposeBeforeDrain)
+            {
+                commitGate.TrySetResult();
+                await txDisposeCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            }
+
+            await contextDiagSeen.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await WaitUntilAsync(
+                () => fakeConnection.DisposeCount == 1,
+                TimeSpan.FromSeconds(2),
+                "Context base disposal was not attempted."
+            );
+
+            Assert.Equal(1, Volatile.Read(ref contextDiagCount));
+            Assert.Equal(1, fakeConnection.DisposeCount);
+            Assert.All(
+                listener.Messages,
+                m => Assert.DoesNotContain("secret-dispose-failure", m, StringComparison.Ordinal)
+            );
+
+            // Repeated sync and async disposal remains idempotent and does not re-invoke base disposal or diagnostics.
+            await capturedContext!.DisposeAsync();
+            capturedContext.Dispose();
+            Assert.Equal(1, fakeConnection.DisposeCount);
+            Assert.Equal(1, Volatile.Read(ref contextDiagCount));
+        }
+        finally
+        {
+            commitGate.TrySetResult();
+            cleanupTrace();
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Non_coordinated_dbcontext_disposal_still_propagates_base_failure(
+        bool useSyncDispose
+    )
+    {
+        var events = new ConcurrentQueue<string>();
+        var fakeConnection = new ControllableDbConnection(
+            events,
+            new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+            new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+            new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+            disposeFailure: new IOException("normal-dispose-failure")
+        );
+        var options = new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql(fakeConnection, contextOwnsConnection: true)
+            .Options;
+        var context = new BrewBotDbContext(options, new ControllableTimeProvider(baseUtc));
+        var uow = new EfUnitOfWork(context, new ControllableTimeProvider(baseUtc));
+        await using (var tx = await uow.BeginTransactionAsync())
+        {
+            // Force EF Core to resolve RelationalConnection so base.Dispose/DisposeAsync disposes fakeConnection.
+            await tx.RollbackCleanAsync();
+        }
+
+        if (useSyncDispose)
+        {
+            Assert.Throws<IOException>(() => context.Dispose());
+        }
+        else
+        {
+            await Assert.ThrowsAsync<IOException>(() => context.DisposeAsync().AsTask());
+        }
+
+        Assert.Equal(1, fakeConnection.DisposeCount);
+    }
+
+    [Theory]
+    [InlineData("fault")]
+    [InlineData("own-cancel")]
+    public async Task Pre_deadline_provider_fault_or_own_cancellation_uses_ordinary_cleanup_not_deferred(
+        string outcome
+    )
+    {
+        var commitEntered = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var commitGate = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var txDisposeCompleted = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var events = new ConcurrentQueue<string>();
+        var clock = new ControllableTimeProvider(baseUtc);
+        var fakeConnection = new ControllableDbConnection(
+            events,
+            commitEntered,
+            commitGate,
+            txDisposeCompleted
+        );
+        var options = new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql(fakeConnection)
+            .Options;
+        await using var context = new BrewBotDbContext(options, clock);
+        await using var uow = new EfUnitOfWork(context, clock);
+
+        var tx = await uow.BeginTransactionAsync();
+        var commitTask = tx.CommitAsync();
+        await commitEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        if (outcome == "fault")
+        {
+            commitGate.TrySetException(new IOException("provider commit failed"));
+        }
+        else
+        {
+            using var providerCts = new CancellationTokenSource();
+            providerCts.Cancel();
+            commitGate.TrySetCanceled(providerCts.Token);
+        }
+
+        var ex = await Assert.ThrowsAsync<CommitOutcomeUnknownException>(() =>
+            commitTask.WaitAsync(TimeSpan.FromSeconds(2))
+        );
+        if (outcome == "fault")
+        {
+            Assert.IsType<IOException>(ex.InnerException);
+        }
+        else
+        {
+            Assert.IsAssignableFrom<OperationCanceledException>(ex.InnerException);
+        }
+
+        // Ordinary non-deferred cleanup ran synchronously before CommitOutcomeUnknownException returned.
+        Assert.Null(context.DeferredCommitCleanup);
+        Assert.Equal(1, fakeConnection.LastTransaction!.DisposeCount);
+        Assert.Equal(0, fakeConnection.LastTransaction.RollbackCount);
     }
 
     private static bool IsContextDisposed(BrewBotDbContext context)
@@ -856,12 +1389,16 @@ public sealed class CommitCleanupTests
         TaskCompletionSource commitGate,
         TaskCompletionSource txDisposeCompleted,
         TaskCompletionSource? txDisposeEntered = null,
-        TaskCompletionSource? txDisposeGate = null
+        TaskCompletionSource? txDisposeGate = null,
+        TaskCompletionSource? commitExited = null,
+        Exception? disposeFailure = null
     ) : DbConnection
     {
         private int closeCount;
+        private int disposeCount;
 
         public int CloseCount => Volatile.Read(ref this.closeCount);
+        public int DisposeCount => Volatile.Read(ref this.disposeCount);
         public ControllableDbTransaction? LastTransaction { get; private set; }
         public Func<bool>? ContextAliveCheck { get; set; }
         public bool ContextWasAliveDuringTxDispose { get; private set; }
@@ -892,6 +1429,33 @@ public sealed class CommitCleanupTests
 
         public override Task OpenAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                Interlocked.Increment(ref this.disposeCount);
+                events.Enqueue("conn:dispose");
+                if (disposeFailure is not null)
+                {
+                    throw disposeFailure;
+                }
+            }
+
+            base.Dispose(disposing);
+        }
+
+        public override ValueTask DisposeAsync()
+        {
+            Interlocked.Increment(ref this.disposeCount);
+            events.Enqueue("conn:dispose-async");
+            if (disposeFailure is not null)
+            {
+                return ValueTask.FromException(disposeFailure);
+            }
+
+            return ValueTask.CompletedTask;
+        }
+
         protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel)
         {
             var tx = new ControllableDbTransaction(
@@ -902,6 +1466,7 @@ public sealed class CommitCleanupTests
                 txDisposeCompleted,
                 txDisposeEntered,
                 txDisposeGate,
+                commitExited,
                 () =>
                 {
                     if (ContextAliveCheck is not null)
@@ -925,6 +1490,7 @@ public sealed class CommitCleanupTests
         TaskCompletionSource txDisposeCompleted,
         TaskCompletionSource? txDisposeEntered,
         TaskCompletionSource? txDisposeGate,
+        TaskCompletionSource? commitExited,
         Action onDispose
     ) : DbTransaction
     {
@@ -948,11 +1514,12 @@ public sealed class CommitCleanupTests
             commitEntered.TrySetResult();
             try
             {
-                await commitGate.Task;
+                await commitGate.Task.ConfigureAwait(false);
             }
             finally
             {
                 events.Enqueue("dbtx:commit-end");
+                commitExited?.TrySetResult();
             }
         }
 
@@ -986,7 +1553,7 @@ public sealed class CommitCleanupTests
                 txDisposeEntered?.TrySetResult();
                 try
                 {
-                    await txDisposeGate.Task;
+                    await txDisposeGate.Task.ConfigureAwait(false);
                 }
                 finally
                 {
@@ -1112,6 +1679,133 @@ public sealed class CommitCleanupTests
             {
                 Dispose();
                 return ValueTask.CompletedTask;
+            }
+        }
+    }
+
+    private sealed class ManualSynchronizationContext : SynchronizationContext
+    {
+        private readonly object gate = new();
+        private readonly Queue<(SendOrPostCallback Callback, object? State)> queue = new();
+        private TaskCompletionSource? pendingSignal;
+
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            TaskCompletionSource? toSignal;
+            lock (this.gate)
+            {
+                this.queue.Enqueue((d, state));
+                toSignal = this.pendingSignal;
+                this.pendingSignal = null;
+            }
+
+            toSignal?.TrySetResult();
+        }
+
+        public override void Send(SendOrPostCallback d, object? state) => d(state);
+
+        public async Task WaitForPendingPostAsync(TimeSpan timeout)
+        {
+            Task waitTask;
+            lock (this.gate)
+            {
+                if (this.queue.Count > 0)
+                {
+                    return;
+                }
+
+                this.pendingSignal ??= new TaskCompletionSource(
+                    TaskCreationOptions.RunContinuationsAsynchronously
+                );
+                waitTask = this.pendingSignal.Task;
+            }
+
+            await waitTask.WaitAsync(timeout);
+        }
+
+        public async Task DrainOneOrWaitAsync(Task stopCondition, TimeSpan timeout)
+        {
+            if (TryDequeue(out var item))
+            {
+                InvokeUnderThisContext(item.Callback, item.State);
+                return;
+            }
+
+            Task waitTask;
+            lock (this.gate)
+            {
+                if (this.queue.Count > 0)
+                {
+                    waitTask = Task.CompletedTask;
+                }
+                else
+                {
+                    this.pendingSignal ??= new TaskCompletionSource(
+                        TaskCreationOptions.RunContinuationsAsynchronously
+                    );
+                    waitTask = this.pendingSignal.Task;
+                }
+            }
+
+            await Task.WhenAny(waitTask, stopCondition).WaitAsync(timeout);
+            if (TryDequeue(out item))
+            {
+                InvokeUnderThisContext(item.Callback, item.State);
+            }
+        }
+
+        public async Task<(SendOrPostCallback Callback, object? State)> DequeueNextAsync(
+            TimeSpan timeout
+        )
+        {
+            while (true)
+            {
+                if (TryDequeue(out var item))
+                {
+                    return item;
+                }
+
+                await WaitForPendingPostAsync(timeout);
+            }
+        }
+
+        public void Invoke((SendOrPostCallback Callback, object? State) item) =>
+            InvokeUnderThisContext(item.Callback, item.State);
+
+        public void DrainAll()
+        {
+            while (TryDequeue(out var item))
+            {
+                InvokeUnderThisContext(item.Callback, item.State);
+            }
+        }
+
+        private bool TryDequeue(out (SendOrPostCallback Callback, object? State) item)
+        {
+            lock (this.gate)
+            {
+                if (this.queue.Count > 0)
+                {
+                    item = this.queue.Dequeue();
+                    return true;
+                }
+            }
+
+            item = default;
+            return false;
+        }
+
+        private void InvokeUnderThisContext(SendOrPostCallback callback, object? state)
+        {
+            var previous = Current;
+            SetSynchronizationContext(this);
+            try
+            {
+                callback(state);
+            }
+            finally
+            {
+                SetSynchronizationContext(previous);
             }
         }
     }
