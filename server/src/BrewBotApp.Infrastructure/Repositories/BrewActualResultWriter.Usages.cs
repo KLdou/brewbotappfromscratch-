@@ -7,7 +7,11 @@ namespace BrewBotApp.Infrastructure.Repositories;
 
 public sealed partial class BrewActualResultWriter
 {
-    private sealed record ActiveUsageRevisionInfo(Guid RevisionId, Guid? CanonicalAtUseId);
+    private sealed record ActiveUsageRevisionInfo(
+        Guid RevisionId,
+        Guid? CanonicalAtUseId,
+        decimal? AlphaAcidPercent
+    );
 
     private sealed record LoadedUsagesResult(
         IReadOnlyList<BrewActualResultUsage> Usages,
@@ -108,7 +112,8 @@ public sealed partial class BrewActualResultWriter
                 activePairs.Add((u.Id, rev.OperationId));
                 activeRevisionInfoByUsageId[u.Id] = new ActiveUsageRevisionInfo(
                     rev.Id,
-                    rev.CanonicalAtUseId
+                    rev.CanonicalAtUseId,
+                    rev.AlphaAcidPercent
                 );
             }
         }

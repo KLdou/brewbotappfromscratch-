@@ -1,3 +1,4 @@
+using System.Globalization;
 using BrewBotApp.Application.BrewMeasurements.Models.Results;
 using BrewBotApp.Application.Common.Commands;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
@@ -168,12 +169,7 @@ public sealed partial class BrewActualResultWriter
                     ui.UsageId,
                     out var expectedRevisionInfo
                 )
-                || ui.UsageRevisionId != expectedRevisionInfo.RevisionId
-                || ui.CanonicalAtCalculationId != expectedRevisionInfo.CanonicalAtUseId
-                || ui.IngredientReferenceId is not null
-                || string.IsNullOrWhiteSpace(ui.EffectiveExtractAsIsPercentSource)
-                || string.IsNullOrWhiteSpace(ui.EffectiveAlphaAcidPercentSource)
-                || string.IsNullOrWhiteSpace(ui.EffectiveColorEbcSource)
+                || !MatchesExpectedUsageInput(ui, expectedRevisionInfo)
             )
             {
                 return InvalidData<BrewActualResultWriteReceipt>("UsageInputs");
@@ -275,6 +271,57 @@ public sealed partial class BrewActualResultWriter
                 UsageInputs: usageInputReceipts
             )
         );
+    }
+
+    private static bool MatchesExpectedUsageInput(
+        BrewActualResultUsageInput input,
+        ActiveUsageRevisionInfo expectedRevision
+    )
+    {
+        var hasValidAa =
+            expectedRevision.AlphaAcidPercent is >= 0m and <= 100m
+            && FitsNumeric18_6(expectedRevision.AlphaAcidPercent.Value);
+        var expectedAlphaAcid = hasValidAa ? expectedRevision.AlphaAcidPercent : null;
+        var expectedAlphaAcidSource = hasValidAa ? "Snapshot" : "Unknown";
+
+        return input.UsageRevisionId == expectedRevision.RevisionId
+            && input.CanonicalAtCalculationId == expectedRevision.CanonicalAtUseId
+            && input.IngredientReferenceId is null
+            && !input.EffectiveExtractAsIsPercent.HasValue
+            && string.Equals(
+                input.EffectiveExtractAsIsPercentSource,
+                "Unknown",
+                StringComparison.Ordinal
+            )
+            && input.EffectiveAlphaAcidPercent == expectedAlphaAcid
+            && string.Equals(
+                input.EffectiveAlphaAcidPercentSource,
+                expectedAlphaAcidSource,
+                StringComparison.Ordinal
+            )
+            && !input.EffectiveColorEbc.HasValue
+            && string.Equals(input.EffectiveColorEbcSource, "Unknown", StringComparison.Ordinal);
+    }
+
+    private static bool FitsNumeric18_6(decimal value)
+    {
+        var absText = Math.Abs(value).ToString(CultureInfo.InvariantCulture);
+        var dotIndex = absText.IndexOf('.', StringComparison.Ordinal);
+        string intPart;
+        string fracPart;
+        if (dotIndex < 0)
+        {
+            intPart = absText;
+            fracPart = string.Empty;
+        }
+        else
+        {
+            intPart = absText[..dotIndex];
+            fracPart = absText[(dotIndex + 1)..].TrimEnd('0');
+        }
+
+        intPart = intPart.TrimStart('0');
+        return fracPart.Length <= 6 && intPart.Length <= 12;
     }
 
     private static bool AreValidMissingInputCodes(IReadOnlyList<string>? codes)
