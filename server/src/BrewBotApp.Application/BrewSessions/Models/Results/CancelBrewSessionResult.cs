@@ -18,5 +18,6 @@ public sealed record CancelBrewSessionResult(
     IReadOnlyList<BrewSessionPostBrewWarning> Warnings,
     BrewSessionEventSummary? RecordedEvent,
     DateTimeOffset? CommittedAt,
-    bool WasReplayed
+    bool WasReplayed,
+    BrewSessionCancellationPreview? CancellationPreview = null
 );

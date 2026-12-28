@@ -45,12 +45,14 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
     private readonly BrewBotDbContext dbContext;
     private readonly IBrewActualResultAutoRecalculator actualResultAutoRecalculator;
     private readonly TimeProvider timeProvider;
+    private readonly IBrewSessionCancellationConfirmationContext cancellationConfirmationContext;
 
     public BrewSessionPostBrewWriteRepository(
         IUnitOfWork unitOfWork,
         BrewBotDbContext dbContext,
         IBrewActualResultAutoRecalculator actualResultAutoRecalculator,
-        TimeProvider timeProvider
+        TimeProvider timeProvider,
+        IBrewSessionCancellationConfirmationContext? cancellationConfirmationContext = null
     )
     {
         this.unitOfWork = unitOfWork ?? throw new ArgumentNullException(nameof(unitOfWork));
@@ -59,6 +61,9 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
             actualResultAutoRecalculator
             ?? throw new ArgumentNullException(nameof(actualResultAutoRecalculator));
         this.timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+        this.cancellationConfirmationContext =
+            cancellationConfirmationContext
+            ?? new UnavailableBrewSessionCancellationConfirmationContext();
     }
 
     public async Task<CommandResult<TransitionBrewSessionStageResult>> TransitionStageAsync(
@@ -1425,15 +1430,20 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
         Guid brewSessionId,
         long expectedConcurrencyVersion,
         bool requireActiveStatus,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool asNoTracking = false
     )
     {
-        var session = await this
-            .unitOfWork.GetTable<BrewSessionRow>()
-            .SingleOrDefaultAsync(
-                s => s.UserId == ownerId && s.Id == brewSessionId,
-                cancellationToken
-            );
+        var query = this.unitOfWork.GetTable<BrewSessionRow>();
+        if (asNoTracking)
+        {
+            query = query.AsNoTracking();
+        }
+
+        var session = await query.SingleOrDefaultAsync(
+            s => s.UserId == ownerId && s.Id == brewSessionId,
+            cancellationToken
+        );
 
         if (session is null)
         {

@@ -135,15 +135,16 @@
 принимает [`CancelBrewSessionCommand`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Commands/CancelBrewSessionCommand.cs)
 и `CancellationToken`; возвращает `CommandResult<CancelBrewSessionResult>`.
 
-**Аргументы:** `idempotencyKey`, `brewSessionId`, `expectedSessionConcurrencyVersion`, `confirmCancellation` (`bool`, по умолчанию `false`), `cancelledAt` (`DateTimeOffset?`, `>= session.StartedAt`), `reason` (`string?`, до `500` символов), `notes`.
+**Аргументы:** `idempotencyKey`, `brewSessionId`, `expectedSessionConcurrencyVersion`, `confirmCancellation` (`bool`, по умолчанию `false`), `cancelledAt` (`DateTimeOffset?`, `>= session.StartedAt`), `reason` (`string?`, до `500` символов), `notes`, `confirmedPreviewHash` (`string?`, 64 символа lower-hex; запрещён при `confirmCancellation = false`, обязателен вместе с доверенным `IBrewSessionCancellationConfirmationContext` для новой отмены; `null` сохранён только для совместимого идемпотентного повтора ранее зафиксированных v1-операций).
 
-**Двухшаговое подтверждение:**
-- При `confirmCancellation == false` выполняет read-only обзор (`Cancelled = false`, `RequiresUsageReviewConfirmation = true`), показывая `RecordedActualUsages`, `ReleasedReservations`, `RemainingOccupiedEquipmentUses` и предупреждение `OccupiedEquipmentWillNotBeAutoReleased`, без записи в БД.
-- При `confirmCancellation == true` необратимо переводит сессию и план в `Cancelled`, освобождает неиспользованные резервы (`Status = "Cancelled"`), **не** возвращает фактически списанное сырьё и **не** освобождает занятые ферментеры автоматически.
+**Двухшаговое подтверждение и доверенное доказательство:**
+- При `confirmCancellation == false` выполняет чистый read-only обзор без трекинга (`Cancelled = false`, `RequiresUsageReviewConfirmation = true`), показывая `RecordedActualUsages`, `ReleasedReservations`, `RemainingOccupiedEquipmentUses`, предупреждение `OccupiedEquipmentWillNotBeAutoReleased` и метаданные `CancellationPreview` (`PreviewHash`, `IssuedAtUtc`, `ExpiresAtUtc`, срок действия 30 минут в микросекундах UTC), без записи в БД.
+- При `confirmCancellation == true` (для новой отмены) после проверки идемпотентного повтора и версии сессии требуется совпадающий `confirmedPreviewHash` и доверенное подтверждение в `IBrewSessionCancellationConfirmationContext` (владелец, операция `"BrewSessionCancel"`, commit-ключ идемпотентности, сессия, ровно один валидный источник — сообщение пользователя `Text`/`VoiceTranscript` этой сессии или 32-байтовый `CallbackDigest`, срок действия 30 минут, совпадение пересчитанного `PreviewHash` по свежим фактам, повторная проверка срока перед `Commit`). Отсутствие/недоверенность контекста -> `PermissionDenied("ConfirmedPreviewHash")`; несовпадение, истечение срока или дрейф фактов (резервов, фактических списаний, открытого оборудования, плана или параметров) -> `Conflict("ConfirmedPreviewHash")`; невалидный формат или передача при preview -> `InvalidRequest("ConfirmedPreviewHash")`.
+- При подтверждённом `confirmCancellation == true` сохраняет доказательство подтверждения на `domain_operation`, необратимо переводит сессию и план в `Cancelled`, освобождает только просмотренные неиспользованные резервы (`Status = "Cancelled"`), **не** возвращает фактически списанное сырьё и **не** освобождает занятые ферментеры автоматически. Идемпотентный повтор зафиксированной отмены (как новой, так и исторической v1) выполняется без живого контекста и возвращает `CancellationPreview = null`.
 
 **Пример:**
-- 1-й вызов (`confirmCancellation = false`) -> `RequiresUsageReviewConfirmation = true`.
-- 2-й вызов (`confirmCancellation = true`, новый `idempotencyKey`) -> `Cancelled = true, SessionStatus = "Cancelled"`.
+- 1-й вызов (`confirmCancellation = false`) -> `RequiresUsageReviewConfirmation = true`, `CancellationPreview.PreviewHash`.
+- 2-й вызов (`confirmCancellation = true`, новый `idempotencyKey`, `confirmedPreviewHash = preview.PreviewHash`, доверенный контекст подтверждения) -> `Cancelled = true, SessionStatus = "Cancelled"`.
 
 ---
 

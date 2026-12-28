@@ -751,6 +751,22 @@ public sealed class BrewSessionPostBrewCommands : IBrewSessionPostBrewCommands
             return CommandResult<CancelBrewSessionResult>.Failure(notesError!);
         }
 
+        string? confirmedPreviewHash = null;
+        if (command.ConfirmedPreviewHash is not null)
+        {
+            if (
+                !command.ConfirmCancellation
+                || !BrewSessionBoilStepValidation.IsLowerHex64(command.ConfirmedPreviewHash)
+            )
+            {
+                return CommandResult<CancelBrewSessionResult>.Failure(
+                    new CommandError(CommandFailureKind.InvalidRequest, "ConfirmedPreviewHash")
+                );
+            }
+
+            confirmedPreviewHash = command.ConfirmedPreviewHash;
+        }
+
         var draft = new PreparedCancelBrewSession(
             normalizedKey,
             string.Empty,
@@ -759,7 +775,8 @@ public sealed class BrewSessionPostBrewCommands : IBrewSessionPostBrewCommands
             command.ConfirmCancellation,
             cancelledAt,
             reason,
-            notes
+            notes,
+            confirmedPreviewHash
         );
 
         var prepared = draft with { RequestHash = BrewSessionCancelRequestHash.Compute(draft) };

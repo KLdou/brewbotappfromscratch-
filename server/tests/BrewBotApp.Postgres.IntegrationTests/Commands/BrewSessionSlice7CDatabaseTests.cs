@@ -134,28 +134,61 @@ public sealed class BrewSessionSlice7CDatabaseTests(OwnedPersistenceFixture fixt
             );
             Assert.True(fill2.IsSuccess);
 
-            var cancelPreview = await commands.CancelSessionAsync(
+            var cancelConfirmContext = new TestPostgresCancellationConfirmationContext();
+            var cancelWriteRepo =
+                new BrewBotApp.Infrastructure.Repositories.BrewSessionPostBrewWriteRepository(
+                    scope.ServiceProvider.GetRequiredService<BrewBotApp.Application.Persistence.IUnitOfWork>(),
+                    scope.ServiceProvider.GetRequiredService<BrewBotApp.Infrastructure.Persistence.BrewBotDbContext>(),
+                    scope.ServiceProvider.GetRequiredService<BrewBotApp.Infrastructure.Repositories.IBrewActualResultAutoRecalculator>(),
+                    clock,
+                    cancelConfirmContext
+                );
+            var cancelCommands = new BrewSessionPostBrewCommands(
+                scope.ServiceProvider.GetRequiredService<BrewBotApp.Application.Common.Identity.ICommandAccessService>(),
+                cancelWriteRepo
+            );
+
+            var cancelPreview = await cancelCommands.CancelSessionAsync(
                 new CancelBrewSessionCommand(
                     "pg-7c-cancel-prev",
                     seeded2.SessionId,
                     fill2.Value!.SessionConcurrencyVersion,
-                    ConfirmCancellation: false
+                    ConfirmCancellation: false,
+                    CancelledAt: t0.AddHours(3),
+                    Reason: "Equipment failure"
                 )
             );
             Assert.True(cancelPreview.IsSuccess);
             Assert.False(cancelPreview.Value!.Cancelled);
             Assert.True(cancelPreview.Value.RequiresUsageReviewConfirmation);
+            Assert.NotNull(cancelPreview.Value.CancellationPreview);
 
-            var cancelConfirm = await commands.CancelSessionAsync(
+            var cancelPreviewMeta = cancelPreview.Value.CancellationPreview!;
+            cancelConfirmContext.Current =
+                new BrewBotApp.Application.BrewSessions.BrewSessionCancellationConfirmation(
+                    ownerId,
+                    "BrewSessionCancel",
+                    "pg-7c-cancel-conf",
+                    seeded2.SessionId,
+                    cancelPreviewMeta.PreviewHash,
+                    cancelPreviewMeta.IssuedAtUtc,
+                    cancelPreviewMeta.ExpiresAtUtc,
+                    clock.GetUtcNow(),
+                    SourceMessageId: null,
+                    CallbackDigest: Enumerable.Repeat((byte)0x5C, 32).ToArray()
+                );
+            var cancelConfirm = await cancelCommands.CancelSessionAsync(
                 new CancelBrewSessionCommand(
                     "pg-7c-cancel-conf",
                     seeded2.SessionId,
                     fill2.Value.SessionConcurrencyVersion,
                     ConfirmCancellation: true,
                     CancelledAt: t0.AddHours(3),
-                    Reason: "Equipment failure"
+                    Reason: "Equipment failure",
+                    ConfirmedPreviewHash: cancelPreviewMeta.PreviewHash
                 )
             );
+            cancelConfirmContext.Current = null;
             Assert.True(cancelConfirm.IsSuccess, $"Unexpected error: {cancelConfirm.Error}");
             Assert.True(cancelConfirm.Value!.Cancelled);
             Assert.Equal("Cancelled", cancelConfirm.Value.SessionStatus);
@@ -440,6 +473,12 @@ public sealed class BrewSessionSlice7CDatabaseTests(OwnedPersistenceFixture fixt
         Guid Fermenter1Id,
         Guid Fermenter2Id
     );
+
+    private sealed class TestPostgresCancellationConfirmationContext
+        : BrewBotApp.Application.BrewSessions.IBrewSessionCancellationConfirmationContext
+    {
+        public BrewBotApp.Application.BrewSessions.BrewSessionCancellationConfirmation? Current { get; set; }
+    }
 
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
     {

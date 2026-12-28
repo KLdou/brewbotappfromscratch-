@@ -8,5 +8,6 @@ public sealed record PreparedCancelBrewSession(
     bool ConfirmCancellation,
     DateTimeOffset? CancelledAt,
     string? Reason,
-    string? Notes
+    string? Notes,
+    string? ConfirmedPreviewHash = null
 );

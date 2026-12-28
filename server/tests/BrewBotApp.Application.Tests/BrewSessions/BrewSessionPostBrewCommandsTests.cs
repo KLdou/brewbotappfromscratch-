@@ -514,7 +514,64 @@ public sealed class BrewSessionPostBrewCommandsTests
         );
         Assert.True(cancelConfirm.IsSuccess);
         Assert.Equal("Infected batch", repo.LastCancel!.Reason);
+        Assert.Null(repo.LastCancel.ConfirmedPreviewHash);
         Assert.NotEqual(previewHash, repo.LastCancel.RequestHash);
+        var legacyConfirmHash = repo.LastCancel.RequestHash;
+
+        var validDigest = new string('a', 64);
+        var cancelConfirmV2 = await sut.CancelSessionAsync(
+            new CancelBrewSessionCommand(
+                "k7",
+                sessionId,
+                5L,
+                ConfirmCancellation: true,
+                Reason: "  Infected batch  ",
+                ConfirmedPreviewHash: validDigest
+            )
+        );
+        Assert.True(cancelConfirmV2.IsSuccess);
+        Assert.Equal(validDigest, repo.LastCancel!.ConfirmedPreviewHash);
+        Assert.NotEqual(legacyConfirmHash, repo.LastCancel.RequestHash);
+
+        // Preview + ConfirmedPreviewHash -> InvalidRequest
+        var previewWithHash = await sut.CancelSessionAsync(
+            new CancelBrewSessionCommand(
+                "k8",
+                sessionId,
+                5L,
+                ConfirmCancellation: false,
+                ConfirmedPreviewHash: validDigest
+            )
+        );
+        Assert.False(previewWithHash.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidRequest, previewWithHash.Error!.Kind);
+        Assert.Equal("ConfirmedPreviewHash", previewWithHash.Error.Field);
+
+        // Malformed ConfirmedPreviewHash -> InvalidRequest
+        foreach (
+            var badHash in new[]
+            {
+                "",
+                "   ",
+                new string('A', 64),
+                new string('a', 63),
+                $" {validDigest}",
+            }
+        )
+        {
+            var bad = await sut.CancelSessionAsync(
+                new CancelBrewSessionCommand(
+                    "k9",
+                    sessionId,
+                    5L,
+                    ConfirmCancellation: true,
+                    ConfirmedPreviewHash: badHash
+                )
+            );
+            Assert.False(bad.IsSuccess);
+            Assert.Equal(CommandFailureKind.InvalidRequest, bad.Error!.Kind);
+            Assert.Equal("ConfirmedPreviewHash", bad.Error.Field);
+        }
     }
 
     private static BrewSessionPostBrewCommands CreateSut(

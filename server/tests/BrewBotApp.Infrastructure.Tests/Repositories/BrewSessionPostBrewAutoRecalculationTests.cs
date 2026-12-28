@@ -798,7 +798,40 @@ public sealed class BrewSessionPostBrewAutoRecalculationTests
         );
         var cancelCalcId = Guid.NewGuid();
         cancelSession.Sessions[0].CurrentCalculationId = cancelCalcId;
-        var cancelRepo = CreateRealRepo(cancelSession, tracker);
+        var cancelConfirmCtx = new MutableCancelConfirmContext();
+        var cancelRepo = CreateRealRepo(
+            cancelSession,
+            tracker,
+            confirmationContext: cancelConfirmCtx
+        );
+        var cancelPreview = await cancelRepo.CancelSessionAsync(
+            ownerId,
+            new PreparedCancelBrewSession(
+                "pb-other-cancel-prev",
+                validHash,
+                sessionId,
+                1L,
+                ConfirmCancellation: false,
+                CancelledAt: baseNow,
+                Reason: "Test cancel",
+                Notes: null
+            )
+        );
+        Assert.True(cancelPreview.IsSuccess, $"Unexpected preview error: {cancelPreview.Error}");
+        var cancelMeta = cancelPreview.Value!.CancellationPreview!;
+        cancelConfirmCtx.Current =
+            new BrewBotApp.Application.BrewSessions.BrewSessionCancellationConfirmation(
+                ownerId,
+                "BrewSessionCancel",
+                "pb-other-cancel",
+                sessionId,
+                cancelMeta.PreviewHash,
+                cancelMeta.IssuedAtUtc,
+                cancelMeta.ExpiresAtUtc,
+                baseNow,
+                SourceMessageId: null,
+                CallbackDigest: Enumerable.Repeat((byte)0x42, 32).ToArray()
+            );
         var cancel = await cancelRepo.CancelSessionAsync(
             ownerId,
             new PreparedCancelBrewSession(
@@ -809,12 +842,19 @@ public sealed class BrewSessionPostBrewAutoRecalculationTests
                 ConfirmCancellation: true,
                 CancelledAt: baseNow,
                 Reason: "Test cancel",
-                Notes: null
+                Notes: null,
+                ConfirmedPreviewHash: cancelMeta.PreviewHash
             )
         );
         Assert.True(cancel.IsSuccess, $"Unexpected error: {cancel.Error}");
         Assert.Equal(0, tracker.CallCount);
         Assert.Equal(cancelCalcId, cancelSession.Sessions[0].CurrentCalculationId);
+    }
+
+    private sealed class MutableCancelConfirmContext
+        : BrewBotApp.Application.BrewSessions.IBrewSessionCancellationConfirmationContext
+    {
+        public BrewBotApp.Application.BrewSessions.BrewSessionCancellationConfirmation? Current { get; set; }
     }
 
     [Fact]
@@ -1578,7 +1618,9 @@ public sealed class BrewSessionPostBrewAutoRecalculationTests
     private static BrewSessionPostBrewWriteRepository CreateRealRepo(
         PostBrewAutoRecalcTestSession session,
         IBrewActualResultAutoRecalculator? recalcOverride = null,
-        BrewBotDbContext? dbOverride = null
+        BrewBotDbContext? dbOverride = null,
+        BrewBotApp.Application.BrewSessions.IBrewSessionCancellationConfirmationContext? confirmationContext =
+            null
     )
     {
         var clock = new FixedTimeProvider(baseNow);
@@ -1597,7 +1639,7 @@ public sealed class BrewSessionPostBrewAutoRecalculationTests
             )
         );
         var recalc = recalcOverride ?? new BrewActualResultAutoRecalculator(uow, db, writer);
-        return new BrewSessionPostBrewWriteRepository(uow, db, recalc, clock);
+        return new BrewSessionPostBrewWriteRepository(uow, db, recalc, clock, confirmationContext);
     }
 
     private static BrewBotDbContext CreateDummyDbContext(DateTimeOffset now) =>

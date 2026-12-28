@@ -7,5 +7,6 @@ public sealed record CancelBrewSessionCommand(
     bool ConfirmCancellation = false,
     DateTimeOffset? CancelledAt = null,
     string? Reason = null,
-    string? Notes = null
+    string? Notes = null,
+    string? ConfirmedPreviewHash = null
 );

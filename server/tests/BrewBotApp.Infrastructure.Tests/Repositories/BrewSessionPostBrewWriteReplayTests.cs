@@ -557,11 +557,13 @@ public sealed class BrewSessionPostBrewWriteReplayTests
             }
         );
 
+        var confirmationContext = new MutableCancellationConfirmationContext();
         var repo = new BrewSessionPostBrewWriteRepository(
             uow,
             db,
             new NoOpAutoRecalculator(),
-            new FixedTimeProvider(fixedNow)
+            new FixedTimeProvider(fixedNow),
+            confirmationContext
         );
 
         var preview = await repo.CancelSessionAsync(
@@ -572,14 +574,15 @@ public sealed class BrewSessionPostBrewWriteReplayTests
                 sessionId,
                 1L,
                 ConfirmCancellation: false,
-                CancelledAt: null,
-                Reason: null,
+                CancelledAt: fixedNow,
+                Reason: "Stuck fermentation",
                 Notes: null
             )
         );
         Assert.True(preview.IsSuccess);
         Assert.False(preview.Value!.Cancelled);
         Assert.True(preview.Value.RequiresUsageReviewConfirmation);
+        Assert.NotNull(preview.Value.CancellationPreview);
         Assert.Single(preview.Value.RecordedActualUsages);
         Assert.Single(preview.Value.ReleasedReservations);
         Assert.Single(preview.Value.RemainingOccupiedEquipmentUses);
@@ -590,6 +593,20 @@ public sealed class BrewSessionPostBrewWriteReplayTests
         Assert.True(uow.LastTransaction!.RolledBackCleanly);
         Assert.Equal(0, uow.SaveChangesCallCount);
 
+        var previewMeta = preview.Value.CancellationPreview!;
+        confirmationContext.Current =
+            new BrewBotApp.Application.BrewSessions.BrewSessionCancellationConfirmation(
+                ownerId,
+                "BrewSessionCancel",
+                "k-cancel-confirm",
+                sessionId,
+                previewMeta.PreviewHash,
+                previewMeta.IssuedAtUtc,
+                previewMeta.ExpiresAtUtc,
+                fixedNow,
+                SourceMessageId: null,
+                CallbackDigest: Enumerable.Repeat((byte)0x5A, 32).ToArray()
+            );
         var confirmed = await repo.CancelSessionAsync(
             ownerId,
             new PreparedCancelBrewSession(
@@ -600,12 +617,14 @@ public sealed class BrewSessionPostBrewWriteReplayTests
                 ConfirmCancellation: true,
                 CancelledAt: fixedNow,
                 Reason: "Stuck fermentation",
-                Notes: null
+                Notes: null,
+                ConfirmedPreviewHash: previewMeta.PreviewHash
             )
         );
         Assert.True(confirmed.IsSuccess);
         Assert.True(confirmed.Value!.Cancelled);
         Assert.False(confirmed.Value.RequiresUsageReviewConfirmation);
+        Assert.Null(confirmed.Value.CancellationPreview);
         Assert.Equal("Cancelled", confirmed.Value.SessionStatus);
         Assert.Equal("Cancelled", confirmed.Value.PlanStatus);
         Assert.Single(confirmed.Value.ReleasedReservations);
@@ -614,6 +633,12 @@ public sealed class BrewSessionPostBrewWriteReplayTests
         Assert.Null(uow.EquipmentUses[0].EndedAt);
         Assert.Contains(confirmed.Value.Warnings, w => w.Code == "OccupiedEquipmentRemains");
         Assert.True(uow.LastTransaction!.Committed);
+    }
+
+    private sealed class MutableCancellationConfirmationContext
+        : BrewBotApp.Application.BrewSessions.IBrewSessionCancellationConfirmationContext
+    {
+        public BrewBotApp.Application.BrewSessions.BrewSessionCancellationConfirmation? Current { get; set; }
     }
 
     [Fact]

@@ -550,12 +550,14 @@ public sealed partial class BrewSessionPostBrewWriteRepository
             }
         }
 
+        var isPreview = !command.ConfirmCancellation;
         var (session, sessionErr) = await this.LoadOwnedSessionForUpdateAsync(
             ownerId,
             command.BrewSessionId,
             command.ExpectedSessionConcurrencyVersion,
             requireActiveStatus: true,
-            cancellationToken
+            cancellationToken,
+            asNoTracking: isPreview
         );
         if (sessionErr is not null)
         {
@@ -577,12 +579,16 @@ public sealed partial class BrewSessionPostBrewWriteRepository
             );
         }
 
-        var planRow = await this
-            .unitOfWork.GetTable<BrewPlanRow>()
-            .SingleOrDefaultAsync(
-                p => p.UserId == ownerId && p.Id == session.BrewPlanId,
-                cancellationToken
-            );
+        var planQuery = this.unitOfWork.GetTable<BrewPlanRow>();
+        if (isPreview)
+        {
+            planQuery = planQuery.AsNoTracking();
+        }
+
+        var planRow = await planQuery.SingleOrDefaultAsync(
+            p => p.UserId == ownerId && p.Id == session.BrewPlanId,
+            cancellationToken
+        );
         if (planRow is null)
         {
             return await RollbackCleanAndFailAsync<CancelBrewSessionResult>(
@@ -614,8 +620,13 @@ public sealed partial class BrewSessionPostBrewWriteRepository
             )
         ).ToListAsync(cancellationToken);
 
-        var activeReservations = await this
-            .unitOfWork.GetTable<InventoryReservationRow>()
+        var reservationsQuery = this.unitOfWork.GetTable<InventoryReservationRow>();
+        if (isPreview)
+        {
+            reservationsQuery = reservationsQuery.AsNoTracking();
+        }
+
+        var activeReservations = await reservationsQuery
             .Where(r =>
                 r.UserId == ownerId
                 && r.BrewPlanId == session.BrewPlanId
@@ -651,7 +662,20 @@ public sealed partial class BrewSessionPostBrewWriteRepository
             })
             .ToArray();
 
-        if (!command.ConfirmCancellation)
+        var previewWarnings = new List<BrewSessionPostBrewWarning>(openUseSummaries.Length);
+        foreach (var openUse in openUseSummaries)
+        {
+            previewWarnings.Add(
+                new BrewSessionPostBrewWarning(
+                    "OccupiedEquipmentWillNotBeAutoReleased",
+                    $"Equipment '{openUse.NameSnapshot}' will remain occupied if cancelled; release it explicitly when emptied.",
+                    EquipmentId: openUse.EquipmentId,
+                    EquipmentUseId: openUse.EquipmentUseId
+                )
+            );
+        }
+
+        if (isPreview)
         {
             var previewReservations = activeReservations
                 .Select(r => new BrewSessionReleasedReservationSummary(
@@ -668,18 +692,22 @@ public sealed partial class BrewSessionPostBrewWriteRepository
                 ))
                 .ToArray();
 
-            var previewWarnings = new List<BrewSessionPostBrewWarning>();
-            foreach (var openUse in openUseSummaries)
-            {
-                previewWarnings.Add(
-                    new BrewSessionPostBrewWarning(
-                        "OccupiedEquipmentWillNotBeAutoReleased",
-                        $"Equipment '{openUse.NameSnapshot}' will remain occupied if cancelled; release it explicitly when emptied.",
-                        EquipmentId: openUse.EquipmentId,
-                        EquipmentUseId: openUse.EquipmentUseId
-                    )
-                );
-            }
+            var previewIssuedAt = InventoryAuditJson.TruncateToUtcMicroseconds(
+                this.timeProvider.GetUtcNow()
+            );
+            var previewExpiresAt = previewIssuedAt + cancellationConfirmationLifetime;
+            var cancellationPreview = BuildCancellationPreview(
+                ownerId,
+                command,
+                session,
+                planRow,
+                recordedUsages,
+                activeReservations,
+                openUseSummaries,
+                previewWarnings,
+                previewIssuedAt,
+                previewExpiresAt
+            );
 
             await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<CancelBrewSessionResult>.Success(
@@ -701,8 +729,46 @@ public sealed partial class BrewSessionPostBrewWriteRepository
                     previewWarnings,
                     RecordedEvent: null,
                     CommittedAt: null,
-                    WasReplayed: false
+                    WasReplayed: false,
+                    CancellationPreview: cancellationPreview
                 )
+            );
+        }
+
+        var staleErr = await this.VerifyCancellationFactsNotStaleAsync(
+            ownerId,
+            session,
+            planRow,
+            activeReservations,
+            cancellationToken
+        );
+        if (staleErr is not null)
+        {
+            return await RollbackCleanAndFailAsync<CancelBrewSessionResult>(
+                transaction,
+                staleErr,
+                cancellationToken
+            );
+        }
+
+        var (verifiedConfirmation, confirmationErr) =
+            await this.ValidateTrustedCancellationConfirmationAsync(
+                ownerId,
+                command,
+                session,
+                planRow,
+                recordedUsages,
+                activeReservations,
+                openUseSummaries,
+                previewWarnings,
+                cancellationToken
+            );
+        if (confirmationErr is not null)
+        {
+            return await RollbackCleanAndFailAsync<CancelBrewSessionResult>(
+                transaction,
+                confirmationErr,
+                cancellationToken
             );
         }
 
@@ -754,6 +820,10 @@ public sealed partial class BrewSessionPostBrewWriteRepository
         );
         opRow.TargetPlanId = session.BrewPlanId;
         opRow.TargetSessionId = session.Id;
+        opRow.ConfirmedPreviewHash = verifiedConfirmation!.PreviewHash;
+        opRow.ConfirmedAt = verifiedConfirmation.ConfirmedAtUtc;
+        opRow.ConfirmationSourceMessageId = verifiedConfirmation.SourceMessageId;
+        opRow.ConfirmationCallbackDigest = verifiedConfirmation.CallbackDigestCopy;
         this.unitOfWork.Add(opRow);
 
         var reservationReason = command.Reason ?? "SessionCancelled";
@@ -868,6 +938,17 @@ public sealed partial class BrewSessionPostBrewWriteRepository
         if (saveErr is not null)
         {
             return CommandResult<CancelBrewSessionResult>.Failure(saveErr);
+        }
+
+        var commitNow = InventoryAuditJson.TruncateToUtcMicroseconds(this.timeProvider.GetUtcNow());
+        if (commitNow >= verifiedConfirmation.ExpiresAtUtc)
+        {
+            await transaction.DisposeAsync();
+            this.DetachIfTracked(auditRow);
+            this.DetachIfTracked(eventRow);
+            return CommandResult<CancelBrewSessionResult>.Failure(
+                new CommandError(CommandFailureKind.Conflict, "ConfirmedPreviewHash")
+            );
         }
 
         await transaction.CommitAsync(cancellationToken);

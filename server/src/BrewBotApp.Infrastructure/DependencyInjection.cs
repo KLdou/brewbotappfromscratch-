@@ -102,6 +102,10 @@ public static class DependencyInjection
             IBrewSessionUsageConfirmationContext,
             UnavailableBrewSessionUsageConfirmationContext
         >();
+        services.TryAddScoped<
+            IBrewSessionCancellationConfirmationContext,
+            UnavailableBrewSessionCancellationConfirmationContext
+        >();
         services.AddScoped<IBrewSessionUsageCommands, BrewSessionUsageCommands>();
         services.AddScoped<IBrewSessionAnalysisQueries, BrewSessionAnalysisQueries>();
         services.AddScoped<IBrewSessionPostBrewCommands, BrewSessionPostBrewCommands>();
@@ -221,6 +225,10 @@ public static class DependencyInjection
         services.TryAddScoped<
             IBrewSessionUsageConfirmationContext,
             UnavailableBrewSessionUsageConfirmationContext
+        >();
+        services.TryAddScoped<
+            IBrewSessionCancellationConfirmationContext,
+            UnavailableBrewSessionCancellationConfirmationContext
         >();
         services.AddScoped<IBrewSessionUsageWriteRepository, BrewSessionUsageWriteRepository>();
         services.AddScoped<IBrewSessionAnalysisReadRepository, BrewSessionAnalysisReadRepository>();
