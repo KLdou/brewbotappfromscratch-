@@ -146,6 +146,7 @@ public sealed class SessionAnalysisSourceDriftTests(
     [InlineData("analysis-encoder", "fixture", "session-analysis-v1")]
     [InlineData("analysis-profile-data", "fixture", "session-analysis-v1")]
     [InlineData("analysis-query", "fixture", "session-analysis-v1")]
+    [InlineData("analysis-seed", "fixture", "session-analysis-v1")]
     [InlineData("analysis-profile", "fixture", "session-analysis-v1")]
     public Task Candidate_generation_detects_source_drift_without_changing_fixture_data(
         string source,
@@ -158,6 +159,83 @@ public sealed class SessionAnalysisSourceDriftTests(
             fingerprint,
             profileId
         );
+
+    [Fact]
+    public async Task Seed_source_drift_changes_only_session_analysis_fingerprint_and_leaves_predecessors_unchanged()
+    {
+        var seedPath = Path.Combine(mirror.SupportRoot, "Postgres/Reads/SessionAnalysisGetSeed.cs");
+        var sessionBefore = ReadFixtureProfiles.GenerateExpectedManifest(
+            ReadFixtureProfiles.SessionAnalysisId
+        );
+        var actualBefore = ReadFixtureProfiles.GenerateExpectedManifest(
+            ReadFixtureProfiles.ActualResultsId
+        );
+        var historyBefore = ReadFixtureProfiles.GenerateExpectedManifest(
+            ReadFixtureProfiles.InventoryHistoryId
+        );
+        var planBefore = ReadFixtureProfiles.GenerateExpectedManifest(
+            ReadFixtureProfiles.BrewPlanId
+        );
+
+        var probeDir = Path.Combine(mirror.Directory, "seed-drift-probe");
+        Directory.CreateDirectory(probeDir);
+        var sessionTarget = Path.Combine(probeDir, "session-analysis-fixtures.manifest.json");
+        var actualTarget = Path.Combine(probeDir, "actual-results-fixtures.manifest.json");
+        var historyTarget = Path.Combine(probeDir, "inventory-history-fixtures.manifest.json");
+        var planTarget = Path.Combine(probeDir, "brew-plan-fixtures.manifest.json");
+
+        var originalBytes = File.ReadAllBytes(seedPath);
+        try
+        {
+            File.AppendAllText(seedPath, "\n// isolated behavioral seed source-drift probe\n");
+
+            var sessionRun = await mirror.GenerateViaWorkerAsync(
+                sessionTarget,
+                ReadFixtureProfiles.SessionAnalysisId
+            );
+            var actualRun = await mirror.GenerateViaWorkerAsync(
+                actualTarget,
+                ReadFixtureProfiles.ActualResultsId
+            );
+            var historyRun = await mirror.GenerateViaWorkerAsync(
+                historyTarget,
+                ReadFixtureProfiles.InventoryHistoryId
+            );
+            var planRun = await mirror.GenerateViaWorkerAsync(
+                planTarget,
+                ReadFixtureProfiles.BrewPlanId
+            );
+
+            Assert.Equal(0, sessionRun.ExitCode);
+            Assert.Equal(0, actualRun.ExitCode);
+            Assert.Equal(0, historyRun.ExitCode);
+            Assert.Equal(0, planRun.ExitCode);
+
+            var sessionAfter = ReadDatabaseManifest.FromJson(File.ReadAllText(sessionTarget));
+            var actualAfter = ReadDatabaseManifest.FromJson(File.ReadAllText(actualTarget));
+            var historyAfter = ReadDatabaseManifest.FromJson(File.ReadAllText(historyTarget));
+            var planAfter = ReadDatabaseManifest.FromJson(File.ReadAllText(planTarget));
+
+            Assert.NotEqual(sessionBefore.FixtureSourceSha256, sessionAfter.FixtureSourceSha256);
+            Assert.Equal(sessionBefore.FixtureSha256, sessionAfter.FixtureSha256);
+            Assert.Equal(sessionBefore.Tables, sessionAfter.Tables);
+            Assert.Equal(sessionBefore.SchemaSha256, sessionAfter.SchemaSha256);
+            Assert.Equal(sessionBefore.Migrations, sessionAfter.Migrations);
+            Assert.Equal(sessionBefore.MigrationSourceSha256, sessionAfter.MigrationSourceSha256);
+
+            Assert.Equal(actualBefore.FixtureSourceSha256, actualAfter.FixtureSourceSha256);
+            Assert.Equal(historyBefore.FixtureSourceSha256, historyAfter.FixtureSourceSha256);
+            Assert.Equal(planBefore.FixtureSourceSha256, planAfter.FixtureSourceSha256);
+        }
+        finally
+        {
+            File.WriteAllBytes(seedPath, originalBytes);
+            if (Directory.Exists(probeDir))
+            {
+                Directory.Delete(probeDir, recursive: true);
+            }
+        }
+    }
 }
 
 public sealed class MeasurementProfileLoaderDriftTests(
@@ -368,6 +446,10 @@ public sealed class ReadFixtureSourceDriftTests
             "analysis-query" => Path.Combine(
                 mirror.SupportRoot,
                 "Postgres/Reads/SessionAnalysisFixtureQueries.cs"
+            ),
+            "analysis-seed" => Path.Combine(
+                mirror.SupportRoot,
+                "Postgres/Reads/SessionAnalysisGetSeed.cs"
             ),
             "analysis-profile" => Path.Combine(
                 mirror.SupportRoot,

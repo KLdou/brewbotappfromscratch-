@@ -79,6 +79,7 @@ public static class ReadFixtureProfileSourceFingerprint
         "Fixtures/Reads/SessionAnalysisFixtureEncoder.cs",
         "Fixtures/Reads/SessionAnalysisFixtureProfileData.cs",
         "Postgres/Reads/SessionAnalysisFixtureQueries.cs",
+        "Postgres/Reads/SessionAnalysisGetSeed.cs",
         "Postgres/Reads/SessionAnalysisReadFixtureProfile.cs",
     ];
 

@@ -5266,4 +5266,144 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
         Assert.Contains("plan_revision_id", sql, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("ANY", sql, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LoadForecastSourceAsync_selects_highest_revision_number_from_adversarial_session_analysis_fixture_variant_in_both_input_orders(
+        bool reverseInputOrder
+    )
+    {
+        var baseRefs =
+            BrewBotApp.TestSupport.Fixtures.Reads.SessionAnalysisFixtureData.CreateIngredientReferences();
+        var baseR1 = Assert.Single(baseRefs, r => r.RevisionNumber == 1);
+        var baseR2 = Assert.Single(baseRefs, r => r.RevisionNumber == 2);
+        Assert.Equal(baseR1.CanonicalIngredientId, baseR2.CanonicalIngredientId);
+        Assert.Equal(81.25m, baseR2.ExtractPercent);
+        Assert.Equal("DryBasis", baseR2.ExtractBasis);
+
+        // Adversarial isolated variant: R2 has LOWER Id and EARLIER EffectiveFrom/CreatedAt than R1,
+        // so only RevisionNumber DESC selects R2 regardless of input order.
+        var lowerIdForR2 = Guid.Parse("00000001-0000-0000-0000-000000000001");
+        var higherIdForR1 = Guid.Parse("00000001-0000-0000-0000-000000000002");
+        Assert.True(lowerIdForR2.CompareTo(higherIdForR1) < 0);
+
+        var adversarialR1 = new IngredientReferenceRow
+        {
+            Id = higherIdForR1,
+            CanonicalIngredientId = baseR1.CanonicalIngredientId,
+            RevisionNumber = baseR1.RevisionNumber,
+            IngredientKind = baseR1.IngredientKind,
+            ManufacturerName = baseR1.ManufacturerName,
+            CountryOfOrigin = baseR1.CountryOfOrigin,
+            Form = baseR1.Form,
+            CropYear = baseR1.CropYear,
+            AlphaAcidPercent = baseR1.AlphaAcidPercent,
+            ColorEbc = baseR1.ColorEbc,
+            ExtractPercent = baseR1.ExtractPercent,
+            ExtractBasis = baseR1.ExtractBasis,
+            MoisturePercent = baseR1.MoisturePercent,
+            ConcentrationPercent = baseR1.ConcentrationPercent,
+            ConcentrationBasis = baseR1.ConcentrationBasis,
+            DensityGPerMl = baseR1.DensityGPerMl,
+            GrainState = baseR1.GrainState,
+            SourceDocumentVersionId = baseR1.SourceDocumentVersionId,
+            SourceLocator = baseR1.SourceLocator,
+            EffectiveFrom = baseR1.EffectiveFrom,
+            CreatedAt = baseR1.CreatedAt,
+        };
+        var adversarialR2 = new IngredientReferenceRow
+        {
+            Id = lowerIdForR2,
+            CanonicalIngredientId = baseR2.CanonicalIngredientId,
+            RevisionNumber = baseR2.RevisionNumber,
+            IngredientKind = baseR2.IngredientKind,
+            ManufacturerName = baseR2.ManufacturerName,
+            CountryOfOrigin = baseR2.CountryOfOrigin,
+            Form = baseR2.Form,
+            CropYear = baseR2.CropYear,
+            AlphaAcidPercent = baseR2.AlphaAcidPercent,
+            ColorEbc = baseR2.ColorEbc,
+            ExtractPercent = baseR2.ExtractPercent,
+            ExtractBasis = baseR2.ExtractBasis,
+            MoisturePercent = baseR2.MoisturePercent,
+            ConcentrationPercent = baseR2.ConcentrationPercent,
+            ConcentrationBasis = baseR2.ConcentrationBasis,
+            DensityGPerMl = baseR2.DensityGPerMl,
+            GrainState = baseR2.GrainState,
+            SourceDocumentVersionId = baseR2.SourceDocumentVersionId,
+            SourceLocator = baseR2.SourceLocator,
+            EffectiveFrom = baseR1.EffectiveFrom.AddDays(-5),
+            CreatedAt = baseR1.CreatedAt.AddDays(-5),
+        };
+        Assert.True(adversarialR2.EffectiveFrom < adversarialR1.EffectiveFrom);
+        Assert.True(adversarialR2.CreatedAt < adversarialR1.CreatedAt);
+
+        var innerUow = new RepositoryTestUnitOfWork();
+        var uow = new CountingUnitOfWork(innerUow);
+        var opId = Guid.NewGuid();
+        var usageId = Guid.NewGuid();
+        var usageRevId = Guid.NewGuid();
+
+        innerUow.RegisterTable([
+            new BrewSessionRow
+            {
+                Id = sessionId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                Status = "Brewing",
+                StartedAt = t0,
+                ConcurrencyVersion = 1L,
+            },
+        ]);
+        innerUow.RegisterTable([
+            new BrewPlanRevisionRow
+            {
+                Id = revId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                RevisionNumber = 1,
+                NameSnapshot = "Adversarial Ref Plan",
+                TargetVolumeMl = 25000m,
+                TargetVolumeBasis = "IntoFermenter",
+                TargetOgBrix = 12.0m,
+                EfficiencyPercent = 75m,
+                EfficiencyBasis = "IntoFermenter",
+            },
+        ]);
+        innerUow.RegisterTable(Array.Empty<BrewPlanIngredientRow>());
+        innerUow.RegisterTable(Array.Empty<BrewPlanStepRow>());
+        innerUow.RegisterTable(Array.Empty<BrewMeasurementSelectionRow>());
+        innerUow.RegisterTable(Array.Empty<BrewMeasurementRow>());
+        innerUow.RegisterTable(Array.Empty<MeasurementRevisionRow>());
+        innerUow.RegisterTable([
+            MakeUsageRow(usageId, usageRevId, baseR2.CanonicalIngredientId, t0.AddMinutes(1)),
+        ]);
+        innerUow.RegisterTable([
+            MakeUsageRev(
+                usageRevId,
+                usageId,
+                null,
+                opId,
+                "Late-mapped Pilsner malt",
+                t0.AddMinutes(1)
+            ),
+        ]);
+        innerUow.RegisterTable<IngredientReferenceRow>(
+            reverseInputOrder ? [adversarialR2, adversarialR1] : [adversarialR1, adversarialR2]
+        );
+
+        var repo = new BrewSessionAnalysisReadRepository(uow);
+        var result = await repo.LoadForecastSourceAsync(ownerId, sessionId, false);
+
+        Assert.True(result.IsSuccess);
+        var usage = Assert.Single(result.Value!.Usages);
+        Assert.Equal(lowerIdForR2, usage.ReferenceId);
+        Assert.Equal(2, usage.ReferenceRevisionNumber);
+        Assert.Equal(81.25m, usage.ReferenceExtractPercent);
+        Assert.Equal("DryBasis", usage.ReferenceExtractBasis);
+        Assert.Equal(4.5m, usage.ReferenceMoisturePercent);
+        Assert.Equal(3.4m, usage.ReferenceColorEbc);
+    }
 }
