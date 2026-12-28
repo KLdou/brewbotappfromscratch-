@@ -117,7 +117,7 @@
 7. `DensityMethod` (`AccountFieldPatch<string>`, допускает `Clear`; по умолчанию `null` при создании): `"Hydrometer"` | `"Refractometer"` | `Clear`.
 8. `DefaultDensityDeviceId` (`AccountFieldPatch<Guid?>`, допускает `Clear`; по умолчанию `null` при создании): идентификатор прибора (`!= Guid.Empty`) или `Clear`.
 9. `RemindersEnabled` (`AccountFieldPatch<bool?>`, не сбрасывается в `null`; по умолчанию `true` при создании): признак включения напоминаний (`bool`).
-10. `RepeatSeconds` (`AccountFieldPatch<int?>`, не сбрасывается в `null`; по умолчанию `300` при создании): целое число в диапазоне `1..86400` секунд.
+10. `RepeatSeconds` (`AccountFieldPatch<int?>`, не сбрасывается в `null`; по умолчанию `300` при создании): целое число в диапазоне `1..86400` секунд. При частичном обновлении, если `RepeatSeconds` не передан, проверяется эффективное сохранённое значение (`1..86400`, без автоматического обрезания/подмены); сохранённое значение вне диапазона исправляется явной передачей валидного `RepeatSeconds`.
 
 ### Правила согласованности прибора и метода плотности (`ACC-06`)
 
@@ -147,4 +147,5 @@
 | `Conflict` | `"DefaultDensityDeviceId"` | Прибор измерения или его оборудование архивированы. |
 | `Conflict` | `"ExpectedConcurrencyVersion"` | Настройки уже существуют при `ExpectedConcurrencyVersion == null`, отсутствуют при `ExpectedConcurrencyVersion != null`, устарела версия или нарушено ограничение `uq_user_settings_one_per_user`. |
 | `Conflict` | `"IdempotencyKey"` | Повтор с другим `Kind`, `Status != "Committed"`, другим `RequestHash` или нарушение `uq_domain_operation_idempotency`. |
-| `InvalidData` | `"IdempotencyKey"` | При повторе отсутствует `CommittedAt` или повреждён/отсутствует снимок `domain_audit`. |
+| `InvalidData` | `"RepeatSeconds"` | При частичном обновлении (`RepeatSeconds` не указан) сохранённое значение `repeat_seconds` выходит за `1..86400`; запись отклоняется без мутаций до явного исправления валидным `RepeatSeconds`. |
+| `InvalidData` | `"IdempotencyKey"` | При повторе отсутствует `CommittedAt` или повреждён/отсутствует снимок `domain_audit` (включая `repeatSeconds` вне `1..86400` в v1-снимке). Валидный исторический снимок повторяется независимо от текущего состояния `user_settings`. |

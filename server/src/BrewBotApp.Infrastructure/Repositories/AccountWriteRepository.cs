@@ -25,6 +25,9 @@ public sealed class AccountWriteRepository : IAccountWriteRepository
     private const string settingsAuditEntityKind = "UserSettings";
     private const string settingsAuditAction = "AccountSettingsUpdated";
     private const string userSettingsUniqueConstraint = "uq_user_settings_one_per_user";
+    private const int minRepeatSeconds = 1;
+    private const int maxRepeatSeconds = 86400;
+    private const int defaultRepeatSeconds = 300;
 
     private readonly IUnitOfWork unitOfWork;
     private readonly BrewBotDbContext dbContext;
@@ -366,6 +369,24 @@ public sealed class AccountWriteRepository : IAccountWriteRepository
             return CommandResult<UpdateAccountSettingsResult>.Failure(deviceMethodError);
         }
 
+        var effectiveRepeatSeconds = wasCreated
+            ? (
+                update.RepeatSeconds.IsSpecified
+                    ? update.RepeatSeconds.Value!.Value
+                    : defaultRepeatSeconds
+            )
+            : (
+                update.RepeatSeconds.IsSpecified
+                    ? update.RepeatSeconds.Value!.Value
+                    : settings!.RepeatSeconds
+            );
+        if (effectiveRepeatSeconds < minRepeatSeconds || effectiveRepeatSeconds > maxRepeatSeconds)
+        {
+            return CommandResult<UpdateAccountSettingsResult>.Failure(
+                new CommandError(CommandFailureKind.InvalidData, "RepeatSeconds")
+            );
+        }
+
         var committedAt = InventoryAuditJson.TruncateToUtcMicroseconds(
             this.timeProvider.GetUtcNow()
         );
@@ -387,9 +408,7 @@ public sealed class AccountWriteRepository : IAccountWriteRepository
                 RemindersEnabled = update.RemindersEnabled.IsSpecified
                     ? update.RemindersEnabled.Value!.Value
                     : true,
-                RepeatSeconds = update.RepeatSeconds.IsSpecified
-                    ? update.RepeatSeconds.Value!.Value
-                    : 300,
+                RepeatSeconds = effectiveRepeatSeconds,
                 CreatedAt = committedAt,
                 UpdatedAt = committedAt,
                 ConcurrencyVersion = nextVersion,
@@ -415,9 +434,7 @@ public sealed class AccountWriteRepository : IAccountWriteRepository
             settings.RemindersEnabled = update.RemindersEnabled.IsSpecified
                 ? update.RemindersEnabled.Value!.Value
                 : settings.RemindersEnabled;
-            settings.RepeatSeconds = update.RepeatSeconds.IsSpecified
-                ? update.RepeatSeconds.Value!.Value
-                : settings.RepeatSeconds;
+            settings.RepeatSeconds = effectiveRepeatSeconds;
             settings.UpdatedAt = committedAt;
 
             nextVersion = checked(update.ExpectedConcurrencyVersion!.Value + 1L);

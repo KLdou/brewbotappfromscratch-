@@ -708,6 +708,368 @@ public sealed class AccountWriteReplayTests
         Assert.Equal(0, uow.SaveChangesCallCount);
     }
 
+    [Theory]
+    [InlineData(86401)]
+    [InlineData(0)]
+    public async Task Update_settings_omitted_out_of_range_stored_repeat_seconds_returns_invalid_data_without_mutation(
+        int storedRepeatSeconds
+    )
+    {
+        var initialTime = new DateTimeOffset(2026, 12, 5, 10, 0, 0, TimeSpan.Zero);
+        var now = new DateTimeOffset(2026, 12, 6, 12, 0, 0, TimeSpan.Zero);
+        var uow = new AuditCapturingUnitOfWork();
+        var user = new AppUserRow
+        {
+            Id = ownerId,
+            CreatedAt = initialTime,
+            UpdatedAt = initialTime,
+            ConcurrencyVersion = 1L,
+        };
+        var settings = new UserSettingsRow
+        {
+            Id = settingsId,
+            UserId = ownerId,
+            TimeZone = "UTC",
+            Language = "ru",
+            UnitSystem = "Metric",
+            DensityUnit = "Brix",
+            RemindersEnabled = true,
+            RepeatSeconds = storedRepeatSeconds,
+            CreatedAt = initialTime,
+            UpdatedAt = initialTime,
+            ConcurrencyVersion = 1L,
+        };
+        uow.RegisterTable([user]);
+        uow.RegisterTable([settings]);
+
+        var dbOptions = new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql(new SuppressOpenDbConnection())
+            .AddInterceptors(new SuppressLockCommandInterceptor())
+            .Options;
+        await using var dbContext = new BrewBotDbContext(dbOptions, new FixedTimeProvider(now));
+        dbContext.Attach(settings);
+
+        var repo = new AccountWriteRepository(uow, dbContext, new FixedTimeProvider(now));
+        var result = await repo.UpdateSettingsAsync(
+            ownerId,
+            CreatePreparedSettings(
+                $"k-bad-stored-{storedRepeatSeconds}",
+                expectedVersion: 1L,
+                language: AccountFieldPatch<string>.Set("en")
+            )
+        );
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(
+            new CommandError(CommandFailureKind.InvalidData, "RepeatSeconds"),
+            result.Error
+        );
+        Assert.Equal(0, uow.SaveChangesCallCount);
+        Assert.Empty(uow.AddedEntities);
+        Assert.Equal(EntityState.Unchanged, dbContext.Entry(settings).State);
+        Assert.Equal("ru", settings.Language);
+        Assert.Equal(storedRepeatSeconds, settings.RepeatSeconds);
+        Assert.Equal(1L, settings.ConcurrencyVersion);
+        Assert.Equal(initialTime, settings.UpdatedAt);
+    }
+
+    [Fact]
+    public async Task Update_settings_explicit_valid_repeat_seconds_repairs_out_of_range_row_and_replays_immutably()
+    {
+        var initialTime = new DateTimeOffset(2026, 12, 5, 10, 0, 0, TimeSpan.Zero);
+        var now = new DateTimeOffset(2026, 12, 6, 12, 0, 0, TimeSpan.Zero);
+        var uow = new AuditCapturingUnitOfWork();
+        var user = new AppUserRow
+        {
+            Id = ownerId,
+            CreatedAt = initialTime,
+            UpdatedAt = initialTime,
+            ConcurrencyVersion = 1L,
+        };
+        var settings = new UserSettingsRow
+        {
+            Id = settingsId,
+            UserId = ownerId,
+            TimeZone = "UTC",
+            Language = "ru",
+            UnitSystem = "Metric",
+            DensityUnit = "Brix",
+            RemindersEnabled = true,
+            RepeatSeconds = 86401,
+            CreatedAt = initialTime,
+            UpdatedAt = initialTime,
+            ConcurrencyVersion = 1L,
+        };
+        uow.RegisterTable([user]);
+        uow.RegisterTable([settings]);
+
+        var repo = CreateRepository(uow, now);
+        var repairPatch = CreatePreparedSettings(
+            "k-repair-86400",
+            expectedVersion: 1L,
+            language: AccountFieldPatch<string>.Set("en"),
+            repeatSeconds: AccountFieldPatch<int?>.Set(86400)
+        );
+
+        var first = await repo.UpdateSettingsAsync(ownerId, repairPatch);
+        Assert.True(first.IsSuccess, $"Unexpected error: {first.Error}");
+        Assert.False(first.Value!.WasReplayed);
+        Assert.False(first.Value.WasCreated);
+        Assert.Equal("en", first.Value.Settings.Language);
+        Assert.Equal(86400, first.Value.Settings.RepeatSeconds);
+        Assert.Equal(2L, first.Value.Settings.ConcurrencyVersion);
+        Assert.Equal(1, uow.SaveChangesCallCount);
+
+        var op = Assert.Single(uow.AddedEntities.OfType<DomainOperationRow>());
+        var audit = Assert.Single(uow.AddedEntities.OfType<DomainAuditRow>());
+        using var auditDoc = JsonDocument.Parse(Assert.Single(uow.CapturedAuditJson));
+        uow.RegisterTable([op]);
+        uow.RegisterTable([
+            new DomainAuditRow
+            {
+                Id = audit.Id,
+                UserId = ownerId,
+                OperationId = op.Id,
+                EntityKind = audit.EntityKind,
+                EntityId = audit.EntityId,
+                Action = audit.Action,
+                Details = auditDoc,
+                CreatedAt = op.CreatedAt,
+            },
+        ]);
+
+        var replayed = await repo.UpdateSettingsAsync(ownerId, repairPatch);
+        Assert.True(replayed.IsSuccess, $"Unexpected replay error: {replayed.Error}");
+        Assert.True(replayed.Value!.WasReplayed);
+        Assert.Equal(first.Value.OperationId, replayed.Value.OperationId);
+        Assert.Equal(first.Value.Settings, replayed.Value.Settings);
+        Assert.Equal(1, uow.SaveChangesCallCount);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(86400)]
+    public async Task Update_settings_retains_valid_boundary_repeat_seconds_on_omitted_patch(
+        int storedRepeatSeconds
+    )
+    {
+        var now = new DateTimeOffset(2026, 12, 6, 12, 0, 0, TimeSpan.Zero);
+        var uow = new AuditCapturingUnitOfWork();
+        uow.RegisterTable([
+            new AppUserRow
+            {
+                Id = ownerId,
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+        ]);
+        uow.RegisterTable([
+            new UserSettingsRow
+            {
+                Id = settingsId,
+                UserId = ownerId,
+                TimeZone = "UTC",
+                Language = "ru",
+                UnitSystem = "Metric",
+                DensityUnit = "Brix",
+                RemindersEnabled = true,
+                RepeatSeconds = storedRepeatSeconds,
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+        ]);
+
+        var repo = CreateRepository(uow, now);
+        var patch = CreatePreparedSettings(
+            $"k-boundary-{storedRepeatSeconds}",
+            expectedVersion: 1L,
+            language: AccountFieldPatch<string>.Set("en")
+        );
+
+        var first = await repo.UpdateSettingsAsync(ownerId, patch);
+        Assert.True(first.IsSuccess, $"Unexpected error: {first.Error}");
+        Assert.Equal(storedRepeatSeconds, first.Value!.Settings.RepeatSeconds);
+        Assert.Equal(2L, first.Value.Settings.ConcurrencyVersion);
+
+        var op = Assert.Single(uow.AddedEntities.OfType<DomainOperationRow>());
+        var audit = Assert.Single(uow.AddedEntities.OfType<DomainAuditRow>());
+        using var auditDoc = JsonDocument.Parse(Assert.Single(uow.CapturedAuditJson));
+        uow.RegisterTable([op]);
+        uow.RegisterTable([
+            new DomainAuditRow
+            {
+                Id = audit.Id,
+                UserId = ownerId,
+                OperationId = op.Id,
+                EntityKind = audit.EntityKind,
+                EntityId = audit.EntityId,
+                Action = audit.Action,
+                Details = auditDoc,
+                CreatedAt = op.CreatedAt,
+            },
+        ]);
+
+        var replayed = await repo.UpdateSettingsAsync(ownerId, patch);
+        Assert.True(replayed.IsSuccess);
+        Assert.True(replayed.Value!.WasReplayed);
+        Assert.Equal(storedRepeatSeconds, replayed.Value.Settings.RepeatSeconds);
+        Assert.Equal(1, uow.SaveChangesCallCount);
+    }
+
+    [Fact]
+    public async Task Update_settings_valid_replay_ignores_current_invalid_row_and_corrupt_v1_86401_is_rejected()
+    {
+        var now = new DateTimeOffset(2026, 12, 6, 12, 0, 0, TimeSpan.Zero);
+
+        // Valid historical v1 snapshot replays cleanly even when live row has out-of-range 86401.
+        var validReplayUow = new AuditCapturingUnitOfWork();
+        var validOpId = Guid.NewGuid();
+        validReplayUow.RegisterTable([
+            new UserSettingsRow
+            {
+                Id = settingsId,
+                UserId = ownerId,
+                TimeZone = "UTC",
+                Language = "ru",
+                UnitSystem = "Metric",
+                DensityUnit = "Brix",
+                RemindersEnabled = true,
+                RepeatSeconds = 86401,
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 5L,
+            },
+        ]);
+        validReplayUow.RegisterTable([
+            new DomainOperationRow
+            {
+                Id = validOpId,
+                UserId = ownerId,
+                Kind = "UpdateAccountSettings",
+                IdempotencyKey = "k-valid-replay",
+                RequestHash = validRequestHash,
+                Status = "Committed",
+                CommittedAt = now,
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+        ]);
+        using var validDoc = AccountSettingsAuditSnapshot.CreateAuditDetails(
+            new AccountSettingsDetails(
+                settingsId,
+                "UTC",
+                "en",
+                "Metric",
+                "Brix",
+                null,
+                null,
+                null,
+                true,
+                300,
+                now,
+                now,
+                2L
+            ),
+            wasCreated: false
+        );
+        validReplayUow.RegisterTable([
+            new DomainAuditRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                OperationId = validOpId,
+                EntityKind = "UserSettings",
+                EntityId = settingsId,
+                Action = "AccountSettingsUpdated",
+                Details = validDoc,
+                CreatedAt = now,
+            },
+        ]);
+
+        var validReplay = await CreateRepository(validReplayUow, now)
+            .UpdateSettingsAsync(
+                ownerId,
+                CreatePreparedSettings(
+                    "k-valid-replay",
+                    expectedVersion: 1L,
+                    language: AccountFieldPatch<string>.Set("en")
+                )
+            );
+        Assert.True(validReplay.IsSuccess);
+        Assert.True(validReplay.Value!.WasReplayed);
+        Assert.Equal(300, validReplay.Value.Settings.RepeatSeconds);
+        Assert.Equal(0, validReplayUow.SaveChangesCallCount);
+
+        // Corrupt historical v1 snapshot with repeatSeconds = 86401 stays fail-closed InvalidData/IdempotencyKey.
+        var badReplayUow = new AuditCapturingUnitOfWork();
+        var badOpId = Guid.NewGuid();
+        badReplayUow.RegisterTable([
+            new DomainOperationRow
+            {
+                Id = badOpId,
+                UserId = ownerId,
+                Kind = "UpdateAccountSettings",
+                IdempotencyKey = "k-bad-v1-86401",
+                RequestHash = validRequestHash,
+                Status = "Committed",
+                CommittedAt = now,
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+        ]);
+        using var badDoc = AccountSettingsAuditSnapshot.CreateAuditDetails(
+            new AccountSettingsDetails(
+                settingsId,
+                "UTC",
+                "en",
+                "Metric",
+                "Brix",
+                null,
+                null,
+                null,
+                true,
+                86401,
+                now,
+                now,
+                2L
+            ),
+            wasCreated: false
+        );
+        badReplayUow.RegisterTable([
+            new DomainAuditRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                OperationId = badOpId,
+                EntityKind = "UserSettings",
+                EntityId = settingsId,
+                Action = "AccountSettingsUpdated",
+                Details = badDoc,
+                CreatedAt = now,
+            },
+        ]);
+
+        var badReplay = await CreateRepository(badReplayUow, now)
+            .UpdateSettingsAsync(
+                ownerId,
+                CreatePreparedSettings(
+                    "k-bad-v1-86401",
+                    expectedVersion: 1L,
+                    language: AccountFieldPatch<string>.Set("en")
+                )
+            );
+        Assert.False(badReplay.IsSuccess);
+        Assert.Equal(
+            new CommandError(CommandFailureKind.InvalidData, "IdempotencyKey"),
+            badReplay.Error
+        );
+        Assert.Equal(0, badReplayUow.SaveChangesCallCount);
+    }
+
     private static PreparedAccountSettingsUpdate CreatePreparedSettings(
         string key,
         long? expectedVersion,
