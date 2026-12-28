@@ -2,7 +2,6 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using BrewBotApp.Infrastructure.Persistence;
-using Microsoft.EntityFrameworkCore;
 
 namespace BrewBotApp.Infrastructure.Repositories;
 
@@ -21,10 +20,7 @@ internal static class AccountWriteLocks
         }
 
         var lockKey = ComputeAdvisoryLockKey($"brewbot:account:v1:{ownerId:N}");
-        return dbContext.Database.ExecuteSqlInterpolatedAsync(
-            $"SELECT pg_catalog.pg_advisory_xact_lock({lockKey})",
-            cancellationToken
-        );
+        return AdvisoryTransactionLock.AcquireAsync(dbContext, lockKey, cancellationToken);
     }
 
     private static long ComputeAdvisoryLockKey(string scopeKey)

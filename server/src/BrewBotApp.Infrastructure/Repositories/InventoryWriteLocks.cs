@@ -2,7 +2,6 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using BrewBotApp.Infrastructure.Persistence;
-using Microsoft.EntityFrameworkCore;
 
 namespace BrewBotApp.Infrastructure.Repositories;
 
@@ -16,10 +15,7 @@ internal static class InventoryWriteLocks
     )
     {
         var lockKey = ComputeIdempotencyLockKey(ownerId, idempotencyKey);
-        return dbContext.Database.ExecuteSqlAsync(
-            $"SELECT pg_catalog.pg_advisory_xact_lock({lockKey})",
-            cancellationToken
-        );
+        return AdvisoryTransactionLock.AcquireAsync(dbContext, lockKey, cancellationToken);
     }
 
     public static Task AcquireOwnerStockLockAsync(
@@ -29,10 +25,7 @@ internal static class InventoryWriteLocks
     )
     {
         var lockKey = ComputeOwnerStockLockKey(ownerId);
-        return dbContext.Database.ExecuteSqlAsync(
-            $"SELECT pg_catalog.pg_advisory_xact_lock({lockKey})",
-            cancellationToken
-        );
+        return AdvisoryTransactionLock.AcquireAsync(dbContext, lockKey, cancellationToken);
     }
 
     internal static long ComputeIdempotencyLockKey(Guid ownerId, string idempotencyKey)

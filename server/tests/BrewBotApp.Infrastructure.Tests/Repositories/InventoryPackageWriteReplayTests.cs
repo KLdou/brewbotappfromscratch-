@@ -217,9 +217,8 @@ public sealed class InventoryPackageWriteReplayTests
             .UseNpgsql(new SuppressOpenDbConnection())
             .AddInterceptors(new SuppressLockCommandInterceptor(), interceptor)
             .Options;
-        await using var dbContext = new BrewBotDbContext(
-            dbOptions,
-            new FixedTimeProvider(driftedContextClock)
+        await using var dbContext = OfflineAdvisoryLockTestFixture.AttachOfflineTransaction(
+            new BrewBotDbContext(dbOptions, new FixedTimeProvider(driftedContextClock))
         );
         dbContext.Attach(row);
         Assert.Equal(EntityState.Unchanged, dbContext.Entry(row).State);
@@ -1164,7 +1163,9 @@ public sealed class InventoryPackageWriteReplayTests
             .UseNpgsql(new SuppressOpenDbConnection())
             .AddInterceptors(new SuppressLockCommandInterceptor())
             .Options;
-        var dbContext = new BrewBotDbContext(dbOptions);
+        var dbContext = OfflineAdvisoryLockTestFixture.AttachOfflineTransaction(
+            new BrewBotDbContext(dbOptions)
+        );
         return new InventoryPackageWriteRepository(uow, dbContext, new FixedTimeProvider(utcNow));
     }
 

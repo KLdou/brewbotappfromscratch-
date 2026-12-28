@@ -816,7 +816,9 @@ public sealed class EquipmentWriteReplayTests
             .UseNpgsql(new SuppressOpenDbConnection())
             .AddInterceptors(new SuppressLockCommandInterceptor(), interceptor)
             .Options;
-        await using var dbContext = new BrewBotDbContext(dbOptions, new FixedTimeProvider(now));
+        await using var dbContext = OfflineAdvisoryLockTestFixture.AttachOfflineTransaction(
+            new BrewBotDbContext(dbOptions, new FixedTimeProvider(now))
+        );
         dbContext.Attach(eq);
         dbContext.Attach(p1800Archived);
 
@@ -1029,7 +1031,9 @@ public sealed class EquipmentWriteReplayTests
             .UseNpgsql(new SuppressOpenDbConnection())
             .AddInterceptors(refInterceptor)
             .Options;
-        await using var refDb = new BrewBotDbContext(refOptions, new FixedTimeProvider(now));
+        await using var refDb = OfflineAdvisoryLockTestFixture.AttachOfflineTransaction(
+            new BrewBotDbContext(refOptions, new FixedTimeProvider(now))
+        );
         await InventoryWriteLocks.AcquireIdempotencyLockAsync(
             refDb,
             ownerId,
@@ -1165,7 +1169,9 @@ public sealed class EquipmentWriteReplayTests
             .UseNpgsql(new SuppressOpenDbConnection())
             .AddInterceptors(lockInterceptor ?? new SuppressLockCommandInterceptor())
             .Options;
-        var dbContext = new BrewBotDbContext(dbOptions, new FixedTimeProvider(now));
+        var dbContext = OfflineAdvisoryLockTestFixture.AttachOfflineTransaction(
+            new BrewBotDbContext(dbOptions, new FixedTimeProvider(now))
+        );
         return new EquipmentWriteRepository(unitOfWork, dbContext, new FixedTimeProvider(now));
     }
 

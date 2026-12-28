@@ -283,7 +283,9 @@ public sealed class MeasurementDeviceWriteReplayTests
             .AddInterceptors(new SuppressLockCommandInterceptor(), interceptor)
             .Options;
 
-        await using var dbContext = new BrewBotDbContext(options, timeProvider);
+        await using var dbContext = OfflineAdvisoryLockTestFixture.AttachOfflineTransaction(
+            new BrewBotDbContext(options, timeProvider)
+        );
         var user = ActiveUser(ownerId, created);
         var eq = Equipment(equipmentId, ownerId, "MeasuringDevice", "Tilt 2", null, created);
         var dev = new MeasurementDeviceRow
@@ -918,7 +920,9 @@ public sealed class MeasurementDeviceWriteReplayTests
             .UseNpgsql(new SuppressOpenDbConnection())
             .AddInterceptors(new SuppressLockCommandInterceptor())
             .Options;
-        var dbContext = new BrewBotDbContext(dbOptions, timeProvider);
+        var dbContext = OfflineAdvisoryLockTestFixture.AttachOfflineTransaction(
+            new BrewBotDbContext(dbOptions, timeProvider)
+        );
         return new RepositoryScope(
             dbContext,
             new MeasurementDeviceWriteRepository(unitOfWork, dbContext, timeProvider)

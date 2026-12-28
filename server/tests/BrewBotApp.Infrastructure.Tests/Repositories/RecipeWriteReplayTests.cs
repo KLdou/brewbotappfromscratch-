@@ -673,7 +673,9 @@ public sealed class RecipeWriteReplayTests
                 new SuppressSaveChangesInterceptor()
             )
             .Options;
-        await using var dbContext = new BrewBotDbContext(options, new FixedTimeProvider(now));
+        await using var dbContext = OfflineAdvisoryLockTestFixture.AttachOfflineTransaction(
+            new BrewBotDbContext(options, new FixedTimeProvider(now))
+        );
         dbContext.Attach(recipeRow);
 
         var trackedUow = new TrackedRecipeUnitOfWork(
@@ -926,7 +928,9 @@ public sealed class RecipeWriteReplayTests
             .UseNpgsql(new SuppressOpenDbConnection())
             .AddInterceptors(new SuppressLockCommandInterceptor())
             .Options;
-        var dbContext = new BrewBotDbContext(options, new FixedTimeProvider(utcNow));
+        var dbContext = OfflineAdvisoryLockTestFixture.AttachOfflineTransaction(
+            new BrewBotDbContext(options, new FixedTimeProvider(utcNow))
+        );
         return new RecipeWriteRepository(uow, dbContext, new FixedTimeProvider(utcNow));
     }
 

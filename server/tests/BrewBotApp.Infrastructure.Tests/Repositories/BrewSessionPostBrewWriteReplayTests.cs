@@ -977,7 +977,9 @@ public sealed class BrewSessionPostBrewWriteReplayTests
         var builder = new DbContextOptionsBuilder<BrewBotDbContext>()
             .UseNpgsql(conn)
             .AddInterceptors(lockInterceptor ?? new SuppressLockInterceptor());
-        return new BrewBotDbContext(builder.Options, new FixedTimeProvider(now));
+        return OfflineAdvisoryLockTestFixture.AttachOfflineTransaction(
+            new BrewBotDbContext(builder.Options, new FixedTimeProvider(now))
+        );
     }
 
     private sealed class SuppressLockInterceptor : DbCommandInterceptor

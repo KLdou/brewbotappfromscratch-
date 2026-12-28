@@ -1188,7 +1188,9 @@ public sealed class BrewPlanLifecycleWriteReplayTests
             )
             .Options;
 
-        await using var db = new BrewBotDbContext(options, new FixedTimeProvider(fixedNow));
+        await using var db = OfflineAdvisoryLockTestFixture.AttachOfflineTransaction(
+            new BrewBotDbContext(options, new FixedTimeProvider(fixedNow))
+        );
         var uow = new TrackedBrewPlanUnitOfWork(db);
 
         var planRow = new BrewPlanRow
@@ -2200,7 +2202,9 @@ public sealed class BrewPlanLifecycleWriteReplayTests
             .UseNpgsql(new SuppressOpenDbConnection())
             .AddInterceptors(new SuppressLockCommandInterceptor(capturedLockKeys))
             .Options;
-        return new BrewBotDbContext(options, new FixedTimeProvider(now));
+        return OfflineAdvisoryLockTestFixture.AttachOfflineTransaction(
+            new BrewBotDbContext(options, new FixedTimeProvider(now))
+        );
     }
 
     private sealed class SuppressOpenDbConnection : DbConnection

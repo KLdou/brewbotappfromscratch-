@@ -185,7 +185,9 @@ internal static class BrewSessionBoilStepTestData
             .UseNpgsql(conn)
             .AddInterceptors(new LockCaptureInterceptor(capturedLocks));
 
-        return new BrewBotDbContext(builder.Options, new FixedTimeProvider(utcNow));
+        return OfflineAdvisoryLockTestFixture.AttachOfflineTransaction(
+            new BrewBotDbContext(builder.Options, new FixedTimeProvider(utcNow))
+        );
     }
 
     public static BrewSessionBoilStepWriteRepository CreateRepository(

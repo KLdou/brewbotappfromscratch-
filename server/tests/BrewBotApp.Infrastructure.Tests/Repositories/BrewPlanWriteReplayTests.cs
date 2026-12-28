@@ -1016,9 +1016,8 @@ public sealed class BrewPlanWriteReplayTests
             )
             .Options;
 
-        await using var dbContext = new BrewBotDbContext(
-            trackedOptions,
-            new FixedTimeProvider(now)
+        await using var dbContext = OfflineAdvisoryLockTestFixture.AttachOfflineTransaction(
+            new BrewBotDbContext(trackedOptions, new FixedTimeProvider(now))
         );
 
         // Track existing Draft plan at ConcurrencyVersion = 1L
@@ -1121,7 +1120,9 @@ public sealed class BrewPlanWriteReplayTests
             .UseNpgsql(new SuppressOpenDbConnection())
             .AddInterceptors(new SuppressLockCommandInterceptor())
             .Options;
-        var dbContext = new BrewBotDbContext(options, new FixedTimeProvider(utcNow));
+        var dbContext = OfflineAdvisoryLockTestFixture.AttachOfflineTransaction(
+            new BrewBotDbContext(options, new FixedTimeProvider(utcNow))
+        );
         return new BrewPlanWriteRepository(
             uow,
             dbContext,
@@ -1733,7 +1734,9 @@ public sealed class BrewPlanWriteReplayTests
             .UseNpgsql(new SuppressOpenDbConnection())
             .AddInterceptors(new SuppressLockCommandInterceptor())
             .Options;
-        return new BrewBotDbContext(options, new FixedTimeProvider(now));
+        return OfflineAdvisoryLockTestFixture.AttachOfflineTransaction(
+            new BrewBotDbContext(options, new FixedTimeProvider(now))
+        );
     }
 
     private sealed class SuppressOpenDbConnection : DbConnection

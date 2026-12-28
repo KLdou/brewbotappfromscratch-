@@ -209,7 +209,9 @@ public sealed class InventoryReceiptReplayTests
             .UseNpgsql(new SuppressOpenDbConnection())
             .AddInterceptors(new SuppressLockCommandInterceptor())
             .Options;
-        return new BrewBotDbContext(dbOptions, new FixedTimeProvider(committedAt));
+        return OfflineAdvisoryLockTestFixture.AttachOfflineTransaction(
+            new BrewBotDbContext(dbOptions, new FixedTimeProvider(committedAt))
+        );
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider

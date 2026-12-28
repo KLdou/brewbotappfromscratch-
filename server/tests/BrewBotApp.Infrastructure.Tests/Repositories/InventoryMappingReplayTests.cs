@@ -816,7 +816,9 @@ public sealed class InventoryMappingReplayTests
             .UseNpgsql(new SuppressOpenDbConnection())
             .AddInterceptors(new SuppressLockCommandInterceptor())
             .Options;
-        var dbContext = new BrewBotDbContext(dbOptions);
+        var dbContext = OfflineAdvisoryLockTestFixture.AttachOfflineTransaction(
+            new BrewBotDbContext(dbOptions)
+        );
         return new InventoryMappingRepository(uow, dbContext, new FixedTimeProvider(utcNow));
     }
 

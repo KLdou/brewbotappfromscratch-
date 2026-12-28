@@ -1088,7 +1088,7 @@ public sealed class ReplayUnitOfWorkNonPoisoningTests
     private static BrewBotDbContext CreateDummyDbContext()
     {
         var dbOptions = new DbContextOptionsBuilder<BrewBotDbContext>()
-            .UseNpgsql(new SuppressOpenDbConnection())
+            .UseNpgsql(new OfflineAdvisoryLockTestFixture.RecordingDbConnection())
             .AddInterceptors(new SuppressLockCommandInterceptor())
             .Options;
         return new BrewBotDbContext(dbOptions, new FixedTimeProvider(fixedNow));
@@ -1103,6 +1103,7 @@ public sealed class ReplayUnitOfWorkNonPoisoningTests
     {
         private readonly EfUnitOfWorkSession innerSession = new(context);
         private readonly Dictionary<Type, object> tables = new();
+        private Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? efTransaction;
         public bool HasQueryFault { get; set; }
         public bool HasPendingChanges => this.innerSession.HasPendingChanges;
         public List<object> AddedEntities { get; } = [];
@@ -1150,10 +1151,10 @@ public sealed class ReplayUnitOfWorkNonPoisoningTests
             context.Set<T>().RemoveRange(entities);
         }
 
-        public Task BeginAsync(CancellationToken cancellationToken)
+        public async Task BeginAsync(CancellationToken cancellationToken)
         {
             this.BeginCount++;
-            return Task.CompletedTask;
+            this.efTransaction = await context.Database.BeginTransactionAsync(cancellationToken);
         }
 
         public Task FlushAsync(CancellationToken cancellationToken)
@@ -1162,25 +1163,44 @@ public sealed class ReplayUnitOfWorkNonPoisoningTests
             return Task.CompletedTask;
         }
 
-        public Task CommitAsync(CancellationToken cancellationToken)
+        public async Task CommitAsync(CancellationToken cancellationToken)
         {
             this.CommitCount++;
-            return Task.CompletedTask;
+            if (this.efTransaction is not null)
+            {
+                await this.efTransaction.CommitAsync(cancellationToken);
+            }
         }
 
-        public Task RollbackAsync(CancellationToken cancellationToken)
+        public async Task RollbackAsync(CancellationToken cancellationToken)
         {
             this.RollbackCount++;
-            return Task.CompletedTask;
+            if (this.efTransaction is not null)
+            {
+                await this.efTransaction.RollbackAsync(cancellationToken);
+            }
         }
 
-        public Task DisposeTransactionAsync(CancellationToken cancellationToken)
+        public async Task DisposeTransactionAsync(CancellationToken cancellationToken)
         {
             this.DisposeTransactionCount++;
-            return Task.CompletedTask;
+            var tx = this.efTransaction;
+            this.efTransaction = null;
+            if (tx is not null)
+            {
+                await tx.DisposeAsync();
+            }
         }
 
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public async ValueTask DisposeAsync()
+        {
+            var tx = this.efTransaction;
+            this.efTransaction = null;
+            if (tx is not null)
+            {
+                await tx.DisposeAsync();
+            }
+        }
     }
 
     private sealed class SuppressOpenDbConnection : DbConnection

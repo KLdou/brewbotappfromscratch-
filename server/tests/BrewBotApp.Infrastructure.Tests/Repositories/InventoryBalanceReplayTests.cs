@@ -397,7 +397,9 @@ public sealed class InventoryBalanceReplayTests
             .UseNpgsql(new SuppressOpenDbConnection())
             .AddInterceptors(new SuppressLockCommandInterceptor())
             .Options;
-        var dbContext = new BrewBotDbContext(dbOptions);
+        var dbContext = OfflineAdvisoryLockTestFixture.AttachOfflineTransaction(
+            new BrewBotDbContext(dbOptions)
+        );
         return new InventoryBalanceRepository(uow, dbContext, TimeProvider.System);
     }
 

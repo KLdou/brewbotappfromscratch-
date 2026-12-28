@@ -417,7 +417,9 @@ internal static class BrewActualResultCommandTestData
             .UseNpgsql(conn)
             .AddInterceptors(new LockCaptureInterceptor(capturedLocks));
 
-        return new BrewBotDbContext(builder.Options, new FixedTimeProvider(utcNow));
+        return OfflineAdvisoryLockTestFixture.AttachOfflineTransaction(
+            new BrewBotDbContext(builder.Options, new FixedTimeProvider(utcNow))
+        );
     }
 
     internal sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider

@@ -418,9 +418,8 @@ public sealed class AccountWriteReplayTests
             .UseNpgsql(new SuppressOpenDbConnection())
             .AddInterceptors(new SuppressLockCommandInterceptor(), interceptor)
             .Options;
-        await using var dbContext = new BrewBotDbContext(
-            dbOptions,
-            new FixedTimeProvider(driftedContextClock)
+        await using var dbContext = OfflineAdvisoryLockTestFixture.AttachOfflineTransaction(
+            new BrewBotDbContext(dbOptions, new FixedTimeProvider(driftedContextClock))
         );
         dbContext.Attach(user);
 
@@ -746,7 +745,9 @@ public sealed class AccountWriteReplayTests
             .UseNpgsql(new SuppressOpenDbConnection())
             .AddInterceptors(new SuppressLockCommandInterceptor())
             .Options;
-        await using var dbContext = new BrewBotDbContext(dbOptions, new FixedTimeProvider(now));
+        await using var dbContext = OfflineAdvisoryLockTestFixture.AttachOfflineTransaction(
+            new BrewBotDbContext(dbOptions, new FixedTimeProvider(now))
+        );
         dbContext.Attach(settings);
 
         var repo = new AccountWriteRepository(uow, dbContext, new FixedTimeProvider(now));
@@ -1105,7 +1106,9 @@ public sealed class AccountWriteReplayTests
             .UseNpgsql(new SuppressOpenDbConnection())
             .AddInterceptors(new SuppressLockCommandInterceptor())
             .Options;
-        var dbContext = new BrewBotDbContext(dbOptions, new FixedTimeProvider(now));
+        var dbContext = OfflineAdvisoryLockTestFixture.AttachOfflineTransaction(
+            new BrewBotDbContext(dbOptions, new FixedTimeProvider(now))
+        );
         return new AccountWriteRepository(unitOfWork, dbContext, new FixedTimeProvider(now));
     }
 

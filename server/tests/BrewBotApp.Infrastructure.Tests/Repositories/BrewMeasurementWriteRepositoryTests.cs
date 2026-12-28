@@ -1241,7 +1241,9 @@ public sealed class BrewMeasurementWriteRepositoryTests
         var builder = new DbContextOptionsBuilder<BrewBotDbContext>()
             .UseNpgsql(conn)
             .AddInterceptors(new LockCaptureInterceptor(capturedLocks));
-        return new BrewBotDbContext(builder.Options, new FixedTimeProvider(now));
+        return OfflineAdvisoryLockTestFixture.AttachOfflineTransaction(
+            new BrewBotDbContext(builder.Options, new FixedTimeProvider(now))
+        );
     }
 
     internal sealed class MeasurementCapturingUnitOfWork : IUnitOfWork
