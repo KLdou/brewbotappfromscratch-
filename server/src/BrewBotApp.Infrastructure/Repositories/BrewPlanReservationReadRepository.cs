@@ -158,20 +158,29 @@ public sealed class BrewPlanReservationReadRepository : IBrewPlanReservationRead
             .Distinct()
             .ToArray();
 
-        var unmappedPackageIds = trackedIngredients
+        var explicitPackageIds = trackedIngredients
             .Where(i => !i.CanonicalIngredientId.HasValue && i.UnmappedPackageId.HasValue)
             .Select(i => i.UnmappedPackageId!.Value)
+            .Concat(
+                planReservations
+                    .Where(r =>
+                        string.Equals(r.Status, reservationStatusActive, StringComparison.Ordinal)
+                        && r.ReservedAmount > 0m
+                        && r.InventoryItemId.HasValue
+                    )
+                    .Select(r => r.InventoryItemId!.Value)
+            )
             .Distinct()
             .ToArray();
 
         var poolPackages =
-            canonicalIds.Length == 0 && unmappedPackageIds.Length == 0
+            canonicalIds.Length == 0 && explicitPackageIds.Length == 0
                 ? []
                 : await BuildPoolPackagesQueryable(
                         this.unitOfWork.GetTable<InventoryItemRow>(),
                         ownerId,
                         canonicalIds,
-                        unmappedPackageIds
+                        explicitPackageIds
                     )
                     .ToListAsync(cancellationToken);
 
@@ -418,10 +427,52 @@ public sealed class BrewPlanReservationReadRepository : IBrewPlanReservationRead
                 else if (hasActiveReservation)
                 {
                     shortfall = Math.Max(0m, ing.Amount - thisPlanFulfilled - thisPlanReserved);
-                    var availBacking = remainingCanonicalBacking.GetValueOrDefault(poolKey);
-                    var backed = Math.Min(thisPlanReserved, availBacking);
-                    remainingCanonicalBacking[poolKey] = availBacking - backed;
-                    backingShortfall = thisPlanReserved - backed;
+                    if (planRes!.InventoryItemId is Guid pinnedPkgId)
+                    {
+                        var resUnit = planRes.RequiredUnit;
+                        if (
+                            packageById.TryGetValue(pinnedPkgId, out var pinnedPkg)
+                            && string.Equals(pinnedPkg.Unit, resUnit, StringComparison.Ordinal)
+                        )
+                        {
+                            var pinnedPkgKey = (pinnedPkgId, resUnit);
+                            var availPkgBacking = remainingPackageBacking.GetValueOrDefault(
+                                pinnedPkgKey
+                            );
+                            if (pinnedPkg.CanonicalIngredientId.HasValue)
+                            {
+                                var actualCanKey = (pinnedPkg.CanonicalIngredientId.Value, resUnit);
+                                var availCanBacking = remainingCanonicalBacking.GetValueOrDefault(
+                                    actualCanKey
+                                );
+                                var availBacking = Math.Min(availPkgBacking, availCanBacking);
+                                var backed = Math.Min(thisPlanReserved, availBacking);
+                                remainingPackageBacking[pinnedPkgKey] = availPkgBacking - backed;
+                                remainingCanonicalBacking[actualCanKey] = Math.Max(
+                                    0m,
+                                    availCanBacking - backed
+                                );
+                                backingShortfall = thisPlanReserved - backed;
+                            }
+                            else
+                            {
+                                var backed = Math.Min(thisPlanReserved, availPkgBacking);
+                                remainingPackageBacking[pinnedPkgKey] = availPkgBacking - backed;
+                                backingShortfall = thisPlanReserved - backed;
+                            }
+                        }
+                        else
+                        {
+                            backingShortfall = thisPlanReserved;
+                        }
+                    }
+                    else
+                    {
+                        var availBacking = remainingCanonicalBacking.GetValueOrDefault(poolKey);
+                        var backed = Math.Min(thisPlanReserved, availBacking);
+                        remainingCanonicalBacking[poolKey] = availBacking - backed;
+                        backingShortfall = thisPlanReserved - backed;
+                    }
                 }
                 else
                 {
@@ -878,6 +929,7 @@ public sealed class BrewPlanReservationReadRepository : IBrewPlanReservationRead
                 RequiredAmount = r.RequiredAmount,
                 FulfilledAmount = r.FulfilledAmount,
                 ReservedAmount = r.ReservedAmount,
+                RequiredUnit = r.RequiredUnit,
                 Status = r.Status,
             });
 
@@ -1044,6 +1096,7 @@ public sealed class BrewPlanReservationReadRepository : IBrewPlanReservationRead
         public decimal RequiredAmount { get; init; }
         public decimal FulfilledAmount { get; init; }
         public decimal ReservedAmount { get; init; }
+        public string RequiredUnit { get; init; } = string.Empty;
         public string Status { get; init; } = string.Empty;
     }
 

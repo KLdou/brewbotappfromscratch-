@@ -1,4 +1,5 @@
 using BrewBotApp.Application.BrewPlans.Models.Queries;
+using BrewBotApp.Application.BrewPlans.Models.Results;
 using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
@@ -1537,5 +1538,710 @@ public sealed class BrewPlanReservationReadRepositoryTests
         Assert.Equal(30m, res10.Value.Lines[0].ShortfallAmount);
         Assert.Equal(10m, res10.Value.Lines[1].FreeStockAmount);
         Assert.Equal(40m, res10.Value.Lines[1].ShortfallAmount);
+    }
+
+    [Fact]
+    public async Task GetPlanCoverageAsync_pinned_archived_package_attributes_backing_shortfall_to_pinned_line_without_draining_canonical_pool()
+    {
+        var now = new DateTimeOffset(2026, 12, 28, 12, 0, 0, TimeSpan.Zero);
+        var ownerId = Guid.NewGuid();
+        var canonicalK = Guid.NewGuid();
+        var planId = Guid.NewGuid();
+        var revId = Guid.NewGuid();
+        var line1PinnedId = Guid.NewGuid();
+        var line2UnpinnedId = Guid.NewGuid();
+        var archivedPkgA = Guid.NewGuid();
+        var livePkgB = Guid.NewGuid();
+
+        var uow = new RepositoryTestUnitOfWork();
+        uow.RegisterTable([
+            new BrewPlanRow
+            {
+                Id = planId,
+                UserId = ownerId,
+                Name = "Pinned Archived Plan",
+                Status = "Planned",
+                CurrentRevisionId = revId,
+                CreatedAt = now,
+                UpdatedAt = now,
+            },
+        ]);
+        uow.RegisterTable([
+            new BrewPlanRevisionRow
+            {
+                Id = revId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                RevisionNumber = 1,
+                CreatedAt = now,
+            },
+        ]);
+        var canonicalRow = new CanonicalIngredientRow
+        {
+            Id = canonicalK,
+            Name = "Cascade",
+            Kind = "Hop",
+        };
+        uow.RegisterTable([
+            new BrewPlanIngredientRow
+            {
+                Id = line1PinnedId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                Position = 1,
+                OriginalName = "Cascade Pinned",
+                CanonicalIngredientId = canonicalK,
+                CanonicalIngredient = canonicalRow,
+                Stage = "Boil",
+                StockMode = "Tracked",
+                Amount = 60m,
+                Unit = "g",
+            },
+            new BrewPlanIngredientRow
+            {
+                Id = line2UnpinnedId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                Position = 2,
+                OriginalName = "Cascade Unpinned",
+                CanonicalIngredientId = canonicalK,
+                CanonicalIngredient = canonicalRow,
+                Stage = "Whirlpool",
+                StockMode = "Tracked",
+                Amount = 100m,
+                Unit = "g",
+            },
+        ]);
+        uow.RegisterTable([
+            new InventoryItemRow
+            {
+                Id = archivedPkgA,
+                UserId = ownerId,
+                OriginalName = "Archived A",
+                CanonicalIngredientId = canonicalK,
+                InitialUnit = "g",
+                CurrentAmount = 60m,
+                ArchivedAt = now.AddDays(-1),
+                CreatedAt = now.AddDays(-10),
+                UpdatedAt = now.AddDays(-1),
+            },
+            new InventoryItemRow
+            {
+                Id = livePkgB,
+                UserId = ownerId,
+                OriginalName = "Live B",
+                CanonicalIngredientId = canonicalK,
+                InitialUnit = "g",
+                CurrentAmount = 100m,
+                ArchivedAt = null,
+                CreatedAt = now.AddDays(-5),
+                UpdatedAt = now,
+            },
+        ]);
+        uow.RegisterTable([
+            new InventoryReservationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                PlanIngredientId = line1PinnedId,
+                CanonicalIngredientId = canonicalK,
+                InventoryItemId = archivedPkgA,
+                RequiredAmount = 60m,
+                FulfilledAmount = 0m,
+                ReservedAmount = 60m,
+                RequiredUnit = "g",
+                Status = "Active",
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+            new InventoryReservationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                PlanIngredientId = line2UnpinnedId,
+                CanonicalIngredientId = canonicalK,
+                InventoryItemId = null,
+                RequiredAmount = 100m,
+                FulfilledAmount = 0m,
+                ReservedAmount = 100m,
+                RequiredUnit = "g",
+                Status = "Active",
+                CreatedAt = now,
+                UpdatedAt = now,
+                ConcurrencyVersion = 1L,
+            },
+        ]);
+
+        var repo = new BrewPlanReservationReadRepository(uow);
+        var result = await repo.GetPlanCoverageAsync(ownerId, new BrewPlanCoverageQuery(planId));
+        Assert.True(result.IsSuccess, $"Unexpected error: {result.Error}");
+
+        var line1 = Assert.Single(result.Value!.Lines, l => l.PlanIngredientId == line1PinnedId);
+        var line2 = Assert.Single(result.Value.Lines, l => l.PlanIngredientId == line2UnpinnedId);
+
+        // Backing shortfalls must be 60 / 0 (NOT 0 / 60), with unchanged aggregate free stock & reservation amounts
+        Assert.Equal(60m, line1.ReservedByThisPlanAmount);
+        Assert.Equal(0m, line1.FreeStockAmount);
+        Assert.Equal(0m, line1.ShortfallAmount);
+        Assert.Equal(60m, line1.PhysicalBackingShortfallAmount);
+
+        Assert.Equal(100m, line2.ReservedByThisPlanAmount);
+        Assert.Equal(0m, line2.FreeStockAmount);
+        Assert.Equal(0m, line2.ShortfallAmount);
+        Assert.Equal(0m, line2.PhysicalBackingShortfallAmount);
+    }
+
+    [Fact]
+    public async Task GetPlanCoverageAsync_live_pinned_canonical_line_respects_package_cap_ordering_no_double_count_and_mismatched_pins()
+    {
+        var now = new DateTimeOffset(2026, 12, 28, 12, 0, 0, TimeSpan.Zero);
+        var ownerId = Guid.NewGuid();
+        var otherOwnerId = Guid.NewGuid();
+        var canonicalK = Guid.NewGuid();
+        var canonicalM = Guid.NewGuid();
+        var canonicalKRow = new CanonicalIngredientRow
+        {
+            Id = canonicalK,
+            Name = "Citra",
+            Kind = "Hop",
+        };
+
+        async Task<BrewPlanCoverage> RunScenario(
+            List<BrewPlanIngredientRow> ings,
+            List<InventoryItemRow> pkgs,
+            List<InventoryReservationRow> resRows
+        )
+        {
+            var pId = ings[0].BrewPlanId;
+            var rId = ings[0].PlanRevisionId;
+            var uow = new RepositoryTestUnitOfWork();
+            uow.RegisterTable([
+                new BrewPlanRow
+                {
+                    Id = pId,
+                    UserId = ownerId,
+                    Name = "Scenario Plan",
+                    Status = "Planned",
+                    CurrentRevisionId = rId,
+                    CreatedAt = now,
+                    UpdatedAt = now,
+                },
+            ]);
+            uow.RegisterTable([
+                new BrewPlanRevisionRow
+                {
+                    Id = rId,
+                    UserId = ownerId,
+                    BrewPlanId = pId,
+                    RevisionNumber = 1,
+                    CreatedAt = now,
+                },
+            ]);
+            uow.RegisterTable(ings);
+            uow.RegisterTable(pkgs);
+            uow.RegisterTable(resRows);
+            var repo = new BrewPlanReservationReadRepository(uow);
+            var res = await repo.GetPlanCoverageAsync(ownerId, new BrewPlanCoverageQuery(pId));
+            Assert.True(res.IsSuccess, $"Unexpected error: {res.Error}");
+            return res.Value!;
+        }
+
+        // 1. Live pin with limited stock (A=30g) cannot borrow from B (100g): shortfalls 30 / 0
+        {
+            var planId = Guid.NewGuid();
+            var revId = Guid.NewGuid();
+            var l1 = Guid.NewGuid();
+            var l2 = Guid.NewGuid();
+            var pkgA = Guid.NewGuid();
+            var pkgB = Guid.NewGuid();
+            var cov = await RunScenario(
+                [
+                    new()
+                    {
+                        Id = l1,
+                        UserId = ownerId,
+                        BrewPlanId = planId,
+                        PlanRevisionId = revId,
+                        Position = 1,
+                        OriginalName = "Citra Pinned A",
+                        CanonicalIngredientId = canonicalK,
+                        CanonicalIngredient = canonicalKRow,
+                        Stage = "Boil",
+                        StockMode = "Tracked",
+                        Amount = 60m,
+                        Unit = "g",
+                    },
+                    new()
+                    {
+                        Id = l2,
+                        UserId = ownerId,
+                        BrewPlanId = planId,
+                        PlanRevisionId = revId,
+                        Position = 2,
+                        OriginalName = "Citra Unpinned",
+                        CanonicalIngredientId = canonicalK,
+                        CanonicalIngredient = canonicalKRow,
+                        Stage = "DryHop",
+                        StockMode = "Tracked",
+                        Amount = 100m,
+                        Unit = "g",
+                    },
+                ],
+                [
+                    new()
+                    {
+                        Id = pkgA,
+                        UserId = ownerId,
+                        OriginalName = "A",
+                        CanonicalIngredientId = canonicalK,
+                        InitialUnit = "g",
+                        CurrentAmount = 30m,
+                        CreatedAt = now,
+                        UpdatedAt = now,
+                    },
+                    new()
+                    {
+                        Id = pkgB,
+                        UserId = ownerId,
+                        OriginalName = "B",
+                        CanonicalIngredientId = canonicalK,
+                        InitialUnit = "g",
+                        CurrentAmount = 100m,
+                        CreatedAt = now,
+                        UpdatedAt = now,
+                    },
+                ],
+                [
+                    new()
+                    {
+                        Id = Guid.NewGuid(),
+                        UserId = ownerId,
+                        BrewPlanId = planId,
+                        PlanRevisionId = revId,
+                        PlanIngredientId = l1,
+                        CanonicalIngredientId = canonicalK,
+                        InventoryItemId = pkgA,
+                        RequiredAmount = 60m,
+                        ReservedAmount = 60m,
+                        RequiredUnit = "g",
+                        Status = "Active",
+                        CreatedAt = now,
+                        UpdatedAt = now,
+                        ConcurrencyVersion = 1L,
+                    },
+                    new()
+                    {
+                        Id = Guid.NewGuid(),
+                        UserId = ownerId,
+                        BrewPlanId = planId,
+                        PlanRevisionId = revId,
+                        PlanIngredientId = l2,
+                        CanonicalIngredientId = canonicalK,
+                        InventoryItemId = null,
+                        RequiredAmount = 100m,
+                        ReservedAmount = 100m,
+                        RequiredUnit = "g",
+                        Status = "Active",
+                        CreatedAt = now,
+                        UpdatedAt = now,
+                        ConcurrencyVersion = 1L,
+                    },
+                ]
+            );
+            Assert.Equal(
+                30m,
+                Assert
+                    .Single(cov.Lines, l => l.PlanIngredientId == l1)
+                    .PhysicalBackingShortfallAmount
+            );
+            Assert.Equal(
+                0m,
+                Assert
+                    .Single(cov.Lines, l => l.PlanIngredientId == l2)
+                    .PhysicalBackingShortfallAmount
+            );
+        }
+
+        // 2. Ordering & no double-counting: unpinned 120g first, pinned 60g on A(30g) second (pool=130g -> 0 / 50)
+        {
+            var planId = Guid.NewGuid();
+            var revId = Guid.NewGuid();
+            var l1 = Guid.NewGuid();
+            var l2 = Guid.NewGuid();
+            var pkgA = Guid.NewGuid();
+            var pkgB = Guid.NewGuid();
+            var cov = await RunScenario(
+                [
+                    new()
+                    {
+                        Id = l1,
+                        UserId = ownerId,
+                        BrewPlanId = planId,
+                        PlanRevisionId = revId,
+                        Position = 1,
+                        OriginalName = "Citra Unpinned 120",
+                        CanonicalIngredientId = canonicalK,
+                        CanonicalIngredient = canonicalKRow,
+                        Stage = "Boil",
+                        StockMode = "Tracked",
+                        Amount = 120m,
+                        Unit = "g",
+                    },
+                    new()
+                    {
+                        Id = l2,
+                        UserId = ownerId,
+                        BrewPlanId = planId,
+                        PlanRevisionId = revId,
+                        Position = 2,
+                        OriginalName = "Citra Pinned A 60",
+                        CanonicalIngredientId = canonicalK,
+                        CanonicalIngredient = canonicalKRow,
+                        Stage = "DryHop",
+                        StockMode = "Tracked",
+                        Amount = 60m,
+                        Unit = "g",
+                    },
+                ],
+                [
+                    new()
+                    {
+                        Id = pkgA,
+                        UserId = ownerId,
+                        OriginalName = "A",
+                        CanonicalIngredientId = canonicalK,
+                        InitialUnit = "g",
+                        CurrentAmount = 30m,
+                        CreatedAt = now,
+                        UpdatedAt = now,
+                    },
+                    new()
+                    {
+                        Id = pkgB,
+                        UserId = ownerId,
+                        OriginalName = "B",
+                        CanonicalIngredientId = canonicalK,
+                        InitialUnit = "g",
+                        CurrentAmount = 100m,
+                        CreatedAt = now,
+                        UpdatedAt = now,
+                    },
+                ],
+                [
+                    new()
+                    {
+                        Id = Guid.NewGuid(),
+                        UserId = ownerId,
+                        BrewPlanId = planId,
+                        PlanRevisionId = revId,
+                        PlanIngredientId = l1,
+                        CanonicalIngredientId = canonicalK,
+                        InventoryItemId = null,
+                        RequiredAmount = 120m,
+                        ReservedAmount = 120m,
+                        RequiredUnit = "g",
+                        Status = "Active",
+                        CreatedAt = now,
+                        UpdatedAt = now,
+                        ConcurrencyVersion = 1L,
+                    },
+                    new()
+                    {
+                        Id = Guid.NewGuid(),
+                        UserId = ownerId,
+                        BrewPlanId = planId,
+                        PlanRevisionId = revId,
+                        PlanIngredientId = l2,
+                        CanonicalIngredientId = canonicalK,
+                        InventoryItemId = pkgA,
+                        RequiredAmount = 60m,
+                        ReservedAmount = 60m,
+                        RequiredUnit = "g",
+                        Status = "Active",
+                        CreatedAt = now,
+                        UpdatedAt = now,
+                        ConcurrencyVersion = 1L,
+                    },
+                ]
+            );
+            Assert.Equal(
+                0m,
+                Assert
+                    .Single(cov.Lines, l => l.PlanIngredientId == l1)
+                    .PhysicalBackingShortfallAmount
+            );
+            Assert.Equal(
+                50m,
+                Assert
+                    .Single(cov.Lines, l => l.PlanIngredientId == l2)
+                    .PhysicalBackingShortfallAmount
+            );
+        }
+
+        // 3. Missing pin, foreign-owner pin, unit-mismatched pin, and reclassified-canonical pin
+        {
+            var planId = Guid.NewGuid();
+            var revId = Guid.NewGuid();
+            var lMissing = Guid.NewGuid();
+            var lForeign = Guid.NewGuid();
+            var lUnitMismatch = Guid.NewGuid();
+            var lRemapped = Guid.NewGuid();
+            var lUnpinned = Guid.NewGuid();
+            var foreignPkg = Guid.NewGuid();
+            var mlPkg = Guid.NewGuid();
+            var remappedPkg = Guid.NewGuid();
+            var pkgB = Guid.NewGuid();
+
+            var cov = await RunScenario(
+                [
+                    new()
+                    {
+                        Id = lMissing,
+                        UserId = ownerId,
+                        BrewPlanId = planId,
+                        PlanRevisionId = revId,
+                        Position = 1,
+                        OriginalName = "Missing Pin",
+                        CanonicalIngredientId = canonicalK,
+                        CanonicalIngredient = canonicalKRow,
+                        Stage = "Boil",
+                        StockMode = "Tracked",
+                        Amount = 40m,
+                        Unit = "g",
+                    },
+                    new()
+                    {
+                        Id = lForeign,
+                        UserId = ownerId,
+                        BrewPlanId = planId,
+                        PlanRevisionId = revId,
+                        Position = 2,
+                        OriginalName = "Foreign Pin",
+                        CanonicalIngredientId = canonicalK,
+                        CanonicalIngredient = canonicalKRow,
+                        Stage = "Boil",
+                        StockMode = "Tracked",
+                        Amount = 40m,
+                        Unit = "g",
+                    },
+                    new()
+                    {
+                        Id = lUnitMismatch,
+                        UserId = ownerId,
+                        BrewPlanId = planId,
+                        PlanRevisionId = revId,
+                        Position = 3,
+                        OriginalName = "Unit Mismatch Pin",
+                        CanonicalIngredientId = canonicalK,
+                        CanonicalIngredient = canonicalKRow,
+                        Stage = "Boil",
+                        StockMode = "Tracked",
+                        Amount = 40m,
+                        Unit = "g",
+                    },
+                    new()
+                    {
+                        Id = lRemapped,
+                        UserId = ownerId,
+                        BrewPlanId = planId,
+                        PlanRevisionId = revId,
+                        Position = 4,
+                        OriginalName = "Remapped Pin",
+                        CanonicalIngredientId = canonicalK,
+                        CanonicalIngredient = canonicalKRow,
+                        Stage = "Boil",
+                        StockMode = "Tracked",
+                        Amount = 40m,
+                        Unit = "g",
+                    },
+                    new()
+                    {
+                        Id = lUnpinned,
+                        UserId = ownerId,
+                        BrewPlanId = planId,
+                        PlanRevisionId = revId,
+                        Position = 5,
+                        OriginalName = "Unpinned B",
+                        CanonicalIngredientId = canonicalK,
+                        CanonicalIngredient = canonicalKRow,
+                        Stage = "DryHop",
+                        StockMode = "Tracked",
+                        Amount = 100m,
+                        Unit = "g",
+                    },
+                ],
+                [
+                    new()
+                    {
+                        Id = foreignPkg,
+                        UserId = otherOwnerId,
+                        OriginalName = "Foreign",
+                        CanonicalIngredientId = canonicalK,
+                        InitialUnit = "g",
+                        CurrentAmount = 50m,
+                        CreatedAt = now,
+                        UpdatedAt = now,
+                    },
+                    new()
+                    {
+                        Id = mlPkg,
+                        UserId = ownerId,
+                        OriginalName = "ML Pack",
+                        CanonicalIngredientId = canonicalK,
+                        InitialUnit = "ml",
+                        CurrentAmount = 50m,
+                        CreatedAt = now,
+                        UpdatedAt = now,
+                    },
+                    new()
+                    {
+                        Id = remappedPkg,
+                        UserId = ownerId,
+                        OriginalName = "Remapped M",
+                        CanonicalIngredientId = canonicalM,
+                        InitialUnit = "g",
+                        CurrentAmount = 25m,
+                        CreatedAt = now,
+                        UpdatedAt = now,
+                    },
+                    new()
+                    {
+                        Id = pkgB,
+                        UserId = ownerId,
+                        OriginalName = "B",
+                        CanonicalIngredientId = canonicalK,
+                        InitialUnit = "g",
+                        CurrentAmount = 100m,
+                        CreatedAt = now,
+                        UpdatedAt = now,
+                    },
+                ],
+                [
+                    new()
+                    {
+                        Id = Guid.NewGuid(),
+                        UserId = ownerId,
+                        BrewPlanId = planId,
+                        PlanRevisionId = revId,
+                        PlanIngredientId = lMissing,
+                        CanonicalIngredientId = canonicalK,
+                        InventoryItemId = Guid.NewGuid(),
+                        RequiredAmount = 40m,
+                        ReservedAmount = 40m,
+                        RequiredUnit = "g",
+                        Status = "Active",
+                        CreatedAt = now,
+                        UpdatedAt = now,
+                        ConcurrencyVersion = 1L,
+                    },
+                    new()
+                    {
+                        Id = Guid.NewGuid(),
+                        UserId = ownerId,
+                        BrewPlanId = planId,
+                        PlanRevisionId = revId,
+                        PlanIngredientId = lForeign,
+                        CanonicalIngredientId = canonicalK,
+                        InventoryItemId = foreignPkg,
+                        RequiredAmount = 40m,
+                        ReservedAmount = 40m,
+                        RequiredUnit = "g",
+                        Status = "Active",
+                        CreatedAt = now,
+                        UpdatedAt = now,
+                        ConcurrencyVersion = 1L,
+                    },
+                    new()
+                    {
+                        Id = Guid.NewGuid(),
+                        UserId = ownerId,
+                        BrewPlanId = planId,
+                        PlanRevisionId = revId,
+                        PlanIngredientId = lUnitMismatch,
+                        CanonicalIngredientId = canonicalK,
+                        InventoryItemId = mlPkg,
+                        RequiredAmount = 40m,
+                        ReservedAmount = 40m,
+                        RequiredUnit = "g",
+                        Status = "Active",
+                        CreatedAt = now,
+                        UpdatedAt = now,
+                        ConcurrencyVersion = 1L,
+                    },
+                    new()
+                    {
+                        Id = Guid.NewGuid(),
+                        UserId = ownerId,
+                        BrewPlanId = planId,
+                        PlanRevisionId = revId,
+                        PlanIngredientId = lRemapped,
+                        CanonicalIngredientId = canonicalK,
+                        InventoryItemId = remappedPkg,
+                        RequiredAmount = 40m,
+                        ReservedAmount = 40m,
+                        RequiredUnit = "g",
+                        Status = "Active",
+                        CreatedAt = now,
+                        UpdatedAt = now,
+                        ConcurrencyVersion = 1L,
+                    },
+                    new()
+                    {
+                        Id = Guid.NewGuid(),
+                        UserId = ownerId,
+                        BrewPlanId = planId,
+                        PlanRevisionId = revId,
+                        PlanIngredientId = lUnpinned,
+                        CanonicalIngredientId = canonicalK,
+                        InventoryItemId = null,
+                        RequiredAmount = 100m,
+                        ReservedAmount = 100m,
+                        RequiredUnit = "g",
+                        Status = "Active",
+                        CreatedAt = now,
+                        UpdatedAt = now,
+                        ConcurrencyVersion = 1L,
+                    },
+                ]
+            );
+
+            Assert.Equal(
+                40m,
+                Assert
+                    .Single(cov.Lines, l => l.PlanIngredientId == lMissing)
+                    .PhysicalBackingShortfallAmount
+            );
+            Assert.Equal(
+                40m,
+                Assert
+                    .Single(cov.Lines, l => l.PlanIngredientId == lForeign)
+                    .PhysicalBackingShortfallAmount
+            );
+            Assert.Equal(
+                40m,
+                Assert
+                    .Single(cov.Lines, l => l.PlanIngredientId == lUnitMismatch)
+                    .PhysicalBackingShortfallAmount
+            );
+            Assert.Equal(
+                15m,
+                Assert
+                    .Single(cov.Lines, l => l.PlanIngredientId == lRemapped)
+                    .PhysicalBackingShortfallAmount
+            );
+            Assert.Equal(
+                0m,
+                Assert
+                    .Single(cov.Lines, l => l.PlanIngredientId == lUnpinned)
+                    .PhysicalBackingShortfallAmount
+            );
+        }
     }
 }
