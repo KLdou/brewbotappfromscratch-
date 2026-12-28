@@ -309,51 +309,13 @@ public sealed class ReadTestDatabaseProvisioner : IReadTestDatabaseProvisioner
 
                 await using (var context = new BrewBotDbContext(options))
                 {
-                    var assemblyMigrations = context
-                        .Database.GetMigrations()
-                        .OrderBy(value => value, StringComparer.Ordinal)
-                        .ToArray();
-                    var expectedMigrations = this
-                        .expectedManifest.Migrations.OrderBy(value => value, StringComparer.Ordinal)
-                        .ToArray();
-                    if (
-                        this.seedAction is not null
-                        && !assemblyMigrations.SequenceEqual(
-                            expectedMigrations,
-                            StringComparer.Ordinal
-                        )
-                    )
-                    {
-                        throw new ActualResultGetOperationException(
-                            ActualResultGetCommands.PrepareCommand,
-                            "verify-migrations",
-                            "AssemblyMigrationMismatch"
-                        );
-                    }
-
-                    await context.Database.MigrateAsync(cancellationToken);
-
-                    if (this.seedAction is not null)
-                    {
-                        var appliedMigrations = (
-                            await context.Database.GetAppliedMigrationsAsync(cancellationToken)
-                        )
-                            .OrderBy(value => value, StringComparer.Ordinal)
-                            .ToArray();
-                        if (
-                            !appliedMigrations.SequenceEqual(
-                                expectedMigrations,
-                                StringComparer.Ordinal
-                            )
-                        )
-                        {
-                            throw new ActualResultGetOperationException(
-                                ActualResultGetCommands.PrepareCommand,
-                                "verify-migrations",
-                                "AppliedMigrationMismatch"
-                            );
-                        }
-                    }
+                    await ReadProvisioningMigrationTarget.ApplyFreshGenerationAsync(
+                        context,
+                        this.fixtureProfileId,
+                        this.expectedManifest,
+                        hasCustomSeedAction: this.seedAction is not null,
+                        cancellationToken
+                    );
                 }
                 migSw.Stop();
                 Console.WriteLine(

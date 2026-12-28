@@ -1,0 +1,349 @@
+using BrewBotApp.Infrastructure.Persistence;
+using BrewBotApp.TestSupport.Fixtures.Reads;
+using BrewBotApp.TestSupport.Postgres.Reads;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+
+namespace BrewBotApp.Infrastructure.Tests.Postgres;
+
+public sealed class ReadProvisioningMigrationTargetTests
+{
+    private const string initialMigrationId = "20261007192548_InitialFullSchema";
+    private const string actualResultInputsMigrationId = "20261215090725_ActualResultInputs";
+    private const string legacySchemaSha256 =
+        "599756cee09a973ee69905254b5ec6e2b746f87d5814d904e6abc23dd57be78b";
+    private const string currentSchemaSha256 =
+        "3cce0145666383339f90eefd5e4266f2b385e8a3d33473395fb3e5e1f7a07ba8";
+
+    [Fact]
+    public void Legacy_manifest_and_fallback_resolve_to_exact_InitialFullSchema_target_and_exclude_second_migration_sql()
+    {
+        using var context = CreateDesignTimeContext();
+        var assemblyMigrations = context.Database.GetMigrations().ToArray();
+        var manifest = ReadDatabaseManifest.LoadDefault();
+        var fallback = ReadFixtureData.BuildExpectedManifest(
+            legacySchemaSha256,
+            [initialMigrationId]
+        );
+
+        foreach (var candidate in new[] { manifest, fallback })
+        {
+            var plan = ReadProvisioningMigrationTarget.Resolve(
+                ReadFixtureProfiles.BaselineId,
+                candidate,
+                assemblyMigrations,
+                hasCustomSeedAction: false
+            );
+
+            Assert.Equal(ReadFixtureProfiles.BaselineId, plan.ProfileId);
+            Assert.Equal(initialMigrationId, plan.TargetMigration);
+            Assert.Equal([initialMigrationId], plan.ExpectedMigrations);
+            Assert.False(plan.HasCustomSeedAction);
+
+            var script = context
+                .GetService<IMigrator>()
+                .GenerateScript(fromMigration: null, toMigration: plan.TargetMigration);
+
+            Assert.Contains(initialMigrationId, script, StringComparison.Ordinal);
+            Assert.DoesNotContain(actualResultInputsMigrationId, script, StringComparison.Ordinal);
+            Assert.DoesNotContain("boil_step_id", script, StringComparison.Ordinal);
+            Assert.DoesNotContain("boil_step_version", script, StringComparison.Ordinal);
+            Assert.DoesNotContain("PreBoilGravity", script, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void Legacy_fallback_resolves_without_loading_manifest_file_from_disk()
+    {
+        var fallback = ReadFixtureData.BuildExpectedManifest(
+            legacySchemaSha256,
+            [initialMigrationId]
+        );
+        var assemblyMigrations = new[] { initialMigrationId, actualResultInputsMigrationId };
+
+        var plan = ReadProvisioningMigrationTarget.Resolve(
+            ReadFixtureProfiles.BaselineId,
+            fallback,
+            assemblyMigrations,
+            hasCustomSeedAction: false,
+            loadTrustedManifest: _ =>
+                throw new FileNotFoundException(
+                    "Simulated missing default read-fixtures.manifest.json."
+                )
+        );
+
+        Assert.Equal(ReadFixtureProfiles.BaselineId, plan.ProfileId);
+        Assert.Equal(initialMigrationId, plan.TargetMigration);
+        Assert.Equal([initialMigrationId], plan.ExpectedMigrations);
+        Assert.False(plan.HasCustomSeedAction);
+    }
+
+    [Theory]
+    [InlineData(ReadFixtureProfiles.ActualResultsId)]
+    [InlineData(ReadFixtureProfiles.SessionAnalysisId)]
+    public void Current_custom_profiles_require_full_assembly_chain_and_include_second_migration_sql(
+        string profileId
+    )
+    {
+        using var context = CreateDesignTimeContext();
+        var assemblyMigrations = context.Database.GetMigrations().ToArray();
+        var manifest = ReadFixtureProfiles.Resolve(profileId).LoadExpectedManifest();
+
+        var plan = ReadProvisioningMigrationTarget.Resolve(
+            profileId,
+            manifest,
+            assemblyMigrations,
+            hasCustomSeedAction: true
+        );
+
+        Assert.Equal(profileId, plan.ProfileId);
+        Assert.Equal(actualResultInputsMigrationId, plan.TargetMigration);
+        Assert.Equal([initialMigrationId, actualResultInputsMigrationId], plan.ExpectedMigrations);
+        Assert.True(plan.HasCustomSeedAction);
+
+        var script = context
+            .GetService<IMigrator>()
+            .GenerateScript(fromMigration: null, toMigration: plan.TargetMigration);
+
+        Assert.Contains(initialMigrationId, script, StringComparison.Ordinal);
+        Assert.Contains(actualResultInputsMigrationId, script, StringComparison.Ordinal);
+        Assert.Contains("boil_step_id", script, StringComparison.Ordinal);
+        Assert.Contains("boil_step_version", script, StringComparison.Ordinal);
+        Assert.Contains("PreBoilGravity", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Legacy_route_rejects_mixed_migrations_mismatched_schema_non_baseline_profiles_and_arbitrary_targets()
+    {
+        var assemblyMigrations = new[] { initialMigrationId, actualResultInputsMigrationId };
+        var legacyManifest = ReadDatabaseManifest.LoadDefault();
+
+        Assert.Throws<InvalidOperationException>(() =>
+            ReadProvisioningMigrationTarget.Resolve(
+                ReadFixtureProfiles.BaselineId,
+                legacyManifest with
+                {
+                    Migrations = [initialMigrationId, actualResultInputsMigrationId],
+                },
+                assemblyMigrations,
+                hasCustomSeedAction: false
+            )
+        );
+
+        Assert.Throws<InvalidOperationException>(() =>
+            ReadProvisioningMigrationTarget.Resolve(
+                ReadFixtureProfiles.BaselineId,
+                legacyManifest with
+                {
+                    SchemaSha256 = currentSchemaSha256,
+                },
+                assemblyMigrations,
+                hasCustomSeedAction: false
+            )
+        );
+
+        Assert.Throws<InvalidOperationException>(() =>
+            ReadProvisioningMigrationTarget.Resolve(
+                ReadFixtureProfiles.BaselineId,
+                legacyManifest with
+                {
+                    Migrations = ["20261299000000_ArbitraryMigration"],
+                },
+                assemblyMigrations,
+                hasCustomSeedAction: false
+            )
+        );
+
+        Assert.Throws<InvalidOperationException>(() =>
+            ReadProvisioningMigrationTarget.Resolve(
+                ReadFixtureProfiles.ActualResultsId,
+                legacyManifest,
+                assemblyMigrations,
+                hasCustomSeedAction: false
+            )
+        );
+
+        Assert.Throws<InvalidOperationException>(() =>
+            ReadProvisioningMigrationTarget.Resolve(
+                ReadFixtureProfiles.BrewPlanId,
+                legacyManifest,
+                assemblyMigrations,
+                hasCustomSeedAction: false
+            )
+        );
+
+        Assert.Throws<InvalidOperationException>(() =>
+            ReadProvisioningMigrationTarget.Resolve(
+                ReadFixtureProfiles.BaselineId,
+                legacyManifest,
+                [actualResultInputsMigrationId],
+                hasCustomSeedAction: false
+            )
+        );
+    }
+
+    [Fact]
+    public void Current_custom_route_rejects_mismatched_assembly_chain_legacy_profile_and_legacy_schema()
+    {
+        var assemblyMigrations = new[] { initialMigrationId, actualResultInputsMigrationId };
+        var actualResultsManifest = ReadFixtureProfiles
+            .Resolve(ReadFixtureProfiles.ActualResultsId)
+            .LoadExpectedManifest();
+
+        var assemblyMismatch = Assert.Throws<ActualResultGetOperationException>(() =>
+            ReadProvisioningMigrationTarget.Resolve(
+                ReadFixtureProfiles.ActualResultsId,
+                actualResultsManifest,
+                [initialMigrationId],
+                hasCustomSeedAction: true
+            )
+        );
+        Assert.Equal("AssemblyMigrationMismatch", assemblyMismatch.FailureKind);
+
+        var expectedMismatch = Assert.Throws<ActualResultGetOperationException>(() =>
+            ReadProvisioningMigrationTarget.Resolve(
+                ReadFixtureProfiles.ActualResultsId,
+                actualResultsManifest with
+                {
+                    Migrations = [initialMigrationId],
+                },
+                assemblyMigrations,
+                hasCustomSeedAction: true
+            )
+        );
+        Assert.Equal("AssemblyMigrationMismatch", expectedMismatch.FailureKind);
+
+        Assert.Throws<InvalidOperationException>(() =>
+            ReadProvisioningMigrationTarget.Resolve(
+                ReadFixtureProfiles.ActualResultsId,
+                actualResultsManifest with
+                {
+                    SchemaSha256 = legacySchemaSha256,
+                },
+                assemblyMigrations,
+                hasCustomSeedAction: true
+            )
+        );
+
+        Assert.Throws<InvalidOperationException>(() =>
+            ReadProvisioningMigrationTarget.Resolve(
+                ReadFixtureProfiles.BaselineId,
+                ReadDatabaseManifest.LoadDefault(),
+                assemblyMigrations,
+                hasCustomSeedAction: true
+            )
+        );
+    }
+
+    [Fact]
+    public void Fresh_generation_guard_rejects_already_migrated_databases_and_verifies_applied_lists_on_both_routes()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            ReadProvisioningMigrationTarget.EnsureFreshDatabase([initialMigrationId])
+        );
+        Assert.Throws<InvalidOperationException>(() =>
+            ReadProvisioningMigrationTarget.EnsureFreshDatabase([
+                initialMigrationId,
+                actualResultInputsMigrationId,
+            ])
+        );
+        ReadProvisioningMigrationTarget.EnsureFreshDatabase([]);
+
+        var legacyPlan = new ReadProvisioningMigrationPlan(
+            ReadFixtureProfiles.BaselineId,
+            initialMigrationId,
+            [initialMigrationId],
+            HasCustomSeedAction: false
+        );
+        ReadProvisioningMigrationTarget.VerifyAppliedMigrations(legacyPlan, [initialMigrationId]);
+        Assert.Throws<InvalidOperationException>(() =>
+            ReadProvisioningMigrationTarget.VerifyAppliedMigrations(
+                legacyPlan,
+                [initialMigrationId, actualResultInputsMigrationId]
+            )
+        );
+        Assert.Throws<InvalidOperationException>(() =>
+            ReadProvisioningMigrationTarget.VerifyAppliedMigrations(legacyPlan, [])
+        );
+
+        var currentPlan = new ReadProvisioningMigrationPlan(
+            ReadFixtureProfiles.ActualResultsId,
+            actualResultInputsMigrationId,
+            [initialMigrationId, actualResultInputsMigrationId],
+            HasCustomSeedAction: true
+        );
+        ReadProvisioningMigrationTarget.VerifyAppliedMigrations(
+            currentPlan,
+            [initialMigrationId, actualResultInputsMigrationId]
+        );
+        var appliedMismatch = Assert.Throws<ActualResultGetOperationException>(() =>
+            ReadProvisioningMigrationTarget.VerifyAppliedMigrations(
+                currentPlan,
+                [initialMigrationId]
+            )
+        );
+        Assert.Equal("AppliedMigrationMismatch", appliedMismatch.FailureKind);
+    }
+
+    [Fact]
+    public void Legacy_ReadFixtureData_seed_touches_only_legacy_tables_and_columns()
+    {
+        using var context = CreateDesignTimeContext();
+        var seededTables = ReadFixtureData
+            .ComputeTableManifests()
+            .Select(table => table.TableName)
+            .ToHashSet(StringComparer.Ordinal);
+
+        Assert.NotEmpty(seededTables);
+
+        var secondMigrationTables = new[]
+        {
+            "brew_session",
+            "brew_calculation",
+            "calculation_measurement_input",
+            "brew_measurement_selection",
+        };
+        foreach (var table in secondMigrationTables)
+        {
+            Assert.DoesNotContain(table, seededTables);
+        }
+
+        var secondMigrationColumns = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "boil_step_id",
+            "boil_step_version",
+            "boil_step_status",
+            "boil_started_at",
+            "boil_ended_at",
+        };
+
+        var seededEntityTypes = context
+            .Model.GetEntityTypes()
+            .Where(entityType =>
+                entityType.GetTableName() is { } tableName && seededTables.Contains(tableName)
+            )
+            .ToArray();
+
+        Assert.Equal(seededTables.Count, seededEntityTypes.Length);
+        foreach (var entityType in seededEntityTypes)
+        {
+            foreach (var property in entityType.GetProperties())
+            {
+                var columnName = property.GetColumnName();
+                Assert.DoesNotContain(columnName, secondMigrationColumns);
+            }
+        }
+    }
+
+    private static BrewBotDbContext CreateDesignTimeContext()
+    {
+        var options = new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql(
+                "Host=localhost;Database=brewbot_offline_design;Username=postgres;Password=unused",
+                npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", "public")
+            )
+            .Options;
+        return new BrewBotDbContext(options);
+    }
+}

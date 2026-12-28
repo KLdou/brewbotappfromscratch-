@@ -20,7 +20,7 @@ During routine development, integration tests run selectively:
 
 ## 1. Persistent GET test database: `prepare-get-database.ps1`
 
-Provisions or refreshes an owned, persistent read-only PostgreSQL database containing fixed fixtures for all GET scenarios.
+Provisions or refreshes an owned, persistent read-only PostgreSQL database for the legacy `baseline-v1` fixtures only. New generations stop at `InitialFullSchema`. Do not use this command or `-Refresh` to prepare `actual-results-v1` or `session-analysis-v1`: those profiles require the full migration chain and their own provisioning commands.
 
 ```powershell
 # Idempotent provision/check (no-op if active generation matches manifest and passes preflight)
