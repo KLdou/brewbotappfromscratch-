@@ -2,8 +2,11 @@ using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using BrewBotApp.Application.BrewMeasurements;
+using BrewBotApp.Application.BrewSessions;
+using BrewBotApp.Application.BrewSessions.Commands;
 using BrewBotApp.Application.BrewSessions.Models.Commands;
 using BrewBotApp.Application.Common.Commands;
+using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.BrewingCalculations.Measurements;
 using BrewBotApp.BrewingCalculations.Recipes;
 using BrewBotApp.BrewingCalculations.Units;
@@ -290,6 +293,156 @@ public sealed class BrewSessionStepsAutoRecalculationTests
         Assert.Equal(equalSession.Sessions[0].CurrentCalculationId, eqCalc.Id);
         Assert.Null(eqCalc.Ibu);
         Assert.Contains("BOIL_STEP_DURATION_NOT_POSITIVE", eqCalc.MissingInputCodes);
+    }
+
+    [Fact]
+    public async Task CompleteStep_command_uses_saved_active_start_replays_and_validates_effective_start_for_pending()
+    {
+        var savedStart = baseNow;
+        var suppliedRedundantStart = baseNow.AddMinutes(30);
+        var endAt = baseNow.AddMinutes(20);
+        var activeSession = CreateStandardSession(
+            status: "Brewing",
+            concurrencyVersion: 1L,
+            boilStepId: null
+        );
+        activeSession.Steps.Add(
+            CreateStep(
+                mashStepId,
+                planMashStepId,
+                "Mash",
+                position: 0,
+                status: "Active",
+                concurrencyVersion: 1L,
+                actualStartAt: savedStart
+            )
+        );
+        var activeRepo = CreateRealRepo(activeSession);
+        var activeCommands = CreateStepCommands(activeRepo);
+        var activeCommand = new CompleteBrewSessionStepCommand(
+            "steps-active-ignored-start",
+            sessionId,
+            mashStepId,
+            1L,
+            1L,
+            endAt,
+            suppliedRedundantStart
+        );
+
+        var activeResult = await activeCommands.CompleteStepAsync(activeCommand);
+        Assert.True(activeResult.IsSuccess, $"Active completion failed: {activeResult.Error}");
+        Assert.False(activeResult.Value!.WasReplayed);
+        Assert.Equal(savedStart, activeResult.Value.UpdatedStep.ActualStartAt);
+        Assert.Equal(endAt, activeResult.Value.UpdatedStep.ActualEndAt);
+        Assert.Equal(2L, activeSession.Sessions[0].ConcurrencyVersion);
+        Assert.Equal(2L, activeSession.Steps.Single(s => s.Id == mashStepId).ConcurrencyVersion);
+
+        var replay = await activeCommands.CompleteStepAsync(activeCommand);
+        Assert.True(replay.IsSuccess, $"Active replay failed: {replay.Error}");
+        Assert.True(replay.Value!.WasReplayed);
+        Assert.Equal(activeResult.Value.OperationId, replay.Value.OperationId);
+        Assert.Equal(2L, activeSession.Sessions[0].ConcurrencyVersion);
+        Assert.Single(activeSession.Audits, a => a.OperationId == activeResult.Value.OperationId);
+
+        var pendingSession = CreateStandardSession(
+            status: "Brewing",
+            concurrencyVersion: 1L,
+            boilStepId: null
+        );
+        pendingSession.Steps.Add(
+            CreateStep(
+                mashStepId,
+                planMashStepId,
+                "Mash",
+                position: 0,
+                status: "Pending",
+                concurrencyVersion: 1L
+            )
+        );
+        var pendingRepo = CreateRealRepo(pendingSession);
+        var pendingCommands = CreateStepCommands(pendingRepo);
+        var pendingConflict = await pendingCommands.CompleteStepAsync(
+            new CompleteBrewSessionStepCommand(
+                "steps-pending-invalid-order",
+                sessionId,
+                mashStepId,
+                1L,
+                1L,
+                endAt,
+                suppliedRedundantStart
+            )
+        );
+        Assert.Equal(CommandFailureKind.InvalidRequest, pendingConflict.Error?.Kind);
+        Assert.Equal("OccurredAt", pendingConflict.Error?.Field);
+        Assert.Equal(1L, pendingSession.Sessions[0].ConcurrencyVersion);
+        Assert.Equal("Pending", pendingSession.Steps.Single(s => s.Id == mashStepId).Status);
+        Assert.Empty(pendingSession.Audits);
+
+        var pendingFutureSession = CreateStandardSession(
+            status: "Brewing",
+            concurrencyVersion: 1L,
+            boilStepId: null
+        );
+        pendingFutureSession.Steps.Add(
+            CreateStep(
+                mashStepId,
+                planMashStepId,
+                "Mash",
+                position: 0,
+                status: "Pending",
+                concurrencyVersion: 1L
+            )
+        );
+        var pendingFutureCommands = CreateStepCommands(CreateRealRepo(pendingFutureSession));
+        var pendingFutureStart = await pendingFutureCommands.CompleteStepAsync(
+            new CompleteBrewSessionStepCommand(
+                "steps-pending-future-start",
+                sessionId,
+                mashStepId,
+                1L,
+                1L,
+                ActualStartAt: suppliedRedundantStart
+            )
+        );
+        Assert.Equal(CommandFailureKind.InvalidRequest, pendingFutureStart.Error?.Kind);
+        Assert.Equal("ActualStartAt", pendingFutureStart.Error?.Field);
+        Assert.Equal(1L, pendingFutureSession.Sessions[0].ConcurrencyVersion);
+        Assert.Empty(pendingFutureSession.Audits);
+
+        var endBeforeSavedStartSession = CreateStandardSession(
+            status: "Brewing",
+            concurrencyVersion: 1L,
+            boilStepId: null
+        );
+        endBeforeSavedStartSession.Steps.Add(
+            CreateStep(
+                mashStepId,
+                planMashStepId,
+                "Mash",
+                position: 0,
+                status: "Active",
+                concurrencyVersion: 1L,
+                actualStartAt: savedStart
+            )
+        );
+        var endBeforeSavedStartCommands = CreateStepCommands(
+            CreateRealRepo(endBeforeSavedStartSession)
+        );
+        var endBeforeSavedStart = await endBeforeSavedStartCommands.CompleteStepAsync(
+            new CompleteBrewSessionStepCommand(
+                "steps-end-before-saved-start",
+                sessionId,
+                mashStepId,
+                1L,
+                1L,
+                savedStart.AddMinutes(-1),
+                savedStart.AddMinutes(-30)
+            )
+        );
+        Assert.Equal(CommandFailureKind.InvalidRequest, endBeforeSavedStart.Error?.Kind);
+        Assert.Equal("OccurredAt", endBeforeSavedStart.Error?.Field);
+        Assert.Equal(1L, endBeforeSavedStartSession.Sessions[0].ConcurrencyVersion);
+        Assert.Empty(endBeforeSavedStartSession.Audits);
     }
 
     [Fact]
@@ -2338,6 +2491,17 @@ public sealed class BrewSessionStepsAutoRecalculationTests
                 ConcurrencyVersion = 1L,
             }
         );
+    }
+
+    private static IBrewSessionStepCommands CreateStepCommands(
+        BrewSessionWriteRepository repository
+    ) => new BrewSessionStepCommands(new FixedCommandAccessService(ownerId), repository);
+
+    private sealed class FixedCommandAccessService(Guid userId) : ICommandAccessService
+    {
+        public (Guid UserId, CommandError? Error) CheckMutationAccess(
+            CancellationToken cancellationToken = default
+        ) => (userId, null);
     }
 
     private static BrewSessionWriteRepository CreateRealRepo(

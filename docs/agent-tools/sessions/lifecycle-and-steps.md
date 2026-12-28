@@ -183,8 +183,8 @@
 | `stepId` | `string` (UUID) | Обязательный, не пустой GUID шага в статусе `Active` или `Pending`. |
 | `expectedSessionConcurrencyVersion` | `long` | Обязательный, `>= 1`. |
 | `expectedStepConcurrencyVersion` | `long?` | Необязательный, при задании `>= 1`. |
-| `occurredAt` | `string?` (`DateTimeOffset`) | Необязательный момент завершения (`>= ActualStartAt`, не `default`, диапазон UTC `1970-01-01..2999-12-31`); по умолчанию текущее UTC-время. |
-| `actualStartAt` | `string?` (`DateTimeOffset`) | Необязательный (не `default`, диапазон UTC `1970-01-01..2999-12-31`; используется, если шаг ещё был `Pending` и не имел `ActualStartAt`; на уже `Active` шаге игнорируется). |
+| `occurredAt` | `string?` (`DateTimeOffset`) | Необязательный момент завершения (не `default`, диапазон UTC `1970-01-01..2999-12-31`); по умолчанию текущее UTC-время. Не может быть раньше сохранённого начала шага или, если у шага `Pending` оно ещё не задано, переданного `actualStartAt`. |
+| `actualStartAt` | `string?` (`DateTimeOffset`) | Необязательный (не `default`, диапазон UTC `1970-01-01..2999-12-31`; используется, если шаг ещё был `Pending` и не имел `ActualStartAt`; на уже `Active` шаге игнорируется, но остаётся частью хэша запроса для replay). |
 | `notes` | `string?` | Необязательный, до `4000` символов, без `\0`. Непустое значение перезаписывает `Notes` шага; `null`/пробелы оставляют существующее значение без изменений. |
 
 **Ошибки:** `AuthenticationRequired`, `PermissionDenied` (`CanMutateDomain == false`, `Field = null`), `InvalidRequest` (`command`, `IdempotencyKey`, `BrewSessionId`, `StepId`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `OccurredAt`, `ActualStartAt`, `Notes`), `NotFound` (`BrewSessionId`, `StepId`), `Conflict` (`ArchivedAt`, `Status`, `ExpectedSessionConcurrencyVersion`, `ExpectedStepConcurrencyVersion`, `IdempotencyKey`), `InvalidData` (`IdempotencyKey`).

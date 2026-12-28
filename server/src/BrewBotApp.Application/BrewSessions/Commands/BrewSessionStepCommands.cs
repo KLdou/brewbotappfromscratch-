@@ -174,19 +174,6 @@ public sealed class BrewSessionStepCommands : IBrewSessionStepCommands
             return Task.FromResult(CommandResult<BrewSessionStepTransitionResult>.Failure(error!));
         }
 
-        if (
-            normalizedOccurredAt.HasValue
-            && normalizedActualStartAt.HasValue
-            && normalizedOccurredAt.Value < normalizedActualStartAt.Value
-        )
-        {
-            return Task.FromResult(
-                CommandResult<BrewSessionStepTransitionResult>.Failure(
-                    new CommandError(CommandFailureKind.InvalidRequest, "OccurredAt")
-                )
-            );
-        }
-
         var requestHash = BrewSessionStepCompleteRequestHash.Compute(
             command.BrewSessionId,
             command.StepId,

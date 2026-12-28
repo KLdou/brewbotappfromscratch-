@@ -172,24 +172,6 @@ public sealed class BrewSessionStepCommandsTests
 
         // CompleteStep validation
         Assert.Equal("command", (await commands.CompleteStepAsync(null!)).Error!.Field);
-        Assert.Equal(
-            "OccurredAt",
-            (
-                await commands.CompleteStepAsync(
-                    new CompleteBrewSessionStepCommand(
-                        "k2",
-                        sessionId,
-                        stepId,
-                        1L,
-                        OccurredAt: fixedNow,
-                        ActualStartAt: fixedNow.AddMinutes(5)
-                    )
-                )
-            )
-                .Error!
-                .Field
-        );
-
         // ReportTemperatureReached validation
         Assert.Equal("command", (await commands.ReportTemperatureReachedAsync(null!)).Error!.Field);
         Assert.Equal(
@@ -309,6 +291,20 @@ public sealed class BrewSessionStepCommandsTests
         Assert.Equal(0, repo.CallCount);
 
         // Happy paths + UTC normalization + hash sensitivity
+        var completedWithIgnoredStart = await commands.CompleteStepAsync(
+            new CompleteBrewSessionStepCommand(
+                "k2",
+                sessionId,
+                stepId,
+                1L,
+                OccurredAt: fixedNow,
+                ActualStartAt: fixedNow.AddMinutes(5)
+            )
+        );
+        Assert.True(completedWithIgnoredStart.IsSuccess);
+        Assert.Equal(fixedNow, repo.LastComplete!.OccurredAt);
+        Assert.Equal(fixedNow.AddMinutes(5), repo.LastComplete.ActualStartAt);
+
         var local = new DateTimeOffset(2026, 12, 11, 15, 0, 0, TimeSpan.FromHours(3)).AddTicks(7);
         var startOk = await commands.StartStepAsync(
             new StartBrewSessionStepCommand(
@@ -354,6 +350,48 @@ public sealed class BrewSessionStepCommandsTests
         );
         Assert.True(completeOk.IsSuccess);
         Assert.Null(repo.LastComplete!.Notes);
+
+        var redundantStart = local.AddMinutes(5);
+        var beforeStartEnd = local.AddMinutes(4);
+        var ignoredStartOk = await commands.CompleteStepAsync(
+            new CompleteBrewSessionStepCommand(
+                "kc-ignored-start",
+                sessionId,
+                stepId,
+                3L,
+                OccurredAt: beforeStartEnd,
+                ActualStartAt: redundantStart
+            )
+        );
+        Assert.True(ignoredStartOk.IsSuccess);
+        var ignoredStartHash = repo.LastComplete!.RequestHash;
+        Assert.Equal(beforeStartEnd.AddTicks(-7).ToUniversalTime(), repo.LastComplete.OccurredAt);
+        Assert.Equal(
+            redundantStart.AddTicks(-7).ToUniversalTime(),
+            repo.LastComplete.ActualStartAt
+        );
+        await commands.CompleteStepAsync(
+            new CompleteBrewSessionStepCommand(
+                "kc-ignored-start-equivalent-offset",
+                sessionId,
+                stepId,
+                3L,
+                OccurredAt: beforeStartEnd.ToUniversalTime(),
+                ActualStartAt: redundantStart.ToUniversalTime()
+            )
+        );
+        Assert.Equal(ignoredStartHash, repo.LastComplete!.RequestHash);
+        await commands.CompleteStepAsync(
+            new CompleteBrewSessionStepCommand(
+                "kc-ignored-start-different",
+                sessionId,
+                stepId,
+                3L,
+                OccurredAt: beforeStartEnd,
+                ActualStartAt: redundantStart.AddMinutes(1)
+            )
+        );
+        Assert.NotEqual(ignoredStartHash, repo.LastComplete!.RequestHash);
 
         var tempOk = await commands.ReportTemperatureReachedAsync(
             new ReportBrewTemperatureReachedCommand(
