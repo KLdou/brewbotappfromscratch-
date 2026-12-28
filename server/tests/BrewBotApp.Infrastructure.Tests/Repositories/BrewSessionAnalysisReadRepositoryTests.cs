@@ -1445,6 +1445,7 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
             Kind = "StockEffect",
             CreatedAt = t0.AddMinutes(5),
         };
+        uow.RegisterTable([MakePlanIngredient(planLineId, ownerId, planId, revId, "Boil")]);
         uow.RegisterTable([rev1, rev2]);
         uow.RegisterTable([alloc]);
         uow.RegisterTable([
@@ -2454,6 +2455,10 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
         {
             var uow = new RepositoryTestUnitOfWork();
             RegisterTimelineSession(uow);
+            uow.RegisterTable([
+                MakePlanIngredient(planOld, ownerId, planId, revId, "Boil"),
+                MakePlanIngredient(planNew, ownerId, planId, revId, "Boil"),
+            ]);
             var revs = new[]
             {
                 MakeTimelineRev(vr1, voidUsageId, 1, opRec, false, t0),
@@ -4551,6 +4556,7 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
     {
         public int MeasurementSelectionQueryCount { get; private set; }
         public int ReferenceQueryCount { get; private set; }
+        public int PlanIngredientQueryCount { get; private set; }
         public int WriteCount { get; private set; }
 
         public void ResetMeasurementQueryCount() => this.MeasurementSelectionQueryCount = 0;
@@ -4581,6 +4587,11 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
             if (typeof(T) == typeof(IngredientReferenceRow))
             {
                 this.ReferenceQueryCount++;
+            }
+
+            if (typeof(T) == typeof(BrewPlanIngredientRow))
+            {
+                this.PlanIngredientQueryCount++;
             }
 
             return inner.GetTable<T>();
@@ -4634,5 +4645,625 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
         ) => inner.ExecuteAsync(action, cancellationToken);
 
         public ValueTask DisposeAsync() => inner.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ListSessionTimelineAsync_validates_v1_correction_plan_ingredient_membership_against_frozen_plan_without_poisoning_valid_claims()
+    {
+        var lineA = Guid.NewGuid();
+        var lineB = Guid.NewGuid();
+        var foreignRevLine = Guid.NewGuid();
+        var foreignPlanLine = Guid.NewGuid();
+        var foreignOwnerLine = Guid.NewGuid();
+        var missingLine = Guid.NewGuid();
+        var otherRevId = Guid.NewGuid();
+        var otherPlanId = Guid.NewGuid();
+        var otherPlanRevId = Guid.NewGuid();
+        var otherOwnerId = Guid.NewGuid();
+        var pkgA = Guid.NewGuid();
+        var opRec = Guid.NewGuid();
+
+        var uForeignRevAfter = Guid.NewGuid();
+        var uForeignPlanAfter = Guid.NewGuid();
+        var uForeignOwnerAfter = Guid.NewGuid();
+        var uMissingAfter = Guid.NewGuid();
+        var uForeignRevBefore = Guid.NewGuid();
+        var uForeignRevBeforeVoid = Guid.NewGuid();
+        var uPoisonTarget = Guid.NewGuid();
+        var uHistTransition = Guid.NewGuid();
+        var uValidDetach = Guid.NewGuid();
+
+        var opForeignRevAfter = Guid.NewGuid();
+        var opForeignPlanAfter = Guid.NewGuid();
+        var opForeignOwnerAfter = Guid.NewGuid();
+        var opMissingAfter = Guid.NewGuid();
+        var opForeignRevBefore = Guid.NewGuid();
+        var opForeignRevBeforeVoid = Guid.NewGuid();
+        var opPoisonTarget = Guid.NewGuid();
+        var opHistTransition = Guid.NewGuid();
+        var opValidDetach = Guid.NewGuid();
+
+        var r1ForeignRevAfter = Guid.NewGuid();
+        var r2ForeignRevAfter = Guid.NewGuid();
+        var r1ForeignPlanAfter = Guid.NewGuid();
+        var r2ForeignPlanAfter = Guid.NewGuid();
+        var r1ForeignOwnerAfter = Guid.NewGuid();
+        var r2ForeignOwnerAfter = Guid.NewGuid();
+        var r1MissingAfter = Guid.NewGuid();
+        var r2MissingAfter = Guid.NewGuid();
+        var r1ForeignRevBefore = Guid.NewGuid();
+        var r2ForeignRevBefore = Guid.NewGuid();
+        var r1ForeignRevBeforeVoid = Guid.NewGuid();
+        var r2ForeignRevBeforeVoid = Guid.NewGuid();
+        var r1PoisonTarget = Guid.NewGuid();
+        var r2PoisonTarget = Guid.NewGuid();
+        var r1HistTransition = Guid.NewGuid();
+        var r2HistTransition = Guid.NewGuid();
+        var r1ValidDetach = Guid.NewGuid();
+        var r2ValidDetach = Guid.NewGuid();
+
+        var evValidPoisonId = Guid.NewGuid();
+        var evInvalidPoisonId = Guid.NewGuid();
+        var evForeignRevAfterId = Guid.NewGuid();
+
+        static string BuildCorrectJson(
+            Guid usageId,
+            Guid beforeRevId,
+            Guid afterRevId,
+            Guid invId,
+            Guid? beforePlanId,
+            Guid? afterPlanId,
+            bool explicitDetach = false
+        ) =>
+            JsonSerializer.Serialize(
+                new
+                {
+                    schemaVersion = 1,
+                    action = "Correct",
+                    reason = "Plan line check",
+                    explicitPlanLineDetach = explicitDetach,
+                    before = new
+                    {
+                        usageId = usageId.ToString("D"),
+                        revisionId = beforeRevId.ToString("D"),
+                        inventoryItemId = invId.ToString("D"),
+                        planIngredientId = beforePlanId?.ToString("D"),
+                    },
+                    after = new
+                    {
+                        usageId = usageId.ToString("D"),
+                        revisionId = afterRevId.ToString("D"),
+                        inventoryItemId = invId.ToString("D"),
+                        planIngredientId = afterPlanId?.ToString("D"),
+                    },
+                    voidRevisionId = (string?)null,
+                    changes = new { },
+                }
+            );
+
+        foreach (var invalidEventFirst in new[] { true, false })
+        {
+            var innerUow = new RepositoryTestUnitOfWork();
+            RegisterTimelineSession(innerUow);
+            innerUow.RegisterTable([
+                MakePlanIngredient(lineA, ownerId, planId, revId, "Boil"),
+                MakePlanIngredient(lineB, ownerId, planId, revId, "Boil"),
+                MakePlanIngredient(foreignRevLine, ownerId, planId, otherRevId, "Boil"),
+                MakePlanIngredient(foreignPlanLine, ownerId, otherPlanId, otherPlanRevId, "Boil"),
+                MakePlanIngredient(foreignOwnerLine, otherOwnerId, planId, revId, "Boil"),
+            ]);
+
+            var revs = new[]
+            {
+                MakeTimelineRev(r1ForeignRevAfter, uForeignRevAfter, 1, opRec, false, t0),
+                MakeTimelineRev(
+                    r2ForeignRevAfter,
+                    uForeignRevAfter,
+                    2,
+                    opForeignRevAfter,
+                    false,
+                    t0.AddMinutes(1)
+                ),
+                MakeTimelineRev(r1ForeignPlanAfter, uForeignPlanAfter, 1, opRec, false, t0),
+                MakeTimelineRev(
+                    r2ForeignPlanAfter,
+                    uForeignPlanAfter,
+                    2,
+                    opForeignPlanAfter,
+                    false,
+                    t0.AddMinutes(2)
+                ),
+                MakeTimelineRev(r1ForeignOwnerAfter, uForeignOwnerAfter, 1, opRec, false, t0),
+                MakeTimelineRev(
+                    r2ForeignOwnerAfter,
+                    uForeignOwnerAfter,
+                    2,
+                    opForeignOwnerAfter,
+                    false,
+                    t0.AddMinutes(3)
+                ),
+                MakeTimelineRev(r1MissingAfter, uMissingAfter, 1, opRec, false, t0),
+                MakeTimelineRev(
+                    r2MissingAfter,
+                    uMissingAfter,
+                    2,
+                    opMissingAfter,
+                    false,
+                    t0.AddMinutes(4)
+                ),
+                MakeTimelineRev(r1ForeignRevBefore, uForeignRevBefore, 1, opRec, false, t0),
+                MakeTimelineRev(
+                    r2ForeignRevBefore,
+                    uForeignRevBefore,
+                    2,
+                    opForeignRevBefore,
+                    false,
+                    t0.AddMinutes(5)
+                ),
+                MakeTimelineRev(r1ForeignRevBeforeVoid, uForeignRevBeforeVoid, 1, opRec, false, t0),
+                MakeTimelineRev(
+                    r2ForeignRevBeforeVoid,
+                    uForeignRevBeforeVoid,
+                    2,
+                    opForeignRevBeforeVoid,
+                    true,
+                    t0.AddMinutes(6)
+                ),
+                MakeTimelineRev(r1PoisonTarget, uPoisonTarget, 1, opRec, false, t0),
+                MakeTimelineRev(
+                    r2PoisonTarget,
+                    uPoisonTarget,
+                    2,
+                    opPoisonTarget,
+                    false,
+                    t0.AddMinutes(7)
+                ),
+                MakeTimelineRev(r1HistTransition, uHistTransition, 1, opRec, false, t0),
+                MakeTimelineRev(
+                    r2HistTransition,
+                    uHistTransition,
+                    2,
+                    opHistTransition,
+                    false,
+                    t0.AddMinutes(8)
+                ),
+                MakeTimelineRev(r1ValidDetach, uValidDetach, 1, opRec, false, t0),
+                MakeTimelineRev(
+                    r2ValidDetach,
+                    uValidDetach,
+                    2,
+                    opValidDetach,
+                    false,
+                    t0.AddMinutes(9)
+                ),
+            };
+            innerUow.RegisterTable(revs);
+            innerUow.RegisterTable(Array.Empty<UsageLedgerAllocationRow>());
+            innerUow.RegisterTable([
+                MakeTimelineUsage(
+                    uForeignRevAfter,
+                    r2ForeignRevAfter,
+                    pkgA,
+                    [revs[0], revs[1]],
+                    lineA
+                ),
+                MakeTimelineUsage(
+                    uForeignPlanAfter,
+                    r2ForeignPlanAfter,
+                    pkgA,
+                    [revs[2], revs[3]],
+                    lineA
+                ),
+                MakeTimelineUsage(
+                    uForeignOwnerAfter,
+                    r2ForeignOwnerAfter,
+                    pkgA,
+                    [revs[4], revs[5]],
+                    lineA
+                ),
+                MakeTimelineUsage(uMissingAfter, r2MissingAfter, pkgA, [revs[6], revs[7]], lineA),
+                MakeTimelineUsage(
+                    uForeignRevBefore,
+                    r2ForeignRevBefore,
+                    pkgA,
+                    [revs[8], revs[9]],
+                    lineB
+                ),
+                MakeTimelineUsage(
+                    uForeignRevBeforeVoid,
+                    r2ForeignRevBeforeVoid,
+                    pkgA,
+                    [revs[10], revs[11]],
+                    null
+                ),
+                MakeTimelineUsage(uPoisonTarget, r2PoisonTarget, pkgA, [revs[12], revs[13]], lineB),
+                // Current usage line intentionally null (detached later) while historical transition lineA -> lineB must remain visible
+                MakeTimelineUsage(
+                    uHistTransition,
+                    r2HistTransition,
+                    pkgA,
+                    [revs[14], revs[15]],
+                    null
+                ),
+                MakeTimelineUsage(uValidDetach, r2ValidDetach, pkgA, [revs[16], revs[17]], null),
+            ]);
+
+            var poisonInvalidAt = invalidEventFirst
+                ? t0.AddMinutes(7)
+                : t0.AddMinutes(7).AddSeconds(1);
+            var poisonValidAt = invalidEventFirst
+                ? t0.AddMinutes(7).AddSeconds(1)
+                : t0.AddMinutes(7);
+
+            innerUow.RegisterTable([
+                new BrewEventRow
+                {
+                    Id = evForeignRevAfterId,
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    OperationId = opForeignRevAfter,
+                    Kind = "IngredientUsageCorrected",
+                    Description = "Foreign revision after line",
+                    UsageId = uForeignRevAfter,
+                    Metadata = JsonDocument.Parse(
+                        BuildCorrectJson(
+                            uForeignRevAfter,
+                            r1ForeignRevAfter,
+                            r2ForeignRevAfter,
+                            pkgA,
+                            lineA,
+                            foreignRevLine
+                        )
+                    ),
+                    CreatedAt = t0.AddMinutes(1),
+                },
+                new BrewEventRow
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    OperationId = opForeignPlanAfter,
+                    Kind = "IngredientUsageCorrected",
+                    Description = "Foreign plan after line",
+                    UsageId = uForeignPlanAfter,
+                    Metadata = JsonDocument.Parse(
+                        BuildCorrectJson(
+                            uForeignPlanAfter,
+                            r1ForeignPlanAfter,
+                            r2ForeignPlanAfter,
+                            pkgA,
+                            lineA,
+                            foreignPlanLine
+                        )
+                    ),
+                    CreatedAt = t0.AddMinutes(2),
+                },
+                new BrewEventRow
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    OperationId = opForeignOwnerAfter,
+                    Kind = "IngredientUsageCorrected",
+                    Description = "Foreign owner after line",
+                    UsageId = uForeignOwnerAfter,
+                    Metadata = JsonDocument.Parse(
+                        BuildCorrectJson(
+                            uForeignOwnerAfter,
+                            r1ForeignOwnerAfter,
+                            r2ForeignOwnerAfter,
+                            pkgA,
+                            lineA,
+                            foreignOwnerLine
+                        )
+                    ),
+                    CreatedAt = t0.AddMinutes(3),
+                },
+                new BrewEventRow
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    OperationId = opMissingAfter,
+                    Kind = "IngredientUsageCorrected",
+                    Description = "Missing after line",
+                    UsageId = uMissingAfter,
+                    Metadata = JsonDocument.Parse(
+                        BuildCorrectJson(
+                            uMissingAfter,
+                            r1MissingAfter,
+                            r2MissingAfter,
+                            pkgA,
+                            lineA,
+                            missingLine
+                        )
+                    ),
+                    CreatedAt = t0.AddMinutes(4),
+                },
+                new BrewEventRow
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    OperationId = opForeignRevBefore,
+                    Kind = "IngredientUsageCorrected",
+                    Description = "Foreign revision before line",
+                    UsageId = uForeignRevBefore,
+                    Metadata = JsonDocument.Parse(
+                        BuildCorrectJson(
+                            uForeignRevBefore,
+                            r1ForeignRevBefore,
+                            r2ForeignRevBefore,
+                            pkgA,
+                            foreignRevLine,
+                            lineB
+                        )
+                    ),
+                    CreatedAt = t0.AddMinutes(5),
+                },
+                new BrewEventRow
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    OperationId = opForeignRevBeforeVoid,
+                    Kind = "IngredientUsageVoided",
+                    Description = "Foreign revision before line on Void",
+                    UsageId = uForeignRevBeforeVoid,
+                    Metadata = JsonDocument.Parse(
+                        JsonSerializer.Serialize(
+                            new
+                            {
+                                schemaVersion = 1,
+                                action = "Void",
+                                reason = "Bad before line",
+                                explicitPlanLineDetach = false,
+                                before = new
+                                {
+                                    usageId = uForeignRevBeforeVoid.ToString("D"),
+                                    revisionId = r1ForeignRevBeforeVoid.ToString("D"),
+                                    inventoryItemId = pkgA.ToString("D"),
+                                    planIngredientId = foreignRevLine.ToString("D"),
+                                },
+                                after = (object?)null,
+                                voidRevisionId = r2ForeignRevBeforeVoid.ToString("D"),
+                                changes = new { },
+                            }
+                        )
+                    ),
+                    CreatedAt = t0.AddMinutes(6),
+                },
+                new BrewEventRow
+                {
+                    Id = evInvalidPoisonId,
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    OperationId = opPoisonTarget,
+                    Kind = "IngredientUsageCorrected",
+                    Description = "Invalid sibling event must not poison valid claim",
+                    UsageId = uPoisonTarget,
+                    Metadata = JsonDocument.Parse(
+                        BuildCorrectJson(
+                            uPoisonTarget,
+                            r1PoisonTarget,
+                            r2PoisonTarget,
+                            pkgA,
+                            lineA,
+                            foreignRevLine
+                        )
+                    ),
+                    CreatedAt = poisonInvalidAt,
+                },
+                new BrewEventRow
+                {
+                    Id = evValidPoisonId,
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    OperationId = opPoisonTarget,
+                    Kind = "IngredientUsageCorrected",
+                    Description = "Valid event on same revision",
+                    UsageId = uPoisonTarget,
+                    Metadata = JsonDocument.Parse(
+                        BuildCorrectJson(
+                            uPoisonTarget,
+                            r1PoisonTarget,
+                            r2PoisonTarget,
+                            pkgA,
+                            lineA,
+                            lineB
+                        )
+                    ),
+                    CreatedAt = poisonValidAt,
+                },
+                new BrewEventRow
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    OperationId = opHistTransition,
+                    Kind = "IngredientUsageCorrected",
+                    Description =
+                        "Valid historical transition between two lines of same frozen plan",
+                    UsageId = uHistTransition,
+                    Metadata = JsonDocument.Parse(
+                        BuildCorrectJson(
+                            uHistTransition,
+                            r1HistTransition,
+                            r2HistTransition,
+                            pkgA,
+                            lineA,
+                            lineB
+                        )
+                    ),
+                    CreatedAt = t0.AddMinutes(8),
+                },
+                new BrewEventRow
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    OperationId = opValidDetach,
+                    Kind = "IngredientUsageCorrected",
+                    Description = "Valid explicit detach",
+                    UsageId = uValidDetach,
+                    Metadata = JsonDocument.Parse(
+                        BuildCorrectJson(
+                            uValidDetach,
+                            r1ValidDetach,
+                            r2ValidDetach,
+                            pkgA,
+                            lineA,
+                            null,
+                            explicitDetach: true
+                        )
+                    ),
+                    CreatedAt = t0.AddMinutes(9),
+                },
+            ]);
+
+            var countingUow = new CountingUnitOfWork(innerUow);
+            var repo = new BrewSessionAnalysisReadRepository(countingUow);
+            var page = await repo.ListSessionTimelineAsync(
+                ownerId,
+                new BrewSessionTimelineQuery(sessionId, Limit: 50)
+            );
+            Assert.True(page.IsSuccess);
+            Assert.Equal(10, page.Value!.TotalEvents);
+            Assert.Equal(10, page.Value.Events.Count);
+            Assert.Contains(page.Value.Events, e => e.EventId == evForeignRevAfterId);
+            Assert.Contains(page.Value.Events, e => e.EventId == evInvalidPoisonId);
+
+            var byUsage = page.Value.UsageHistory.ToDictionary(u => u.UsageId);
+            // All invalid plan-line references suppress the entire typed correction
+            Assert.Null(byUsage[uForeignRevAfter].Revisions[1].Correction);
+            Assert.Null(byUsage[uForeignPlanAfter].Revisions[1].Correction);
+            Assert.Null(byUsage[uForeignOwnerAfter].Revisions[1].Correction);
+            Assert.Null(byUsage[uMissingAfter].Revisions[1].Correction);
+            Assert.Null(byUsage[uForeignRevBefore].Revisions[1].Correction);
+            Assert.Null(byUsage[uForeignRevBeforeVoid].Revisions[1].Correction);
+
+            // Invalid sibling did NOT poison valid claim regardless of event order
+            var poisonCorr = byUsage[uPoisonTarget].Revisions[1].Correction;
+            Assert.NotNull(poisonCorr);
+            Assert.Equal(evValidPoisonId, poisonCorr!.EventId);
+            Assert.Equal(lineA, poisonCorr.BeforePlanIngredientId);
+            Assert.Equal(lineB, poisonCorr.AfterPlanIngredientId);
+
+            // Historical transition between two genuine lines of same frozen plan remains visible despite current usage PlanIngredientId == null
+            var histCorr = byUsage[uHistTransition].Revisions[1].Correction;
+            Assert.NotNull(histCorr);
+            Assert.Equal(lineA, histCorr!.BeforePlanIngredientId);
+            Assert.Equal(lineB, histCorr.AfterPlanIngredientId);
+
+            // Valid explicit detach remains visible
+            var detachCorr = byUsage[uValidDetach].Revisions[1].Correction;
+            Assert.NotNull(detachCorr);
+            Assert.Equal(lineA, detachCorr!.BeforePlanIngredientId);
+            Assert.Null(detachCorr.AfterPlanIngredientId);
+            Assert.True(detachCorr.ExplicitPlanLineDetach);
+
+            // At most one batched query for BrewPlanIngredientRow, zero writes
+            Assert.Equal(1, countingUow.PlanIngredientQueryCount);
+            Assert.Equal(0, countingUow.WriteCount);
+        }
+    }
+
+    [Fact]
+    public async Task ListSessionTimelineAsync_skips_plan_ingredient_query_when_correction_metadata_has_no_plan_lines()
+    {
+        var usageId = Guid.NewGuid();
+        var pkgA = Guid.NewGuid();
+        var opRec = Guid.NewGuid();
+        var opCorr = Guid.NewGuid();
+        var r1Id = Guid.NewGuid();
+        var r2Id = Guid.NewGuid();
+
+        var innerUow = new RepositoryTestUnitOfWork();
+        RegisterTimelineSession(innerUow);
+        innerUow.RegisterTable(Array.Empty<BrewPlanIngredientRow>());
+        var revs = new[]
+        {
+            MakeTimelineRev(r1Id, usageId, 1, opRec, false, t0),
+            MakeTimelineRev(r2Id, usageId, 2, opCorr, false, t0.AddMinutes(1)),
+        };
+        innerUow.RegisterTable(revs);
+        innerUow.RegisterTable(Array.Empty<UsageLedgerAllocationRow>());
+        innerUow.RegisterTable([MakeTimelineUsage(usageId, r2Id, pkgA, revs, null)]);
+        innerUow.RegisterTable([
+            new BrewEventRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                OperationId = opCorr,
+                Kind = "IngredientUsageCorrected",
+                Description = "Null plan lines",
+                UsageId = usageId,
+                Metadata = JsonDocument.Parse(
+                    JsonSerializer.Serialize(
+                        new
+                        {
+                            schemaVersion = 1,
+                            action = "Correct",
+                            reason = "Amount adjustment",
+                            explicitPlanLineDetach = false,
+                            before = new
+                            {
+                                usageId = usageId.ToString("D"),
+                                revisionId = r1Id.ToString("D"),
+                                inventoryItemId = pkgA.ToString("D"),
+                                planIngredientId = (string?)null,
+                            },
+                            after = new
+                            {
+                                usageId = usageId.ToString("D"),
+                                revisionId = r2Id.ToString("D"),
+                                inventoryItemId = pkgA.ToString("D"),
+                                planIngredientId = (string?)null,
+                            },
+                            voidRevisionId = (string?)null,
+                            changes = new { },
+                        }
+                    )
+                ),
+                CreatedAt = t0.AddMinutes(1),
+            },
+        ]);
+
+        var countingUow = new CountingUnitOfWork(innerUow);
+        var page = await new BrewSessionAnalysisReadRepository(
+            countingUow
+        ).ListSessionTimelineAsync(ownerId, new BrewSessionTimelineQuery(sessionId));
+        Assert.True(page.IsSuccess);
+        Assert.NotNull(page.Value!.UsageHistory.Single().Revisions[1].Correction);
+        Assert.Equal(0, countingUow.PlanIngredientQueryCount);
+        Assert.Equal(0, countingUow.WriteCount);
+    }
+
+    [Fact]
+    public void BuildValidPlanIngredientIdsQuery_translates_to_Npgsql_sql_offline()
+    {
+        var options = new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql("Host=localhost;Database=brewbot_offline_translation_only")
+            .Options;
+        using var db = new BrewBotDbContext(options);
+
+        var id1 = Guid.NewGuid();
+        var id2 = Guid.NewGuid();
+        var sql = BrewSessionAnalysisReadRepository
+            .BuildValidPlanIngredientIdsQuery(
+                db.Set<BrewPlanIngredientRow>(),
+                ownerId,
+                planId,
+                revId,
+                [id1, id2]
+            )
+            .ToQueryString();
+
+        Assert.Contains("brew_plan_ingredient", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("user_id", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("brew_plan_id", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("plan_revision_id", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("ANY", sql, StringComparison.OrdinalIgnoreCase);
     }
 }

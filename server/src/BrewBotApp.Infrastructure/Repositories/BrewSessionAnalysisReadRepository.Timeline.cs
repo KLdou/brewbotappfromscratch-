@@ -2,6 +2,7 @@ using System.Text.Json;
 using BrewBotApp.Application.BrewSessions.Models.Queries;
 using BrewBotApp.Application.BrewSessions.Models.Results;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
+using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
 using Microsoft.EntityFrameworkCore;
 
 namespace BrewBotApp.Infrastructure.Repositories;
@@ -163,9 +164,28 @@ public sealed partial class BrewSessionAnalysisReadRepository
         Guid? VoidRevisionId
     );
 
+    internal static IQueryable<Guid> BuildValidPlanIngredientIdsQuery(
+        IQueryable<BrewPlanIngredientRow> planIngredients,
+        Guid ownerId,
+        Guid brewPlanId,
+        Guid planRevisionId,
+        Guid[] referencedPlanIngredientIds
+    ) =>
+        planIngredients
+            .AsNoTracking()
+            .Where(pi =>
+                pi.UserId == ownerId
+                && pi.BrewPlanId == brewPlanId
+                && pi.PlanRevisionId == planRevisionId
+                && referencedPlanIngredientIds.Contains(pi.Id)
+            )
+            .Select(pi => pi.Id);
+
     private async Task<Dictionary<Guid, BrewSessionUsageCorrection>> LoadRevisionCorrectionsAsync(
         Guid ownerId,
         Guid sessionId,
+        Guid brewPlanId,
+        Guid planRevisionId,
         Guid[] revisionOperationIds,
         IReadOnlyDictionary<Guid, RevisionFact> loadedRevisionsById,
         IReadOnlyDictionary<Guid, Guid?> loadedUsageInventoryById,
@@ -242,6 +262,7 @@ public sealed partial class BrewSessionAnalysisReadRepository
         var parsedByEventId = new Dictionary<Guid, ParsedV1CorrectionMetadata>();
         var referencedRevIds = new HashSet<Guid>();
         var referencedUsageIds = new HashSet<Guid>();
+        var referencedPlanIngredientIds = new HashSet<Guid>();
         var correctionOpIds = events.Select(e => e.OperationId).Distinct().ToArray();
 
         foreach (var ev in events)
@@ -266,10 +287,19 @@ public sealed partial class BrewSessionAnalysisReadRepository
             parsedByEventId[ev.EventId] = parsed;
             referencedRevIds.Add(parsed.Before.RevisionId);
             referencedUsageIds.Add(parsed.Before.UsageId);
+            if (parsed.Before.PlanIngredientId.HasValue)
+            {
+                referencedPlanIngredientIds.Add(parsed.Before.PlanIngredientId.Value);
+            }
+
             if (parsed.After is not null)
             {
                 referencedRevIds.Add(parsed.After.RevisionId);
                 referencedUsageIds.Add(parsed.After.UsageId);
+                if (parsed.After.PlanIngredientId.HasValue)
+                {
+                    referencedPlanIngredientIds.Add(parsed.After.PlanIngredientId.Value);
+                }
             }
 
             if (parsed.VoidRevisionId.HasValue)
@@ -415,6 +445,24 @@ public sealed partial class BrewSessionAnalysisReadRepository
             }
         }
 
+        HashSet<Guid> validPlanIngredientIds;
+        if (referencedPlanIngredientIds.Count > 0)
+        {
+            var fetchedPlanIngredientIds = await BuildValidPlanIngredientIdsQuery(
+                    this.unitOfWork.GetTable<BrewPlanIngredientRow>(),
+                    ownerId,
+                    brewPlanId,
+                    planRevisionId,
+                    referencedPlanIngredientIds.ToArray()
+                )
+                .ToListAsync(cancellationToken);
+            validPlanIngredientIds = fetchedPlanIngredientIds.ToHashSet();
+        }
+        else
+        {
+            validPlanIngredientIds = [];
+        }
+
         // Collect all valid candidate claims first so insertion/event order never decides conflicts.
         var claimsByRevId = new Dictionary<Guid, List<BrewSessionUsageCorrection>>();
         foreach (var ev in events)
@@ -431,6 +479,7 @@ public sealed partial class BrewSessionAnalysisReadRepository
                     parsed,
                     revById,
                     usageInventoryById,
+                    validPlanIngredientIds,
                     claimsByRevId
                 );
             }
@@ -501,6 +550,7 @@ public sealed partial class BrewSessionAnalysisReadRepository
         ParsedV1CorrectionMetadata parsed,
         IReadOnlyDictionary<Guid, RevisionFact> revById,
         IReadOnlyDictionary<Guid, Guid?> usageInventoryById,
+        IReadOnlySet<Guid> validPlanIngredientIds,
         Dictionary<Guid, List<BrewSessionUsageCorrection>> target
     )
     {
@@ -522,6 +572,21 @@ public sealed partial class BrewSessionAnalysisReadRepository
         if (
             parsed.ExplicitPlanLineDetach == true
             && parsed.After?.PlanIngredientId.HasValue == true
+        )
+        {
+            return;
+        }
+
+        // Non-null plan ingredient links on either side must belong to this session's frozen plan revision.
+        if (
+            (
+                parsed.Before.PlanIngredientId.HasValue
+                && !validPlanIngredientIds.Contains(parsed.Before.PlanIngredientId.Value)
+            )
+            || (
+                parsed.After?.PlanIngredientId.HasValue == true
+                && !validPlanIngredientIds.Contains(parsed.After.PlanIngredientId.Value)
+            )
         )
         {
             return;

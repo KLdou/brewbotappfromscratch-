@@ -396,7 +396,13 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
             .AsNoTracking()
             .Where(s => s.UserId == ownerId && s.Id == query.BrewSessionId)
             .Where(s => query.IncludeArchived || s.ArchivedAt == null)
-            .Select(s => new { s.Id, s.Status })
+            .Select(s => new
+            {
+                s.Id,
+                s.Status,
+                s.BrewPlanId,
+                s.PlanRevisionId,
+            })
             .SingleOrDefaultAsync(cancellationToken);
 
         if (session is null)
@@ -568,6 +574,8 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
         var correctionsByRevId = await this.LoadRevisionCorrectionsAsync(
             ownerId,
             session.Id,
+            session.BrewPlanId,
+            session.PlanRevisionId,
             revisionOpIds.ToArray(),
             loadedRevisionsById,
             loadedUsageInventoryById,
