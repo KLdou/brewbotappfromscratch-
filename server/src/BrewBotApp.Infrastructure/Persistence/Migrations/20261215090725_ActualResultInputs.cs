@@ -172,6 +172,61 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.Sql(
+                """
+                LOCK TABLE
+                    brew.brew_calculation,
+                    brew.brew_measurement_selection,
+                    brew.brew_session,
+                    brew.calculation_measurement_input
+                IN ACCESS EXCLUSIVE MODE;
+
+                DO $$
+                BEGIN
+                    IF EXISTS (
+                        SELECT 1
+                        FROM brew.calculation_measurement_input
+                        WHERE role IS NOT NULL
+                    ) THEN
+                        RAISE EXCEPTION 'Cannot downgrade 20261215090725_ActualResultInputs: brew.calculation_measurement_input contains non-null role provenance.'
+                            USING ERRCODE = 'check_violation';
+                    END IF;
+
+                    IF EXISTS (
+                        SELECT 1
+                        FROM brew.brew_session
+                        WHERE boil_step_id IS NOT NULL
+                    ) THEN
+                        RAISE EXCEPTION 'Cannot downgrade 20261215090725_ActualResultInputs: brew.brew_session contains non-null boil_step_id provenance.'
+                            USING ERRCODE = 'check_violation';
+                    END IF;
+
+                    IF EXISTS (
+                        SELECT 1
+                        FROM brew.brew_calculation
+                        WHERE boil_step_id IS NOT NULL
+                           OR boil_step_version IS NOT NULL
+                           OR boil_step_status IS NOT NULL
+                           OR boil_started_at IS NOT NULL
+                           OR boil_ended_at IS NOT NULL
+                    ) THEN
+                        RAISE EXCEPTION 'Cannot downgrade 20261215090725_ActualResultInputs: brew.brew_calculation contains non-null boil step snapshot provenance.'
+                            USING ERRCODE = 'check_violation';
+                    END IF;
+
+                    IF EXISTS (
+                        SELECT 1
+                        FROM brew.brew_measurement_selection
+                        WHERE role = 'PreBoilGravity'
+                    ) THEN
+                        RAISE EXCEPTION 'Cannot downgrade 20261215090725_ActualResultInputs: brew.brew_measurement_selection contains PreBoilGravity selections.'
+                            USING ERRCODE = 'check_violation';
+                    END IF;
+                END
+                $$;
+                """
+            );
+
             migrationBuilder.DropForeignKey(
                 name: "fk_brew_calculation_user_id_brew_session_id_boil_step_id",
                 schema: "brew",

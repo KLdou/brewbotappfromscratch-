@@ -17,7 +17,7 @@ public sealed class BrewSessionDetailReadFixtureProfileTests
     private const string v1MigrationSourceSha256 =
         "b7f28b204ae12a3955d6296b5783777312a6ac81de9f4129f3cefb060aec3892";
     private const string currentMigrationSourceSha256 =
-        "6ea518a5729433d3ebdbf25e2ffd2fb0b11abad23fe6d4a4af15a97c43ee2919";
+        "3a14d07ee2842a5b82fac21a67780c24e4c5314e6b4465ea7e97c6cb352c3e72";
     private static readonly string[] sources =
     [
         "Fixtures/Reads/BrewPlanFixtureIds.cs",

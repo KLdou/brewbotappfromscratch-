@@ -131,6 +131,260 @@ public sealed class ActualResultInputSchemaTests
         }
     }
 
+    [Fact]
+    public async Task Downgrading_with_null_provenance_legacy_rows_succeeds_and_Up_Down_Up_preserves_data()
+    {
+        var settings = TestDatabaseSettings.Load();
+        var runId = RequireRunId();
+
+        await using var lease = await OwnedDatabaseLease.CreateAsync(settings, runId);
+        var migrationOptions = CreateMigrationOptions(lease);
+
+        await MigrateWithGateAsync(lease, migrationOptions, initialMigrationId);
+        var ids = await SeedFirstReleaseRowsAsync(lease.RuntimeDataSource);
+
+        // Up -> Down -> Up with null provenance delta must succeed and preserve legacy rows
+        await MigrateWithGateAsync(lease, migrationOptions, actualResultInputsMigrationId);
+        Assert.Equal(
+            new[] { initialMigrationId, actualResultInputsMigrationId },
+            await ReadAppliedMigrationsAsync(lease.MigrationDataSource)
+        );
+
+        await MigrateWithGateAsync(lease, migrationOptions, initialMigrationId);
+        Assert.Equal(
+            new[] { initialMigrationId },
+            await ReadAppliedMigrationsAsync(lease.MigrationDataSource)
+        );
+
+        await MigrateWithGateAsync(lease, migrationOptions, actualResultInputsMigrationId);
+        Assert.Equal(
+            new[] { initialMigrationId, actualResultInputsMigrationId },
+            await ReadAppliedMigrationsAsync(lease.MigrationDataSource)
+        );
+
+        var runtimeOptions = new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql(lease.RuntimeDataSource)
+            .Options;
+
+        await using var verify = new BrewBotDbContext(runtimeOptions);
+        var session = await verify
+            .Set<BrewSessionRow>()
+            .AsNoTracking()
+            .SingleAsync(row => row.Id == ids.SessionId);
+        Assert.Null(session.BoilStepId);
+
+        var legacyActual = await verify
+            .Set<BrewCalculationRow>()
+            .AsNoTracking()
+            .SingleAsync(row => row.Id == ids.LegacyActualCalculationId);
+        Assert.Equal("ActualResult", legacyActual.Scope);
+        Assert.Null(legacyActual.BoilStepId);
+        Assert.Null(legacyActual.BoilStepVersion);
+        Assert.Null(legacyActual.BoilStepStatus);
+        Assert.Null(legacyActual.BoilStartedAt);
+        Assert.Null(legacyActual.BoilEndedAt);
+
+        var legacyInputs = await verify
+            .Set<CalculationMeasurementInputRow>()
+            .AsNoTracking()
+            .Where(row => row.CalculationId == ids.LegacyActualCalculationId)
+            .ToListAsync();
+        Assert.Equal(2, legacyInputs.Count);
+        Assert.All(legacyInputs, input => Assert.Null(input.Role));
+
+        var ogSelection = await verify
+            .Set<BrewMeasurementSelectionRow>()
+            .AsNoTracking()
+            .SingleAsync(row => row.BrewSessionId == ids.SessionId && row.Role == "OG");
+        Assert.Equal(ids.UserId, ogSelection.UserId);
+    }
+
+    [Fact]
+    public async Task Downgrading_rejects_standalone_PreBoilGravity_and_historical_provenance_after_clearing_selection_preserving_data_and_history()
+    {
+        var settings = TestDatabaseSettings.Load();
+        var runId = RequireRunId();
+
+        await using var lease = await OwnedDatabaseLease.CreateAsync(settings, runId);
+        var migrationOptions = CreateMigrationOptions(lease);
+        var runtimeOptions = new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql(lease.RuntimeDataSource)
+            .Options;
+
+        await MigrateWithGateAsync(lease, migrationOptions, initialMigrationId);
+        var ids = await SeedFirstReleaseRowsAsync(lease.RuntimeDataSource);
+        await MigrateWithGateAsync(lease, migrationOptions, actualResultInputsMigrationId);
+
+        // 1. Standalone PreBoilGravity selection (no other deltas: all 7 new columns remain NULL)
+        var preBoilSelectionId = Guid.NewGuid();
+        await using (var write = new BrewBotDbContext(runtimeOptions))
+        {
+            write
+                .Set<BrewMeasurementSelectionRow>()
+                .Add(
+                    new BrewMeasurementSelectionRow
+                    {
+                        Id = preBoilSelectionId,
+                        UserId = ids.UserId,
+                        BrewSessionId = ids.SessionId,
+                        Role = "PreBoilGravity",
+                        MeasurementId = ids.SecondMeasurementId,
+                        OperationId = ids.OperationId,
+                        CreatedAt = ids.Now,
+                        UpdatedAt = ids.Now,
+                        ConcurrencyVersion = 1,
+                    }
+                );
+            await write.SaveChangesAsync();
+        }
+
+        await AssertDowngradeRejectedAsync(lease, migrationOptions, "PreBoilGravity");
+        Assert.Equal(
+            new[] { initialMigrationId, actualResultInputsMigrationId },
+            await ReadAppliedMigrationsAsync(lease.MigrationDataSource)
+        );
+        await using (var verify = new BrewBotDbContext(runtimeOptions))
+        {
+            var stored = await verify
+                .Set<BrewMeasurementSelectionRow>()
+                .AsNoTracking()
+                .SingleAsync(row => row.Id == preBoilSelectionId);
+            Assert.Equal("PreBoilGravity", stored.Role);
+        }
+
+        // 2. Clear PreBoilGravity selection and record historical provenance (boil step snapshot + session pointer + input role)
+        var boilStart = ids.Now.AddMinutes(-60);
+        var boilEnd = ids.Now;
+        await using (var write = new BrewBotDbContext(runtimeOptions))
+        {
+            var sel = await write
+                .Set<BrewMeasurementSelectionRow>()
+                .SingleAsync(row => row.Id == preBoilSelectionId);
+            write.Set<BrewMeasurementSelectionRow>().Remove(sel);
+
+            var input = await write
+                .Set<CalculationMeasurementInputRow>()
+                .SingleAsync(row => row.Id == ids.FirstInputId);
+            input.Role = "OG";
+
+            var session = await write
+                .Set<BrewSessionRow>()
+                .SingleAsync(row => row.Id == ids.SessionId);
+            session.BoilStepId = ids.StepId;
+
+            var calc = await write
+                .Set<BrewCalculationRow>()
+                .SingleAsync(row => row.Id == ids.LegacyActualCalculationId);
+            calc.BoilStepId = ids.StepId;
+            calc.BoilStepVersion = 1L;
+            calc.BoilStepStatus = "Completed";
+            calc.BoilStartedAt = boilStart;
+            calc.BoilEndedAt = boilEnd;
+
+            await write.SaveChangesAsync();
+        }
+
+        await AssertDowngradeRejectedAsync(
+            lease,
+            migrationOptions,
+            "Cannot downgrade 20261215090725_ActualResultInputs"
+        );
+
+        Assert.Equal(
+            new[] { initialMigrationId, actualResultInputsMigrationId },
+            await ReadAppliedMigrationsAsync(lease.MigrationDataSource)
+        );
+
+        // Fresh context verification: all historical provenance preserved verbatim after rejected downgrade
+        await using (var verify = new BrewBotDbContext(runtimeOptions))
+        {
+            Assert.False(
+                await verify
+                    .Set<BrewMeasurementSelectionRow>()
+                    .AsNoTracking()
+                    .AnyAsync(row => row.Role == "PreBoilGravity")
+            );
+
+            var storedSession = await verify
+                .Set<BrewSessionRow>()
+                .AsNoTracking()
+                .SingleAsync(row => row.Id == ids.SessionId);
+            Assert.Equal(ids.StepId, storedSession.BoilStepId);
+
+            var storedCalc = await verify
+                .Set<BrewCalculationRow>()
+                .AsNoTracking()
+                .SingleAsync(row => row.Id == ids.LegacyActualCalculationId);
+            Assert.Equal(ids.StepId, storedCalc.BoilStepId);
+            Assert.Equal(1L, storedCalc.BoilStepVersion);
+            Assert.Equal("Completed", storedCalc.BoilStepStatus);
+            Assert.Equal(boilStart, storedCalc.BoilStartedAt);
+            Assert.Equal(boilEnd, storedCalc.BoilEndedAt);
+
+            var storedInput = await verify
+                .Set<CalculationMeasurementInputRow>()
+                .AsNoTracking()
+                .SingleAsync(row => row.Id == ids.FirstInputId);
+            Assert.Equal("OG", storedInput.Role);
+        }
+    }
+
+    private static string RequireRunId()
+    {
+        var runId = Environment.GetEnvironmentVariable("BREWBOT_TEST_RUN_ID");
+        if (!Guid.TryParseExact(runId, "N", out _))
+        {
+            throw new InvalidOperationException(
+                "BREWBOT_TEST_RUN_ID must be set by the owned-database runner."
+            );
+        }
+
+        return runId!;
+    }
+
+    private static DbContextOptions<BrewBotDbContext> CreateMigrationOptions(
+        OwnedDatabaseLease lease
+    ) =>
+        new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql(
+                lease.MigrationDataSource,
+                npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", "public")
+            )
+            .Options;
+
+    private static async Task MigrateWithGateAsync(
+        OwnedDatabaseLease lease,
+        DbContextOptions<BrewBotDbContext> migrationOptions,
+        string targetMigrationId
+    )
+    {
+        await using var maintenanceGate = await OwnedDatabaseMaintenanceGate.AcquireAsync(
+            lease.ServerIdentity
+        );
+        await using var context = new BrewBotDbContext(migrationOptions);
+        var migrator = context.GetService<IMigrator>();
+        await migrator.MigrateAsync(targetMigrationId);
+        await GrantRuntimeDmlAsync(lease.MigrationDataSource, lease.RoleName);
+    }
+
+    private static async Task AssertDowngradeRejectedAsync(
+        OwnedDatabaseLease lease,
+        DbContextOptions<BrewBotDbContext> migrationOptions,
+        string expectedMessageFragment
+    )
+    {
+        await using var maintenanceGate = await OwnedDatabaseMaintenanceGate.AcquireAsync(
+            lease.ServerIdentity
+        );
+        await using var context = new BrewBotDbContext(migrationOptions);
+        var migrator = context.GetService<IMigrator>();
+        var ex = await Assert.ThrowsAsync<PostgresException>(() =>
+            migrator.MigrateAsync(initialMigrationId)
+        );
+        Assert.Equal(PostgresErrorCodes.CheckViolation, ex.SqlState);
+        Assert.Contains(expectedMessageFragment, ex.MessageText, StringComparison.Ordinal);
+    }
+
     private static async Task<SeededFirstReleaseIds> SeedFirstReleaseRowsAsync(
         NpgsqlDataSource runtimeDataSource
     )
@@ -368,9 +622,11 @@ public sealed class ActualResultInputSchemaTests
             userId,
             operationId,
             sessionId,
+            stepId,
             secondMeasurementId,
             forecastCalcId,
             legacyActualCalcId,
+            firstInputId,
             now
         );
     }
@@ -428,9 +684,11 @@ public sealed class ActualResultInputSchemaTests
         Guid UserId,
         Guid OperationId,
         Guid SessionId,
+        Guid StepId,
         Guid SecondMeasurementId,
         Guid ForecastCalculationId,
         Guid LegacyActualCalculationId,
+        Guid FirstInputId,
         DateTimeOffset Now
     );
 }
