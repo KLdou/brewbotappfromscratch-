@@ -194,12 +194,7 @@ public sealed class AdvisoryTransactionLockTests
     }
 
     [Theory]
-    [InlineData("Account")]
-    [InlineData("BrewPlan")]
-    [InlineData("BrewSession")]
-    [InlineData("Equipment")]
-    [InlineData("Recipe")]
-    [InlineData("WaterProfile")]
+    [MemberData(nameof(AllAcquisitionMethods))]
     public async Task Owner_validated_locks_keep_empty_owner_validation_even_without_transaction(
         string methodKey
     )
@@ -209,6 +204,91 @@ public sealed class AdvisoryTransactionLockTests
         {
             await Assert.ThrowsAsync<ArgumentException>(() =>
                 InvokeLockAsync(methodKey, db, Guid.Empty, CancellationToken.None)
+            );
+
+            Assert.Equal(0, connection.OpenCount);
+            Assert.Empty(interceptor.Commands);
+        }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("\t\r\n")]
+    public async Task Inventory_idempotency_lock_rejects_null_empty_or_whitespace_key_before_connection_open_or_sql(
+        string? badKey
+    )
+    {
+        var (db, connection, interceptor) = OfflineAdvisoryLockTestFixture.CreateContext(fixedNow);
+        await using (db)
+        {
+            if (badKey is null)
+            {
+                await Assert.ThrowsAsync<ArgumentNullException>(() =>
+                    InventoryWriteLocks.AcquireIdempotencyLockAsync(
+                        db,
+                        ownerId,
+                        badKey!,
+                        CancellationToken.None
+                    )
+                );
+            }
+            else
+            {
+                await Assert.ThrowsAsync<ArgumentException>(() =>
+                    InventoryWriteLocks.AcquireIdempotencyLockAsync(
+                        db,
+                        ownerId,
+                        badKey,
+                        CancellationToken.None
+                    )
+                );
+            }
+
+            Assert.Equal(0, connection.OpenCount);
+            Assert.Empty(interceptor.Commands);
+        }
+    }
+
+    [Fact]
+    public async Task Inventory_write_locks_valid_inputs_preserve_exact_lock_key_and_continue_to_transaction_guard()
+    {
+        Assert.Equal(
+            ComputeKey($"brewbot:inv-receipt:v1:{ownerId:N}:{idempotencyKey}"),
+            InventoryWriteLocks.ComputeIdempotencyLockKey(ownerId, idempotencyKey)
+        );
+        Assert.Equal(
+            ComputeKey($"brewbot:inv-stock:v1:{ownerId:N}"),
+            InventoryWriteLocks.ComputeOwnerStockLockKey(ownerId)
+        );
+
+        Assert.Throws<ArgumentException>(() =>
+            InventoryWriteLocks.ComputeIdempotencyLockKey(Guid.Empty, idempotencyKey)
+        );
+        Assert.Throws<ArgumentNullException>(() =>
+            InventoryWriteLocks.ComputeIdempotencyLockKey(ownerId, null!)
+        );
+        Assert.Throws<ArgumentException>(() =>
+            InventoryWriteLocks.ComputeIdempotencyLockKey(ownerId, "   ")
+        );
+        Assert.Throws<ArgumentException>(() =>
+            InventoryWriteLocks.ComputeOwnerStockLockKey(Guid.Empty)
+        );
+
+        var (db, connection, interceptor) = OfflineAdvisoryLockTestFixture.CreateContext(fixedNow);
+        await using (db)
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                InventoryWriteLocks.AcquireIdempotencyLockAsync(
+                    db,
+                    ownerId,
+                    idempotencyKey,
+                    CancellationToken.None
+                )
+            );
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                InventoryWriteLocks.AcquireOwnerStockLockAsync(db, ownerId, CancellationToken.None)
             );
 
             Assert.Equal(0, connection.OpenCount);
