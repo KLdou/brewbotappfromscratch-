@@ -273,6 +273,81 @@ public sealed class BrewSessionBoilStepAutoRecalculationTests
         var durable = store.ReadDurableSnapshot();
         Assert.Empty(durable.Audits);
         AssertSnapshotsEqual(baseline, durable);
+
+        // Same scope rejects valid subsequent independent command before mutation (exact guard, live fixture)
+        var opsAfterFailure = session.Operations.Count;
+        var auditsAfterFailure = session.Audits.Count;
+        var eventsAfterFailure = session.Events.Count;
+        var reuseFailure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            repo.ChangeBoilStepAsync(
+                ownerId,
+                BrewSessionBoilStepTestData.PrepareChange(
+                    "boil-auto-same-scope-next",
+                    sessionId,
+                    4L,
+                    "Set",
+                    BrewSessionBoilStepTestData.StepAId,
+                    2L
+                )
+            )
+        );
+        Assert.Equal("The Unit of Work has failed and cannot be reused.", reuseFailure.Message);
+        Assert.Equal(1, session.FlushCount);
+        Assert.Equal(0, session.CommitCount);
+        Assert.Equal(1, session.RollbackCount);
+        Assert.Equal(1, spy.CallCount);
+        Assert.Null(store.TentativeSnapshot);
+        Assert.Equal(opsAfterFailure, session.Operations.Count);
+        Assert.Equal(auditsAfterFailure, session.Audits.Count);
+        Assert.Equal(eventsAfterFailure, session.Events.Count);
+        AssertSnapshotsEqual(baseline, store.ReadDurableSnapshot());
+        await uow.DisposeAsync();
+        await db.DisposeAsync();
+
+        // Fresh scope from equivalent durable baseline (not mutated tracked state) commits cleanly
+        var freshSession = CreateStandardSession();
+        freshSession.Steps.Add(
+            BrewSessionBoilStepTestData.CreateStep(
+                BrewSessionBoilStepTestData.StepAId,
+                kind: "Timed",
+                status: "Completed",
+                concurrencyVersion: 2L,
+                actualStartAt: baseNow.AddHours(-3),
+                actualEndAt: baseNow.AddHours(-2)
+            )
+        );
+        var freshStore = new BoilDurableStore(freshSession);
+        freshStore.SeedDurableBaseline();
+        AssertSnapshotsEqual(baseline, freshStore.ReadDurableSnapshot());
+
+        var freshRepo = CreateRepo(
+            freshSession,
+            new UnavailableBrewSessionBoilStepConfirmationContext()
+        );
+        var freshRes = await freshRepo.ChangeBoilStepAsync(
+            ownerId,
+            BrewSessionBoilStepTestData.PrepareChange(
+                "boil-auto-fresh-scope-next",
+                sessionId,
+                4L,
+                "Set",
+                BrewSessionBoilStepTestData.StepAId,
+                2L
+            )
+        );
+        Assert.True(freshRes.IsSuccess && freshRes.Value!.Committed);
+        Assert.Equal(1, freshSession.CommitCount);
+        Assert.Equal(0, freshSession.RollbackCount);
+        var freshDurable = freshStore.ReadDurableSnapshot();
+        var freshDurableSession = Assert.Single(freshDurable.Sessions);
+        Assert.Equal(5L, freshDurableSession.ConcurrencyVersion);
+        Assert.Equal(BrewSessionBoilStepTestData.StepAId, freshDurableSession.BoilStepId);
+        Assert.NotNull(freshDurableSession.CurrentCalculationId);
+        Assert.Contains(
+            freshDurable.Operations,
+            o => o.IdempotencyKey == "boil-auto-fresh-scope-next" && o.Status == "Committed"
+        );
+        Assert.Single(freshDurable.Calculations);
     }
 
     [Fact]

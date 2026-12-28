@@ -52,6 +52,26 @@ commit. Disposing an uncommitted transaction attempts rollback. That rollback in
 of Work, so the same tracked state cannot be saved later. Disposing the dependency-injection scope
 with a forgotten active transaction also attempts rollback.
 
+## Scope boundary per independent command
+
+Any future command host (such as an HTTP/Telegram handler or multi-tool loop) owns a fresh
+dependency-injection scope for each independent write or tool invocation, including after an
+expected domain refusal that follows an in-transaction flush (for example, a post-flush
+`InvalidData` refusal from automatic actual-result recalculation during measurement or boil-step
+writes). Disposing the uncommitted transaction after a flush rolls back and intentionally poisons
+that Unit of Work so rolled-back tracked entities in `BrewBotDbContext` cannot leak into later
+writes; any subsequent call on the same Unit of Work is rejected before mutation with
+`InvalidOperationException`. Before executing another independent command, the host must dispose
+the previous scope and create a new scope so `IUnitOfWork`, `BrewBotDbContext`, and write
+repositories are resolved anew. Never reset or reuse a poisoned Unit of Work, and do not treat
+creating a fresh scope as an automatic retry of the refused command.
+
+Clean no-write exits are distinct: when a command exits before any flush or pending change (such as
+an idempotency replay, confirmation-required preview, or pre-flush validation refusal) and calls
+`RollbackCleanAsync`, the transaction rolls back without poisoning the Unit of Work. Calling
+`RollbackCleanAsync` after a flush, pending change, or fault is rejected and poisons the Unit of
+Work; the rollback and poisoning rules above are never weakened.
+
 A persistence failure invalidates further writes. In particular, catching a failed save does not
 make it safe to commit the transaction. Similarly, an observed server query or transport failure
 invalidates the Unit of Work: catching a query error (including synchronous LINQ materialization,

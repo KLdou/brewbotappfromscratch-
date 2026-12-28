@@ -549,6 +549,38 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
             AssertSnapshotsEqual(baseline, session.ReadDurableSnapshot());
         }
 
+        static async Task AssertSameScopeRejectedBeforeMutationAsync(
+            MeasurementAutoRecalcTestSession session,
+            MeasurementSpyWriter spy,
+            MeasurementDurableSnapshot baseline,
+            Func<Task> sameScopeCommand
+        )
+        {
+            var flushesAfterFailure = session.FlushCount;
+            var commitsAfterFailure = session.CommitCount;
+            var rollbacksAfterFailure = session.RollbackCount;
+            var spyCallsAfterFailure = spy.CallCount;
+            var opsAfterFailure = session.Operations.Count;
+            var auditsAfterFailure = session.Audits.Count;
+            var eventsAfterFailure = session.Events.Count;
+            var measurementsAfterFailure = session.Measurements.Count;
+
+            var reuseFailure = await Assert.ThrowsAsync<InvalidOperationException>(
+                sameScopeCommand
+            );
+            Assert.Equal("The Unit of Work has failed and cannot be reused.", reuseFailure.Message);
+            Assert.Equal(flushesAfterFailure, session.FlushCount);
+            Assert.Equal(commitsAfterFailure, session.CommitCount);
+            Assert.Equal(rollbacksAfterFailure, session.RollbackCount);
+            Assert.Equal(spyCallsAfterFailure, spy.CallCount);
+            Assert.Null(session.TentativeSnapshot);
+            Assert.Equal(opsAfterFailure, session.Operations.Count);
+            Assert.Equal(auditsAfterFailure, session.Audits.Count);
+            Assert.Equal(eventsAfterFailure, session.Events.Count);
+            Assert.Equal(measurementsAfterFailure, session.Measurements.Count);
+            AssertSnapshotsEqual(baseline, session.ReadDurableSnapshot());
+        }
+
         // 1. ChangeSelection Set failure rolls back (shared real UoW/DbContext/AutoRecalculator, failing writer only)
         {
             var session = CreateStandardSession(initialCalcId: null);
@@ -575,7 +607,7 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
             var rollbacksBefore = session.RollbackCount;
 
             using var failDb = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(baseNow);
-            var (failingRepo, spy) = CreateRepoWithSpyWriter(
+            var (failingRepo, spy, failUow) = CreateRepoWithSpyWriter(
                 session,
                 new UnavailableBrewMeasurementConfirmationContext(),
                 failDb,
@@ -609,6 +641,87 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
                 tentative.Selections,
                 s => s.Role == "OG" && s.MeasurementId == rec.Value.MeasurementId
             );
+
+            // Same scope rejects valid subsequent independent command before mutation (exact guard, live fixture)
+            await AssertSameScopeRejectedBeforeMutationAsync(
+                session,
+                spy,
+                baseline,
+                () =>
+                    failingRepo.RecordAsync(
+                        ownerId,
+                        BrewMeasurementWriteRepositoryTests.PrepareRecord(
+                            "rb-sel-same-scope-next",
+                            sessionId,
+                            2L,
+                            MakeSgInput(1.048m, "PostBoil", "BeforeAlcohol")
+                        )
+                    )
+            );
+            await failUow.DisposeAsync();
+            await failDb.DisposeAsync();
+
+            // Fresh scope from equivalent durable baseline (not mutated tracked state) commits cleanly
+            var freshSession = CreateStandardSession(initialCalcId: null);
+            using (
+                var freshSetupDb = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(baseNow)
+            )
+            {
+                var freshSetupRepo = CreateRealRepo(
+                    freshSession,
+                    new UnavailableBrewMeasurementConfirmationContext(),
+                    dbOverride: freshSetupDb
+                );
+                var freshRec = await freshSetupRepo.RecordAsync(
+                    ownerId,
+                    BrewMeasurementWriteRepositoryTests.PrepareRecord(
+                        "rb-rec-1",
+                        sessionId,
+                        1L,
+                        MakeSgInput(1.050m, "PostBoil", "BeforeAlcohol")
+                    )
+                );
+                Assert.True(freshRec.IsSuccess);
+            }
+
+            freshSession.SeedDurableBaseline();
+            var freshBaseline = freshSession.ReadDurableSnapshot();
+            Assert.Equal(
+                baseline.Sessions.Single().ConcurrencyVersion,
+                freshBaseline.Sessions.Single().ConcurrencyVersion
+            );
+            Assert.Null(freshBaseline.Sessions.Single().CurrentCalculationId);
+            Assert.Empty(freshBaseline.Selections);
+            var freshCommitsBefore = freshSession.CommitCount;
+            var freshRollbacksBefore = freshSession.RollbackCount;
+
+            await using var freshDb = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(
+                baseNow
+            );
+            var freshRepo = CreateRealRepo(
+                freshSession,
+                new UnavailableBrewMeasurementConfirmationContext(),
+                dbOverride: freshDb
+            );
+            var freshNext = await freshRepo.RecordAsync(
+                ownerId,
+                BrewMeasurementWriteRepositoryTests.PrepareRecord(
+                    "rb-sel-fresh-scope-next",
+                    sessionId,
+                    2L,
+                    MakeSgInput(1.048m, "PostBoil", "BeforeAlcohol")
+                )
+            );
+            Assert.True(freshNext.IsSuccess && freshNext.Value!.Committed);
+            Assert.Equal(freshCommitsBefore + 1, freshSession.CommitCount);
+            Assert.Equal(freshRollbacksBefore, freshSession.RollbackCount);
+            var freshDurable = freshSession.ReadDurableSnapshot();
+            Assert.Equal(3L, freshDurable.Sessions.Single().ConcurrencyVersion);
+            Assert.Contains(
+                freshDurable.Operations,
+                o => o.IdempotencyKey == "rb-sel-fresh-scope-next" && o.Status == "Committed"
+            );
+            Assert.Equal(2, freshDurable.Measurements.Length);
         }
 
         // 2. Revise selected failure rolls back (preserves real non-null prior calculation)
@@ -680,7 +793,7 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
             var rollbacksBefore = session.RollbackCount;
 
             using var failDb = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(baseNow);
-            var (failingRepo, spy) = CreateRepoWithSpyWriter(
+            var (failingRepo, spy, failUow) = CreateRepoWithSpyWriter(
                 session,
                 conf,
                 failDb,
@@ -721,6 +834,101 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
                     .Measurements.Single(m => m.Id == rec.Value.MeasurementId)
                     .CurrentRevisionId
             );
+
+            // Same scope rejects valid subsequent independent command before mutation (exact guard, live fixture)
+            await AssertSameScopeRejectedBeforeMutationAsync(
+                session,
+                spy,
+                baseline,
+                () =>
+                    failingRepo.RecordAsync(
+                        ownerId,
+                        BrewMeasurementWriteRepositoryTests.PrepareRecord(
+                            "rb-rev-same-scope-next",
+                            sessionId,
+                            3L,
+                            MakeSgInput(1.048m, "PostBoil", "BeforeAlcohol")
+                        )
+                    )
+            );
+            await failUow.DisposeAsync();
+            await failDb.DisposeAsync();
+
+            // Fresh scope from equivalent durable baseline (not mutated tracked state) commits cleanly
+            var freshSession = CreateStandardSession(initialCalcId: null);
+            using (
+                var freshSetupDb = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(baseNow)
+            )
+            {
+                var freshSetupRepo = CreateRealRepo(
+                    freshSession,
+                    new UnavailableBrewMeasurementConfirmationContext(),
+                    dbOverride: freshSetupDb
+                );
+                var freshRec = await freshSetupRepo.RecordAsync(
+                    ownerId,
+                    BrewMeasurementWriteRepositoryTests.PrepareRecord(
+                        "rb-rec-2",
+                        sessionId,
+                        1L,
+                        MakeSgInput(1.050m, "PostBoil", "BeforeAlcohol")
+                    )
+                );
+                Assert.True(freshRec.IsSuccess);
+                var freshSel = await freshSetupRepo.ChangeSelectionAsync(
+                    ownerId,
+                    BrewMeasurementWriteSelectionTests.PrepareSelection(
+                        "rb-sel-2",
+                        sessionId,
+                        2L,
+                        "OG",
+                        "Set",
+                        freshRec.Value!.MeasurementId,
+                        freshRec.Value.RevisionId!.Value
+                    )
+                );
+                Assert.True(freshSel.IsSuccess);
+            }
+
+            freshSession.SeedDurableBaseline();
+            var freshBaseline = freshSession.ReadDurableSnapshot();
+            var freshPriorCalcId = freshBaseline.Sessions.Single().CurrentCalculationId;
+            Assert.NotNull(freshPriorCalcId);
+            Assert.Equal(
+                baseline.Sessions.Single().ConcurrencyVersion,
+                freshBaseline.Sessions.Single().ConcurrencyVersion
+            );
+            var freshCommitsBefore = freshSession.CommitCount;
+            var freshRollbacksBefore = freshSession.RollbackCount;
+
+            await using var freshDb = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(
+                baseNow
+            );
+            var freshRepo = CreateRealRepo(
+                freshSession,
+                new UnavailableBrewMeasurementConfirmationContext(),
+                dbOverride: freshDb
+            );
+            var freshNext = await freshRepo.RecordAsync(
+                ownerId,
+                BrewMeasurementWriteRepositoryTests.PrepareRecord(
+                    "rb-rev-fresh-scope-next",
+                    sessionId,
+                    3L,
+                    MakeSgInput(1.048m, "PostBoil", "BeforeAlcohol")
+                )
+            );
+            Assert.True(freshNext.IsSuccess && freshNext.Value!.Committed);
+            Assert.Equal(freshCommitsBefore + 1, freshSession.CommitCount);
+            Assert.Equal(freshRollbacksBefore, freshSession.RollbackCount);
+            var freshDurable = freshSession.ReadDurableSnapshot();
+            Assert.Equal(4L, freshDurable.Sessions.Single().ConcurrencyVersion);
+            Assert.Equal(freshPriorCalcId, freshDurable.Sessions.Single().CurrentCalculationId);
+            Assert.Contains(
+                freshDurable.Operations,
+                o => o.IdempotencyKey == "rb-rev-fresh-scope-next" && o.Status == "Committed"
+            );
+            Assert.Equal(2, freshDurable.Measurements.Length);
         }
 
         // 3. Correct selected (with explicit null CurrentCalculationId setup so recalc triggers) failure rolls back
@@ -764,7 +972,7 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
             var rollbacksBefore = session.RollbackCount;
 
             using var failDb = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(baseNow);
-            var (failingRepo, spy) = CreateRepoWithSpyWriter(
+            var (failingRepo, spy, failUow) = CreateRepoWithSpyWriter(
                 session,
                 new UnavailableBrewMeasurementConfirmationContext(),
                 failDb,
@@ -795,6 +1003,100 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
             Assert.True(
                 tentative.MeasurementCorrections.Length > baseline.MeasurementCorrections.Length
             );
+
+            // Same scope rejects valid subsequent independent command before mutation (exact guard, live fixture)
+            await AssertSameScopeRejectedBeforeMutationAsync(
+                session,
+                spy,
+                baseline,
+                () =>
+                    failingRepo.RecordAsync(
+                        ownerId,
+                        BrewMeasurementWriteRepositoryTests.PrepareRecord(
+                            "rb-cor-same-scope-next",
+                            sessionId,
+                            3L,
+                            MakeSgInput(1.048m, "PostBoil", "BeforeAlcohol")
+                        )
+                    )
+            );
+            await failUow.DisposeAsync();
+            await failDb.DisposeAsync();
+
+            // Fresh scope from equivalent durable baseline (not mutated tracked state) commits cleanly
+            var freshSession = CreateStandardSession(initialCalcId: null);
+            using (
+                var freshSetupDb = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(baseNow)
+            )
+            {
+                var freshSetupRepo = CreateRealRepo(
+                    freshSession,
+                    new UnavailableBrewMeasurementConfirmationContext(),
+                    dbOverride: freshSetupDb
+                );
+                var freshRec = await freshSetupRepo.RecordAsync(
+                    ownerId,
+                    BrewMeasurementWriteRepositoryTests.PrepareRecord(
+                        "rb-rec-3",
+                        sessionId,
+                        1L,
+                        MakeSgInput(1.050m, "PostBoil", "BeforeAlcohol")
+                    )
+                );
+                Assert.True(freshRec.IsSuccess);
+                var freshSel = await freshSetupRepo.ChangeSelectionAsync(
+                    ownerId,
+                    BrewMeasurementWriteSelectionTests.PrepareSelection(
+                        "rb-sel-3",
+                        sessionId,
+                        2L,
+                        "OG",
+                        "Set",
+                        freshRec.Value!.MeasurementId,
+                        freshRec.Value.RevisionId!.Value
+                    )
+                );
+                Assert.True(freshSel.IsSuccess);
+            }
+
+            freshSession.Sessions[0].CurrentCalculationId = null;
+            freshSession.SeedDurableBaseline();
+            var freshBaseline = freshSession.ReadDurableSnapshot();
+            Assert.Null(freshBaseline.Sessions.Single().CurrentCalculationId);
+            Assert.Equal(
+                baseline.Sessions.Single().ConcurrencyVersion,
+                freshBaseline.Sessions.Single().ConcurrencyVersion
+            );
+            var freshCommitsBefore = freshSession.CommitCount;
+            var freshRollbacksBefore = freshSession.RollbackCount;
+
+            await using var freshDb = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(
+                baseNow
+            );
+            var freshRepo = CreateRealRepo(
+                freshSession,
+                new UnavailableBrewMeasurementConfirmationContext(),
+                dbOverride: freshDb
+            );
+            var freshNext = await freshRepo.RecordAsync(
+                ownerId,
+                BrewMeasurementWriteRepositoryTests.PrepareRecord(
+                    "rb-cor-fresh-scope-next",
+                    sessionId,
+                    3L,
+                    MakeSgInput(1.048m, "PostBoil", "BeforeAlcohol")
+                )
+            );
+            Assert.True(freshNext.IsSuccess && freshNext.Value!.Committed);
+            Assert.Equal(freshCommitsBefore + 1, freshSession.CommitCount);
+            Assert.Equal(freshRollbacksBefore, freshSession.RollbackCount);
+            var freshDurable = freshSession.ReadDurableSnapshot();
+            Assert.Equal(4L, freshDurable.Sessions.Single().ConcurrencyVersion);
+            Assert.Contains(
+                freshDurable.Operations,
+                o => o.IdempotencyKey == "rb-cor-fresh-scope-next" && o.Status == "Committed"
+            );
+            Assert.Equal(2, freshDurable.Measurements.Length);
         }
     }
 
@@ -1141,7 +1443,8 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
 
     private static (
         BrewMeasurementWriteRepository Repo,
-        MeasurementSpyWriter Spy
+        MeasurementSpyWriter Spy,
+        EfUnitOfWork Uow
     ) CreateRepoWithSpyWriter(
         MeasurementAutoRecalcTestSession session,
         IBrewMeasurementConfirmationContext conf,
@@ -1165,7 +1468,8 @@ public sealed class BrewMeasurementWriteAutoRecalculationTests
         var recalc = new BrewActualResultAutoRecalculator(uow, db, spy);
         return (
             new BrewMeasurementWriteRepository(uow, db, conf, correctionService, recalc, clock),
-            spy
+            spy,
+            uow
         );
     }
 
