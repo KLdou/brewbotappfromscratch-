@@ -1715,4 +1715,302 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         Assert.Equal(CommandFailureKind.InvalidData, activePinnedArchived.Error!.Kind);
         Assert.Equal("InventoryItemId", activePinnedArchived.Error.Field);
     }
+
+    [Fact]
+    public async Task Projection_input_allows_historical_associate_on_archived_empty_package_while_excluding_it_from_live_supply_and_preserving_pins()
+    {
+        var baseNow = new DateTimeOffset(2026, 12, 23, 12, 0, 0, TimeSpan.Zero);
+        var ownerId = Guid.NewGuid();
+        var otherOwnerId = Guid.NewGuid();
+        var canonicalId = Guid.NewGuid();
+        var planId = Guid.NewGuid();
+        var planRevisionId = Guid.NewGuid();
+        var sessionId = Guid.NewGuid();
+        var unpinnedLineId = Guid.NewGuid();
+        var pinnedLineId = Guid.NewGuid();
+        var archivedPkgId = Guid.NewGuid();
+        var livePkgId = Guid.NewGuid();
+
+        var session = new UsageAutoRecalcTestSession();
+        session.Plans.Add(
+            new BrewPlanRow
+            {
+                Id = planId,
+                UserId = ownerId,
+                Name = "Historical Associate Plan",
+                Status = "Brewing",
+                CurrentRevisionId = planRevisionId,
+                CreatedAt = baseNow,
+                UpdatedAt = baseNow,
+            }
+        );
+        session.PlanRevisions.Add(
+            new BrewPlanRevisionRow
+            {
+                Id = planRevisionId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                RevisionNumber = 1,
+                CreatedAt = baseNow,
+            }
+        );
+        session.Sessions.Add(
+            new BrewSessionRow
+            {
+                Id = sessionId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = planRevisionId,
+                Status = "Brewing",
+                ConcurrencyVersion = 1L,
+                CreatedAt = baseNow,
+                UpdatedAt = baseNow,
+            }
+        );
+
+        var archivedPkg = new InventoryItemRow
+        {
+            Id = archivedPkgId,
+            UserId = ownerId,
+            OriginalName = "Cascade Archived",
+            CanonicalIngredientId = canonicalId,
+            InitialUnit = "g",
+            CurrentAmount = 0m,
+            ConcurrencyVersion = 4L,
+            ArchivedAt = baseNow.AddHours(-1),
+            CreatedAt = baseNow.AddDays(-2),
+            UpdatedAt = baseNow.AddHours(-1),
+        };
+        session.Packages.Add(archivedPkg);
+        session.Packages.Add(
+            new InventoryItemRow
+            {
+                Id = livePkgId,
+                UserId = ownerId,
+                OriginalName = "Cascade Live",
+                CanonicalIngredientId = canonicalId,
+                InitialUnit = "g",
+                CurrentAmount = 50m,
+                ConcurrencyVersion = 1L,
+                CreatedAt = baseNow.AddDays(-1),
+                UpdatedAt = baseNow,
+            }
+        );
+
+        // Unpinned reservation on canonical C
+        session.Reservations.Add(
+            new InventoryReservationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = planRevisionId,
+                PlanIngredientId = unpinnedLineId,
+                CanonicalIngredientId = canonicalId,
+                InventoryItemId = null,
+                RequiredUnit = "g",
+                RequiredAmount = 20m,
+                FulfilledAmount = 0m,
+                ReservedAmount = 20m,
+                Status = "Active",
+                ConcurrencyVersion = 1L,
+                CreatedAt = baseNow,
+                UpdatedAt = baseNow,
+            }
+        );
+
+        // Active reservation pinned directly to archivedPkgId
+        session.Reservations.Add(
+            new InventoryReservationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = planRevisionId,
+                PlanIngredientId = pinnedLineId,
+                CanonicalIngredientId = canonicalId,
+                InventoryItemId = archivedPkgId,
+                RequiredUnit = "g",
+                RequiredAmount = 10m,
+                FulfilledAmount = 0m,
+                ReservedAmount = 10m,
+                Status = "Active",
+                ConcurrencyVersion = 1L,
+                CreatedAt = baseNow,
+                UpdatedAt = baseNow,
+            }
+        );
+
+        using var db = CreateDummyDbContext(baseNow);
+        var repo = CreateRealRepo(session, dbOverride: db);
+
+        // 1. Off-plan historical Associate on archived empty package succeeds and excludes archived package from live supply
+        var offPlanRes = await repo.BuildUsageProjectionAsync(
+            new(
+                ownerId,
+                sessionId,
+                planId,
+                planRevisionId,
+                SessionIsActive: true,
+                Unit: "g",
+                OperationKind: BrewSessionUsageWriteRepository
+                    .BrewUsageProjectionOperationKind
+                    .Associate,
+                ExistingUsageId: null,
+                ProposedPlanIngredientId: null,
+                ProposedAmount: 5m,
+                PackageDeltas: [new(archivedPkgId, 0m)]
+            )
+        );
+        Assert.True(
+            offPlanRes.IsSuccess,
+            $"Off-plan archived Associate failed: {offPlanRes.Error}"
+        );
+        Assert.Equal(
+            BrewSessionUsageProjection.UsageProjectionStatus.Valid,
+            offPlanRes.Value!.Result.Status
+        );
+        Assert.DoesNotContain(offPlanRes.Value.Packages, p => p.PackageId == archivedPkgId);
+        Assert.Empty(offPlanRes.Value.Result.AllChanges);
+
+        // 2. On-plan historical Associate on unpinned canonical line keeps archived package out of live supply even for same canonical
+        var onPlanRes = await repo.BuildUsageProjectionAsync(
+            new(
+                ownerId,
+                sessionId,
+                planId,
+                planRevisionId,
+                SessionIsActive: true,
+                Unit: "g",
+                OperationKind: BrewSessionUsageWriteRepository
+                    .BrewUsageProjectionOperationKind
+                    .Associate,
+                ExistingUsageId: null,
+                ProposedPlanIngredientId: unpinnedLineId,
+                ProposedAmount: 5m,
+                PackageDeltas: [new(archivedPkgId, 0m)]
+            )
+        );
+        Assert.True(onPlanRes.IsSuccess, $"On-plan archived Associate failed: {onPlanRes.Error}");
+        Assert.DoesNotContain(onPlanRes.Value!.Packages, p => p.PackageId == archivedPkgId);
+        Assert.Contains(onPlanRes.Value.Packages, p => p.PackageId == livePkgId);
+        var ownFul = Assert.Single(onPlanRes.Value.Result.OwnChanges);
+        Assert.Equal(5m, ownFul.FulfilledDelta);
+        Assert.Equal(-5m, ownFul.ReservedDelta);
+
+        // 3. Active reservation pinned to archived package STILL fails closed
+        var activePinRes = await repo.BuildUsageProjectionAsync(
+            new(
+                ownerId,
+                sessionId,
+                planId,
+                planRevisionId,
+                SessionIsActive: true,
+                Unit: "g",
+                OperationKind: BrewSessionUsageWriteRepository
+                    .BrewUsageProjectionOperationKind
+                    .Associate,
+                ExistingUsageId: null,
+                ProposedPlanIngredientId: pinnedLineId,
+                ProposedAmount: 5m,
+                PackageDeltas: [new(archivedPkgId, 0m)]
+            )
+        );
+        Assert.False(activePinRes.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, activePinRes.Error!.Kind);
+        Assert.Equal("InventoryItemId", activePinRes.Error.Field);
+
+        // 4. Non-empty archived source fails closed
+        archivedPkg.CurrentAmount = 5m;
+        var nonEmptyArchived = await repo.BuildUsageProjectionAsync(
+            new(
+                ownerId,
+                sessionId,
+                planId,
+                planRevisionId,
+                SessionIsActive: true,
+                Unit: "g",
+                OperationKind: BrewSessionUsageWriteRepository
+                    .BrewUsageProjectionOperationKind
+                    .Associate,
+                ExistingUsageId: null,
+                ProposedPlanIngredientId: null,
+                ProposedAmount: 5m,
+                PackageDeltas: [new(archivedPkgId, 0m)]
+            )
+        );
+        Assert.False(nonEmptyArchived.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, nonEmptyArchived.Error!.Kind);
+        Assert.Equal("InventoryItemId", nonEmptyArchived.Error.Field);
+        archivedPkg.CurrentAmount = 0m;
+
+        // 5. Wrong unit or foreign owner on archived source fails closed
+        archivedPkg.InitialUnit = "ml";
+        var wrongUnit = await repo.BuildUsageProjectionAsync(
+            new(
+                ownerId,
+                sessionId,
+                planId,
+                planRevisionId,
+                SessionIsActive: true,
+                Unit: "g",
+                OperationKind: BrewSessionUsageWriteRepository
+                    .BrewUsageProjectionOperationKind
+                    .Associate,
+                ExistingUsageId: null,
+                ProposedPlanIngredientId: null,
+                ProposedAmount: 5m,
+                PackageDeltas: [new(archivedPkgId, 0m)]
+            )
+        );
+        Assert.False(wrongUnit.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, wrongUnit.Error!.Kind);
+        Assert.Equal("InventoryItemId", wrongUnit.Error.Field);
+        archivedPkg.InitialUnit = "g";
+
+        archivedPkg.UserId = otherOwnerId;
+        var foreignOwner = await repo.BuildUsageProjectionAsync(
+            new(
+                ownerId,
+                sessionId,
+                planId,
+                planRevisionId,
+                SessionIsActive: true,
+                Unit: "g",
+                OperationKind: BrewSessionUsageWriteRepository
+                    .BrewUsageProjectionOperationKind
+                    .Associate,
+                ExistingUsageId: null,
+                ProposedPlanIngredientId: null,
+                ProposedAmount: 5m,
+                PackageDeltas: [new(archivedPkgId, 0m)]
+            )
+        );
+        Assert.False(foreignOwner.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, foreignOwner.Error!.Kind);
+        Assert.Equal("InventoryItemId", foreignOwner.Error.Field);
+        archivedPkg.UserId = ownerId;
+
+        // 6. Non-Associate movement on archived package still fails closed
+        var recordOnArchived = await repo.BuildUsageProjectionAsync(
+            new(
+                ownerId,
+                sessionId,
+                planId,
+                planRevisionId,
+                SessionIsActive: true,
+                Unit: "g",
+                OperationKind: BrewSessionUsageWriteRepository
+                    .BrewUsageProjectionOperationKind
+                    .Record,
+                ExistingUsageId: null,
+                ProposedPlanIngredientId: null,
+                ProposedAmount: 5m,
+                PackageDeltas: [new(archivedPkgId, -5m)]
+            )
+        );
+        Assert.False(recordOnArchived.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, recordOnArchived.Error!.Kind);
+        Assert.Equal("InventoryItemId", recordOnArchived.Error.Field);
+    }
 }

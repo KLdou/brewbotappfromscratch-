@@ -257,11 +257,20 @@ public sealed partial class BrewSessionUsageWriteRepository
                     })
                     .ToListAsync(cancellationToken);
 
+        Guid? associateSourcePackageId =
+            request.OperationKind == BrewUsageProjectionOperationKind.Associate
+                ? deltasByPkg.Keys.Single()
+                : null;
+
         var requiredSeedPackageIds = new HashSet<Guid>(deltasByPkg.Keys);
+        var requiredNonArchivedSeedPackageIds = associateSourcePackageId.HasValue
+            ? new HashSet<Guid>()
+            : new HashSet<Guid>(deltasByPkg.Keys);
         if (existingFact is not null)
         {
             // Ensure old package is always in evidence, even when PackageDeltas is empty on unchanged stock.
             requiredSeedPackageIds.Add(existingFact.InventoryItemId);
+            requiredNonArchivedSeedPackageIds.Add(existingFact.InventoryItemId);
         }
 
         var relevantCanonicals = new HashSet<Guid>();
@@ -270,6 +279,7 @@ public sealed partial class BrewSessionUsageWriteRepository
             if (r.InventoryItemId is Guid pid)
             {
                 requiredSeedPackageIds.Add(pid);
+                requiredNonArchivedSeedPackageIds.Add(pid);
             }
             else if (r.CanonicalIngredientId is Guid cid)
             {
@@ -285,12 +295,36 @@ public sealed partial class BrewSessionUsageWriteRepository
             deltasByPkg,
             loadedPackages,
             relevantCanonicals,
-            requireAllIds: requiredSeedPackageIds,
+            requireAllIds: requiredNonArchivedSeedPackageIds,
             cancellationToken
         );
         if (seedError is not null)
         {
             return CommandResult<BrewUsageProjectionEvidence>.Failure(seedError);
+        }
+
+        if (associateSourcePackageId is Guid assocPkgId && !loadedPackages.ContainsKey(assocPkgId))
+        {
+            // Historical Associate on an archived source package: verify owner, unit, archived state,
+            // and empty balance while keeping the archived package out of live supply pools.
+            var archivedSource = await this
+                .unitOfWork.GetTable<InventoryItemRow>()
+                .AsNoTracking()
+                .Where(p =>
+                    p.UserId == request.OwnerId
+                    && p.Id == assocPkgId
+                    && p.ArchivedAt != null
+                    && p.InitialUnit == request.Unit
+                )
+                .Select(p => new { p.Id, p.CurrentAmount })
+                .SingleOrDefaultAsync(cancellationToken);
+
+            if (archivedSource is null || archivedSource.CurrentAmount != 0m)
+            {
+                return CommandResult<BrewUsageProjectionEvidence>.Failure(
+                    new CommandError(CommandFailureKind.InvalidData, "InventoryItemId")
+                );
+            }
         }
 
         // 4. Load all non-archived packages in relevant canonical+unit pools ONCE (no iterative loop)
@@ -777,9 +811,18 @@ public sealed partial class BrewSessionUsageWriteRepository
                 return (deltas, new CommandError(CommandFailureKind.InvalidData, "OperationKind"));
         }
 
+        if (!IsRepresentableNumeric18Scale6(request.ProposedAmount))
+        {
+            return (deltas, new CommandError(CommandFailureKind.InvalidData, "ProposedAmount"));
+        }
+
         foreach (var pair in request.PackageDeltas)
         {
-            if (pair.Key == Guid.Empty || !deltas.TryAdd(pair.Key, pair.Value))
+            if (
+                pair.Key == Guid.Empty
+                || !IsRepresentableNumeric18Scale6(pair.Value)
+                || !deltas.TryAdd(pair.Key, pair.Value)
+            )
             {
                 return (deltas, new CommandError(CommandFailureKind.InvalidData, "PackageDeltas"));
             }
@@ -792,6 +835,11 @@ public sealed partial class BrewSessionUsageWriteRepository
 
         return (deltas, null);
     }
+
+    private static bool IsRepresentableNumeric18Scale6(decimal value) =>
+        value >= -InventoryAuditJson.MaxNumeric18Scale6
+        && value <= InventoryAuditJson.MaxNumeric18Scale6
+        && decimal.Round(value, 6, MidpointRounding.AwayFromZero) == value;
 
     private static CommandError? ValidateOperationPackageDeltas(
         BrewUsageProjectionRequest request,

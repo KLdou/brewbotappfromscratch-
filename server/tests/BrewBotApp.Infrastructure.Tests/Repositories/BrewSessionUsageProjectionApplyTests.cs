@@ -1203,6 +1203,214 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         Assert.Equal(10m, impactRow.ResultingDeficit);
     }
 
+    [Fact]
+    public async Task Build_and_apply_rejects_sub_micro_numeric_18_6_deltas_and_stores_exact_0_000001g()
+    {
+        var baseNow = new DateTimeOffset(2026, 12, 23, 12, 0, 0, TimeSpan.Zero);
+        var ownerId = Guid.NewGuid();
+        var canonicalId = Guid.NewGuid();
+        var planId = Guid.NewGuid();
+        var planRevId = Guid.NewGuid();
+        var sessionId = Guid.NewGuid();
+        var lineId = Guid.NewGuid();
+        var pkgId = Guid.NewGuid();
+        var resId = Guid.NewGuid();
+
+        var session = new UsageAutoRecalcTestSession();
+        session.Plans.Add(
+            new BrewPlanRow
+            {
+                Id = planId,
+                UserId = ownerId,
+                Name = "Precision Plan",
+                Status = "Brewing",
+                CurrentRevisionId = planRevId,
+                CreatedAt = baseNow,
+                UpdatedAt = baseNow,
+            }
+        );
+        session.PlanRevisions.Add(
+            new BrewPlanRevisionRow
+            {
+                Id = planRevId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                RevisionNumber = 1,
+                CreatedAt = baseNow,
+            }
+        );
+        session.Sessions.Add(
+            new BrewSessionRow
+            {
+                Id = sessionId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = planRevId,
+                Status = "Brewing",
+                ConcurrencyVersion = 1L,
+                CreatedAt = baseNow,
+                UpdatedAt = baseNow,
+            }
+        );
+        session.Packages.Add(
+            new InventoryItemRow
+            {
+                Id = pkgId,
+                UserId = ownerId,
+                OriginalName = "Citra",
+                CanonicalIngredientId = canonicalId,
+                InitialUnit = "g",
+                CurrentAmount = 100m,
+                ConcurrencyVersion = 1L,
+                CreatedAt = baseNow,
+                UpdatedAt = baseNow,
+            }
+        );
+        var ownRes = new InventoryReservationRow
+        {
+            Id = resId,
+            UserId = ownerId,
+            BrewPlanId = planId,
+            PlanRevisionId = planRevId,
+            PlanIngredientId = lineId,
+            CanonicalIngredientId = canonicalId,
+            InventoryItemId = null,
+            RequiredUnit = "g",
+            RequiredAmount = 20m,
+            FulfilledAmount = 0m,
+            ReservedAmount = 20m,
+            Status = "Active",
+            ConcurrencyVersion = 1L,
+            CreatedAt = baseNow,
+            UpdatedAt = baseNow,
+        };
+        session.Reservations.Add(ownRes);
+
+        using var db = CreateDummyDbContext(baseNow);
+        var repo = CreateRealRepo(session, dbOverride: db);
+
+        BrewSessionUsageWriteRepository.BrewUsageProjectionRequest MakeRecord(
+            decimal amount,
+            decimal pkgDelta
+        ) =>
+            new(
+                ownerId,
+                sessionId,
+                planId,
+                planRevId,
+                SessionIsActive: true,
+                Unit: "g",
+                OperationKind: BrewSessionUsageWriteRepository
+                    .BrewUsageProjectionOperationKind
+                    .Record,
+                ExistingUsageId: null,
+                ProposedPlanIngredientId: lineId,
+                ProposedAmount: amount,
+                PackageDeltas: [new(pkgId, pkgDelta)]
+            );
+
+        // 1. Sub-micro 0.0000004 g and 0.0000005 g rejected at Build before any writes
+        var subMicro = await repo.BuildUsageProjectionAsync(MakeRecord(0.0000004m, -0.0000004m));
+        Assert.False(subMicro.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, subMicro.Error!.Kind);
+        Assert.Equal("ProposedAmount", subMicro.Error.Field);
+
+        var halfMicro = await repo.BuildUsageProjectionAsync(MakeRecord(0.0000005m, -0.0000005m));
+        Assert.False(halfMicro.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, halfMicro.Error!.Kind);
+        Assert.Equal("ProposedAmount", halfMicro.Error.Field);
+
+        // 2. Non-representable signed package delta rejected independently
+        var badDelta = await repo.BuildUsageProjectionAsync(MakeRecord(1m, -1.0000004m));
+        Assert.False(badDelta.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, badDelta.Error!.Kind);
+        Assert.Equal("PackageDeltas", badDelta.Error.Field);
+
+        // 3. Extreme negative and out-of-range values fail cleanly without throwing
+        var extremeNegAmt = await repo.BuildUsageProjectionAsync(MakeRecord(decimal.MinValue, -1m));
+        Assert.False(extremeNegAmt.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, extremeNegAmt.Error!.Kind);
+        Assert.Equal("ProjectionRequest", extremeNegAmt.Error.Field);
+
+        var extremeNegDelta = await repo.BuildUsageProjectionAsync(
+            MakeRecord(1m, decimal.MinValue)
+        );
+        Assert.False(extremeNegDelta.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, extremeNegDelta.Error!.Kind);
+        Assert.Equal("PackageDeltas", extremeNegDelta.Error.Field);
+
+        var overflowAmt = await repo.BuildUsageProjectionAsync(
+            MakeRecord(1_000_000_000_000m, -1_000_000_000_000m)
+        );
+        Assert.False(overflowAmt.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, overflowAmt.Error!.Kind);
+        Assert.Equal("ProposedAmount", overflowAmt.Error.Field);
+
+        // 4. Direct Apply with sub-micro deltas also rejects with InvalidData(ProjectionResult) and zero writes
+        var validBase = await repo.BuildUsageProjectionAsync(MakeRecord(0.000001m, -0.000001m));
+        Assert.True(validBase.IsSuccess, $"Valid 0.000001g build failed: {validBase.Error}");
+        var baseChange = Assert.Single(validBase.Value!.Result.OwnChanges);
+        var subMicroChange = baseChange with
+        {
+            FulfilledDelta = 0.0000004m,
+            ReservedDelta = -0.0000004m,
+            NewFulfilledAmount = 0.0000004m,
+            NewReservedAmount = 19.9999996m,
+        };
+        var subMicroEv = validBase.Value with
+        {
+            Result = validBase.Value.Result with
+            {
+                OwnChanges = [subMicroChange],
+                AllChanges = [subMicroChange],
+            },
+        };
+        var badApply = await repo.ApplyProjectedReservationEffectsAsync(
+            ownerId,
+            Guid.NewGuid(),
+            subMicroEv,
+            baseNow.AddMinutes(1)
+        );
+        Assert.False(badApply.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, badApply.Error!.Kind);
+        Assert.Equal("ProjectionResult", badApply.Error.Field);
+        Assert.Equal(0m, ownRes.FulfilledAmount);
+        Assert.Equal(20m, ownRes.ReservedAmount);
+        Assert.Equal(1L, ownRes.ConcurrencyVersion);
+        Assert.Empty(session.ReservationEvents);
+        Assert.Empty(session.PlanImpacts);
+
+        // 5. Representable trailing zeros (0.000001000g) are accepted
+        var trailingZeros = await repo.BuildUsageProjectionAsync(
+            MakeRecord(0.000001000m, -0.000001000m)
+        );
+        Assert.True(
+            trailingZeros.IsSuccess,
+            $"Representable trailing zeros failed: {trailingZeros.Error}"
+        );
+
+        // 6. Exact 0.000001g Build -> Apply stores exact changes without rounding
+        var opId = Guid.NewGuid();
+        var applied = await repo.ApplyProjectedReservationEffectsAsync(
+            ownerId,
+            opId,
+            validBase.Value,
+            baseNow.AddMinutes(2)
+        );
+        Assert.True(applied.IsSuccess, $"Exact 0.000001g apply failed: {applied.Error}");
+        Assert.Equal(1, applied.Value!.UpdatedReservationCount);
+        Assert.Equal(1, applied.Value.AddedEventCount);
+        Assert.Equal(0, applied.Value.AddedPlanImpactCount);
+        Assert.Equal(2L, ownRes.ConcurrencyVersion);
+        Assert.Equal(0.000001m, ownRes.FulfilledAmount);
+        Assert.Equal(19.999999m, ownRes.ReservedAmount);
+        Assert.Equal("Active", ownRes.Status);
+
+        var evRow = Assert.Single(session.ReservationEvents, e => e.OperationId == opId);
+        Assert.Equal(0.000001m, evRow.FulfilledDelta);
+        Assert.Equal(-0.000001m, evRow.ReservedDelta);
+    }
+
     private sealed class CountingUnitOfWorkSession(UsageAutoRecalcTestSession inner)
         : IUnitOfWorkSession
     {

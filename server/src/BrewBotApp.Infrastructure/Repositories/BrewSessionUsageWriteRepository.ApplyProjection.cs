@@ -757,6 +757,21 @@ public sealed partial class BrewSessionUsageWriteRepository
                     );
                 }
 
+                if (
+                    !IsRepresentableNumeric18Scale6(c.FulfilledDelta)
+                    || !IsRepresentableNumeric18Scale6(c.ReservedDelta)
+                    || !IsRepresentableNumeric18Scale6(newFul)
+                    || !IsRepresentableNumeric18Scale6(newRes)
+                    || !IsRepresentableNumeric18Scale6(totalReduction)
+                    || !IsRepresentableNumeric18Scale6(expectedDeficit)
+                )
+                {
+                    return (
+                        null,
+                        new CommandError(CommandFailureKind.InvalidData, "ProjectionResult")
+                    );
+                }
+
                 curFul = newFul;
                 curRes = newRes;
                 curStatus = c.NewStatus;

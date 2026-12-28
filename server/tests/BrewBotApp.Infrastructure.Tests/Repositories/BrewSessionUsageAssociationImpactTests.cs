@@ -1001,6 +1001,126 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         }
     }
 
+    [Fact]
+    public async Task Association_off_plan_succeeds_for_archived_empty_package_with_preview_confirm_and_replay_without_stock_changes()
+    {
+        var archivedAt = baseNow.AddHours(-1);
+        var session = CreateStandardSession("Brewing", concurrencyVersion: 2L);
+        session.Packages.RemoveAll(p => p.Id == package2Id);
+        var pkg = session.Packages.Single(p => p.Id == package1Id);
+        var pkgId = pkg.Id;
+        pkg.CurrentAmount = 0m;
+        pkg.ConcurrencyVersion = 7L;
+        pkg.ArchivedAt = archivedAt;
+        pkg.UpdatedAt = archivedAt;
+
+        // Final 20g spent via standalone transaction, then empty package archived
+        var txId = Guid.NewGuid();
+        session.Transactions.Add(
+            new InventoryTransactionRow
+            {
+                Id = txId,
+                UserId = ownerId,
+                InventoryItemId = pkgId,
+                OperationId = Guid.NewGuid(),
+                LineNumber = 0,
+                Kind = "ManualAdjustment",
+                AmountDelta = -20m,
+                OccurredAt = baseNow.AddHours(-2),
+                CreatedAt = baseNow.AddHours(-2),
+            }
+        );
+
+        using var db = CreateDummyDbContext(baseNow);
+        var repo = CreateRecordImpactRepo(
+            session,
+            db,
+            new TestUsageConfirmationContext(),
+            new MutableTimeProvider(baseNow)
+        );
+
+        PreparedAssociateBrewUsageTransaction MakeCmd(string key, bool confirm) =>
+            new(
+                IdempotencyKey: key,
+                RequestHash: validHash,
+                BrewSessionId: sessionId,
+                ExpectedSessionConcurrencyVersion: 2L,
+                InventoryTransactionId: txId,
+                Amount: 5m,
+                PlanIngredientId: null,
+                Notes: "Historical 5g off-plan",
+                ConfirmAssociation: confirm,
+                ConfirmTerminalSessionMutation: false,
+                OutsidePlan: true
+            );
+
+        // 1. Preview succeeds without writes
+        var previewRes = await repo.AssociateStandaloneTransactionAsync(
+            ownerId,
+            MakeCmd("assoc-arch-preview", confirm: false)
+        );
+        Assert.True(previewRes.IsSuccess, $"Preview failed: {previewRes.Error}");
+        Assert.Equal(
+            BrewIngredientUsageOperationStatus.ConfirmationRequired,
+            previewRes.Value!.Status
+        );
+        Assert.True(previewRes.Value.RequiresAssociationConfirmation);
+        Assert.NotNull(previewRes.Value.AssociationPreview);
+        Assert.Equal(txId, previewRes.Value.AssociationPreview!.InventoryTransactionId);
+        Assert.Equal(pkgId, previewRes.Value.AssociationPreview.InventoryItemId);
+        Assert.Equal(20m, previewRes.Value.AssociationPreview.TotalOutgoingAmount);
+        Assert.Equal(0m, previewRes.Value.AssociationPreview.AlreadyAllocatedAmount);
+        Assert.Equal(20m, previewRes.Value.AssociationPreview.RemainingAllocatableAmount);
+        Assert.Equal(0, session.CommitCount);
+
+        // 2. Confirmed Associate commits usage link without touching stock, version, or archive timestamp
+        var confirmCmd = MakeCmd("assoc-arch-commit", confirm: true);
+        var commitRes = await repo.AssociateStandaloneTransactionAsync(ownerId, confirmCmd);
+        Assert.True(commitRes.IsSuccess, $"Confirm on archived package failed: {commitRes.Error}");
+        var committed = commitRes.Value!;
+        Assert.Equal(BrewIngredientUsageOperationStatus.Committed, committed.Status);
+        Assert.False(committed.WasReplayed);
+        Assert.Equal(3L, committed.SessionConcurrencyVersion);
+        Assert.Equal(pkgId, committed.InventoryItemId);
+        Assert.Equal(7L, committed.PackageConcurrencyVersion);
+        Assert.Equal(0m, committed.RemainingPackageAmount);
+        Assert.Equal(0m, committed.StockDeltaAmount);
+        Assert.NotNull(committed.Usage);
+        Assert.Equal(5m, committed.Usage!.Amount);
+        Assert.Null(committed.Usage.PlanIngredientId);
+        Assert.Equal(pkgId, committed.Usage.InventoryItemId);
+
+        // No extra stock transaction; package state identical
+        var onlyTx = Assert.Single(session.Transactions);
+        Assert.Equal(txId, onlyTx.Id);
+        Assert.Equal(-20m, onlyTx.AmountDelta);
+        Assert.Equal(0m, pkg.CurrentAmount);
+        Assert.Equal(7L, pkg.ConcurrencyVersion);
+        Assert.Equal(archivedAt, pkg.ArchivedAt);
+        var alloc = Assert.Single(session.Allocations);
+        Assert.Equal("Associate", alloc.Kind);
+        Assert.Equal(5m, alloc.ConsumedDelta);
+        Assert.Equal(txId, alloc.TransactionId);
+        Assert.Equal(committed.Usage.UsageId, alloc.UsageId);
+        Assert.Equal(1, session.CommitCount);
+
+        // 3. Idempotent replay returns identical result with zero extra commits or stock changes
+        var replayRes = await repo.AssociateStandaloneTransactionAsync(ownerId, confirmCmd);
+        Assert.True(replayRes.IsSuccess, $"Replay failed: {replayRes.Error}");
+        var replayed = replayRes.Value!;
+        Assert.Equal(BrewIngredientUsageOperationStatus.Committed, replayed.Status);
+        Assert.True(replayed.WasReplayed);
+        Assert.Equal(committed.OperationId, replayed.OperationId);
+        Assert.Equal(committed.SessionConcurrencyVersion, replayed.SessionConcurrencyVersion);
+        Assert.Equal(committed.Usage.UsageId, replayed.Usage!.UsageId);
+        Assert.Equal(committed.Usage.Amount, replayed.Usage.Amount);
+        Assert.Equal(committed.PackageConcurrencyVersion, replayed.PackageConcurrencyVersion);
+        Assert.Equal(committed.RemainingPackageAmount, replayed.RemainingPackageAmount);
+        Assert.Equal(committed.AssociationPreview, replayed.AssociationPreview);
+        Assert.Equal(1, session.CommitCount);
+        Assert.Single(session.Transactions);
+    }
+
     private sealed class FreshSessionReadUnitOfWorkSession(
         UsageAutoRecalcTestSession inner,
         BrewBotDbContext dbContext,
