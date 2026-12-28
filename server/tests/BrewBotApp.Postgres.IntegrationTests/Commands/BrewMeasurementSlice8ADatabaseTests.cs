@@ -2,12 +2,16 @@ using System.Buffers.Binary;
 using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text;
+using BrewBotApp.Application.Account.Commands;
+using BrewBotApp.Application.Account.Models.Commands;
 using BrewBotApp.Application.BrewMeasurements;
 using BrewBotApp.Application.BrewMeasurements.Commands;
 using BrewBotApp.Application.BrewMeasurements.Models.Commands;
 using BrewBotApp.Application.BrewMeasurements.Models.Queries;
 using BrewBotApp.Application.BrewMeasurements.Queries;
 using BrewBotApp.Application.Common.Commands;
+using BrewBotApp.Application.Equipment.Commands;
+using BrewBotApp.Application.Equipment.Models.Commands;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.EquipmentWater;
 using BrewBotApp.Infrastructure.Persistence.Models.Identity;
@@ -424,6 +428,138 @@ public sealed class BrewMeasurementSlice8ADatabaseTests(OwnedPersistenceFixture 
         Assert.Single(results, r => r.Value!.WasReplayed);
         Assert.Equal(results[0].Value!.MeasurementId, results[1].Value!.MeasurementId);
         Assert.Equal(results[0].Value!.RevisionId, results[1].Value!.RevisionId);
+        Assert.Equal(results[0].Value!.OperationId, results[1].Value!.OperationId);
+        Assert.NotNull(results[0].Value!.OperationId);
+        Assert.Equal(2L, results[0].Value!.SessionConcurrencyVersion);
+        Assert.Equal(2L, results[1].Value!.SessionConcurrencyVersion);
+        Assert.Equal(1, results[0].Value!.RevisionNumber);
+
+        var operationId = results[0].Value!.OperationId!.Value;
+        await using var verifyDb = this.fixture.CreateRuntimeContext();
+        var matchingOperations = await verifyDb
+            .Set<DomainOperationRow>()
+            .AsNoTracking()
+            .Where(o => o.UserId == ownerId && o.IdempotencyKey == cmd.IdempotencyKey)
+            .ToListAsync();
+        var committedOperation = Assert.Single(matchingOperations);
+        Assert.Equal(operationId, committedOperation.Id);
+        Assert.Equal(
+            1,
+            await verifyDb
+                .Set<MeasurementRevisionRow>()
+                .AsNoTracking()
+                .CountAsync(r =>
+                    r.UserId == ownerId
+                    && r.BrewSessionId == seeded.SessionId
+                    && r.MeasurementId == results[0].Value!.MeasurementId
+                )
+        );
+        Assert.Equal(
+            1,
+            await verifyDb
+                .Set<BrewEventRow>()
+                .AsNoTracking()
+                .CountAsync(e =>
+                    e.UserId == ownerId
+                    && e.BrewSessionId == seeded.SessionId
+                    && e.MeasurementId == results[0].Value!.MeasurementId
+                )
+        );
+        Assert.Equal(
+            1,
+            await verifyDb
+                .Set<DomainAuditRow>()
+                .AsNoTracking()
+                .CountAsync(a => a.UserId == ownerId && a.OperationId == operationId)
+        );
+        var committedSession = await verifyDb
+            .Set<BrewSessionRow>()
+            .AsNoTracking()
+            .SingleAsync(s => s.UserId == ownerId && s.Id == seeded.SessionId);
+        Assert.Equal(2L, committedSession.ConcurrencyVersion);
+    }
+
+    [Fact]
+    public async Task Slice8A_separate_settings_then_calibration_commits_accept_the_actual_intermediate_pair()
+    {
+        var ownerId = Guid.NewGuid();
+        var t0 = new DateTimeOffset(2026, 12, 14, 10, 0, 0, TimeSpan.Zero);
+        var clock = new FixedTimeProvider(t0);
+        var seeded = await this.SeedSessionAsync(ownerId, t0);
+
+        await using (var settingsScope = this.fixture.CreateCommandTestSession(ownerId, clock))
+        {
+            var account = settingsScope.ServiceProvider.GetRequiredService<IAccountCommands>();
+            var settingsResult = await account.UpdateSettingsAsync(
+                new UpdateAccountSettingsCommand(
+                    "pg-8a-settings-first",
+                    ExpectedConcurrencyVersion: 1L,
+                    TimeZone: AccountFieldPatch<string>.Set("UTC"),
+                    DefaultDensityDeviceId: AccountFieldPatch<Guid?>.Set(seeded.HydrometerDeviceId)
+                )
+            );
+            Assert.True(
+                settingsResult.IsSuccess,
+                $"Settings commit failed: {settingsResult.Error}"
+            );
+        }
+
+        await using (var recordScope = this.fixture.CreateCommandTestSession(ownerId, clock))
+        {
+            var commands =
+                recordScope.ServiceProvider.GetRequiredService<IBrewMeasurementCommands>();
+            var intermediate = await commands.RecordAsync(
+                new RecordBrewMeasurementCommand(
+                    "pg-8a-record-between-commits",
+                    seeded.SessionId,
+                    1L,
+                    new BrewObservationInput("Density", 1.050m, new DateOnly(2026, 12, 14))
+                )
+            );
+            Assert.True(
+                intermediate.IsSuccess,
+                $"Intermediate record failed: {intermediate.Error}"
+            );
+            Assert.Equal("UTC", intermediate.Value!.Observation.ObservedTimeZone);
+            Assert.Equal(seeded.HydrometerDeviceId, intermediate.Value.Observation.DeviceId);
+            Assert.Equal(-0.002m, intermediate.Value.Observation.InstrumentOffset);
+        }
+
+        await using (var calibrationScope = this.fixture.CreateCommandTestSession(ownerId, clock))
+        {
+            var devices =
+                calibrationScope.ServiceProvider.GetRequiredService<IMeasurementDeviceCommands>();
+            var calibrationResult = await devices.UpdateDeviceAsync(
+                new UpdateMeasurementDeviceCommand(
+                    "pg-8a-calibration-second",
+                    seeded.HydrometerDeviceId,
+                    ExpectedConcurrencyVersion: 1L,
+                    RawOffset: EquipmentFieldPatch<decimal?>.Set(-0.004m)
+                )
+            );
+            Assert.True(
+                calibrationResult.IsSuccess,
+                $"Calibration commit failed: {calibrationResult.Error}"
+            );
+        }
+
+        await using (var finalScope = this.fixture.CreateCommandTestSession(ownerId, clock))
+        {
+            var commands =
+                finalScope.ServiceProvider.GetRequiredService<IBrewMeasurementCommands>();
+            var afterBoth = await commands.RecordAsync(
+                new RecordBrewMeasurementCommand(
+                    "pg-8a-record-after-commits",
+                    seeded.SessionId,
+                    2L,
+                    new BrewObservationInput("Density", 1.049m, new DateOnly(2026, 12, 14))
+                )
+            );
+            Assert.True(afterBoth.IsSuccess, $"Post-commit record failed: {afterBoth.Error}");
+            Assert.Equal("UTC", afterBoth.Value!.Observation.ObservedTimeZone);
+            Assert.Equal(seeded.HydrometerDeviceId, afterBoth.Value.Observation.DeviceId);
+            Assert.Equal(-0.004m, afterBoth.Value.Observation.InstrumentOffset);
+        }
     }
 
     [Fact]
@@ -433,6 +569,20 @@ public sealed class BrewMeasurementSlice8ADatabaseTests(OwnedPersistenceFixture 
         var t0 = new DateTimeOffset(2026, 12, 14, 10, 0, 0, TimeSpan.Zero);
         var clock = new FixedTimeProvider(t0);
         var seeded = await this.SeedSessionAsync(ownerId, t0);
+
+        await using (var initialStateDb = this.fixture.CreateRuntimeContext())
+        {
+            var settings = await initialStateDb
+                .Set<UserSettingsRow>()
+                .SingleAsync(s => s.UserId == ownerId);
+            settings.DefaultDensityDeviceId = seeded.HydrometerDeviceId;
+            await initialStateDb.SaveChangesAsync();
+            var oldDevice = await initialStateDb
+                .Set<MeasurementDeviceRow>()
+                .SingleAsync(d => d.UserId == ownerId && d.Id == seeded.HydrometerDeviceId);
+            Assert.Equal("Europe/Minsk", settings.TimeZone);
+            Assert.Equal(-0.002m, oldDevice.RawOffset);
+        }
 
         var accountLockKey = BinaryPrimitives.ReadInt64BigEndian(
             SHA256.HashData(Encoding.UTF8.GetBytes($"brewbot:account:v1:{ownerId:N}"))
@@ -452,6 +602,7 @@ public sealed class BrewMeasurementSlice8ADatabaseTests(OwnedPersistenceFixture 
         {
             await using var db = this.fixture.CreateRuntimeContext();
             await using var tx = await db.Database.BeginTransactionAsync();
+            // Match BrewMeasurement's production acquisition order: account before equipment.
             await db.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT pg_catalog.pg_advisory_xact_lock({accountLockKey})"
             );
@@ -473,11 +624,7 @@ public sealed class BrewMeasurementSlice8ADatabaseTests(OwnedPersistenceFixture 
             await tx.CommitAsync();
         });
 
-        await Task.WhenAny(locksAcquired.Task, settingsTask);
-        if (!locksAcquired.Task.IsCompleted)
-        {
-            await settingsTask;
-        }
+        await locksAcquired.Task.WaitAsync(TimeSpan.FromSeconds(20));
 
         var recordTask = Task.Run(async () =>
         {
@@ -508,6 +655,19 @@ public sealed class BrewMeasurementSlice8ADatabaseTests(OwnedPersistenceFixture 
         Assert.Equal(-0.004m, obs.InstrumentOffset);
         Assert.Equal("SG", obs.RawUnit);
         Assert.Equal("Hydrometer", obs.Method);
+
+        await using var verifyDb = this.fixture.CreateRuntimeContext();
+        var committedSettings = await verifyDb
+            .Set<UserSettingsRow>()
+            .AsNoTracking()
+            .SingleAsync(s => s.UserId == ownerId);
+        var committedDevice = await verifyDb
+            .Set<MeasurementDeviceRow>()
+            .AsNoTracking()
+            .SingleAsync(d => d.UserId == ownerId && d.Id == seeded.HydrometerDeviceId);
+        Assert.Equal("UTC", committedSettings.TimeZone);
+        Assert.Equal(seeded.HydrometerDeviceId, committedSettings.DefaultDensityDeviceId);
+        Assert.Equal(-0.004m, committedDevice.RawOffset);
     }
 
     private sealed class AccountLockObserver(long key, TaskCompletionSource attempted)
