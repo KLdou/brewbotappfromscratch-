@@ -10,7 +10,8 @@ public static class BrewPlanFixtureReaderGate
         IBrewPlanFixtureReaderGateSession primary,
         IBrewPlanFixtureReaderGateSessionFactory factory,
         Func<CancellationToken, Task> body,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default,
+        TimeProvider? timeProvider = null
     )
     {
         ArgumentNullException.ThrowIfNull(settings);
@@ -19,6 +20,7 @@ public static class BrewPlanFixtureReaderGate
         ArgumentNullException.ThrowIfNull(factory);
         ArgumentNullException.ThrowIfNull(body);
         cancellationToken.ThrowIfCancellationRequested();
+        var effectiveTimeProvider = timeProvider ?? TimeProvider.System;
 
         var ownership = await primary.ReadOwnershipAsync(cancellationToken);
         EquipmentFixtureUpdateGuard.ValidateLoginRestoration(settings, baseline, ownership);
@@ -41,7 +43,10 @@ public static class BrewPlanFixtureReaderGate
         Exception? cleanupFailure = null;
         if (disableAttempted)
         {
-            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            using var cleanup = new CancellationTokenSource(
+                TimeSpan.FromSeconds(20),
+                effectiveTimeProvider
+            );
             try
             {
                 var current = await primary.ReadOwnershipAsync(cleanup.Token);
@@ -50,7 +55,10 @@ public static class BrewPlanFixtureReaderGate
             }
             catch (Exception primaryFailure)
             {
-                using var fallbackCleanup = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                using var fallbackCleanup = new CancellationTokenSource(
+                    TimeSpan.FromSeconds(20),
+                    effectiveTimeProvider
+                );
                 try
                 {
                     await using var fallback = await factory.OpenFreshAsync(fallbackCleanup.Token);

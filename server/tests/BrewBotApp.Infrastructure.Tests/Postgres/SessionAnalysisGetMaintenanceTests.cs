@@ -27,6 +27,13 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
     private readonly string tempRoot;
     private readonly SessionAnalysisGetPaths paths;
     private readonly ReadDatabaseManifest manifestA;
+    private static readonly Lazy<ReadDatabaseManifest> cachedManifestA = new(
+        ActualResultGetSnapshot.LoadAndVerifyTargetManifest
+    );
+    private static readonly Lazy<ReadDatabaseManifest> cachedManifestB = new(
+        SessionAnalysisGetGuard.LoadAndVerifyTargetManifest
+    );
+
     private readonly ReadDatabaseManifest manifestB;
     private readonly ReadDatabaseRegistryEntry entryA;
     private readonly ReadDatabaseIdentity liveA;
@@ -50,8 +57,8 @@ public sealed class SessionAnalysisGetMaintenanceTests : IDisposable
             new UTF8Encoding(false)
         );
 
-        this.manifestA = ActualResultGetSnapshot.LoadAndVerifyTargetManifest();
-        this.manifestB = SessionAnalysisGetGuard.LoadAndVerifyTargetManifest();
+        this.manifestA = cachedManifestA.Value;
+        this.manifestB = cachedManifestB.Value;
         this.entryA = new ReadDatabaseRegistryEntry(
             genA,
             $"bbget_{genA}",

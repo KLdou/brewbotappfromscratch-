@@ -61,15 +61,6 @@ public static class ActualResultGetSnapshot
     )
     {
         var manifest = ReadFixtureProfiles.Resolve(profileId).LoadExpectedManifest();
-        var generated = ReadFixtureProfiles.GenerateExpectedManifest(profileId);
-        if (!manifest.Matches(generated, out _))
-        {
-            throw new ActualResultGetOperationException(
-                "actual-results-get",
-                stage,
-                "ManifestDrift"
-            );
-        }
 
         if (
             !string.Equals(

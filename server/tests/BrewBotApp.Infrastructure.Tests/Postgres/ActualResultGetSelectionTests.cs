@@ -1179,10 +1179,17 @@ public sealed class ActualResultGetSelectionTests : IDisposable
             beforeReplaceHook: beforeReplaceHook
         );
 
+    private static readonly Lazy<ReadDatabaseManifest> cachedOldManifest = new(
+        ActualResultGetSnapshot.LoadAndVerifyPredecessorManifest
+    );
+    private static readonly Lazy<ReadDatabaseManifest> cachedNewManifest = new(
+        ActualResultGetSnapshot.LoadAndVerifyTargetManifest
+    );
+
     private (byte[] OldBytes, byte[] NewBytes) SeedReadyOldAndNew(bool includeBom = false)
     {
-        var oldManifest = ActualResultGetSnapshot.LoadAndVerifyPredecessorManifest();
-        var newManifest = ActualResultGetSnapshot.LoadAndVerifyTargetManifest();
+        var oldManifest = cachedOldManifest.Value;
+        var newManifest = cachedNewManifest.Value;
 
         ReadDatabaseRegistry.SaveEntry(
             this.paths.RegistryDirectory,

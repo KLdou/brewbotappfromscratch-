@@ -92,6 +92,54 @@ internal static class Program
                     BrewPlanReadFixtureUpdater.CreateForTransition
                 );
             }
+            if (args.Length == 1 && args[0] == "drift-worker")
+            {
+                string? line;
+                while ((line = Console.ReadLine()) is not null)
+                {
+                    if (line == "quit")
+                    {
+                        break;
+                    }
+
+                    var parts = line.Split('\t');
+                    if (parts.Length == 3 && parts[0] == "generate")
+                    {
+                        var result = ManifestGenerationCommand.Execute([
+                            "generate-manifest",
+                            parts[1],
+                            "--fixture-profile",
+                            parts[2],
+                        ]);
+                        var message =
+                            result.ExitCode == 0 ? result.StandardOutput : result.StandardError;
+                        Console.WriteLine($"RESULT\t{result.ExitCode}\t{message}");
+                        Console.Out.Flush();
+                    }
+                    else if (parts.Length == 2 && parts[0] == "verify")
+                    {
+                        try
+                        {
+                            var profile = ReadFixtureProfiles.Resolve(parts[1]);
+                            _ = profile.LoadExpectedManifest();
+                            Console.WriteLine($"RESULT\t0\tManifest verified: {profile.Id}");
+                        }
+                        catch (InvalidOperationException exception)
+                        {
+                            Console.WriteLine($"RESULT\t1\t{exception.Message}");
+                        }
+
+                        Console.Out.Flush();
+                    }
+                    else
+                    {
+                        Console.WriteLine("RESULT\t2\tInvalid worker command.");
+                        Console.Out.Flush();
+                    }
+                }
+
+                return 0;
+            }
             if (ManifestGenerationCommand.IsGenerateManifestInvocation(args))
             {
                 var result = ManifestGenerationCommand.Execute(args);

@@ -142,13 +142,25 @@ public sealed class BrewPlanFixtureReaderGateTests
     [Fact]
     public async Task Primary_cleanup_deadline_leaves_a_fresh_bounded_attempt_for_fallback()
     {
+        var clock = new ManualDeadlineTimeProvider();
         var primary = new Session { WaitForCleanupDeadline = true };
         var fresh = new Session { CanLogin = false };
         var factory = new Factory(fresh);
-        await Run(primary, factory, _ => Task.CompletedTask);
+        var runTask = Run(primary, factory, _ => Task.CompletedTask, timeProvider: clock);
+
+        await primary.CleanupWaiting.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        clock.Advance(TimeSpan.FromMilliseconds(19_999));
+        Assert.False(runTask.IsCompleted);
+        Assert.Equal(0, factory.Opens);
+
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        await runTask;
+
         Assert.Equal(1, factory.Opens);
         Assert.Equal(new[] { "proof", "LOGIN" }, fresh.Events);
         Assert.True(fresh.CanLogin);
+        Assert.True(fresh.LastLoginTokenCanBeCancelled);
+        Assert.False(fresh.LastLoginTokenCancelled);
         Assert.True(fresh.Disposed);
     }
 
@@ -179,7 +191,8 @@ public sealed class BrewPlanFixtureReaderGateTests
         Session primary,
         Factory factory,
         Func<CancellationToken, Task> body,
-        CancellationToken token = default
+        CancellationToken token = default,
+        TimeProvider? timeProvider = null
     )
     {
         var entry = BrewPlanFixtureMaintenanceGuardTests.Entry();
@@ -191,7 +204,15 @@ public sealed class BrewPlanFixtureReaderGateTests
             entry.ServerIdentity,
             entry.OwnershipNonce
         );
-        return BrewPlanFixtureReaderGate.RunAsync(settings, entry, primary, factory, body, token);
+        return BrewPlanFixtureReaderGate.RunAsync(
+            settings,
+            entry,
+            primary,
+            factory,
+            body,
+            token,
+            timeProvider
+        );
     }
 
     private sealed class Factory(Session fresh) : IBrewPlanFixtureReaderGateSessionFactory
@@ -218,6 +239,8 @@ public sealed class BrewPlanFixtureReaderGateTests
         public bool Disposed { get; private set; }
         public bool LastLoginTokenCanBeCancelled { get; private set; }
         public bool LastLoginTokenCancelled { get; private set; }
+        public TaskCompletionSource CleanupWaiting { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
         public List<string> Events { get; } = [];
 
         public Task<EquipmentFixtureOwnershipSnapshot> ReadOwnershipAsync(
@@ -228,6 +251,7 @@ public sealed class BrewPlanFixtureReaderGateTests
             this.Events.Add("proof");
             if (this.WaitForCleanupDeadline && !this.CanLogin)
             {
+                this.CleanupWaiting.TrySetResult();
                 return WaitUntilCancelled(cancellationToken);
             }
             if (this.FailProof)
@@ -278,6 +302,111 @@ public sealed class BrewPlanFixtureReaderGateTests
         {
             await Task.Delay(Timeout.InfiniteTimeSpan, token);
             throw new InvalidOperationException("Cleanup cancellation was expected.");
+        }
+    }
+
+    private sealed class ManualDeadlineTimeProvider : TimeProvider
+    {
+        private readonly object gate = new();
+        private readonly List<ManualTimer> timers = [];
+        private long elapsedTicks;
+
+        public override long GetTimestamp()
+        {
+            lock (this.gate)
+            {
+                return this.elapsedTicks;
+            }
+        }
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override ITimer CreateTimer(
+            TimerCallback callback,
+            object? state,
+            TimeSpan dueTime,
+            TimeSpan period
+        )
+        {
+            var timer = new ManualTimer(this, callback, state);
+            timer.Change(dueTime, period);
+            lock (this.gate)
+            {
+                this.timers.Add(timer);
+            }
+
+            return timer;
+        }
+
+        public void Advance(TimeSpan delta)
+        {
+            List<ManualTimer> due = [];
+            lock (this.gate)
+            {
+                this.elapsedTicks += delta.Ticks;
+                foreach (var timer in this.timers)
+                {
+                    if (timer.IsDue(this.elapsedTicks))
+                    {
+                        timer.MarkFired();
+                        due.Add(timer);
+                    }
+                }
+            }
+
+            foreach (var timer in due)
+            {
+                timer.Invoke();
+            }
+        }
+
+        private sealed class ManualTimer(
+            ManualDeadlineTimeProvider owner,
+            TimerCallback callback,
+            object? state
+        ) : ITimer
+        {
+            private long? dueAtTicks;
+            private bool disposed;
+
+            public bool IsDue(long nowTicks) =>
+                !this.disposed && this.dueAtTicks.HasValue && nowTicks >= this.dueAtTicks.Value;
+
+            public void MarkFired() => this.dueAtTicks = null;
+
+            public void Invoke() => callback(state);
+
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                lock (owner.gate)
+                {
+                    if (this.disposed)
+                    {
+                        return false;
+                    }
+
+                    this.dueAtTicks =
+                        dueTime == Timeout.InfiniteTimeSpan
+                            ? null
+                            : owner.elapsedTicks + dueTime.Ticks;
+                    return true;
+                }
+            }
+
+            public void Dispose()
+            {
+                lock (owner.gate)
+                {
+                    this.disposed = true;
+                    this.dueAtTicks = null;
+                }
+            }
+
+            public ValueTask DisposeAsync()
+            {
+                this.Dispose();
+                return ValueTask.CompletedTask;
+            }
         }
     }
 }

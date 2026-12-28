@@ -11,6 +11,13 @@ public sealed class ActualResultGetRecoveryTests : IDisposable
     private const string oldNonce = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     private const string newNonce = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
+    private static readonly Lazy<ReadDatabaseManifest> cachedOldManifest = new(
+        ActualResultGetSnapshot.LoadAndVerifyPredecessorManifest
+    );
+    private static readonly Lazy<ReadDatabaseManifest> cachedNewManifest = new(
+        ActualResultGetSnapshot.LoadAndVerifyTargetManifest
+    );
+
     private readonly string tempRoot;
     private readonly ActualResultGetPaths paths;
 
@@ -47,7 +54,7 @@ public sealed class ActualResultGetRecoveryTests : IDisposable
     public async Task Prepare_blocks_duplicate_creation_when_previous_Ready_generation_failed_publication()
     {
         var oldBytes = this.SeedOldActiveAndEnv();
-        var newManifest = ActualResultGetSnapshot.LoadAndVerifyTargetManifest();
+        var newManifest = cachedNewManifest.Value;
         ReadDatabaseRegistry.SaveEntry(
             this.paths.RegistryDirectory,
             new ReadDatabaseRegistryEntry(
@@ -121,7 +128,7 @@ public sealed class ActualResultGetRecoveryTests : IDisposable
     public async Task Prepare_is_idempotent_when_valid_Ready_B_already_exists_and_does_not_create_duplicate()
     {
         this.SeedOldActiveAndEnv();
-        var newManifest = ActualResultGetSnapshot.LoadAndVerifyTargetManifest();
+        var newManifest = cachedNewManifest.Value;
         ReadDatabaseRegistry.SaveEntry(
             this.paths.RegistryDirectory,
             new ReadDatabaseRegistryEntry(
@@ -178,7 +185,7 @@ public sealed class ActualResultGetRecoveryTests : IDisposable
     public async Task Interrupted_activate_after_backup_saved_can_safely_continue_and_complete()
     {
         var oldBytes = this.SeedOldActiveAndEnv();
-        var newManifest = ActualResultGetSnapshot.LoadAndVerifyTargetManifest();
+        var newManifest = cachedNewManifest.Value;
         ReadDatabaseRegistry.SaveEntry(
             this.paths.RegistryDirectory,
             new ReadDatabaseRegistryEntry(
@@ -258,7 +265,7 @@ public sealed class ActualResultGetRecoveryTests : IDisposable
     public async Task Prepare_refuses_duplicate_when_Ready_target_exists_in_registry_without_B_and_without_marker()
     {
         this.SeedOldActiveAndEnv();
-        var newManifest = ActualResultGetSnapshot.LoadAndVerifyTargetManifest();
+        var newManifest = cachedNewManifest.Value;
         ReadDatabaseRegistry.SaveEntry(
             this.paths.RegistryDirectory,
             new ReadDatabaseRegistryEntry(
@@ -306,7 +313,7 @@ public sealed class ActualResultGetRecoveryTests : IDisposable
     public async Task Prepare_fails_and_preserves_recovery_state_when_published_B_points_to_different_Ready_generation()
     {
         this.SeedOldActiveAndEnv();
-        var newManifest = ActualResultGetSnapshot.LoadAndVerifyTargetManifest();
+        var newManifest = cachedNewManifest.Value;
         const string otherGen = "44444444444444444444444444444444";
         const string otherNonce = "dddddddddddddddddddddddddddddddddddddddddddddddd";
 
@@ -341,7 +348,7 @@ public sealed class ActualResultGetRecoveryTests : IDisposable
             File.WriteAllText(Path.Combine(freshRoot, "server", "BrewBotApp.slnx"), "");
             var freshPaths = ActualResultGetPaths.ForRepositoryRoot(freshRoot);
             Directory.CreateDirectory(freshPaths.RegistryDirectory);
-            var oldManifest = ActualResultGetSnapshot.LoadAndVerifyPredecessorManifest();
+            var oldManifest = cachedOldManifest.Value;
             ReadDatabaseRegistry.SaveEntry(
                 freshPaths.RegistryDirectory,
                 new ReadDatabaseRegistryEntry(
@@ -478,7 +485,7 @@ public sealed class ActualResultGetRecoveryTests : IDisposable
     public async Task Prepare_fails_closed_if_A_changes_during_preparation()
     {
         this.SeedOldActiveAndEnv();
-        var newManifest = ActualResultGetSnapshot.LoadAndVerifyTargetManifest();
+        var newManifest = cachedNewManifest.Value;
         var mutatedA = FormatSettingsBytes(
             "55555555555555555555555555555555",
             105,
@@ -612,7 +619,7 @@ public sealed class ActualResultGetRecoveryTests : IDisposable
     )
     {
         var oldBytes = this.SeedOldActiveAndEnv();
-        var newManifest = ActualResultGetSnapshot.LoadAndVerifyTargetManifest();
+        var newManifest = cachedNewManifest.Value;
         ReadDatabaseRegistry.SaveEntry(
             this.paths.RegistryDirectory,
             new ReadDatabaseRegistryEntry(
@@ -705,7 +712,7 @@ public sealed class ActualResultGetRecoveryTests : IDisposable
     )
     {
         var oldBytes = this.SeedOldActiveAndEnv();
-        var newManifest = ActualResultGetSnapshot.LoadAndVerifyTargetManifest();
+        var newManifest = cachedNewManifest.Value;
         ReadDatabaseRegistry.SaveEntry(
             this.paths.RegistryDirectory,
             new ReadDatabaseRegistryEntry(
@@ -784,7 +791,7 @@ public sealed class ActualResultGetRecoveryTests : IDisposable
     public async Task Prepare_detects_B_modified_during_reuse_validation_and_fails_closed()
     {
         var oldBytes = this.SeedOldActiveAndEnv();
-        var newManifest = ActualResultGetSnapshot.LoadAndVerifyTargetManifest();
+        var newManifest = cachedNewManifest.Value;
         ReadDatabaseRegistry.SaveEntry(
             this.paths.RegistryDirectory,
             new ReadDatabaseRegistryEntry(
@@ -950,7 +957,7 @@ public sealed class ActualResultGetRecoveryTests : IDisposable
 
     private byte[] SeedOldActiveAndEnv()
     {
-        var oldManifest = ActualResultGetSnapshot.LoadAndVerifyPredecessorManifest();
+        var oldManifest = cachedOldManifest.Value;
         ReadDatabaseRegistry.SaveEntry(
             this.paths.RegistryDirectory,
             new ReadDatabaseRegistryEntry(

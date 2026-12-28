@@ -1,10 +1,12 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using BrewBotApp.TestSupport;
 using BrewBotApp.TestSupport.Postgres.Reads;
 
 namespace BrewBotApp.Infrastructure.Tests.Postgres;
 
-public sealed class ReadFixtureSourceDriftTests
+public sealed class BrewPlanSourceDriftTests(ReadFixtureSourceDriftTests.SourceMirrorFixture mirror)
+    : IClassFixture<ReadFixtureSourceDriftTests.SourceMirrorFixture>
 {
     [Theory]
     [InlineData("baseline", "fixture", "brew-plan-v1")]
@@ -12,17 +14,107 @@ public sealed class ReadFixtureSourceDriftTests
     [InlineData("migration", "migration", "brew-plan-v1")]
     [InlineData("actual-result-migration", "migration", "brew-plan-v1")]
     [InlineData("model-snapshot", "migration", "brew-plan-v1")]
+    public Task Candidate_generation_detects_source_drift_without_changing_fixture_data(
+        string source,
+        string fingerprint,
+        string profileId
+    ) =>
+        ReadFixtureSourceDriftTests.AssertCandidateSourceDriftAsync(
+            mirror,
+            source,
+            fingerprint,
+            profileId
+        );
+}
+
+public sealed class BrewPlanResourcesSourceDriftTests(
+    ReadFixtureSourceDriftTests.SourceMirrorFixture mirror
+) : IClassFixture<ReadFixtureSourceDriftTests.SourceMirrorFixture>
+{
+    [Theory]
     [InlineData("resources", "fixture", "brew-plan-resources-v1")]
     [InlineData("resource-query", "fixture", "brew-plan-resources-v1")]
+    public Task Candidate_generation_detects_source_drift_without_changing_fixture_data(
+        string source,
+        string fingerprint,
+        string profileId
+    ) =>
+        ReadFixtureSourceDriftTests.AssertCandidateSourceDriftAsync(
+            mirror,
+            source,
+            fingerprint,
+            profileId
+        );
+}
+
+public sealed class BrewSessionDetailSourceDriftTests(
+    ReadFixtureSourceDriftTests.SourceMirrorFixture mirror
+) : IClassFixture<ReadFixtureSourceDriftTests.SourceMirrorFixture>
+{
+    [Theory]
     [InlineData("detail-encoder", "fixture", "brew-session-detail-v1")]
     [InlineData("detail-query", "fixture", "brew-session-detail-v1")]
+    public Task Candidate_generation_detects_source_drift_without_changing_fixture_data(
+        string source,
+        string fingerprint,
+        string profileId
+    ) =>
+        ReadFixtureSourceDriftTests.AssertCandidateSourceDriftAsync(
+            mirror,
+            source,
+            fingerprint,
+            profileId
+        );
+}
+
+public sealed class BrewMeasurementSourceDriftTests(
+    ReadFixtureSourceDriftTests.SourceMirrorFixture mirror
+) : IClassFixture<ReadFixtureSourceDriftTests.SourceMirrorFixture>
+{
+    [Theory]
     [InlineData("measurement-encoder", "fixture", "brew-measurement-v1")]
     [InlineData("measurement-query", "fixture", "brew-measurement-v1")]
+    public Task Candidate_generation_detects_source_drift_without_changing_fixture_data(
+        string source,
+        string fingerprint,
+        string profileId
+    ) =>
+        ReadFixtureSourceDriftTests.AssertCandidateSourceDriftAsync(
+            mirror,
+            source,
+            fingerprint,
+            profileId
+        );
+}
+
+public sealed class InventoryHistorySourceDriftTests(
+    ReadFixtureSourceDriftTests.SourceMirrorFixture mirror
+) : IClassFixture<ReadFixtureSourceDriftTests.SourceMirrorFixture>
+{
+    [Theory]
     [InlineData("history-data", "fixture", "inventory-history-v1")]
     [InlineData("history-encoder", "fixture", "inventory-history-v1")]
     [InlineData("history-profile-data", "fixture", "inventory-history-v1")]
     [InlineData("history-query", "fixture", "inventory-history-v1")]
     [InlineData("history-profile", "fixture", "inventory-history-v1")]
+    public Task Candidate_generation_detects_source_drift_without_changing_fixture_data(
+        string source,
+        string fingerprint,
+        string profileId
+    ) =>
+        ReadFixtureSourceDriftTests.AssertCandidateSourceDriftAsync(
+            mirror,
+            source,
+            fingerprint,
+            profileId
+        );
+}
+
+public sealed class ActualResultsSourceDriftTests(
+    ReadFixtureSourceDriftTests.SourceMirrorFixture mirror
+) : IClassFixture<ReadFixtureSourceDriftTests.SourceMirrorFixture>
+{
+    [Theory]
     [InlineData("actual-session-query", "fixture", "actual-results-v1")]
     [InlineData("actual-session-encoder", "fixture", "actual-results-v1")]
     [InlineData("actual-ids", "fixture", "actual-results-v1")]
@@ -31,19 +123,129 @@ public sealed class ReadFixtureSourceDriftTests
     [InlineData("actual-profile-data", "fixture", "actual-results-v1")]
     [InlineData("actual-query", "fixture", "actual-results-v1")]
     [InlineData("actual-profile", "fixture", "actual-results-v1")]
+    public Task Candidate_generation_detects_source_drift_without_changing_fixture_data(
+        string source,
+        string fingerprint,
+        string profileId
+    ) =>
+        ReadFixtureSourceDriftTests.AssertCandidateSourceDriftAsync(
+            mirror,
+            source,
+            fingerprint,
+            profileId
+        );
+}
+
+public sealed class SessionAnalysisSourceDriftTests(
+    ReadFixtureSourceDriftTests.SourceMirrorFixture mirror
+) : IClassFixture<ReadFixtureSourceDriftTests.SourceMirrorFixture>
+{
+    [Theory]
     [InlineData("analysis-ids", "fixture", "session-analysis-v1")]
     [InlineData("analysis-data", "fixture", "session-analysis-v1")]
     [InlineData("analysis-encoder", "fixture", "session-analysis-v1")]
     [InlineData("analysis-profile-data", "fixture", "session-analysis-v1")]
     [InlineData("analysis-query", "fixture", "session-analysis-v1")]
     [InlineData("analysis-profile", "fixture", "session-analysis-v1")]
-    public async Task Candidate_generation_detects_source_drift_without_changing_fixture_data(
+    public Task Candidate_generation_detects_source_drift_without_changing_fixture_data(
+        string source,
+        string fingerprint,
+        string profileId
+    ) =>
+        ReadFixtureSourceDriftTests.AssertCandidateSourceDriftAsync(
+            mirror,
+            source,
+            fingerprint,
+            profileId
+        );
+}
+
+public sealed class MeasurementProfileLoaderDriftTests(
+    ReadFixtureSourceDriftTests.SourceMirrorFixture mirror
+) : IClassFixture<ReadFixtureSourceDriftTests.SourceMirrorFixture>
+{
+    [Theory]
+    [InlineData("measurement-encoder", "Fixtures/Reads/BrewMeasurementFixtureEncoder.cs")]
+    [InlineData("measurement-query", "Postgres/Reads/BrewMeasurementFixtureQueries.cs")]
+    public Task Measurement_profile_loader_accepts_fresh_asset_and_refuses_unchanged_asset_after_source_drift(
+        string _,
+        string relativeSourcePath
+    ) =>
+        ReadFixtureSourceDriftTests.AssertProfileLoaderFreshAndStaleAsync(
+            mirror,
+            ReadFixtureProfiles.BrewMeasurementId,
+            relativeSourcePath,
+            "The BrewMeasurement fixture snapshot is stale."
+        );
+}
+
+public sealed class InventoryHistoryProfileLoaderDriftTests(
+    ReadFixtureSourceDriftTests.SourceMirrorFixture mirror
+) : IClassFixture<ReadFixtureSourceDriftTests.SourceMirrorFixture>
+{
+    [Theory]
+    [InlineData("history-encoder", "Fixtures/Reads/InventoryHistoryFixtureEncoder.cs")]
+    [InlineData("history-query", "Postgres/Reads/InventoryHistoryFixtureQueries.cs")]
+    public Task Inventory_history_profile_loader_accepts_fresh_asset_and_refuses_unchanged_asset_after_source_drift(
+        string _,
+        string relativeSourcePath
+    ) =>
+        ReadFixtureSourceDriftTests.AssertProfileLoaderFreshAndStaleAsync(
+            mirror,
+            ReadFixtureProfiles.InventoryHistoryId,
+            relativeSourcePath,
+            "The InventoryHistory fixture snapshot is stale."
+        );
+}
+
+public sealed class ActualResultsProfileLoaderDriftTests(
+    ReadFixtureSourceDriftTests.SourceMirrorFixture mirror
+) : IClassFixture<ReadFixtureSourceDriftTests.SourceMirrorFixture>
+{
+    [Theory]
+    [InlineData("actual-encoder", "Fixtures/Reads/ActualResultFixtureEncoder.cs")]
+    [InlineData("actual-query", "Postgres/Reads/ActualResultFixtureQueries.cs")]
+    public Task Actual_results_profile_loader_accepts_fresh_asset_and_refuses_unchanged_asset_after_source_drift(
+        string _,
+        string relativeSourcePath
+    ) =>
+        ReadFixtureSourceDriftTests.AssertProfileLoaderFreshAndStaleAsync(
+            mirror,
+            ReadFixtureProfiles.ActualResultsId,
+            relativeSourcePath,
+            "The ActualResult fixture snapshot is stale."
+        );
+}
+
+public sealed class SessionAnalysisProfileLoaderDriftTests(
+    ReadFixtureSourceDriftTests.SourceMirrorFixture mirror
+) : IClassFixture<ReadFixtureSourceDriftTests.SourceMirrorFixture>
+{
+    [Theory]
+    [InlineData("analysis-encoder", "Fixtures/Reads/SessionAnalysisFixtureEncoder.cs")]
+    [InlineData("analysis-query", "Postgres/Reads/SessionAnalysisFixtureQueries.cs")]
+    public Task Session_analysis_profile_loader_accepts_fresh_asset_and_refuses_unchanged_asset_after_source_drift(
+        string _,
+        string relativeSourcePath
+    ) =>
+        ReadFixtureSourceDriftTests.AssertProfileLoaderFreshAndStaleAsync(
+            mirror,
+            ReadFixtureProfiles.SessionAnalysisId,
+            relativeSourcePath,
+            "The SessionAnalysis fixture snapshot is stale."
+        );
+}
+
+public sealed class ReadFixtureSourceDriftTests
+{
+    internal static async Task AssertCandidateSourceDriftAsync(
+        SourceMirrorFixture mirror,
         string source,
         string fingerprint,
         string profileId
     )
     {
-        using var mirror = new SourceMirror();
+        var before = ReadFixtureProfiles.GenerateExpectedManifest(profileId);
         var fileName = profileId switch
         {
             "brew-plan-resources-v1" => "brew-plan-resources-fixtures.manifest.json",
@@ -55,9 +257,6 @@ public sealed class ReadFixtureSourceDriftTests
             _ => "brew-plan-fixtures.manifest.json",
         };
         var target = Path.Combine(mirror.Directory, fileName);
-        var initial = await mirror.Generate(target, profileId);
-        Assert.Equal(0, initial.ExitCode);
-        var before = ReadDatabaseManifest.FromJson(File.ReadAllText(target));
         var changedPath = source switch
         {
             "baseline" => Path.Combine(mirror.SupportRoot, "Fixtures/Reads/ReadFixtureData.cs"),
@@ -176,23 +375,67 @@ public sealed class ReadFixtureSourceDriftTests
             ),
             _ => throw new ArgumentException("Unknown test source.", nameof(source)),
         };
-        File.AppendAllText(changedPath, "\n// isolated behavioral source-drift probe\n");
-        var changed = await mirror.Generate(target, profileId);
-        Assert.Equal(0, changed.ExitCode);
-        var after = ReadDatabaseManifest.FromJson(File.ReadAllText(target));
-        Assert.Equal(before.FixtureSha256, after.FixtureSha256);
-        Assert.Equal(before.Tables, after.Tables);
-        Assert.Equal(before.SchemaSha256, after.SchemaSha256);
-        Assert.Equal(before.Migrations, after.Migrations);
-        if (fingerprint == "migration")
+        var originalBytes = File.ReadAllBytes(changedPath);
+        try
         {
-            Assert.NotEqual(before.MigrationSourceSha256, after.MigrationSourceSha256);
-            Assert.Equal(before.FixtureSourceSha256, after.FixtureSourceSha256);
+            File.AppendAllText(changedPath, "\n// isolated behavioral source-drift probe\n");
+            var changed = await mirror.GenerateViaWorkerAsync(target, profileId);
+            Assert.Equal(0, changed.ExitCode);
+            var after = ReadDatabaseManifest.FromJson(File.ReadAllText(target));
+            Assert.Equal(before.FixtureSha256, after.FixtureSha256);
+            Assert.Equal(before.Tables, after.Tables);
+            Assert.Equal(before.SchemaSha256, after.SchemaSha256);
+            Assert.Equal(before.Migrations, after.Migrations);
+            if (fingerprint == "migration")
+            {
+                Assert.NotEqual(before.MigrationSourceSha256, after.MigrationSourceSha256);
+                Assert.Equal(before.FixtureSourceSha256, after.FixtureSourceSha256);
+            }
+            else
+            {
+                Assert.NotEqual(before.FixtureSourceSha256, after.FixtureSourceSha256);
+                Assert.Equal(before.MigrationSourceSha256, after.MigrationSourceSha256);
+            }
         }
-        else
+        finally
         {
-            Assert.NotEqual(before.FixtureSourceSha256, after.FixtureSourceSha256);
-            Assert.Equal(before.MigrationSourceSha256, after.MigrationSourceSha256);
+            File.WriteAllBytes(changedPath, originalBytes);
+            if (File.Exists(target))
+            {
+                File.Delete(target);
+            }
+        }
+    }
+
+    internal static async Task AssertProfileLoaderFreshAndStaleAsync(
+        SourceMirrorFixture mirror,
+        string profileId,
+        string relativeSourcePath,
+        string expectedStaleMessage
+    )
+    {
+        var fresh = await mirror.VerifyProfileViaWorkerAsync(profileId);
+        Assert.Equal(0, fresh.ExitCode);
+        Assert.Contains($"Manifest verified: {profileId}", fresh.Output, StringComparison.Ordinal);
+
+        var changedPath = Path.Combine(
+            mirror.SupportRoot,
+            relativeSourcePath.Replace('/', Path.DirectorySeparatorChar)
+        );
+        var originalBytes = File.ReadAllBytes(changedPath);
+        try
+        {
+            File.AppendAllText(changedPath, "\n// isolated behavioral stale-loader probe\n");
+
+            var stale = await mirror.VerifyProfileViaWorkerAsync(profileId);
+            Assert.NotEqual(0, stale.ExitCode);
+            Assert.Contains(expectedStaleMessage, stale.Output, StringComparison.Ordinal);
+            Assert.DoesNotContain("FileNotFoundException", stale.Output, StringComparison.Ordinal);
+            Assert.DoesNotContain("unsupported", stale.Output, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            File.WriteAllBytes(changedPath, originalBytes);
         }
     }
 
@@ -574,150 +817,6 @@ public sealed class ReadFixtureSourceDriftTests
         Assert.Equal([Path.GetFullPath(canonicalPath)], Directory.GetFiles(workDir.Directory));
     }
 
-    [Theory]
-    [InlineData("measurement-encoder", "Fixtures/Reads/BrewMeasurementFixtureEncoder.cs")]
-    [InlineData("measurement-query", "Postgres/Reads/BrewMeasurementFixtureQueries.cs")]
-    public async Task Measurement_profile_loader_accepts_fresh_asset_and_refuses_unchanged_asset_after_source_drift(
-        string _,
-        string relativeSourcePath
-    )
-    {
-        using var mirror = new SourceMirror();
-        const string filter =
-            "FullyQualifiedName=BrewBotApp.Infrastructure.Tests.Postgres.BrewMeasurementReadFixtureProfileTests.Current_manifest_preserves_observed_drift_and_requires_explicit_inputs";
-
-        var fresh = await mirror.RunFilteredInfrastructureTest(filter);
-        Assert.Equal(0, fresh.ExitCode);
-        Assert.Contains("Total tests: 1", fresh.Output, StringComparison.Ordinal);
-        Assert.Contains("Passed: 1", fresh.Output, StringComparison.Ordinal);
-
-        var changedPath = Path.Combine(
-            mirror.SupportRoot,
-            relativeSourcePath.Replace('/', Path.DirectorySeparatorChar)
-        );
-        File.AppendAllText(changedPath, "\n// isolated behavioral stale-loader probe\n");
-
-        var stale = await mirror.RunFilteredInfrastructureTest(filter);
-        Assert.NotEqual(0, stale.ExitCode);
-        Assert.Contains("Total tests: 1", stale.Output, StringComparison.Ordinal);
-        Assert.Contains("Failed: 1", stale.Output, StringComparison.Ordinal);
-        Assert.Contains(
-            "The BrewMeasurement fixture snapshot is stale.",
-            stale.Output,
-            StringComparison.Ordinal
-        );
-        Assert.DoesNotContain("FileNotFoundException", stale.Output, StringComparison.Ordinal);
-        Assert.DoesNotContain("unsupported", stale.Output, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [Theory]
-    [InlineData("history-encoder", "Fixtures/Reads/InventoryHistoryFixtureEncoder.cs")]
-    [InlineData("history-query", "Postgres/Reads/InventoryHistoryFixtureQueries.cs")]
-    public async Task Inventory_history_profile_loader_accepts_fresh_asset_and_refuses_unchanged_asset_after_source_drift(
-        string _,
-        string relativeSourcePath
-    )
-    {
-        using var mirror = new SourceMirror();
-        const string filter =
-            "FullyQualifiedName=BrewBotApp.Infrastructure.Tests.Postgres.InventoryHistoryReadFixtureProfileTests.Current_manifest_preserves_observed_drift_and_requires_explicit_inputs";
-
-        var fresh = await mirror.RunFilteredInfrastructureTest(filter);
-        Assert.Equal(0, fresh.ExitCode);
-        Assert.Contains("Total tests: 1", fresh.Output, StringComparison.Ordinal);
-        Assert.Contains("Passed: 1", fresh.Output, StringComparison.Ordinal);
-
-        var changedPath = Path.Combine(
-            mirror.SupportRoot,
-            relativeSourcePath.Replace('/', Path.DirectorySeparatorChar)
-        );
-        File.AppendAllText(changedPath, "\n// isolated behavioral stale-loader probe\n");
-
-        var stale = await mirror.RunFilteredInfrastructureTest(filter);
-        Assert.NotEqual(0, stale.ExitCode);
-        Assert.Contains("Total tests: 1", stale.Output, StringComparison.Ordinal);
-        Assert.Contains("Failed: 1", stale.Output, StringComparison.Ordinal);
-        Assert.Contains(
-            "The InventoryHistory fixture snapshot is stale.",
-            stale.Output,
-            StringComparison.Ordinal
-        );
-        Assert.DoesNotContain("FileNotFoundException", stale.Output, StringComparison.Ordinal);
-        Assert.DoesNotContain("unsupported", stale.Output, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [Theory]
-    [InlineData("actual-encoder", "Fixtures/Reads/ActualResultFixtureEncoder.cs")]
-    [InlineData("actual-query", "Postgres/Reads/ActualResultFixtureQueries.cs")]
-    public async Task Actual_results_profile_loader_accepts_fresh_asset_and_refuses_unchanged_asset_after_source_drift(
-        string _,
-        string relativeSourcePath
-    )
-    {
-        using var mirror = new SourceMirror();
-        const string filter =
-            "FullyQualifiedName=BrewBotApp.Infrastructure.Tests.Postgres.ActualResultReadFixtureProfileTests.Current_manifest_preserves_observed_drift_and_requires_explicit_inputs";
-
-        var fresh = await mirror.RunFilteredInfrastructureTest(filter);
-        Assert.Equal(0, fresh.ExitCode);
-        Assert.Contains("Total tests: 1", fresh.Output, StringComparison.Ordinal);
-        Assert.Contains("Passed: 1", fresh.Output, StringComparison.Ordinal);
-
-        var changedPath = Path.Combine(
-            mirror.SupportRoot,
-            relativeSourcePath.Replace('/', Path.DirectorySeparatorChar)
-        );
-        File.AppendAllText(changedPath, "\n// isolated behavioral stale-loader probe\n");
-
-        var stale = await mirror.RunFilteredInfrastructureTest(filter);
-        Assert.NotEqual(0, stale.ExitCode);
-        Assert.Contains("Total tests: 1", stale.Output, StringComparison.Ordinal);
-        Assert.Contains("Failed: 1", stale.Output, StringComparison.Ordinal);
-        Assert.Contains(
-            "The ActualResult fixture snapshot is stale.",
-            stale.Output,
-            StringComparison.Ordinal
-        );
-        Assert.DoesNotContain("FileNotFoundException", stale.Output, StringComparison.Ordinal);
-        Assert.DoesNotContain("unsupported", stale.Output, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [Theory]
-    [InlineData("analysis-encoder", "Fixtures/Reads/SessionAnalysisFixtureEncoder.cs")]
-    [InlineData("analysis-query", "Postgres/Reads/SessionAnalysisFixtureQueries.cs")]
-    public async Task Session_analysis_profile_loader_accepts_fresh_asset_and_refuses_unchanged_asset_after_source_drift(
-        string _,
-        string relativeSourcePath
-    )
-    {
-        using var mirror = new SourceMirror();
-        const string filter =
-            "FullyQualifiedName=BrewBotApp.Infrastructure.Tests.Postgres.SessionAnalysisReadFixtureProfileTests.Checked_in_manifest_matches_generated_snapshot_and_fails_closed_when_stale";
-
-        var fresh = await mirror.RunFilteredInfrastructureTest(filter);
-        Assert.Equal(0, fresh.ExitCode);
-        Assert.Contains("Total tests: 1", fresh.Output, StringComparison.Ordinal);
-        Assert.Contains("Passed: 1", fresh.Output, StringComparison.Ordinal);
-
-        var changedPath = Path.Combine(
-            mirror.SupportRoot,
-            relativeSourcePath.Replace('/', Path.DirectorySeparatorChar)
-        );
-        File.AppendAllText(changedPath, "\n// isolated behavioral stale-loader probe\n");
-
-        var stale = await mirror.RunFilteredInfrastructureTest(filter);
-        Assert.NotEqual(0, stale.ExitCode);
-        Assert.Contains("Total tests: 1", stale.Output, StringComparison.Ordinal);
-        Assert.Contains("Failed: 1", stale.Output, StringComparison.Ordinal);
-        Assert.Contains(
-            "The SessionAnalysis fixture snapshot is stale.",
-            stale.Output,
-            StringComparison.Ordinal
-        );
-        Assert.DoesNotContain("FileNotFoundException", stale.Output, StringComparison.Ordinal);
-        Assert.DoesNotContain("unsupported", stale.Output, StringComparison.OrdinalIgnoreCase);
-    }
-
     private sealed class IsolatedWorkingDirectory : IDisposable
     {
         public IsolatedWorkingDirectory()
@@ -791,10 +890,101 @@ public sealed class ReadFixtureSourceDriftTests
         throw new InvalidOperationException("Repository root missing.");
     }
 
+    public sealed class SourceMirrorFixture : IDisposable
+    {
+        private readonly SourceMirror mirror = new();
+        private Process? worker;
+
+        public string Directory => this.mirror.Directory;
+        public string SupportRoot => this.mirror.SupportRoot;
+        public string MigrationsRoot => this.mirror.MigrationsRoot;
+
+        public Task<(int ExitCode, string Output)> GenerateViaWorkerAsync(
+            string target,
+            string profile
+        ) => this.SendWorkerCommandAsync($"generate\t{target}\t{profile}");
+
+        public Task<(int ExitCode, string Output)> VerifyProfileViaWorkerAsync(string profile) =>
+            this.SendWorkerCommandAsync($"verify\t{profile}");
+
+        private async Task<(int ExitCode, string Output)> SendWorkerCommandAsync(string command)
+        {
+            var process = this.EnsureWorkerStarted();
+            await process.StandardInput.WriteLineAsync(command);
+            await process.StandardInput.FlushAsync();
+
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var response = await process.StandardOutput.ReadLineAsync(deadline.Token);
+            if (response is null)
+            {
+                var stderr = await process.StandardError.ReadToEndAsync(deadline.Token);
+                throw new InvalidOperationException($"Drift worker exited unexpectedly: {stderr}");
+            }
+
+            var parts = response.Split('\t', 3);
+            if (parts.Length < 3 || parts[0] != "RESULT")
+            {
+                throw new InvalidOperationException(
+                    $"Unexpected drift worker response: {response}"
+                );
+            }
+
+            return (
+                int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture),
+                parts[2]
+            );
+        }
+
+        private Process EnsureWorkerStarted()
+        {
+            if (this.worker is not null && !this.worker.HasExited)
+            {
+                return this.worker;
+            }
+
+            this.worker = this.mirror.StartDriftWorker();
+            return this.worker;
+        }
+
+        public void Dispose()
+        {
+            if (this.worker is not null)
+            {
+                try
+                {
+                    if (!this.worker.HasExited)
+                    {
+                        this.worker.StandardInput.WriteLine("quit");
+                        this.worker.StandardInput.Flush();
+                        if (!this.worker.WaitForExit(3000))
+                        {
+                            this.worker.Kill(entireProcessTree: true);
+                            this.worker.WaitForExit(3000);
+                        }
+                    }
+                }
+                catch
+                {
+                    if (!this.worker.HasExited)
+                    {
+                        this.worker.Kill(entireProcessTree: true);
+                        this.worker.WaitForExit(3000);
+                    }
+                }
+                finally
+                {
+                    this.worker.Dispose();
+                    this.worker = null;
+                }
+            }
+
+            this.mirror.Dispose();
+        }
+    }
+
     private sealed class SourceMirror : IDisposable
     {
         private readonly string executable;
-        private readonly string testAssembly;
 
         public SourceMirror()
         {
@@ -828,9 +1018,8 @@ public sealed class ReadFixtureSourceDriftTests
                 this.MigrationsRoot
             );
             var binaryRoot = Path.Combine(this.SupportRoot, "bin");
-            CopyDirectory(AppContext.BaseDirectory, binaryRoot);
+            CopyBinaryDirectory(AppContext.BaseDirectory, binaryRoot);
             this.executable = Path.Combine(binaryRoot, "BrewBotApp.TestSupport.dll");
-            this.testAssembly = Path.Combine(binaryRoot, "BrewBotApp.Infrastructure.Tests.dll");
         }
 
         public string Directory { get; }
@@ -855,28 +1044,21 @@ public sealed class ReadFixtureSourceDriftTests
             return await RunDotnetAsync(start, TimeSpan.FromSeconds(30), "pure manifest generator");
         }
 
-        public async Task<(int ExitCode, string Output)> RunFilteredInfrastructureTest(
-            string filter
-        )
+        public Process StartDriftWorker()
         {
-            var resultsDirectory = Path.Combine(this.Directory, "test-results");
             var start = new ProcessStartInfo("dotnet")
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,
+                RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 WorkingDirectory = this.Directory,
             };
-            start.ArgumentList.Add("test");
-            start.ArgumentList.Add(this.testAssembly);
-            start.ArgumentList.Add("--filter");
-            start.ArgumentList.Add(filter);
-            start.ArgumentList.Add("--results-directory");
-            start.ArgumentList.Add(resultsDirectory);
-            start.ArgumentList.Add("--logger");
-            start.ArgumentList.Add("console;verbosity=normal");
-            return await RunDotnetAsync(start, TimeSpan.FromSeconds(60), "filtered test host");
+            start.ArgumentList.Add(this.executable);
+            start.ArgumentList.Add("drift-worker");
+            return Process.Start(start)
+                ?? throw new InvalidOperationException("Could not start drift worker.");
         }
 
         private static async Task<(int ExitCode, string Output)> RunDotnetAsync(
@@ -940,6 +1122,42 @@ public sealed class ReadFixtureSourceDriftTests
             }
             System.IO.Directory.Delete(actual, recursive: true);
         }
+
+        private static void CopyBinaryDirectory(string source, string destination)
+        {
+            System.IO.Directory.CreateDirectory(destination);
+            foreach (var file in System.IO.Directory.EnumerateFiles(source))
+            {
+                var targetFile = Path.Combine(destination, Path.GetFileName(file));
+                if (!TryCreateHardLink(targetFile, file))
+                {
+                    File.Copy(file, targetFile);
+                }
+            }
+
+            foreach (var directory in System.IO.Directory.EnumerateDirectories(source))
+            {
+                var name = Path.GetFileName(directory);
+                if (string.Equals(name, ".artifacts", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                CopyBinaryDirectory(directory, Path.Combine(destination, name));
+            }
+        }
+
+        private static bool TryCreateHardLink(string newFilePath, string existingFilePath) =>
+            OperatingSystem.IsWindows()
+            && CreateHardLink(newFilePath, existingFilePath, IntPtr.Zero);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool CreateHardLink(
+            string lpFileName,
+            string lpExistingFileName,
+            IntPtr lpSecurityAttributes
+        );
 
         private static void CopyDirectory(string source, string destination)
         {
