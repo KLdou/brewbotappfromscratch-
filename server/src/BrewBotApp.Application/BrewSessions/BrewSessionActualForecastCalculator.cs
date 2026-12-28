@@ -132,7 +132,7 @@ public static class BrewSessionActualForecastCalculator
         var hasRelevantHops = false;
         var isBitternessIncomplete = false;
         var allUsagesAreColdSideHops = source.Usages.Count > 0;
-        var hasSkippedFermentableMass = false;
+        var hasUnknownExtractContribution = false;
 
         foreach (var usage in source.Usages)
         {
@@ -146,16 +146,6 @@ public static class BrewSessionActualForecastCalculator
             )
             {
                 allUsagesAreColdSideHops = false;
-                var massG = TryResolveMassG(usage);
-                if (!massG.HasValue || massG.Value <= 0m)
-                {
-                    hasSkippedFermentableMass = true;
-                    AddUniqueId(excludedIds, excludedIdSet, usage.UsageId);
-                    continue;
-                }
-
-                var effectiveCanonicalId =
-                    usage.CurrentCanonicalIngredientId ?? usage.CanonicalAtUseId;
 
                 // Observed lot extract + basis are a pair; never mix basis from another source.
                 decimal? extract;
@@ -174,6 +164,24 @@ public static class BrewSessionActualForecastCalculator
                 }
 
                 var extractBasisEnum = MapExtractBasis(extractBasisRaw);
+
+                var massG = TryResolveMassG(usage);
+                if (!massG.HasValue || massG.Value <= 0m)
+                {
+                    // A verified 0% AsIs pair contributes 0 g extract regardless of positive density.
+                    var isVerifiedZeroExtract =
+                        extract == 0m && extractBasisEnum == ExtractBasis.AsIs;
+                    if (!isVerifiedZeroExtract)
+                    {
+                        hasUnknownExtractContribution = true;
+                    }
+
+                    AddUniqueId(excludedIds, excludedIdSet, usage.UsageId);
+                    continue;
+                }
+
+                var effectiveCanonicalId =
+                    usage.CurrentCanonicalIngredientId ?? usage.CanonicalAtUseId;
 
                 // DryBasis needs moisture: prefer known lot moisture (including 0), otherwise
                 // use applicable reference moisture with provenance; never assume zero moisture.
@@ -474,7 +482,9 @@ public static class BrewSessionActualForecastCalculator
             diagnostics.Add("MashExtractionRequiresKettleLossForFermenterVolume");
         }
 
-        var summaryVolumeMl = predictedIntoFermenterMl ?? normalizedTargetIntoFermenterMl;
+        var summaryVolumeMl = hasUnknownExtractContribution
+            ? normalizedTargetIntoFermenterMl
+            : predictedIntoFermenterMl ?? normalizedTargetIntoFermenterMl;
         decimal? predictedFgSg = null;
         decimal? predictedFgBrix = null;
         decimal? predictedAbv = null;
@@ -485,6 +495,21 @@ public static class BrewSessionActualForecastCalculator
         {
             if (!isMashExtractionMissingLoss && summaryVolumeMl is > 0m)
             {
+                if (hasUnknownExtractContribution && hasRelevantHops)
+                {
+                    assumptions.Add(
+                        new BrewSessionForecastAssumption(
+                            "BitternessVolumeMl",
+                            string.Create(
+                                CultureInfo.InvariantCulture,
+                                $"{summaryVolumeMl.Value:0.######} ml"
+                            ),
+                            "BrewPlanSnapshot",
+                            "Used normalized plan target volume because fermentable extract contribution is incomplete."
+                        )
+                    );
+                }
+
                 var effectiveAttenuation =
                     query.YeastApparentAttenuationPercent ?? source.YeastApparentAttenuationPercent;
                 var recordedAttenuationAssumption = effectiveAttenuation.HasValue;
@@ -510,7 +535,7 @@ public static class BrewSessionActualForecastCalculator
                         KettleLossMl: kettleLossMl,
                         BoilGravitySg: resolvedInputs.BoilGravitySg,
                         BoilGravityBrix: resolvedInputs.BoilGravityBrix,
-                        PreBoilVolumeMl: hasSkippedFermentableMass
+                        PreBoilVolumeMl: hasUnknownExtractContribution
                             ? null
                             : resolvedInputs.PreBoilVolumeMl,
                         YeastApparentAttenuationPercent: effectiveAttenuation,
@@ -557,7 +582,7 @@ public static class BrewSessionActualForecastCalculator
                         );
 
                         var hasCalculatedOriginalGravity =
-                            !hasSkippedFermentableMass
+                            !hasUnknownExtractContribution
                             && summaryData.OriginalGravity?.OriginalGravitySg.Status
                                 == MetricStatus.Calculated;
                         if (
