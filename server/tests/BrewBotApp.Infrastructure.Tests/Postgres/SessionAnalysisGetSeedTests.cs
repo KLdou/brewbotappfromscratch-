@@ -195,17 +195,23 @@ public sealed class SessionAnalysisGetSeedTests
             );
         }
 
-        // Existing base profile identities must contain the legacy event's exact FK targets.
-        var baseUsageIds = BrewSessionDetailFixtureData
-            .CreateUsages()
-            .Select(u => u.Id)
-            .ToHashSet();
-        var baseOperationIds = BrewSessionDetailFixtureData
-            .CreateOperations()
-            .Select(o => o.Id)
-            .ToHashSet();
-        Assert.Contains(SessionAnalysisFixtureIds.ExistingCorrectedUsage, baseUsageIds);
-        Assert.Contains(SessionAnalysisFixtureIds.ExistingCorrectUsageOperation, baseOperationIds);
+        // Existing base profile composite identities must contain the legacy event's exact FK targets.
+        var baseKeys = CreateBaseFkKeys();
+        Assert.Contains(
+            new UsageKey(
+                ReadFixtureIds.OwnerA,
+                BrewPlanFixtureIds.Session1,
+                SessionAnalysisFixtureIds.ExistingCorrectedUsage
+            ),
+            baseKeys.Usages.Keys
+        );
+        Assert.Contains(
+            new OperationKey(
+                ReadFixtureIds.OwnerA,
+                SessionAnalysisFixtureIds.ExistingCorrectUsageOperation
+            ),
+            baseKeys.Operations
+        );
 
         var legacyEventCmd = Assert.Single(eventCmds, c => GetParamValue(c, "metadata") is DBNull);
         Assert.Equal(
@@ -221,8 +227,8 @@ public sealed class SessionAnalysisGetSeedTests
             (Guid)GetParamValue(legacyEventCmd, "operation_id")!
         );
 
-        // Verify every command's actual FK identities against preceding rows (and base profile).
-        ValidateSessionAnalysisBatchFkOrder(commands, baseUsageIds, baseOperationIds);
+        // Verify every command's actual composite FK identities and restore predicate against preceding rows (and base profile).
+        ValidateSessionAnalysisBatchFkOrder(commands, baseKeys);
 
         // No DDL / migration statements inside seed batch
         Assert.All(
@@ -248,17 +254,10 @@ public sealed class SessionAnalysisGetSeedTests
         var seed = new SessionAnalysisGetSeed();
         using var batch = seed.CreateSessionAnalysisBatch();
         var original = batch.BatchCommands.Cast<Npgsql.NpgsqlBatchCommand>().ToList();
-        var baseUsageIds = BrewSessionDetailFixtureData
-            .CreateUsages()
-            .Select(u => u.Id)
-            .ToHashSet();
-        var baseOperationIds = BrewSessionDetailFixtureData
-            .CreateOperations()
-            .Select(o => o.Id)
-            .ToHashSet();
+        var baseKeys = CreateBaseFkKeys();
 
         // Baseline valid batch passes unchanged.
-        ValidateSessionAnalysisBatchFkOrder(original, baseUsageIds, baseOperationIds);
+        ValidateSessionAnalysisBatchFkOrder(original, baseKeys);
         var p = ExtractExtensionBatchParts(original);
 
         // 1. V1 event before its usage (after both operations).
@@ -274,7 +273,7 @@ public sealed class SessionAnalysisGetSeedTests
             p.Restore,
         ];
         var v1UsageEx = Assert.Throws<InvalidOperationException>(() =>
-            ValidateSessionAnalysisBatchFkOrder(v1BeforeUsage, baseUsageIds, baseOperationIds)
+            ValidateSessionAnalysisBatchFkOrder(v1BeforeUsage, baseKeys)
         );
         Assert.Contains("brew_event.usage_id", v1UsageEx.Message, StringComparison.Ordinal);
 
@@ -291,7 +290,7 @@ public sealed class SessionAnalysisGetSeedTests
             p.V1Event,
         ];
         var rev2RestoreEx = Assert.Throws<InvalidOperationException>(() =>
-            ValidateSessionAnalysisBatchFkOrder(rev2AfterRestore, baseUsageIds, baseOperationIds)
+            ValidateSessionAnalysisBatchFkOrder(rev2AfterRestore, baseKeys)
         );
         Assert.Contains(
             "brew_ingredient_usage.current_revision_id",
@@ -312,7 +311,7 @@ public sealed class SessionAnalysisGetSeedTests
             p.V1Event,
         ];
         var rev2OpEx = Assert.Throws<InvalidOperationException>(() =>
-            ValidateSessionAnalysisBatchFkOrder(rev2BeforeOwnOp, baseUsageIds, baseOperationIds)
+            ValidateSessionAnalysisBatchFkOrder(rev2BeforeOwnOp, baseKeys)
         );
         Assert.Contains(
             "brew_usage_revision.operation_id",
@@ -333,13 +332,16 @@ public sealed class SessionAnalysisGetSeedTests
             p.Restore,
         ];
         var v1OpEx = Assert.Throws<InvalidOperationException>(() =>
-            ValidateSessionAnalysisBatchFkOrder(v1BeforeOwnOp, baseUsageIds, baseOperationIds)
+            ValidateSessionAnalysisBatchFkOrder(v1BeforeOwnOp, baseKeys)
         );
         Assert.Contains("brew_event.operation_id", v1OpEx.Message, StringComparison.Ordinal);
 
-        // 4. Legacy event fails explicitly when base usage or operation ID is absent.
+        // 4. Legacy event fails explicitly when base usage or operation key is absent.
         var missingBaseUsageEx = Assert.Throws<InvalidOperationException>(() =>
-            ValidateSessionAnalysisBatchFkOrder(original, new HashSet<Guid>(), baseOperationIds)
+            ValidateSessionAnalysisBatchFkOrder(
+                original,
+                new BaseFkKeys(new Dictionary<UsageKey, Guid?>(), baseKeys.Operations)
+            )
         );
         Assert.Contains(
             "brew_event.usage_id",
@@ -353,7 +355,10 @@ public sealed class SessionAnalysisGetSeedTests
         );
 
         var missingBaseOpEx = Assert.Throws<InvalidOperationException>(() =>
-            ValidateSessionAnalysisBatchFkOrder(original, baseUsageIds, new HashSet<Guid>())
+            ValidateSessionAnalysisBatchFkOrder(
+                original,
+                new BaseFkKeys(baseKeys.Usages, new HashSet<OperationKey>())
+            )
         );
         Assert.Contains(
             "brew_event.operation_id",
@@ -373,44 +378,162 @@ public sealed class SessionAnalysisGetSeedTests
         var seed = new SessionAnalysisGetSeed();
         using var batch = seed.CreateSessionAnalysisBatch();
         var original = batch.BatchCommands.Cast<Npgsql.NpgsqlBatchCommand>().ToList();
-        var baseUsageIds = BrewSessionDetailFixtureData
-            .CreateUsages()
-            .Select(u => u.Id)
-            .ToHashSet();
-        var baseOperationIds = BrewSessionDetailFixtureData
-            .CreateOperations()
-            .Select(o => o.Id)
-            .ToHashSet();
+        var baseKeys = CreateBaseFkKeys();
 
         var p = ExtractExtensionBatchParts(original);
 
         // Swapped independent operations.
         ValidateSessionAnalysisBatchFkOrder(
             [.. p.Prefix, p.Op2, p.Op1, p.Usage, p.Rev1, p.Rev2, p.Restore, p.V1Event],
-            baseUsageIds,
-            baseOperationIds
+            baseKeys
         );
 
         // Usage interleaved between operations.
         ValidateSessionAnalysisBatchFkOrder(
             [.. p.Prefix, p.Op1, p.Usage, p.Op2, p.Rev1, p.Rev2, p.Restore, p.V1Event],
-            baseUsageIds,
-            baseOperationIds
+            baseKeys
         );
 
         // rev1 emitted before op2 (every FK satisfied).
         ValidateSessionAnalysisBatchFkOrder(
             [.. p.Prefix, p.Op1, p.Usage, p.Rev1, p.Op2, p.Rev2, p.Restore, p.V1Event],
-            baseUsageIds,
-            baseOperationIds
+            baseKeys
         );
 
         // V1 event before revisions with swapped operations.
         ValidateSessionAnalysisBatchFkOrder(
             [.. p.Prefix, p.Op2, p.Op1, p.Usage, p.V1Event, p.Rev1, p.Rev2, p.Restore],
-            baseUsageIds,
-            baseOperationIds
+            baseKeys
         );
+    }
+
+    [Fact]
+    public void Seed_batch_fk_order_validator_rejects_composite_fk_mismatches_on_sibling_session_and_wrong_owner()
+    {
+        var seed = new SessionAnalysisGetSeed();
+        using var batch = seed.CreateSessionAnalysisBatch();
+        var original = batch.BatchCommands.Cast<Npgsql.NpgsqlBatchCommand>().ToList();
+        var baseKeys = CreateBaseFkKeys();
+
+        // 1. Legacy event keeps ExistingCorrectedUsage + ExistingCorrectUsageOperation, but switches
+        // brew_session_id to real sibling Session2 of the same OwnerA.
+        var legacyIdx = original.FindIndex(c =>
+            c.CommandText.StartsWith("INSERT INTO brew.brew_event (", StringComparison.Ordinal)
+            && GetParamValue(c, "metadata") is DBNull
+        );
+        Assert.True(legacyIdx >= 0);
+        var siblingSessionBatch = new List<Npgsql.NpgsqlBatchCommand>(original);
+        siblingSessionBatch[legacyIdx] = CloneCommandWithOverrides(
+            original[legacyIdx],
+            ("brew_session_id", BrewPlanFixtureIds.Session2)
+        );
+        var siblingEx = Assert.Throws<InvalidOperationException>(() =>
+            ValidateSessionAnalysisBatchFkOrder(siblingSessionBatch, baseKeys)
+        );
+        Assert.Contains("brew_event.usage_id", siblingEx.Message, StringComparison.Ordinal);
+
+        // 2. Domain operation inserted under wrong owner (OwnerB) while Rev2/V1Event belong to OwnerA.
+        var parts = ExtractExtensionBatchParts(original);
+        var op2Idx = original.IndexOf(parts.Op2);
+        Assert.True(op2Idx >= 0);
+        var wrongOwnerOpBatch = new List<Npgsql.NpgsqlBatchCommand>(original);
+        wrongOwnerOpBatch[op2Idx] = CloneCommandWithOverrides(
+            parts.Op2,
+            ("user_id", ReadFixtureIds.OwnerB)
+        );
+        var wrongOwnerOpEx = Assert.Throws<InvalidOperationException>(() =>
+            ValidateSessionAnalysisBatchFkOrder(wrongOwnerOpBatch, baseKeys)
+        );
+        Assert.Contains(
+            "brew_usage_revision.operation_id",
+            wrongOwnerOpEx.Message,
+            StringComparison.Ordinal
+        );
+
+        // 3. Legacy event under wrong owner (OwnerB) referencing OwnerA's base operation.
+        var wrongOwnerEventBatch = new List<Npgsql.NpgsqlBatchCommand>(original);
+        wrongOwnerEventBatch[legacyIdx] = CloneCommandWithOverrides(
+            original[legacyIdx],
+            ("user_id", ReadFixtureIds.OwnerB)
+        );
+        var wrongOwnerEventEx = Assert.Throws<InvalidOperationException>(() =>
+            ValidateSessionAnalysisBatchFkOrder(wrongOwnerEventBatch, baseKeys)
+        );
+        Assert.Contains(
+            "brew_event.operation_id",
+            wrongOwnerEventEx.Message,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public void Seed_batch_fk_order_validator_rejects_restore_update_predicate_mismatch_and_repeated_restore()
+    {
+        var seed = new SessionAnalysisGetSeed();
+        using var batch = seed.CreateSessionAnalysisBatch();
+        var original = batch.BatchCommands.Cast<Npgsql.NpgsqlBatchCommand>().ToList();
+        var baseKeys = CreateBaseFkKeys();
+
+        var restoreIdx = original.FindIndex(c =>
+            c.CommandText.StartsWith(
+                "UPDATE brew.brew_ingredient_usage SET current_revision_id",
+                StringComparison.Ordinal
+            )
+        );
+        Assert.True(restoreIdx >= 0);
+
+        // 1. All inserts valid; change ONLY UPDATE brew_session_id to sibling Session2.
+        var wrongSessionRestoreBatch = new List<Npgsql.NpgsqlBatchCommand>(original);
+        wrongSessionRestoreBatch[restoreIdx] = CloneCommandWithOverrides(
+            original[restoreIdx],
+            ("brew_session_id", BrewPlanFixtureIds.Session2)
+        );
+        var wrongSessionEx = Assert.Throws<InvalidOperationException>(() =>
+            ValidateSessionAnalysisBatchFkOrder(wrongSessionRestoreBatch, baseKeys)
+        );
+        Assert.Contains(
+            "brew_ingredient_usage.restore_predicate",
+            wrongSessionEx.Message,
+            StringComparison.Ordinal
+        );
+
+        // 2. Repeated restore UPDATE on an already non-null current_revision_id pointer must fail.
+        var repeatedRestoreBatch = new List<Npgsql.NpgsqlBatchCommand>(original);
+        repeatedRestoreBatch.Insert(
+            restoreIdx + 1,
+            CloneCommandWithOverrides(original[restoreIdx])
+        );
+        var repeatedEx = Assert.Throws<InvalidOperationException>(() =>
+            ValidateSessionAnalysisBatchFkOrder(repeatedRestoreBatch, baseKeys)
+        );
+        Assert.Contains(
+            "brew_ingredient_usage.restore_predicate",
+            repeatedEx.Message,
+            StringComparison.Ordinal
+        );
+    }
+
+    private static Npgsql.NpgsqlBatchCommand CloneCommandWithOverrides(
+        Npgsql.NpgsqlBatchCommand source,
+        params (string Name, object Value)[] overrides
+    )
+    {
+        var overrideMap = overrides.ToDictionary(o => o.Name, o => o.Value, StringComparer.Ordinal);
+        var clone = new Npgsql.NpgsqlBatchCommand(source.CommandText);
+        foreach (var param in source.Parameters.Cast<Npgsql.NpgsqlParameter>())
+        {
+            var value = overrideMap.TryGetValue(param.ParameterName, out var replacement)
+                ? replacement
+                : param.Value;
+            clone.Parameters.Add(
+                new Npgsql.NpgsqlParameter(param.ParameterName, param.NpgsqlDbType)
+                {
+                    Value = value,
+                }
+            );
+        }
+
+        return clone;
     }
 
     private sealed record ExtensionBatchParts(
@@ -514,17 +637,42 @@ public sealed class SessionAnalysisGetSeedTests
     private static object? GetParamValue(Npgsql.NpgsqlBatchCommand cmd, string name) =>
         cmd.Parameters.Cast<Npgsql.NpgsqlParameter>().Single(p => p.ParameterName == name).Value;
 
+    private readonly record struct OperationKey(Guid UserId, Guid OperationId);
+
+    private readonly record struct UsageKey(Guid UserId, Guid BrewSessionId, Guid UsageId);
+
+    private readonly record struct UsageRevisionFkKey(Guid UserId, Guid UsageId, Guid RevisionId);
+
+    private sealed record BaseFkKeys(
+        IReadOnlyDictionary<UsageKey, Guid?> Usages,
+        IReadOnlySet<OperationKey> Operations
+    );
+
+    private static BaseFkKeys CreateBaseFkKeys()
+    {
+        var usages = BrewSessionDetailFixtureData
+            .CreateUsages()
+            .ToDictionary(
+                u => new UsageKey(u.UserId, u.BrewSessionId, u.Id),
+                u => u.CurrentRevisionId
+            );
+        var operations = BrewSessionDetailFixtureData
+            .CreateOperations()
+            .Select(o => new OperationKey(o.UserId, o.Id))
+            .ToHashSet();
+        return new BaseFkKeys(usages, operations);
+    }
+
     private static void ValidateSessionAnalysisBatchFkOrder(
         IReadOnlyList<Npgsql.NpgsqlBatchCommand> commands,
-        IReadOnlySet<Guid> baseUsageIds,
-        IReadOnlySet<Guid> baseOperationIds
+        BaseFkKeys baseKeys
     )
     {
         var seenDocs = new HashSet<Guid>();
         var seenDocVersions = new Dictionary<Guid, Guid>();
-        var seenOps = new HashSet<Guid>(baseOperationIds);
-        var seenUsages = new HashSet<Guid>(baseUsageIds);
-        var seenUsageRevisions = new Dictionary<Guid, Guid>();
+        var seenOps = new HashSet<OperationKey>(baseKeys.Operations);
+        var seenUsages = new Dictionary<UsageKey, Guid?>(baseKeys.Usages);
+        var seenUsageRevisions = new HashSet<UsageRevisionFkKey>();
 
         foreach (var cmd in commands)
         {
@@ -601,12 +749,16 @@ public sealed class SessionAnalysisGetSeedTests
                 sql.StartsWith("INSERT INTO brew.domain_operation (", StringComparison.Ordinal)
             )
             {
-                seenOps.Add((Guid)GetParamValue(cmd, "id")!);
+                var userId = (Guid)GetParamValue(cmd, "user_id")!;
+                var opId = (Guid)GetParamValue(cmd, "id")!;
+                seenOps.Add(new OperationKey(userId, opId));
             }
             else if (
                 sql.StartsWith("INSERT INTO brew.brew_ingredient_usage (", StringComparison.Ordinal)
             )
             {
+                var userId = (Guid)GetParamValue(cmd, "user_id")!;
+                var sessionId = (Guid)GetParamValue(cmd, "brew_session_id")!;
                 var usageId = (Guid)GetParamValue(cmd, "id")!;
                 if (GetParamValue(cmd, "current_revision_id") is not DBNull)
                 {
@@ -615,30 +767,32 @@ public sealed class SessionAnalysisGetSeedTests
                     );
                 }
 
-                seenUsages.Add(usageId);
+                seenUsages[new UsageKey(userId, sessionId, usageId)] = null;
             }
             else if (
                 sql.StartsWith("INSERT INTO brew.brew_usage_revision (", StringComparison.Ordinal)
             )
             {
                 var revId = (Guid)GetParamValue(cmd, "id")!;
+                var userId = (Guid)GetParamValue(cmd, "user_id")!;
+                var sessionId = (Guid)GetParamValue(cmd, "brew_session_id")!;
                 var usageId = (Guid)GetParamValue(cmd, "usage_id")!;
                 var opId = (Guid)GetParamValue(cmd, "operation_id")!;
-                if (!seenUsages.Contains(usageId))
+                if (!seenUsages.ContainsKey(new UsageKey(userId, sessionId, usageId)))
                 {
                     throw new InvalidOperationException(
-                        $"FK violation [brew_usage_revision.usage_id] revision={revId} usage={usageId}."
+                        $"FK violation [brew_usage_revision.usage_id] revision={revId} user={userId} session={sessionId} usage={usageId}."
                     );
                 }
 
-                if (!seenOps.Contains(opId))
+                if (!seenOps.Contains(new OperationKey(userId, opId)))
                 {
                     throw new InvalidOperationException(
-                        $"FK violation [brew_usage_revision.operation_id] revision={revId} operation={opId}."
+                        $"FK violation [brew_usage_revision.operation_id] revision={revId} user={userId} operation={opId}."
                     );
                 }
 
-                seenUsageRevisions[revId] = usageId;
+                seenUsageRevisions.Add(new UsageRevisionFkKey(userId, usageId, revId));
             }
             else if (
                 sql.StartsWith(
@@ -647,40 +801,55 @@ public sealed class SessionAnalysisGetSeedTests
                 )
             )
             {
+                var userId = (Guid)GetParamValue(cmd, "user_id")!;
+                var sessionId = (Guid)GetParamValue(cmd, "brew_session_id")!;
                 var usageId = (Guid)GetParamValue(cmd, "id")!;
                 var targetRevId = (Guid)GetParamValue(cmd, "current_revision_id")!;
-                if (!seenUsages.Contains(usageId))
+                var usageKey = new UsageKey(userId, sessionId, usageId);
+                var matchedCount =
+                    seenUsages.TryGetValue(usageKey, out var currentRevId) && currentRevId is null
+                        ? 1
+                        : 0;
+                if (matchedCount != 1)
                 {
                     throw new InvalidOperationException(
-                        $"FK violation [brew_ingredient_usage.id] restore usage={usageId}."
+                        $"Restore predicate violation [brew_ingredient_usage.restore_predicate] expected 1 row with current_revision_id IS NULL, matched {matchedCount} for user={userId} session={sessionId} usage={usageId}."
                     );
                 }
 
                 if (
-                    !seenUsageRevisions.TryGetValue(targetRevId, out var ownerUsageId)
-                    || ownerUsageId != usageId
+                    !seenUsageRevisions.Contains(
+                        new UsageRevisionFkKey(userId, usageId, targetRevId)
+                    )
                 )
                 {
                     throw new InvalidOperationException(
-                        $"FK violation [brew_ingredient_usage.current_revision_id] usage={usageId} revision={targetRevId}."
+                        $"FK violation [brew_ingredient_usage.current_revision_id] user={userId} usage={usageId} revision={targetRevId}."
                     );
                 }
+
+                seenUsages[usageKey] = targetRevId;
             }
             else if (sql.StartsWith("INSERT INTO brew.brew_event (", StringComparison.Ordinal))
             {
                 var eventId = (Guid)GetParamValue(cmd, "id")!;
+                var userId = (Guid)GetParamValue(cmd, "user_id")!;
+                var sessionId = (Guid)GetParamValue(cmd, "brew_session_id")!;
                 var opId = (Guid)GetParamValue(cmd, "operation_id")!;
-                if (!seenOps.Contains(opId))
+                if (!seenOps.Contains(new OperationKey(userId, opId)))
                 {
                     throw new InvalidOperationException(
-                        $"FK violation [brew_event.operation_id] event={eventId} operation={opId}."
+                        $"FK violation [brew_event.operation_id] event={eventId} user={userId} operation={opId}."
                     );
                 }
 
-                if (GetParamValue(cmd, "usage_id") is Guid usageId && !seenUsages.Contains(usageId))
+                if (
+                    GetParamValue(cmd, "usage_id") is Guid usageId
+                    && !seenUsages.ContainsKey(new UsageKey(userId, sessionId, usageId))
+                )
                 {
                     throw new InvalidOperationException(
-                        $"FK violation [brew_event.usage_id] event={eventId} usage={usageId}."
+                        $"FK violation [brew_event.usage_id] event={eventId} user={userId} session={sessionId} usage={usageId}."
                     );
                 }
             }
