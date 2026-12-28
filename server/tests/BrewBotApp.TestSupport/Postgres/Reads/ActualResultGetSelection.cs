@@ -15,6 +15,8 @@ public sealed class ActualResultGetSelection : IActualResultGetSelection
     private readonly Action<string>? beforeReplaceHook;
     private readonly Action<string>? beforeRecoverySaveHook;
 
+    internal Action<string>? AfterReplaceBeforeCleanupHook { get; init; }
+
     public ActualResultGetSelection(
         ActualResultGetPaths paths,
         IActualResultGetReader reader,
@@ -250,29 +252,17 @@ public sealed class ActualResultGetSelection : IActualResultGetSelection
             "BackupChangedBeforeReplace"
         );
 
-        await this.PublishGuardedAsync(
-            this.paths.ActiveSettingsPathA,
-            targetB.FileBytes,
-            expectedCurrentSha256: sourceA.FileSha256,
-            requireAbsent: false,
+        await this.ReplaceActiveAndAdvancePhaseAsync(
             operation,
-            "replace-a",
-            "SourceChangedBeforeReplace",
+            targetBytes: targetB.FileBytes,
+            targetBytesSha: targetB.FileSha256,
+            sourceASha: sourceA.FileSha256,
+            expectedBSha: targetB.FileSha256,
+            expectedRSha: verifiedR.FileSha256,
+            oldGeneration: sourceA.RegistryEntry.Generation,
+            newGeneration: targetB.RegistryEntry.Generation,
+            verifyingPhase: ActualResultGetRecovery.PhaseActivateVerifyingA,
             cancellationToken
-        );
-
-        ActualResultGetRecovery.Save(
-            this.paths.RecoveryStatePath,
-            new ActualResultGetRecoveryState(
-                ActualResultGetCommands.SelectCommand,
-                ActualResultGetRecovery.PhaseActivateVerifyingA,
-                sourceA.FileSha256,
-                targetB.FileSha256,
-                verifiedR.FileSha256,
-                sourceA.RegistryEntry.Generation,
-                targetB.RegistryEntry.Generation,
-                DateTimeOffset.UtcNow
-            )
         );
 
         await this.VerifyAndRestoreAfterReplaceAsync(
@@ -566,29 +556,17 @@ public sealed class ActualResultGetSelection : IActualResultGetSelection
             "TargetChangedBeforeReplace"
         );
 
-        await this.PublishGuardedAsync(
-            this.paths.ActiveSettingsPathA,
-            verifiedR.FileBytes,
-            expectedCurrentSha256: targetBSha,
-            requireAbsent: false,
+        await this.ReplaceActiveAndAdvancePhaseAsync(
             operation,
-            "replace-a",
-            "SourceChangedBeforeReplace",
+            targetBytes: verifiedR.FileBytes,
+            targetBytesSha: verifiedR.FileSha256,
+            sourceASha: targetBSha,
+            expectedBSha: targetBSha,
+            expectedRSha: verifiedR.FileSha256,
+            oldGeneration: verifiedR.RegistryEntry.Generation,
+            newGeneration: targetBEntry.Generation,
+            verifyingPhase: ActualResultGetRecovery.PhaseRollbackVerifyingA,
             cancellationToken
-        );
-
-        ActualResultGetRecovery.Save(
-            this.paths.RecoveryStatePath,
-            new ActualResultGetRecoveryState(
-                ActualResultGetCommands.SelectCommand,
-                ActualResultGetRecovery.PhaseRollbackVerifyingA,
-                targetBSha,
-                targetBSha,
-                verifiedR.FileSha256,
-                verifiedR.RegistryEntry.Generation,
-                targetBEntry.Generation,
-                DateTimeOffset.UtcNow
-            )
         );
 
         await this.VerifyAndRestoreAfterReplaceAsync(
@@ -613,6 +591,142 @@ public sealed class ActualResultGetSelection : IActualResultGetSelection
             AlreadyInDesiredState: false,
             TargetBAvailabilityVerified: targetBAvailable
         );
+    }
+
+    private async Task ReplaceActiveAndAdvancePhaseAsync(
+        string operation,
+        byte[] targetBytes,
+        string targetBytesSha,
+        string sourceASha,
+        string expectedBSha,
+        string expectedRSha,
+        string oldGeneration,
+        string newGeneration,
+        string verifyingPhase,
+        CancellationToken cancellationToken
+    )
+    {
+        var replaceCompleted = false;
+        try
+        {
+            await this.PublishGuardedAsync(
+                this.paths.ActiveSettingsPathA,
+                targetBytes,
+                expectedCurrentSha256: sourceASha,
+                requireAbsent: false,
+                operation,
+                "replace-a",
+                "SourceChangedBeforeReplace",
+                cancellationToken
+            );
+            replaceCompleted = true;
+
+            this.beforeRecoverySaveHook?.Invoke(verifyingPhase);
+            ActualResultGetRecovery.Save(
+                this.paths.RecoveryStatePath,
+                new ActualResultGetRecoveryState(
+                    ActualResultGetCommands.SelectCommand,
+                    verifyingPhase,
+                    sourceASha,
+                    expectedBSha,
+                    expectedRSha,
+                    oldGeneration,
+                    newGeneration,
+                    DateTimeOffset.UtcNow
+                )
+            );
+        }
+        catch (Exception ex)
+        {
+            var sqlState = ActualResultGetOperationException.TryExtractSqlState(ex);
+            try
+            {
+                this.paths.ValidateAll(false, this.validateGitIgnoredAndUntracked);
+            }
+            catch (Exception pathEx)
+            {
+                throw new ActualResultGetOperationException(
+                    operation,
+                    "replace-a",
+                    "ReplaceOutcomeUnconfirmed",
+                    sqlState ?? ActualResultGetOperationException.TryExtractSqlState(pathEx),
+                    ex
+                );
+            }
+
+            TryReadFileSha256(
+                this.paths.ActiveSettingsPathA,
+                out var currentASha,
+                out var activeReadError
+            );
+            if (activeReadError || currentASha is null)
+            {
+                throw new ActualResultGetOperationException(
+                    operation,
+                    "replace-a",
+                    "ReplaceOutcomeUnconfirmed",
+                    sqlState,
+                    ex
+                );
+            }
+
+            if (string.Equals(currentASha, sourceASha, StringComparison.Ordinal))
+            {
+                if (ex is ActualResultGetOperationException opEx)
+                {
+                    throw opEx;
+                }
+
+                if (ex is OperationCanceledException)
+                {
+                    throw;
+                }
+
+                throw new ActualResultGetOperationException(
+                    operation,
+                    "replace-a",
+                    "ReplaceNotApplied",
+                    sqlState,
+                    ex
+                );
+            }
+
+            if (string.Equals(currentASha, targetBytesSha, StringComparison.Ordinal))
+            {
+                throw new ActualResultGetOperationException(
+                    operation,
+                    "replace-a",
+                    "ReplacedPendingVerification",
+                    sqlState,
+                    ex
+                );
+            }
+
+            if (
+                !replaceCompleted
+                && ex
+                    is ActualResultGetOperationException
+                    {
+                        FailureKind: "SourceChangedBeforeReplace",
+                        InnerException: InvalidOperationException innerEx,
+                    } sourceChangedEx
+                && innerEx.Message.Contains(
+                    "changed between verification and guarded replacement",
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                throw sourceChangedEx;
+            }
+
+            throw new ActualResultGetOperationException(
+                operation,
+                "replace-a",
+                "ActiveModifiedExternally",
+                sqlState,
+                ex
+            );
+        }
     }
 
     private void RevalidateInterruptedRollbackEvidenceBeforeClear(
@@ -1208,6 +1322,13 @@ public sealed class ActualResultGetSelection : IActualResultGetSelection
                 this.validateGitIgnoredAndUntracked is null
                     ? null
                     : (path, root) => this.validateGitIgnoredAndUntracked(path, root),
+                afterReplaceBeforeCleanup: string.Equals(
+                    targetPath,
+                    this.paths.ActiveSettingsPathA,
+                    StringComparison.Ordinal
+                ) && string.Equals(stage, "replace-a", StringComparison.Ordinal)
+                    ? this.AfterReplaceBeforeCleanupHook
+                    : null,
                 cancellationToken
             );
         }

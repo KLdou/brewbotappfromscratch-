@@ -214,7 +214,7 @@ public static class ReadSettingsPublisher
         }
     }
 
-    public static async Task PublishExactBytesAsync(
+    public static Task PublishExactBytesAsync(
         string targetFilePath,
         byte[] exactBytes,
         string? expectedCurrentSha256,
@@ -222,6 +222,27 @@ public static class ReadSettingsPublisher
         string? repositoryRoot = null,
         Action<string, string>? validateTargetPath = null,
         CancellationToken cancellationToken = default
+    ) =>
+        PublishExactBytesAsync(
+            targetFilePath,
+            exactBytes,
+            expectedCurrentSha256,
+            requireAbsent,
+            repositoryRoot,
+            validateTargetPath,
+            afterReplaceBeforeCleanup: null,
+            cancellationToken
+        );
+
+    internal static async Task PublishExactBytesAsync(
+        string targetFilePath,
+        byte[] exactBytes,
+        string? expectedCurrentSha256,
+        bool requireAbsent,
+        string? repositoryRoot,
+        Action<string, string>? validateTargetPath,
+        Action<string>? afterReplaceBeforeCleanup,
+        CancellationToken cancellationToken
     )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(targetFilePath);
@@ -263,6 +284,7 @@ public static class ReadSettingsPublisher
         var tempFilePath = $"{fullTargetPath}.{Guid.NewGuid():N}.tmp";
         var backupFilePath = $"{fullTargetPath}.{Guid.NewGuid():N}.bak";
 
+        var replaced = false;
         try
         {
             await File.WriteAllBytesAsync(tempFilePath, exactBytes, cancellationToken);
@@ -280,6 +302,8 @@ public static class ReadSettingsPublisher
             {
                 File.Move(tempFilePath, fullTargetPath, overwrite: false);
             }
+
+            replaced = true;
         }
         catch
         {
@@ -292,7 +316,17 @@ public static class ReadSettingsPublisher
         }
         finally
         {
-            CleanupTemporaryFiles(tempFilePath, backupFilePath);
+            try
+            {
+                if (replaced)
+                {
+                    afterReplaceBeforeCleanup?.Invoke(fullTargetPath);
+                }
+            }
+            finally
+            {
+                CleanupTemporaryFiles(tempFilePath, backupFilePath);
+            }
         }
     }
 
