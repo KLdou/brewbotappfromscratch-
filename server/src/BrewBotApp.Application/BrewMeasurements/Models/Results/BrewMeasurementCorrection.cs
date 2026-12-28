@@ -12,4 +12,7 @@ public sealed record BrewMeasurementCorrection(
     decimal? OriginalExtractBrix,
     string? UnavailableReason,
     DateTimeOffset CreatedAt
-);
+)
+{
+    public IReadOnlyList<string> WarningCodes { get; init; } = Array.Empty<string>();
+}

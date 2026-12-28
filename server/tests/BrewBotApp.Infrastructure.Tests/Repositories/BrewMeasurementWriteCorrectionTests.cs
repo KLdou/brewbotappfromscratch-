@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using BrewBotApp.Application.BrewMeasurements;
 using BrewBotApp.Application.BrewMeasurements.Commands;
 using BrewBotApp.Application.BrewMeasurements.Models.Commands;
@@ -37,8 +39,13 @@ public sealed class BrewMeasurementWriteCorrectionTests
         );
     }
 
-    [Fact]
-    public async Task OG_set_revise_and_clear_automatically_update_dependent_FG_refractometer_correction_while_preserving_history()
+    [Theory]
+    [InlineData(6.24, false)]
+    [InlineData(10.00, true)]
+    public async Task OG_set_revise_and_clear_automatically_update_dependent_FG_refractometer_correction_while_preserving_history(
+        decimal fgBrix,
+        bool expectEarlyWarning
+    )
     {
         var uow = new BrewMeasurementWriteRepositoryTests.MeasurementCapturingUnitOfWork();
         BrewMeasurementWriteRepositoryTests.SeedSession(uow, "Fermenting", version: 1);
@@ -70,7 +77,7 @@ public sealed class BrewMeasurementWriteCorrectionTests
                 1,
                 new BrewObservationInput(
                     "Density",
-                    6.24m,
+                    fgBrix,
                     observedDate,
                     "Brix",
                     "Refractometer",
@@ -125,7 +132,7 @@ public sealed class BrewMeasurementWriteCorrectionTests
         Assert.Equal("refractometer_terrill_cubic", setFg.Value.Corrections[0].FormulaKey);
         Assert.Null(setFg.Value.Corrections[0].OriginalExtractRevisionId);
 
-        // 3. Select OG -> computes OG (12.500 Brix) AND automatically recomputes dependent FG (1.01117 SG)
+        // 3. Select OG -> computes OG (12.500 Brix) and recomputes early-fermentation FG with its warning.
         var setOg = await repo.ChangeSelectionAsync(
             ownerId,
             BrewMeasurementWriteSelectionTests.PrepareSelection(
@@ -153,10 +160,119 @@ public sealed class BrewMeasurementWriteCorrectionTests
             c => c.MeasurementRevisionId == fgR1Id
         );
         Assert.Equal("Calculated", fgCorr2.State);
-        Assert.Equal(1.01117m, fgCorr2.CorrectedValue);
+        if (expectEarlyWarning)
+        {
+            Assert.NotNull(fgCorr2.CorrectedValue);
+            Assert.Contains("RefractometerEarlyFermentationAccuracyWarning", fgCorr2.WarningCodes);
+        }
+        else
+        {
+            Assert.Equal(1.01117m, fgCorr2.CorrectedValue);
+            Assert.Empty(fgCorr2.WarningCodes);
+        }
         Assert.Equal("SG", fgCorr2.CorrectedUnit);
         Assert.Equal(ogR1Id, fgCorr2.OriginalExtractRevisionId);
         Assert.Equal(12.500m, fgCorr2.OriginalExtractBrix);
+        var setOgAudit = uow.Audits.Single(a =>
+            a.OperationId == setOg.Value.OperationId && a.EntityKind == "BrewMeasurement"
+        );
+        var setOgAuditJson = setOgAudit.Details!.RootElement.GetRawText();
+        var auditNode = JsonNode.Parse(setOgAuditJson)!;
+        var fgAuditCorrection = auditNode["corrections"]!
+            .AsArray()
+            .Single(item =>
+                item!["correctionId"]!.GetValue<string>() == fgCorr2.CorrectionId.ToString("D")
+            )!;
+        var replayWithWarnings = await repo.ChangeSelectionAsync(
+            ownerId,
+            BrewMeasurementWriteSelectionTests.PrepareSelection(
+                "set-og",
+                sessionId,
+                4,
+                "OG",
+                "Set",
+                ogMId,
+                ogR1Id
+            )
+        );
+        Assert.True(
+            replayWithWarnings.IsSuccess,
+            $"Warning-bearing replay failed: {replayWithWarnings.Error}"
+        );
+        var replayedFg = Assert.Single(
+            replayWithWarnings.Value!.Corrections,
+            c => c.MeasurementRevisionId == fgR1Id
+        );
+        if (expectEarlyWarning)
+        {
+            Assert.Contains(
+                "RefractometerEarlyFermentationAccuracyWarning",
+                replayedFg.WarningCodes
+            );
+        }
+        else
+        {
+            Assert.Empty(replayedFg.WarningCodes);
+        }
+        var auditWarningCodes = fgAuditCorrection["warningCodes"]!
+            .AsArray()
+            .Select(n => n!.GetValue<string>())
+            .ToArray();
+        if (expectEarlyWarning)
+        {
+            Assert.Contains("RefractometerEarlyFermentationAccuracyWarning", auditWarningCodes);
+        }
+        else
+        {
+            Assert.Empty(auditWarningCodes);
+        }
+        fgAuditCorrection.AsObject().Remove("warningCodes");
+        setOgAudit.Details = JsonDocument.Parse(auditNode.ToJsonString());
+        var legacyReplay = await repo.ChangeSelectionAsync(
+            ownerId,
+            BrewMeasurementWriteSelectionTests.PrepareSelection(
+                "set-og",
+                sessionId,
+                4,
+                "OG",
+                "Set",
+                ogMId,
+                ogR1Id
+            )
+        );
+        Assert.True(
+            legacyReplay.IsSuccess,
+            $"Legacy warning-free replay failed: {legacyReplay.Error}"
+        );
+        Assert.Empty(
+            Assert
+                .Single(legacyReplay.Value!.Corrections, c => c.MeasurementRevisionId == fgR1Id)
+                .WarningCodes
+        );
+
+        setOgAudit.Details = JsonDocument.Parse(setOgAuditJson);
+        var malformedNode = JsonNode.Parse(setOgAuditJson)!;
+        malformedNode["corrections"]!
+            .AsArray()
+            .Single(item =>
+                item!["correctionId"]!.GetValue<string>() == fgCorr2.CorrectionId.ToString("D")
+            )!["warningCodes"] = "not-an-array";
+        setOgAudit.Details = JsonDocument.Parse(malformedNode.ToJsonString());
+        var malformedReplay = await repo.ChangeSelectionAsync(
+            ownerId,
+            BrewMeasurementWriteSelectionTests.PrepareSelection(
+                "set-og",
+                sessionId,
+                4,
+                "OG",
+                "Set",
+                ogMId,
+                ogR1Id
+            )
+        );
+        Assert.Equal(CommandFailureKind.InvalidData, malformedReplay.Error?.Kind);
+        Assert.Equal("IdempotencyKey", malformedReplay.Error?.Field);
+        setOgAudit.Details = JsonDocument.Parse(setOgAuditJson);
         // Historical FG correction row #1 still preserved!
         Assert.Equal(3, uow.Corrections.Count);
 
@@ -349,6 +465,97 @@ public sealed class BrewMeasurementWriteCorrectionTests
         Assert.Equal(baseNow, corrRow.CreatedAt);
         Assert.Empty(uow.Selections);
         Assert.Equal(calcId, uow.Sessions[0].CurrentCalculationId);
+    }
+
+    [Fact]
+    public async Task CorrectAsync_persists_and_replays_calculator_warning_codes_and_fails_closed_on_malformed_codes()
+    {
+        var uow = new BrewMeasurementWriteRepositoryTests.MeasurementCapturingUnitOfWork();
+        BrewMeasurementWriteRepositoryTests.SeedSession(uow, "Fermenting", version: 1);
+        var deviceId = Guid.Parse("66666666-6666-6666-6666-666666666671");
+        var equipmentId = Guid.Parse("66666666-6666-6666-6666-666666666672");
+        BrewMeasurementWriteRepositoryTests.SeedDevice(
+            uow,
+            deviceId,
+            equipmentId,
+            "Hydrometer",
+            "Warning Hydrometer",
+            calTempC: 20m
+        );
+        var db = BrewMeasurementWriteRepositoryTests.CreateDummyDbContext(baseNow);
+        var repo = new BrewMeasurementWriteRepository(
+            uow,
+            db,
+            new UnavailableBrewMeasurementConfirmationContext(),
+            BrewMeasurementWriteRepositoryTests.CreateRealCorrectionService(),
+            BrewMeasurementWriteRepositoryTests.CreateRealAutoRecalculator(uow, db),
+            new BrewMeasurementWriteRepositoryTests.FixedTimeProvider(baseNow)
+        );
+        var record = await repo.RecordAsync(
+            ownerId,
+            BrewMeasurementWriteRepositoryTests.PrepareRecord(
+                "warn-rec",
+                sessionId,
+                1,
+                new BrewObservationInput(
+                    "Density",
+                    1.050m,
+                    observedDate,
+                    "SG",
+                    "Hydrometer",
+                    DeviceId: deviceId,
+                    ObservedTimeZone: "UTC",
+                    Stage: "PostBoil",
+                    TemperatureC: 60m
+                )
+            )
+        );
+        Assert.True(record.IsSuccess, $"Record failed: {record.Error}");
+
+        var command = PrepareCorrect(
+            "warn-cor",
+            sessionId,
+            2,
+            record.Value!.MeasurementId,
+            record.Value.RevisionId!.Value
+        );
+        var fresh = await repo.CorrectAsync(ownerId, command);
+        Assert.True(fresh.IsSuccess, $"Correction failed: {fresh.Error}");
+        Assert.Contains(
+            "HighSampleTemperatureWarning",
+            Assert.Single(fresh.Value!.Corrections).WarningCodes
+        );
+
+        var audit = uow.Audits.Single(a =>
+            a.OperationId == fresh.Value.OperationId && a.EntityKind == "BrewMeasurement"
+        );
+        var validAuditJson = audit.Details!.RootElement.GetRawText();
+        var replay = await repo.CorrectAsync(ownerId, command);
+        Assert.True(replay.IsSuccess, $"Replay failed: {replay.Error}");
+        Assert.True(replay.Value!.WasReplayed);
+        Assert.Contains(
+            "HighSampleTemperatureWarning",
+            Assert.Single(replay.Value.Corrections).WarningCodes
+        );
+
+        var legacyNode = JsonNode.Parse(validAuditJson)!;
+        legacyNode["corrections"]![0]!.AsObject().Remove("warningCodes");
+        legacyNode["schemaVersion"] = 1;
+        legacyNode.AsObject().Remove("createdCorrectionCount");
+        uow.Audits.RemoveAll(a =>
+            a.OperationId == fresh.Value.OperationId && a.EntityKind != "BrewMeasurement"
+        );
+        audit.Details = JsonDocument.Parse(legacyNode.ToJsonString());
+        var legacyReplay = await repo.CorrectAsync(ownerId, command);
+        Assert.True(legacyReplay.IsSuccess, $"Legacy replay failed: {legacyReplay.Error}");
+        Assert.Empty(Assert.Single(legacyReplay.Value!.Corrections).WarningCodes);
+
+        var malformedNode = JsonNode.Parse(legacyNode.ToJsonString())!;
+        malformedNode["corrections"]![0]!["warningCodes"] = new JsonArray(1);
+        audit.Details = JsonDocument.Parse(malformedNode.ToJsonString());
+        var malformedReplay = await repo.CorrectAsync(ownerId, command);
+        Assert.Equal(CommandFailureKind.InvalidData, malformedReplay.Error?.Kind);
+        Assert.Equal("IdempotencyKey", malformedReplay.Error?.Field);
     }
 
     [Fact]

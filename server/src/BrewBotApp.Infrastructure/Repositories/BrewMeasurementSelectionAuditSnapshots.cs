@@ -293,6 +293,14 @@ internal static class BrewMeasurementSelectionAuditSnapshots
             WriteNullableGuid(writer, "originalExtractRevisionId", c.OriginalExtractRevisionId);
             WriteNullableDecimal(writer, "originalExtractBrix", c.OriginalExtractBrix);
             WriteNullableString(writer, "unavailableReason", c.UnavailableReason);
+            writer.WritePropertyName("warningCodes");
+            writer.WriteStartArray();
+            foreach (var warningCode in c.WarningCodes)
+            {
+                writer.WriteStringValue(warningCode);
+            }
+
+            writer.WriteEndArray();
             writer.WriteString("createdAt", c.CreatedAt.ToUniversalTime().ToString("O"));
             writer.WriteEndObject();
         }
@@ -385,6 +393,7 @@ internal static class BrewMeasurementSelectionAuditSnapshots
                 || (ogRevId.HasValue && ogRevId.Value == Guid.Empty)
                 || !TryReadOptionalDecimal(item, "originalExtractBrix", out var ogBrix)
                 || !TryReadOptionalString(item, "unavailableReason", out var reason)
+                || !TryReadOptionalWarningCodes(item, out var warningCodes)
                 || !TryReadRequiredDateTimeOffset(item, "createdAt", out var createdAt)
             )
             {
@@ -441,10 +450,47 @@ internal static class BrewMeasurementSelectionAuditSnapshots
                     reason,
                     createdAt
                 )
+                {
+                    WarningCodes = warningCodes,
+                }
             );
         }
 
         corrections = list;
+        return true;
+    }
+
+    private static bool TryReadOptionalWarningCodes(
+        JsonElement item,
+        out IReadOnlyList<string> warningCodes
+    )
+    {
+        warningCodes = [];
+        if (!item.TryGetProperty("warningCodes", out var value))
+        {
+            return true;
+        }
+
+        if (value.ValueKind != JsonValueKind.Array)
+        {
+            return false;
+        }
+
+        var codes = new List<string>();
+        foreach (var code in value.EnumerateArray())
+        {
+            if (
+                code.ValueKind != JsonValueKind.String
+                || string.IsNullOrWhiteSpace(code.GetString())
+            )
+            {
+                return false;
+            }
+
+            codes.Add(code.GetString()!);
+        }
+
+        warningCodes = codes;
         return true;
     }
 

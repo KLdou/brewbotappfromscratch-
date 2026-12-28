@@ -42,6 +42,7 @@ public sealed class BrewMeasurementCorrectionServiceTests
         Assert.Equal("SG", ok.CorrectedUnit);
         Assert.Null(ok.UnavailableReason);
         Assert.NotNull(ok.DerivedExtractBrix);
+        Assert.Empty(ok.WarningCodes);
 
         var missingSampleTemp = sut.ComputeCorrection(input with { TemperatureC = null });
         Assert.Equal("Unavailable", missingSampleTemp.State);
@@ -105,8 +106,13 @@ public sealed class BrewMeasurementCorrectionServiceTests
         );
     }
 
-    [Fact]
-    public void Refractometer_before_alcohol_13_brix_wcf_104_yields_12_500_brix_and_alcohol_present_624_brix_yields_1_01117_SG()
+    [Theory]
+    [InlineData(6.24, false)]
+    [InlineData(10.00, true)]
+    public void Refractometer_early_fermentation_preserves_Terrill_value_and_warning(
+        decimal fgBrix,
+        bool expectEarlyWarning
+    )
     {
         var sut = CreateRealService();
 
@@ -136,7 +142,7 @@ public sealed class BrewMeasurementCorrectionServiceTests
         var fgInput = new BrewMeasurementCorrectionInput(
             revId,
             "Density",
-            6.24m,
+            fgBrix,
             "Brix",
             "Refractometer",
             "Fermentation",
@@ -152,7 +158,19 @@ public sealed class BrewMeasurementCorrectionServiceTests
         Assert.Equal("Calculated", fgOutcome.State);
         Assert.Equal("refractometer_terrill_cubic", fgOutcome.FormulaKey);
         Assert.Equal("1.0.0", fgOutcome.FormulaVersion);
-        Assert.Equal(1.01117m, fgOutcome.CorrectedValue);
+        if (expectEarlyWarning)
+        {
+            Assert.NotNull(fgOutcome.CorrectedValue);
+            Assert.Contains(
+                DiagnosticCodes.RefractometerEarlyFermentationAccuracyWarning,
+                fgOutcome.WarningCodes
+            );
+        }
+        else
+        {
+            Assert.Equal(1.01117m, fgOutcome.CorrectedValue);
+            Assert.Empty(fgOutcome.WarningCodes);
+        }
         Assert.Equal("SG", fgOutcome.CorrectedUnit);
         Assert.Equal(ogRevId, fgOutcome.OriginalExtractRevisionId);
         Assert.Equal(12.500m, fgOutcome.OriginalExtractBrix);
@@ -265,6 +283,62 @@ public sealed class BrewMeasurementCorrectionServiceTests
         Assert.Equal(Convert.ToDecimal(expectedMlDouble), outcome.CorrectedValue);
         Assert.Equal("ml", outcome.CorrectedUnit);
         Assert.Null(outcome.UnavailableReason);
+    }
+
+    [Theory]
+    [InlineData("Volumetric")]
+    [InlineData("Other")]
+    [InlineData("Unknown")]
+    public void Volume_21_45_L_converts_to_21450_ml_for_supported_methods_without_a_step(
+        string method
+    )
+    {
+        var outcome = CreateRealService()
+            .ComputeCorrection(
+                new BrewMeasurementCorrectionInput(
+                    revId,
+                    "Volume",
+                    21.45m,
+                    "L",
+                    method,
+                    "PostBoil",
+                    "Unknown",
+                    null,
+                    null,
+                    null,
+                    null,
+                    null
+                )
+            );
+
+        Assert.Equal("Calculated", outcome.State);
+        Assert.Equal(21450m, outcome.CorrectedValue);
+        Assert.Equal("ml", outcome.CorrectedUnit);
+    }
+
+    [Fact]
+    public void High_temperature_hydrometer_correction_preserves_warning_code()
+    {
+        var outcome = CreateRealService()
+            .ComputeCorrection(
+                new BrewMeasurementCorrectionInput(
+                    revId,
+                    "Density",
+                    1.050m,
+                    "SG",
+                    "Hydrometer",
+                    "PostBoil",
+                    "BeforeAlcohol",
+                    60m,
+                    null,
+                    null,
+                    20m,
+                    null
+                )
+            );
+
+        Assert.Equal("Calculated", outcome.State);
+        Assert.Contains(DiagnosticCodes.HighSampleTemperatureWarning, outcome.WarningCodes);
     }
 
     [Theory]

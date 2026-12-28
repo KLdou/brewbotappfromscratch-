@@ -391,7 +391,10 @@ public sealed partial class BrewMeasurementWriteRepository
             outcome.OriginalExtractBrix,
             outcome.UnavailableReason,
             createdAt
-        );
+        )
+        {
+            WarningCodes = outcome.WarningCodes,
+        };
         return (row, dto);
     }
 

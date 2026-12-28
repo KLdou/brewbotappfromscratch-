@@ -181,7 +181,10 @@ public sealed class BrewMeasurementCorrectionService(
             OriginalExtractBrix: null,
             UnavailableReason: null,
             DerivedExtractBrix: derivedBrix
-        );
+        )
+        {
+            WarningCodes = result.Warnings.Select(w => w.Code).ToArray(),
+        };
     }
 
     private BrewMeasurementCorrectionOutcome ComputeRefractometerCorrection(
@@ -385,7 +388,10 @@ public sealed class BrewMeasurementCorrectionService(
                 OriginalExtractBrix: null,
                 UnavailableReason: null,
                 DerivedExtractBrix: derivedBrix
-            );
+            )
+            {
+                WarningCodes = result.Warnings.Select(w => w.Code).ToArray(),
+            };
         }
         else
         {
@@ -439,7 +445,10 @@ public sealed class BrewMeasurementCorrectionService(
                 OriginalExtractBrix: ogBrix,
                 UnavailableReason: null,
                 DerivedExtractBrix: null
-            );
+            )
+            {
+                WarningCodes = result.Warnings.Select(w => w.Code).ToArray(),
+            };
         }
     }
 
@@ -533,7 +542,10 @@ public sealed class BrewMeasurementCorrectionService(
             OriginalExtractBrix: null,
             UnavailableReason: null,
             DerivedExtractBrix: null
-        );
+        )
+        {
+            WarningCodes = result.Warnings.Select(w => w.Code).ToArray(),
+        };
     }
 
     private static BrewMeasurementCorrectionOutcome Unavailable(

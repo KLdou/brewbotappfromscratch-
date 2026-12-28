@@ -11,4 +11,7 @@ public sealed record BrewMeasurementCorrectionOutcome(
     decimal? OriginalExtractBrix,
     string? UnavailableReason,
     decimal? DerivedExtractBrix
-);
+)
+{
+    public IReadOnlyList<string> WarningCodes { get; init; } = Array.Empty<string>();
+}
