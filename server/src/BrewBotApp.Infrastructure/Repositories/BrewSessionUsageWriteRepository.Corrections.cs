@@ -511,6 +511,20 @@ public sealed partial class BrewSessionUsageWriteRepository
         }
 
         var allocBalances = validatedAllocations!;
+        var stockEffectError = await this.ValidateStockEffectTransactionsAsync(
+            ownerId,
+            allocBalances.StockEffectAllocations,
+            cancellationToken
+        );
+        if (stockEffectError is not null)
+        {
+            return await RollbackCleanAndFailAsync(
+                transaction,
+                stockEffectError,
+                cancellationToken
+            );
+        }
+
         var (computedDeltaPlan, deltaError) = ComputeCorrectionDeltaPlan(
             command.VoidUsage,
             isTracked,

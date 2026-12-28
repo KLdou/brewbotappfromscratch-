@@ -656,7 +656,7 @@ public sealed class BrewSessionUsageSaveConflictTests
                         UserId = ownerId,
                         InventoryItemId = package1Id,
                         OperationId = opRec,
-                        Kind = "SessionUsage",
+                        Kind = "BrewUsage",
                         AmountDelta = -25m,
                         CreatedAt = now.AddMinutes(-30),
                     }

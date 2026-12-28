@@ -877,6 +877,20 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                 CreatedAt = boilStart,
             }
         );
+        session.Transactions.Add(
+            new InventoryTransactionRow
+            {
+                Id = txId,
+                UserId = ownerId,
+                InventoryItemId = package1Id,
+                OperationId = opId,
+                LineNumber = 0,
+                Kind = "BrewUsage",
+                AmountDelta = -30m,
+                Reason = "Brew session usage: Cascade A",
+                CreatedAt = boilStart,
+            }
+        );
         session.Allocations.Add(
             new UsageLedgerAllocationRow
             {

@@ -545,6 +545,21 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                 CreatedAt = baseNow,
             }
         );
+        var mixStockOpId = Guid.NewGuid();
+        sessionMix.Transactions.Add(
+            new InventoryTransactionRow
+            {
+                Id = mixStockTxId,
+                UserId = ownerId,
+                InventoryItemId = package1Id,
+                OperationId = mixStockOpId,
+                LineNumber = 0,
+                Kind = "BrewUsage",
+                AmountDelta = -10m,
+                Reason = "Brew session usage: Cascade A",
+                CreatedAt = baseNow.AddMinutes(-1),
+            }
+        );
         sessionMix.Allocations.AddRange([
             new UsageLedgerAllocationRow
             {
@@ -566,7 +581,7 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                 UsageId = mixUsageId,
                 InventoryItemId = package1Id,
                 TransactionId = mixStockTxId,
-                OperationId = Guid.NewGuid(),
+                OperationId = mixStockOpId,
                 LineNumber = 0,
                 ConsumedDelta = 10m,
                 Kind = "StockEffect",
@@ -926,6 +941,20 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                 CreatedAt = baseNow,
             }
         );
+        legacySession.Transactions.Add(
+            new InventoryTransactionRow
+            {
+                Id = legTx1Id,
+                UserId = ownerId,
+                InventoryItemId = package1Id,
+                OperationId = legOp1Id,
+                LineNumber = 0,
+                Kind = "BrewUsage",
+                AmountDelta = -20m,
+                Reason = "Brew session usage: Cascade A",
+                CreatedAt = baseNow,
+            }
+        );
         legacySession.Allocations.Add(
             new UsageLedgerAllocationRow
             {
@@ -1057,6 +1086,21 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                 CreatedAt = baseNow,
             }
         );
+        var lsTxId = Guid.NewGuid();
+        legSwapSession.Transactions.Add(
+            new InventoryTransactionRow
+            {
+                Id = lsTxId,
+                UserId = ownerId,
+                InventoryItemId = package1Id,
+                OperationId = lsOpId,
+                LineNumber = 0,
+                Kind = "BrewUsage",
+                AmountDelta = -20m,
+                Reason = "Brew session usage: Cascade A",
+                CreatedAt = baseNow,
+            }
+        );
         legSwapSession.Allocations.Add(
             new UsageLedgerAllocationRow
             {
@@ -1064,7 +1108,7 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                 UserId = ownerId,
                 UsageId = lsUsageId,
                 InventoryItemId = package1Id,
-                TransactionId = Guid.NewGuid(),
+                TransactionId = lsTxId,
                 OperationId = lsOpId,
                 LineNumber = 0,
                 ConsumedDelta = 20m,

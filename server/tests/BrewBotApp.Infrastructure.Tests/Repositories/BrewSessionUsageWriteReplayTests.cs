@@ -328,6 +328,20 @@ public sealed class BrewSessionUsageWriteReplayTests
                 IsVoid = false,
             }
         );
+        uow.Transactions.Add(
+            new InventoryTransactionRow
+            {
+                Id = origTxId,
+                UserId = ownerId,
+                InventoryItemId = packageId,
+                OperationId = origOpId,
+                LineNumber = 0,
+                Kind = "BrewUsage",
+                AmountDelta = -20m,
+                Reason = "Brew session usage: Magnum A",
+                CreatedAt = fixedNow.AddMinutes(-10),
+            }
+        );
         uow.Allocations.Add(
             new UsageLedgerAllocationRow
             {
