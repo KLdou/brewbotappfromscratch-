@@ -145,7 +145,11 @@ public sealed class BrewMeasurementWriteConfirmationTests
         Assert.Equal(messageId, op.ConfirmationSourceMessageId);
         Assert.Null(op.ConfirmationCallbackDigest);
 
-        var auditText = uow.Audits[^1].Details!.RootElement.GetRawText();
+        var auditText = uow
+            .Audits.Single(a =>
+                a.OperationId == confirmed.Value!.OperationId && a.EntityKind == "BrewMeasurement"
+            )
+            .Details!.RootElement.GetRawText();
         Assert.DoesNotContain(
             messageId.ToString("D"),
             auditText,
@@ -215,7 +219,11 @@ public sealed class BrewMeasurementWriteConfirmationTests
         Assert.Equal(baseNow.AddMinutes(5), op.ConfirmedAt);
         Assert.Equal(p.PreviewHash, op.ConfirmedPreviewHash);
 
-        var auditText = uow.Audits[^1].Details!.RootElement.GetRawText();
+        var auditText = uow
+            .Audits.Single(a =>
+                a.OperationId == confirmed.Value!.OperationId && a.EntityKind == "BrewMeasurement"
+            )
+            .Details!.RootElement.GetRawText();
         Assert.DoesNotContain(
             Convert.ToHexStringLower(originalDigestCopy),
             auditText,

@@ -864,11 +864,17 @@ public sealed class BrewMeasurementWritePreBoilGravityTests
         );
         Assert.Equal(pbg2M.Id, uow.Selections.Single().MeasurementId);
         Assert.Single(uow.Corrections, c => c.MeasurementRevisionId == pbg2R1.Id);
-        Assert.Single(uow.Corrections, c => c.MeasurementRevisionId == revOk.Value.RevisionId);
-        Assert.DoesNotContain(
+        var revPbgCorr = Assert.Single(
+            uow.Corrections,
+            c => c.MeasurementRevisionId == revOk.Value.RevisionId
+        );
+        var revPbgLink = Assert.Single(
             uow.Audits,
             a => a.OperationId == revOk.Value.OperationId && a.EntityKind == "MeasurementCorrection"
         );
+        Assert.Equal(revPbgCorr.Id, revPbgLink.EntityId);
+        Assert.Equal(BrewMeasurementCorrectionAuditLinks.CreatedAction, revPbgLink.Action);
+        Assert.Null(revPbgLink.Details);
 
         // 4. Clear PreBoilGravity (v8 -> v9, 0 links, IBU unavailable consequence)
         conf.Current = null;

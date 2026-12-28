@@ -100,6 +100,8 @@
 - **Целостность указателя текущей ревизии (`brew_measurement_revise`):** после прямых проверок цели (приоритет `Conflict(ExpectedCurrentRevisionId)`, `void` и `int.MaxValue` сохраняются), до preview и записи проверяется отсутствие более поздней ревизии того же владельца, сессии и замера (`RevisionNumber > currentRevision.RevisionNumber`, включая `void` и пропуски номеров). Отстающий указатель либо нарушение PostgreSQL `UniqueViolation` ограничения `uq_measurement_revision_revision` при сохранении возвращают `InvalidData` (`CurrentRevisionId`) с откатом транзакции и без перескока на `max + 1`.
 - **Ошибки:** `AuthenticationRequired`, `PermissionDenied`, `InvalidRequest` (с конкретным полем), `NotFound` (`BrewSessionId`, `StepId`, `DeviceId`, `MeasurementId`), `Conflict` (`BrewSessionId`, `ExpectedSessionConcurrencyVersion`, `ExpectedCurrentRevisionId`, `DeviceId`, `MeasurementId`, `Kind`, `Observation`, `Selections`, `ConfirmedPreviewHash`, `IdempotencyKey`, а при автопересчёте `ActualResult` также `SessionConcurrencyVersion` с откатом транзакции), `InvalidData` (`CurrentRevisionId`, `Selections`, `IdempotencyKey`, а при сбое автопересчёта `ActualResult` также поля стадии расчёта с полным откатом транзакции).
 
+Для новых подтверждённых исправлений выбранного замера каждая созданная поправка (включая перерасчёт зависимой FG) получает отдельную запись аудита `MeasurementCorrection/Created` с ID поправки и операции. Связь определяется по ID, не по времени. Основной аудит v1 и ответ не меняются; повтор старой операции не требует таких записей и не создаёт их задним числом.
+
 ### Пример вызова (`brew_measurement_record`)
 
 ```json

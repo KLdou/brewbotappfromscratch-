@@ -1186,8 +1186,14 @@ public sealed class BrewMeasurementWriteHistoryTests
             Assert.Equal(0, session.RollbackCount);
             Assert.Single(session.CommittedOperations);
             Assert.Single(session.CommittedEvents);
-            Assert.Single(session.CommittedAudits);
+            Assert.Single(session.CommittedAudits, a => a.EntityKind == "BrewMeasurement");
+            var corrLink = Assert.Single(
+                session.CommittedAudits,
+                a => a.EntityKind == BrewMeasurementCorrectionAuditLinks.EntityKind
+            );
             Assert.Single(session.CommittedCorrections);
+            Assert.Equal(session.CommittedCorrections.Single().Id, corrLink.EntityId);
+            Assert.Equal(res.Value.OperationId, corrLink.OperationId);
             Assert.Equal(2, session.CommittedRevisions.Count);
             Assert.Equal(
                 res.Value.RevisionId,
@@ -1698,6 +1704,8 @@ public sealed class BrewMeasurementWriteHistoryTests
         public IRepository<TEntity> GetRepository<TEntity>()
             where TEntity : class => throw new NotSupportedException();
 
+        public List<DomainAuditRow> CorrectionAuditLinks { get; } = [];
+
         public IQueryable<TEntity> GetTable<TEntity>()
             where TEntity : class
         {
@@ -1723,6 +1731,7 @@ public sealed class BrewMeasurementWriteHistoryTests
                         Details = JsonDocument.Parse(kv.Value.Json),
                         CreatedAt = baseNow,
                     })
+                    .Concat(this.CorrectionAuditLinks)
                     .ToList();
                 return (IQueryable<TEntity>)new TestAsyncEnumerable<DomainAuditRow>(fresh);
             }
@@ -1846,6 +1855,14 @@ public sealed class BrewMeasurementWriteHistoryTests
             {
                 case DomainOperationRow op:
                     this.Operations.Add(op);
+                    break;
+                case DomainAuditRow audit
+                    when string.Equals(
+                        audit.EntityKind,
+                        BrewMeasurementCorrectionAuditLinks.EntityKind,
+                        StringComparison.Ordinal
+                    ):
+                    this.CorrectionAuditLinks.Add(audit);
                     break;
                 case DomainAuditRow audit:
                     this.AuditJsonByOperation[audit.OperationId] = (

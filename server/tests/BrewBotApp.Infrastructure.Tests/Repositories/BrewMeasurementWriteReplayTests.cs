@@ -551,7 +551,9 @@ public sealed class BrewMeasurementWriteReplayTests
         Assert.Equal(3, confirmedR3.Value!.RevisionNumber);
 
         // Capture raw audit JSON before replay (in-memory fake shares the JsonDocument reference)
-        var r2Audit = uow.Audits.Single(a => a.OperationId == confirmedR2.Value.OperationId);
+        var r2Audit = uow.Audits.Single(a =>
+            a.OperationId == confirmedR2.Value.OperationId && a.EntityKind == "BrewMeasurement"
+        );
         var r2AuditJson = r2Audit.Details!.RootElement.GetRawText();
 
         // Replay exact confirmed R2 request after R3 WITHOUT active confirmation context -> returns R2 with WasReplayed=true

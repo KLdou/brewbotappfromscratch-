@@ -536,6 +536,13 @@ public sealed partial class BrewMeasurementWriteRepository
             }
         }
 
+        var correctionAuditLinks = BrewMeasurementCorrectionAuditLinks.CreateLinkRows(
+            ownerId,
+            operationId,
+            now,
+            autoCorrections
+        );
+
         session.UpdatedAt = now;
         this.AdvanceSessionVersionOnce(session, nextSessionVersion);
 
@@ -548,6 +555,10 @@ public sealed partial class BrewMeasurementWriteRepository
 
         this.unitOfWork.Add(brewEvent);
         this.unitOfWork.Add(audit);
+        foreach (var link in correctionAuditLinks)
+        {
+            this.unitOfWork.Add(link);
+        }
 
         IReadOnlyDictionary<Guid, Guid>? createdByRevId =
             autoCorrections.Count == 0

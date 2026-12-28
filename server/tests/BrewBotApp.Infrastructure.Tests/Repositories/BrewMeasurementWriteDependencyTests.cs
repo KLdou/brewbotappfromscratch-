@@ -493,7 +493,11 @@ public sealed class BrewMeasurementWriteDependencyTests
         Assert.Equal(postReadInstant, okRev.Value!.CommittedAt);
         Assert.Equal(postReadInstant, revUow.Inner.Operations.Single().CommittedAt);
         Assert.Equal(earlierConfirmedAt, revUow.Inner.Operations.Single().ConfirmedAt);
-        Assert.Equal(postReadInstant, revUow.Inner.Audits.Single().CreatedAt);
+        Assert.Equal(
+            postReadInstant,
+            revUow.Inner.Audits.Single(a => a.EntityKind == "BrewMeasurement").CreatedAt
+        );
+        Assert.All(revUow.Inner.Audits, a => Assert.Equal(postReadInstant, a.CreatedAt));
         Assert.Equal(postReadInstant, revUow.Inner.Events.Single().CreatedAt);
         Assert.Equal(
             postReadInstant,
