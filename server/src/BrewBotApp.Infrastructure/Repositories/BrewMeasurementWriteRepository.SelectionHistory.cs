@@ -769,13 +769,23 @@ public sealed partial class BrewMeasurementWriteRepository
                     return false;
                 }
 
-                if (string.Equals(dep.State, "Calculated", StringComparison.Ordinal))
+                if (
+                    string.Equals(dep.State, "Calculated", StringComparison.Ordinal)
+                    && (
+                        dep.OriginalExtractRevisionId != command.ExpectedCurrentRevisionId
+                        || !dep.OriginalExtractBrix.HasValue
+                    )
+                )
+                {
+                    return false;
+                }
+
+                if (dep.OriginalExtractBrix.HasValue)
                 {
                     var ogCorr = corrections[0];
                     if (
                         !string.Equals(ogCorr.State, "Calculated", StringComparison.Ordinal)
                         || dep.OriginalExtractRevisionId != command.ExpectedCurrentRevisionId
-                        || !dep.OriginalExtractBrix.HasValue
                     )
                     {
                         return false;

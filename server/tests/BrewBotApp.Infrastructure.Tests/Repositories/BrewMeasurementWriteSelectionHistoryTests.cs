@@ -1635,6 +1635,433 @@ public sealed class BrewMeasurementWriteSelectionHistoryTests
     }
 
     [Fact]
+    public async Task ChangeSelectionAsync_Set_OG_replay_enforces_dependent_FG_Brix_consistency_when_FG_is_Unavailable_for_v2_and_v1_audits()
+    {
+        var uow = new SelectionAuditTestUnitOfWork();
+        SeedSession(uow, version: 5);
+        var (og1M, og1R) = SeedRefractometer(uow, 12.0m, "PostBoil", "BeforeAlcohol");
+        var (og2M, og2R) = SeedRefractometer(uow, 13.0m, "PostBoil", "BeforeAlcohol");
+        var (fgM, fgR) = SeedRefractometer(uow, -1.0m, "Fermentation", "AlcoholPresent");
+        var conf = new TestBrewMeasurementConfirmationContext();
+        var repo = CreateRepo(uow, conf);
+
+        var setOg1 = await repo.ChangeSelectionAsync(
+            ownerId,
+            BrewMeasurementWriteSelectionTests.PrepareSelection(
+                "fg282-set-og1",
+                sessionId,
+                5,
+                "OG",
+                "Set",
+                og1M.Id,
+                og1R.Id
+            )
+        );
+        Assert.True(setOg1.IsSuccess);
+
+        var setFg = await repo.ChangeSelectionAsync(
+            ownerId,
+            BrewMeasurementWriteSelectionTests.PrepareSelection(
+                "fg282-set-fg",
+                sessionId,
+                6,
+                "FG",
+                "Set",
+                fgM.Id,
+                fgR.Id
+            )
+        );
+        Assert.True(setFg.IsSuccess);
+
+        var prev = await repo.ChangeSelectionAsync(
+            ownerId,
+            BrewMeasurementWriteSelectionTests.PrepareSelection(
+                "fg282-rep-og2",
+                sessionId,
+                7,
+                "OG",
+                "Set",
+                og2M.Id,
+                og2R.Id
+            )
+        );
+        Assert.True(prev.IsSuccess && !prev.Value!.Committed);
+
+        conf.Current = new BrewMeasurementConfirmation(
+            ownerId,
+            "BrewMeasurementSelectionChange",
+            "fg282-rep-og2",
+            sessionId,
+            og2M.Id,
+            prev.Value.Preview!.PreviewHash,
+            prev.Value.Preview.IssuedAtUtc,
+            prev.Value.Preview.ExpiresAtUtc,
+            baseNow,
+            null,
+            Enumerable.Repeat((byte)0x7D, 32).ToArray()
+        );
+        var repCmd = BrewMeasurementWriteSelectionTests.PrepareSelection(
+            "fg282-rep-og2",
+            sessionId,
+            7,
+            "OG",
+            "Set",
+            og2M.Id,
+            og2R.Id,
+            prev.Value.Preview.PreviewHash
+        );
+        var repOk = await repo.ChangeSelectionAsync(ownerId, repCmd);
+        Assert.True(repOk.IsSuccess && repOk.Value!.Committed);
+        Assert.Equal(2, repOk.Value.Corrections.Count);
+        Assert.Equal("Calculated", repOk.Value.Corrections[0].State);
+        Assert.Equal(12.5m, repOk.Value.Corrections[0].CorrectedValue);
+        Assert.Equal("Brix", repOk.Value.Corrections[0].CorrectedUnit);
+        Assert.Equal("Unavailable", repOk.Value.Corrections[1].State);
+        Assert.Equal(og2R.Id, repOk.Value.Corrections[1].OriginalExtractRevisionId);
+        Assert.Equal(12.5m, repOk.Value.Corrections[1].OriginalExtractBrix);
+
+        var repOp = uow.Operations.Single(o => o.Id == repOk.Value.OperationId);
+        var committedAt = repOp.CommittedAt!.Value;
+        var monthLaterRepo = CreateRepo(
+            uow,
+            new UnavailableBrewMeasurementConfirmationContext(),
+            committedAt.AddDays(35)
+        );
+
+        var expectedOgCorrId = repOk.Value.Corrections[0].CorrectionId;
+        var expectedFgCorrId = repOk.Value.Corrections[1].CorrectionId;
+        var repMainAudit = uow.Audits.Single(a =>
+            a.OperationId == repOk.Value.OperationId && a.EntityKind == "BrewMeasurement"
+        );
+        var origV2Json = uow.GetRawAuditJson(repMainAudit.Id)!;
+        var ogCorrRow = uow.Corrections.Single(c => c.Id == expectedOgCorrId);
+        var fgCorrRow = uow.Corrections.Single(c => c.Id == expectedFgCorrId);
+
+        async Task VerifyUnavailableFgInvariantsForAuditJsonAsync(string validJson, string label)
+        {
+            // Positive control: late-failure Unavailable FG with matching OriginalExtractBrix replays cleanly
+            uow.SetRawAuditJson(repMainAudit.Id, validJson);
+            uow.ResetCounters();
+            var baseline = await monthLaterRepo.ChangeSelectionAsync(ownerId, repCmd);
+            Assert.True(
+                baseline.IsSuccess && baseline.Value!.WasReplayed,
+                $"Baseline valid Unavailable FG replay failed for {label}: {baseline.Error}"
+            );
+            Assert.Equal(2, baseline.Value.Corrections.Count);
+            Assert.Equal(expectedOgCorrId, baseline.Value.Corrections[0].CorrectionId);
+            Assert.Equal(expectedFgCorrId, baseline.Value.Corrections[1].CorrectionId);
+            Assert.Equal("Unavailable", baseline.Value.Corrections[1].State);
+            Assert.Equal(12.5m, baseline.Value.Corrections[1].OriginalExtractBrix);
+            Assert.Equal(0, uow.AddCalls);
+            Assert.Equal(0, uow.RemoveCalls);
+            Assert.Equal(0, uow.SaveCalls);
+            Assert.Equal(0, uow.CommitCalls);
+            Assert.Equal(1, uow.RollbackCleanCalls);
+
+            // A. Dependent Unavailable FG OriginalExtractBrix = 13.5m != OG CorrectedValue (12.5m Brix) (consistent JSON + DB row tampering)
+            fgCorrRow.OriginalExtractBrix = 13.5m;
+            var mismatchBrixJson = validJson.Replace(
+                "\"originalExtractBrix\":\"12.5\"",
+                "\"originalExtractBrix\":\"13.5\"",
+                StringComparison.Ordinal
+            );
+            Assert.NotEqual(validJson, mismatchBrixJson);
+            uow.SetRawAuditJson(repMainAudit.Id, mismatchBrixJson);
+            uow.ResetCounters();
+            AssertInvalidDataNoWrites(
+                await monthLaterRepo.ChangeSelectionAsync(ownerId, repCmd),
+                uow
+            );
+            fgCorrRow.OriginalExtractBrix = 12.5m;
+
+            // B. Unavailable OG while dependent Unavailable FG still has saved OriginalExtractBrix (consistent JSON + DB row tampering)
+            ogCorrRow.State = "Unavailable";
+            ogCorrRow.CorrectedValue = null;
+            ogCorrRow.CorrectedUnit = null;
+            ogCorrRow.UnavailableReason = "MissingWortCorrectionFactor";
+            var unavailOgJson = validJson.Replace(
+                "\"state\":\"Calculated\",\"correctedValue\":\"12.5\",\"correctedUnit\":\"Brix\",\"originalExtractRevisionId\":null,\"originalExtractBrix\":null,\"unavailableReason\":null",
+                "\"state\":\"Unavailable\",\"correctedValue\":null,\"correctedUnit\":null,\"originalExtractRevisionId\":null,\"originalExtractBrix\":null,\"unavailableReason\":\"MissingWortCorrectionFactor\"",
+                StringComparison.Ordinal
+            );
+            Assert.NotEqual(validJson, unavailOgJson);
+            uow.SetRawAuditJson(repMainAudit.Id, unavailOgJson);
+            uow.ResetCounters();
+            AssertInvalidDataNoWrites(
+                await monthLaterRepo.ChangeSelectionAsync(ownerId, repCmd),
+                uow
+            );
+
+            // Restore OG row & JSON
+            ogCorrRow.State = "Calculated";
+            ogCorrRow.CorrectedValue = 12.5m;
+            ogCorrRow.CorrectedUnit = "Brix";
+            ogCorrRow.UnavailableReason = null;
+            uow.SetRawAuditJson(repMainAudit.Id, validJson);
+        }
+
+        // 1. Verify on v2 audit
+        await VerifyUnavailableFgInvariantsForAuditJsonAsync(origV2Json, "v2");
+
+        // 2. Verify on v1 audit (schemaVersion=1, no createdCorrectionCount, no link rows)
+        var savedLinks = uow
+            .Audits.Where(a =>
+                a.OperationId == repOk.Value.OperationId
+                && a.EntityKind == BrewMeasurementCorrectionAuditLinks.EntityKind
+            )
+            .ToList();
+        foreach (var l in savedLinks)
+        {
+            uow.Audits.Remove(l);
+        }
+
+        var validV1Json = origV2Json
+            .Replace("\"schemaVersion\":2,", "\"schemaVersion\":1,", StringComparison.Ordinal)
+            .Replace("\"createdCorrectionCount\":2,", string.Empty, StringComparison.Ordinal);
+        Assert.NotEqual(origV2Json, validV1Json);
+        await VerifyUnavailableFgInvariantsForAuditJsonAsync(validV1Json, "v1");
+    }
+
+    [Fact]
+    public async Task ChangeSelectionAsync_Set_OG_replay_preserves_valid_early_Unavailable_FG_and_hydrometer_SG_OG_for_v2_and_v1_audits()
+    {
+        // Helper to verify both v2 and v1 replay for a committed Set OG operation
+        static async Task VerifyV2AndV1ReplayAsync(
+            SelectionAuditTestUnitOfWork uow,
+            PreparedChangeBrewMeasurementSelection cmd,
+            BrewBotApp.Application.BrewMeasurements.Models.Results.BrewMeasurementSelectionResult committed,
+            decimal? expectedFgBrix
+        )
+        {
+            var op = uow.Operations.Single(o => o.Id == committed.OperationId);
+            var replayRepo = CreateRepo(
+                uow,
+                new UnavailableBrewMeasurementConfirmationContext(),
+                op.CommittedAt!.Value.AddDays(35)
+            );
+
+            // v2 replay
+            uow.ResetCounters();
+            var v2 = await replayRepo.ChangeSelectionAsync(ownerId, cmd);
+            Assert.True(v2.IsSuccess && v2.Value!.WasReplayed);
+            Assert.Equal(2, v2.Value.Corrections.Count);
+            Assert.Equal("Unavailable", v2.Value.Corrections[1].State);
+            Assert.Equal(expectedFgBrix, v2.Value.Corrections[1].OriginalExtractBrix);
+            Assert.Equal(0, uow.AddCalls);
+            Assert.Equal(0, uow.SaveCalls);
+
+            // Convert to v1 audit and replay
+            var mainAudit = uow.Audits.Single(a =>
+                a.OperationId == committed.OperationId && a.EntityKind == "BrewMeasurement"
+            );
+            var origV2Json = uow.GetRawAuditJson(mainAudit.Id)!;
+            foreach (
+                var l in uow
+                    .Audits.Where(a =>
+                        a.OperationId == committed.OperationId
+                        && a.EntityKind == BrewMeasurementCorrectionAuditLinks.EntityKind
+                    )
+                    .ToList()
+            )
+            {
+                uow.Audits.Remove(l);
+            }
+
+            var v1Json = origV2Json
+                .Replace("\"schemaVersion\":2,", "\"schemaVersion\":1,", StringComparison.Ordinal)
+                .Replace("\"createdCorrectionCount\":2,", string.Empty, StringComparison.Ordinal);
+            Assert.NotEqual(origV2Json, v1Json);
+            uow.SetRawAuditJson(mainAudit.Id, v1Json);
+
+            uow.ResetCounters();
+            var v1 = await replayRepo.ChangeSelectionAsync(ownerId, cmd);
+            Assert.True(v1.IsSuccess && v1.Value!.WasReplayed);
+            Assert.Equal(2, v1.Value.Corrections.Count);
+            Assert.Equal("Unavailable", v1.Value.Corrections[1].State);
+            Assert.Equal(expectedFgBrix, v1.Value.Corrections[1].OriginalExtractBrix);
+            Assert.Equal(0, uow.AddCalls);
+            Assert.Equal(0, uow.SaveCalls);
+        }
+
+        // 1. Early-failure Unavailable FG when OG itself is Unavailable (OriginalExtractRevisionId set, OriginalExtractBrix == null)
+        {
+            var uow = new SelectionAuditTestUnitOfWork();
+            SeedSession(uow, version: 5);
+            var (ogM, ogR) = SeedRefractometer(uow, 13.0m, "PostBoil", "BeforeAlcohol");
+            ogR.WortCorrectionFactor = 0m;
+            var (fgM, fgR) = SeedRefractometer(uow, 6.24m, "Fermentation", "AlcoholPresent");
+            var repo = CreateRepo(uow, new UnavailableBrewMeasurementConfirmationContext());
+
+            Assert.True(
+                (
+                    await repo.ChangeSelectionAsync(
+                        ownerId,
+                        BrewMeasurementWriteSelectionTests.PrepareSelection(
+                            "fg282-early-fg1",
+                            sessionId,
+                            5,
+                            "FG",
+                            "Set",
+                            fgM.Id,
+                            fgR.Id
+                        )
+                    )
+                ).IsSuccess
+            );
+
+            var setOgCmd = BrewMeasurementWriteSelectionTests.PrepareSelection(
+                "fg282-early-og1",
+                sessionId,
+                6,
+                "OG",
+                "Set",
+                ogM.Id,
+                ogR.Id
+            );
+            var setOg = await repo.ChangeSelectionAsync(ownerId, setOgCmd);
+            Assert.True(setOg.IsSuccess && setOg.Value!.Committed);
+            Assert.Equal("Unavailable", setOg.Value.Corrections[0].State);
+            Assert.Equal("Unavailable", setOg.Value.Corrections[1].State);
+            Assert.Equal(ogR.Id, setOg.Value.Corrections[1].OriginalExtractRevisionId);
+            Assert.Null(setOg.Value.Corrections[1].OriginalExtractBrix);
+
+            await VerifyV2AndV1ReplayAsync(uow, setOgCmd, setOg.Value, expectedFgBrix: null);
+        }
+
+        // 2. Early-failure Unavailable FG when FG fails before reading OG (OG Calculated Brix, FG OriginalExtractRevisionId == null, OriginalExtractBrix == null)
+        {
+            var uow = new SelectionAuditTestUnitOfWork();
+            SeedSession(uow, version: 5);
+            var (ogM, ogR) = SeedRefractometer(uow, 13.0m, "PostBoil", "BeforeAlcohol");
+            var (fgM, fgR) = SeedRefractometer(uow, 1.012m, "Fermentation", "AlcoholPresent");
+            fgR.RawUnit = "SG";
+            var repo = CreateRepo(uow, new UnavailableBrewMeasurementConfirmationContext());
+
+            Assert.True(
+                (
+                    await repo.ChangeSelectionAsync(
+                        ownerId,
+                        BrewMeasurementWriteSelectionTests.PrepareSelection(
+                            "fg282-early-fg2",
+                            sessionId,
+                            5,
+                            "FG",
+                            "Set",
+                            fgM.Id,
+                            fgR.Id
+                        )
+                    )
+                ).IsSuccess
+            );
+
+            var setOgCmd = BrewMeasurementWriteSelectionTests.PrepareSelection(
+                "fg282-early-og2",
+                sessionId,
+                6,
+                "OG",
+                "Set",
+                ogM.Id,
+                ogR.Id
+            );
+            var setOg = await repo.ChangeSelectionAsync(ownerId, setOgCmd);
+            Assert.True(setOg.IsSuccess && setOg.Value!.Committed);
+            Assert.Equal("Calculated", setOg.Value.Corrections[0].State);
+            Assert.Equal(12.5m, setOg.Value.Corrections[0].CorrectedValue);
+            Assert.Equal("Unavailable", setOg.Value.Corrections[1].State);
+            Assert.Null(setOg.Value.Corrections[1].OriginalExtractRevisionId);
+            Assert.Null(setOg.Value.Corrections[1].OriginalExtractBrix);
+
+            await VerifyV2AndV1ReplayAsync(uow, setOgCmd, setOg.Value, expectedFgBrix: null);
+        }
+
+        // 3. Hydrometer OG (CorrectedUnit == "SG") + late-failure Unavailable FG with saved OriginalExtractBrix (no reverse conversion from rounded SG)
+        {
+            var uow = new SelectionAuditTestUnitOfWork();
+            SeedSession(uow, version: 5);
+            var hydroMId = Guid.NewGuid();
+            var hydroRId = Guid.NewGuid();
+            var hydroM = new BrewMeasurementRow
+            {
+                Id = hydroMId,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                Kind = "Density",
+                CurrentRevisionId = hydroRId,
+                CreatedAt = baseNow.AddHours(-1),
+                UpdatedAt = baseNow.AddHours(-1),
+                ConcurrencyVersion = 1L,
+            };
+            var hydroR = new MeasurementRevisionRow
+            {
+                Id = hydroRId,
+                UserId = ownerId,
+                MeasurementId = hydroMId,
+                BrewSessionId = sessionId,
+                RevisionNumber = 1,
+                OperationId = Guid.NewGuid(),
+                RawValue = 1.050m,
+                RawUnit = "SG",
+                Stage = "PostBoil",
+                Method = "Hydrometer",
+                TemperatureC = 20.0m,
+                CalibrationTemperatureC = 20.0m,
+                ObservedOn = observedDate,
+                ObservedTimeZone = "UTC",
+                TimePrecision = "Date",
+                FermentationContext = "BeforeAlcohol",
+                IsVoid = false,
+                CreatedAt = baseNow.AddHours(-1),
+            };
+            uow.Measurements.Add(hydroM);
+            uow.Revisions.Add(hydroR);
+
+            var (fgM, fgR) = SeedRefractometer(uow, -1.0m, "Fermentation", "AlcoholPresent");
+            var repo = CreateRepo(uow, new UnavailableBrewMeasurementConfirmationContext());
+
+            Assert.True(
+                (
+                    await repo.ChangeSelectionAsync(
+                        ownerId,
+                        BrewMeasurementWriteSelectionTests.PrepareSelection(
+                            "fg282-hydro-fg",
+                            sessionId,
+                            5,
+                            "FG",
+                            "Set",
+                            fgM.Id,
+                            fgR.Id
+                        )
+                    )
+                ).IsSuccess
+            );
+
+            var setOgCmd = BrewMeasurementWriteSelectionTests.PrepareSelection(
+                "fg282-hydro-og",
+                sessionId,
+                6,
+                "OG",
+                "Set",
+                hydroM.Id,
+                hydroR.Id
+            );
+            var setOg = await repo.ChangeSelectionAsync(ownerId, setOgCmd);
+            Assert.True(setOg.IsSuccess && setOg.Value!.Committed);
+            Assert.Equal("Calculated", setOg.Value.Corrections[0].State);
+            Assert.Equal("SG", setOg.Value.Corrections[0].CorrectedUnit);
+            Assert.Equal("Unavailable", setOg.Value.Corrections[1].State);
+            Assert.Equal(hydroR.Id, setOg.Value.Corrections[1].OriginalExtractRevisionId);
+            Assert.True(setOg.Value.Corrections[1].OriginalExtractBrix.HasValue);
+
+            await VerifyV2AndV1ReplayAsync(
+                uow,
+                setOgCmd,
+                setOg.Value,
+                expectedFgBrix: setOg.Value.Corrections[1].OriginalExtractBrix
+            );
+        }
+    }
+
+    [Fact]
     public async Task CorrectAsync_replay_enforces_Brix_raw_unit_for_known_refractometer_1_0_0_formulas_including_hydrometer_bypass()
     {
         var (uow, repo, _, _, og2M, og2R, fgM, fgR) =
