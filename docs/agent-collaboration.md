@@ -250,10 +250,20 @@ completion, commit, or CI alone is not authorization. Older broad gates do not o
 policy. Reports distinguish passed, unselected, and deferred checks; do not re-run a passing check
 without reason.
 
-Codex fixes minor discrepancies directly and re-runs affected checks. Substantial gaps become one
-bounded correction in the plan assigned to the same executor. Per task family, initial round = 0
-and maximum correction rounds = 3 (1, 2, 3). After the third failed correction, ask the user; the
-limit never permits accepting an incomplete result.
+Before each handoff, the executor may fix its own in-scope implementation or verification
+failures under the existing task ID and file allowlist; this is not a new correction round. Preserve
+the assigned executor and transport, acceptance invariants, and any Codex-frozen core RED tests; a
+frozen test or its expectations change only when Codex explicitly revises that contract. Codex
+reviews only after the executor reports all task writes and commands stopped.
+
+Codex fixes minor discrepancies directly and re-runs affected checks. If acceptance review
+finds a material mismatch after handoff, Codex
+records the evidence in the plan and assigns a bounded correction with a new ID to the same
+executor using the existing transport (file, manual, or native). Preserve prior review/evidence,
+the assigned file boundary, frozen tests, and transport-specific handoff rules; do not convert the
+finding into an untracked self-fix. Per task family, initial round = 0 and maximum correction rounds
+= 3 (1, 2, 3). After the third failed correction, ask the user; the limit never permits accepting
+an incomplete result.
 
 After full acceptance, Codex creates a focused Conventional Commit containing only reviewed files,
 excluding unrelated/partial work, credentials, transport files, logs, and TRX. Before the next
