@@ -1831,6 +1831,8 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
         };
         legacyUow.RegisterTable([oldRev1, oldVoidRev, newRev1]);
         legacyUow.RegisterTable(Array.Empty<UsageLedgerAllocationRow>());
+        var legacyOldPkgId = Guid.NewGuid();
+        var legacyNewPkgId = Guid.NewGuid();
         legacyUow.RegisterTable([
             new BrewIngredientUsageRow
             {
@@ -1840,6 +1842,7 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
                 BrewPlanId = planId,
                 PlanRevisionId = revId,
                 StockMode = "Tracked",
+                InventoryItemId = legacyOldPkgId,
                 CurrentRevisionId = oldVoidRevId,
                 ConcurrencyVersion = 2L,
                 CreatedAt = t0,
@@ -1854,6 +1857,7 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
                 BrewPlanId = planId,
                 PlanRevisionId = revId,
                 StockMode = "Tracked",
+                InventoryItemId = legacyNewPkgId,
                 CurrentRevisionId = newRev1Id,
                 ConcurrencyVersion = 1L,
                 CreatedAt = t0.AddMinutes(5),
@@ -2339,10 +2343,12 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
                 t0.AddMinutes(5)
             );
             var revList = new List<BrewUsageRevisionRow> { oldRev1, oldRev2, oldVoid, newRev1 };
+            var oldPkgId = Guid.NewGuid();
+            var newPkgId = Guid.NewGuid();
             var usageList = new List<BrewIngredientUsageRow>
             {
-                MakeTimelineUsage(oldUsageId, oldVoidId, null, [oldRev1, oldRev2, oldVoid]),
-                MakeTimelineUsage(newUsageId, newRev1Id, null, [newRev1]),
+                MakeTimelineUsage(oldUsageId, oldVoidId, oldPkgId, [oldRev1, oldRev2, oldVoid]),
+                MakeTimelineUsage(newUsageId, newRev1Id, newPkgId, [newRev1]),
             };
             if (includeSecondVoidInOp)
             {

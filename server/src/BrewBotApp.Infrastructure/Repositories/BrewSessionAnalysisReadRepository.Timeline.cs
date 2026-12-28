@@ -130,6 +130,51 @@ public sealed partial class BrewSessionAnalysisReadRepository
         return usagesQuery;
     }
 
+    internal int LastLegacyPredecessorLookupCount { get; private set; }
+
+    private sealed class NonVoidRevisionPredecessorIndex
+    {
+        private readonly Dictionary<(Guid UsageId, int RevisionNumber), HashSet<Guid>> byKey = [];
+
+        public int LookupCount { get; private set; }
+
+        public void Add(RevisionFact fact)
+        {
+            if (fact.IsVoid)
+            {
+                return;
+            }
+
+            var key = (fact.UsageId, fact.RevisionNumber);
+            if (!this.byKey.TryGetValue(key, out var ids))
+            {
+                ids = [];
+                this.byKey[key] = ids;
+            }
+
+            ids.Add(fact.Id);
+        }
+
+        public bool HasAny(Guid usageId, int revisionNumber)
+        {
+            this.LookupCount++;
+            return this.byKey.TryGetValue((usageId, revisionNumber), out var ids) && ids.Count > 0;
+        }
+
+        public bool TryGetSingleRevisionId(Guid usageId, int revisionNumber, out Guid revisionId)
+        {
+            this.LookupCount++;
+            if (this.byKey.TryGetValue((usageId, revisionNumber), out var ids) && ids.Count == 1)
+            {
+                revisionId = ids.First();
+                return true;
+            }
+
+            revisionId = Guid.Empty;
+            return false;
+        }
+    }
+
     private sealed record RawCorrectionEvent(
         Guid EventId,
         Guid OperationId,
@@ -376,6 +421,11 @@ public sealed partial class BrewSessionAnalysisReadRepository
             .Where(e => e.Kind == packageReplacedEventKind)
             .GroupBy(e => e.OperationId)
             .ToDictionary(g => g.Key, g => g.Count());
+        var predecessorIndex = new NonVoidRevisionPredecessorIndex();
+        foreach (var rev in revById.Values)
+        {
+            predecessorIndex.Add(rev);
+        }
 
         // Filter-independent predecessor lookup for unambiguous legacy null-metadata swaps (one batched query).
         var missingPredUsageIds = new HashSet<Guid>();
@@ -383,35 +433,22 @@ public sealed partial class BrewSessionAnalysisReadRepository
         foreach (var ev in events)
         {
             if (
-                ev.MetadataJson is null
-                && ev.Kind == packageReplacedEventKind
-                && ev.UsageId.HasValue
-                && allReplaceEventCountByOpId.TryGetValue(ev.OperationId, out var repCount)
-                && repCount == 1
-                && opRevisionsByOpId.TryGetValue(ev.OperationId, out var opRevs)
+                TryMatchLegacyPackageSwapStructure(
+                    ev,
+                    allReplaceEventCountByOpId,
+                    opRevisionsByOpId,
+                    out var voidRev,
+                    out var newRev
+                )
+                && IsValidPackageSwapInventory(usageInventoryById, voidRev.UsageId, newRev.UsageId)
+                && voidRev.RevisionNumber > 1
             )
             {
-                var voidOldRevs = opRevs.Where(r => r.IsVoid).ToList();
-                var initNewRevs = opRevs.Where(r => !r.IsVoid && r.RevisionNumber == 1).ToList();
-                if (
-                    voidOldRevs.Count == 1
-                    && initNewRevs.Count == 1
-                    && initNewRevs[0].UsageId == ev.UsageId.Value
-                    && voidOldRevs[0].UsageId != ev.UsageId.Value
-                    && voidOldRevs[0].RevisionNumber > 1
-                )
+                var prevNum = voidRev.RevisionNumber - 1;
+                if (!predecessorIndex.HasAny(voidRev.UsageId, prevNum))
                 {
-                    var prevNum = voidOldRevs[0].RevisionNumber - 1;
-                    var hasPrev = revById.Values.Any(r =>
-                        r.UsageId == voidOldRevs[0].UsageId
-                        && !r.IsVoid
-                        && r.RevisionNumber == prevNum
-                    );
-                    if (!hasPrev)
-                    {
-                        missingPredUsageIds.Add(voidOldRevs[0].UsageId);
-                        missingPredRevNumbers.Add(prevNum);
-                    }
+                    missingPredUsageIds.Add(voidRev.UsageId);
+                    missingPredRevNumbers.Add(prevNum);
                 }
             }
         }
@@ -442,6 +479,7 @@ public sealed partial class BrewSessionAnalysisReadRepository
             foreach (var p in predecessors)
             {
                 revById[p.Id] = p;
+                predecessorIndex.Add(p);
             }
         }
 
@@ -484,16 +522,27 @@ public sealed partial class BrewSessionAnalysisReadRepository
                 );
             }
             else if (
-                ev.Kind == packageReplacedEventKind
-                && ev.UsageId.HasValue
-                && allReplaceEventCountByOpId.TryGetValue(ev.OperationId, out var count)
-                && count == 1
-                && opRevisionsByOpId.TryGetValue(ev.OperationId, out var opRevs)
+                TryMatchLegacyPackageSwapStructure(
+                    ev,
+                    allReplaceEventCountByOpId,
+                    opRevisionsByOpId,
+                    out var voidRev,
+                    out var newRev
+                )
             )
             {
-                CollectLegacyPackageSwapIfUnambiguous(ev, opRevs, revById, claimsByRevId);
+                CollectLegacyPackageSwapIfUnambiguous(
+                    ev,
+                    voidRev,
+                    newRev,
+                    usageInventoryById,
+                    predecessorIndex,
+                    claimsByRevId
+                );
             }
         }
+
+        this.LastLegacyPredecessorLookupCount = predecessorIndex.LookupCount;
 
         // Any revision claimed by >1 valid correction marks all linked DTOs conflicted (skipped deterministically).
         var conflictedEventIds = new HashSet<Guid>();
@@ -644,6 +693,8 @@ public sealed partial class BrewSessionAnalysisReadRepository
                 || ev.UsageId != parsed.After.UsageId
                 || parsed.After.UsageId == parsed.Before.UsageId
                 || !usageInventoryById.TryGetValue(parsed.After.UsageId, out var afterImmutableInv)
+                || !afterImmutableInv.HasValue
+                || afterImmutableInv == beforeImmutableInv
                 || (
                     parsed.After.HasInventoryItemId
                     && parsed.After.InventoryItemId != afterImmutableInv
@@ -670,46 +721,96 @@ public sealed partial class BrewSessionAnalysisReadRepository
         }
     }
 
+    private static bool IsValidPackageSwapInventory(
+        IReadOnlyDictionary<Guid, Guid?> usageInventoryById,
+        Guid beforeUsageId,
+        Guid afterUsageId
+    ) =>
+        usageInventoryById.TryGetValue(beforeUsageId, out var beforeInv)
+        && usageInventoryById.TryGetValue(afterUsageId, out var afterInv)
+        && afterInv.HasValue
+        && afterInv != beforeInv;
+
+    private static bool TryMatchLegacyPackageSwapStructure(
+        RawCorrectionEvent ev,
+        IReadOnlyDictionary<Guid, int> allReplaceEventCountByOpId,
+        IReadOnlyDictionary<Guid, List<RevisionFact>> opRevisionsByOpId,
+        out RevisionFact voidRev,
+        out RevisionFact newRev
+    )
+    {
+        voidRev = null!;
+        newRev = null!;
+        if (
+            ev.MetadataJson is not null
+            || ev.Kind != packageReplacedEventKind
+            || !ev.UsageId.HasValue
+            || !allReplaceEventCountByOpId.TryGetValue(ev.OperationId, out var repCount)
+            || repCount != 1
+            || !opRevisionsByOpId.TryGetValue(ev.OperationId, out var opRevs)
+        )
+        {
+            return false;
+        }
+
+        RevisionFact? foundVoid = null;
+        RevisionFact? foundNew = null;
+        var voidCount = 0;
+        var initialCount = 0;
+        foreach (var rev in opRevs)
+        {
+            if (rev.IsVoid)
+            {
+                voidCount++;
+                foundVoid = rev;
+            }
+            else if (rev.RevisionNumber == 1)
+            {
+                initialCount++;
+                foundNew = rev;
+            }
+        }
+
+        if (
+            voidCount != 1
+            || initialCount != 1
+            || foundNew!.UsageId != ev.UsageId.Value
+            || foundVoid!.UsageId == ev.UsageId.Value
+        )
+        {
+            return false;
+        }
+
+        voidRev = foundVoid;
+        newRev = foundNew;
+        return true;
+    }
+
     private static void CollectLegacyPackageSwapIfUnambiguous(
         RawCorrectionEvent ev,
-        IReadOnlyList<RevisionFact> opRevs,
-        IReadOnlyDictionary<Guid, RevisionFact> revById,
+        RevisionFact voidRev,
+        RevisionFact newRev,
+        IReadOnlyDictionary<Guid, Guid?> usageInventoryById,
+        NonVoidRevisionPredecessorIndex predecessorIndex,
         Dictionary<Guid, List<BrewSessionUsageCorrection>> target
     )
     {
-        var newUsageId = ev.UsageId!.Value;
-        // Count ALL initial non-void revisions and ALL void revisions in the operation (not only matching ev.UsageId).
-        var allInitialNewRevs = opRevs.Where(r => !r.IsVoid && r.RevisionNumber == 1).ToList();
-        var allVoidRevs = opRevs.Where(r => r.IsVoid).ToList();
-
-        if (
-            allInitialNewRevs.Count != 1
-            || allVoidRevs.Count != 1
-            || allInitialNewRevs[0].UsageId != newUsageId
-            || allVoidRevs[0].UsageId == newUsageId
-        )
+        if (!IsValidPackageSwapInventory(usageInventoryById, voidRev.UsageId, newRev.UsageId))
         {
             return;
         }
 
-        var newRev = allInitialNewRevs[0];
-        var voidRev = allVoidRevs[0];
         Guid? beforeRevId = null;
-        if (voidRev.RevisionNumber > 1)
+        if (
+            voidRev.RevisionNumber > 1
+            && predecessorIndex.TryGetSingleRevisionId(
+                voidRev.UsageId,
+                voidRev.RevisionNumber - 1,
+                out var resolvedBeforeRevId
+            )
+        )
         {
-            var prevCandidates = revById
-                .Values.Where(r =>
-                    r.UsageId == voidRev.UsageId
-                    && !r.IsVoid
-                    && r.RevisionNumber == voidRev.RevisionNumber - 1
-                )
-                .Select(r => r.Id)
-                .Distinct()
-                .ToList();
-            if (prevCandidates.Count == 1)
-            {
-                beforeRevId = prevCandidates[0];
-            }
+            beforeRevId = resolvedBeforeRevId;
         }
 
         var dto = new BrewSessionUsageCorrection(
