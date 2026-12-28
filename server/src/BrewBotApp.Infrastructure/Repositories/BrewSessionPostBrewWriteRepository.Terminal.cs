@@ -65,7 +65,13 @@ public sealed partial class BrewSessionPostBrewWriteRepository
                         out var replayResult
                     )
                     || replayResult is null
-                    || !IsValidCompleteReplay(replayResult, command, replayOp.Id)
+                    || !IsValidCompleteReplay(
+                        replayResult,
+                        command,
+                        replayOp.Id,
+                        replayOp.TargetPlanId,
+                        replayOp.CommittedAt!.Value
+                    )
                 )
                 {
                     await transaction.RollbackCleanAsync(cancellationToken);
@@ -524,7 +530,13 @@ public sealed partial class BrewSessionPostBrewWriteRepository
                         out var replayResult
                     )
                     || replayResult is null
-                    || !IsValidCancelReplay(replayResult, command, replayOp.Id)
+                    || !IsValidCancelReplay(
+                        replayResult,
+                        command,
+                        replayOp.Id,
+                        replayOp.TargetPlanId,
+                        replayOp.CommittedAt!.Value
+                    )
                 )
                 {
                     await transaction.RollbackCleanAsync(cancellationToken);

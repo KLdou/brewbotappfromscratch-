@@ -34,7 +34,9 @@ internal static class InventoryOperationPersistence
                 op.Kind,
                 op.RequestHash,
                 op.Status,
-                op.CommittedAt
+                op.CommittedAt,
+                op.TargetSessionId,
+                op.TargetPlanId
             ))
             .SingleOrDefaultAsync(cancellationToken);
 
@@ -278,6 +280,8 @@ internal static class InventoryOperationPersistence
         string Kind,
         string RequestHash,
         string Status,
-        DateTimeOffset? CommittedAt
+        DateTimeOffset? CommittedAt,
+        Guid? TargetSessionId = null,
+        Guid? TargetPlanId = null
     );
 }

@@ -1001,7 +1001,8 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
         }
 
         var isKnownTransferKind =
-            string.Equals(result.TransferKind, "FullTransfer", StringComparison.Ordinal)
+            string.Equals(result.TransferKind, "Fill", StringComparison.Ordinal)
+            || string.Equals(result.TransferKind, "FullTransfer", StringComparison.Ordinal)
             || string.Equals(result.TransferKind, "PartialTransfer", StringComparison.Ordinal)
             || string.Equals(result.TransferKind, "Release", StringComparison.Ordinal);
         if (
@@ -1020,16 +1021,64 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
             : IsActiveSessionStatus(result.SessionStatus);
         var expectedEventKind = isRelease ? "EquipmentReleased" : "EquipmentTransfer";
 
-        return result.BrewSessionId == command.BrewSessionId
-            && result.SessionConcurrencyVersion == expectedNextVersion
-            && isAllowedStatus
-            && result.RecordedEvent.OperationId == operationId
-            && string.Equals(
+        if (
+            result.BrewSessionId != command.BrewSessionId
+            || result.SessionConcurrencyVersion != expectedNextVersion
+            || !isAllowedStatus
+            || result.RecordedEvent.OperationId != operationId
+            || !string.Equals(
                 result.RecordedEvent.Kind,
                 expectedEventKind,
                 StringComparison.Ordinal
-            );
+            )
+        )
+        {
+            return false;
+        }
+
+        return result.TransferKind switch
+        {
+            "Release" => command.SourceEquipmentUseId.HasValue
+                && result.StartedEquipmentUse is null
+                && IsValidEndedUseForTransfer(
+                    result.EndedEquipmentUse,
+                    command.SourceEquipmentUseId.Value,
+                    result.RecordedEvent
+                ),
+            "Fill" => result.EndedEquipmentUse is null
+                && command.TargetEquipmentId.HasValue
+                && result.StartedEquipmentUse is not null
+                && result.StartedEquipmentUse.EquipmentId == command.TargetEquipmentId.Value,
+            "FullTransfer" => command.SourceEquipmentUseId.HasValue
+                && IsValidEndedUseForTransfer(
+                    result.EndedEquipmentUse,
+                    command.SourceEquipmentUseId.Value,
+                    result.RecordedEvent
+                )
+                && command.TargetEquipmentId.HasValue
+                && result.StartedEquipmentUse is not null
+                && result.StartedEquipmentUse.EquipmentId == command.TargetEquipmentId.Value,
+            "PartialTransfer" => result.EndedEquipmentUse is null
+                && command.TargetEquipmentId.HasValue
+                && result.StartedEquipmentUse is not null
+                && result.StartedEquipmentUse.EquipmentId == command.TargetEquipmentId.Value,
+            _ => false,
+        };
     }
+
+    private static bool IsValidEndedUseForTransfer(
+        BrewSessionEquipmentUseSummary? endedUse,
+        Guid expectedSourceUseId,
+        BrewSessionEventSummary recordedEvent
+    ) =>
+        endedUse is not null
+        && endedUse.EquipmentUseId == expectedSourceUseId
+        && endedUse.EndedAt.HasValue
+        && recordedEvent.OccurredAt.HasValue
+        && InventoryAuditJson.TruncateToUtcMicroseconds(endedUse.EndedAt.Value)
+            == InventoryAuditJson.TruncateToUtcMicroseconds(recordedEvent.OccurredAt.Value)
+        && endedUse.EndEventId == recordedEvent.EventId
+        && endedUse.ConcurrencyVersion >= 2L;
 
     private static bool IsValidPackagingReplay(
         RecordBrewPackagingResult result,
@@ -1072,13 +1121,49 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
                 "PackagingRecorded",
                 StringComparison.Ordinal
             )
-            && result.AddedEntries.All(entry => entry.OperationId == operationId);
+            && IsValidPackagingAddedEntries(result.AddedEntries, command.Entries, operationId);
+    }
+
+    private static bool IsValidPackagingAddedEntries(
+        IReadOnlyList<BrewSessionPackagingEntrySummary> addedEntries,
+        IReadOnlyList<BrewPackagingEntryInput> expectedEntries,
+        Guid operationId
+    )
+    {
+        if (expectedEntries.Count == 0 || addedEntries.Count != expectedEntries.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < expectedEntries.Count; i++)
+        {
+            var actual = addedEntries[i];
+            var expected = expectedEntries[i];
+            if (
+                actual.OperationId != operationId
+                || !string.Equals(
+                    actual.ContainerKind,
+                    expected.ContainerKind,
+                    StringComparison.Ordinal
+                )
+                || actual.FilledCount != expected.FilledCount
+                || actual.NominalVolumeMl != expected.NominalVolumeMl
+                || actual.LineTotalVolumeMl != expected.FilledCount * expected.NominalVolumeMl
+            )
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool IsValidCompleteReplay(
         CompleteBrewSessionResult result,
         PreparedCompleteBrewSession command,
-        Guid operationId
+        Guid operationId,
+        Guid? operationTargetPlanId,
+        DateTimeOffset committedAt
     )
     {
         if (
@@ -1091,24 +1176,36 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
             return false;
         }
 
+        var expectedCompletedAt = InventoryAuditJson.TruncateToUtcMicroseconds(
+            command.CompletedAt ?? committedAt
+        );
+
         return result.BrewSessionId == command.BrewSessionId
+            && operationTargetPlanId == result.BrewPlanId
             && result.SessionConcurrencyVersion == expectedNextVersion
             && IsActiveSessionStatus(result.PreviousStatus)
             && string.Equals(result.SessionStatus, statusCompleted, StringComparison.Ordinal)
             && string.Equals(result.PlanStatus, statusCompleted, StringComparison.Ordinal)
             && result.PlanConcurrencyVersion >= 2L
+            && InventoryAuditJson.TruncateToUtcMicroseconds(result.CompletedAt)
+                == expectedCompletedAt
             && result.RecordedEvent.OperationId == operationId
             && string.Equals(
                 result.RecordedEvent.Kind,
                 "SessionCompleted",
                 StringComparison.Ordinal
-            );
+            )
+            && result.RecordedEvent.OccurredAt.HasValue
+            && InventoryAuditJson.TruncateToUtcMicroseconds(result.RecordedEvent.OccurredAt.Value)
+                == expectedCompletedAt;
     }
 
     private static bool IsValidCancelReplay(
         CancelBrewSessionResult result,
         PreparedCancelBrewSession command,
-        Guid operationId
+        Guid operationId,
+        Guid? operationTargetPlanId,
+        DateTimeOffset committedAt
     )
     {
         if (
@@ -1121,11 +1218,18 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
             return false;
         }
 
+        var expectedCancelledAt = InventoryAuditJson.TruncateToUtcMicroseconds(
+            command.CancelledAt ?? committedAt
+        );
+
         return result.Cancelled
             && !result.RequiresUsageReviewConfirmation
             && result.CancelledAt.HasValue
+            && InventoryAuditJson.TruncateToUtcMicroseconds(result.CancelledAt.Value)
+                == expectedCancelledAt
             && result.RecordedEvent is not null
             && result.BrewSessionId == command.BrewSessionId
+            && operationTargetPlanId == result.BrewPlanId
             && result.SessionConcurrencyVersion == expectedNextVersion
             && IsActiveSessionStatus(result.PreviousStatus)
             && string.Equals(result.SessionStatus, statusCancelled, StringComparison.Ordinal)
@@ -1136,7 +1240,10 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
                 result.RecordedEvent.Kind,
                 "SessionCancelled",
                 StringComparison.Ordinal
-            );
+            )
+            && result.RecordedEvent.OccurredAt.HasValue
+            && InventoryAuditJson.TruncateToUtcMicroseconds(result.RecordedEvent.OccurredAt.Value)
+                == expectedCancelledAt;
     }
 
     private async Task<CommandError?> SaveWithExceptionMappingAsync(
@@ -1234,6 +1341,16 @@ public sealed partial class BrewSessionPostBrewWriteRepository : IBrewSessionPos
             {
                 await transaction.RollbackCleanAsync(cancellationToken);
                 return (null, null, replayError);
+            }
+
+            if (existing.TargetSessionId != expectedSessionId)
+            {
+                await transaction.RollbackCleanAsync(cancellationToken);
+                return (
+                    null,
+                    null,
+                    new CommandError(CommandFailureKind.InvalidData, "IdempotencyKey")
+                );
             }
 
             var audits = await this
