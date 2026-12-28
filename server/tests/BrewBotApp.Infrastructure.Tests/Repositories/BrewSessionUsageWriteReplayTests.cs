@@ -733,6 +733,175 @@ public sealed class BrewSessionUsageWriteReplayTests
         Assert.True(uow.LastTransaction!.RolledBackCleanly);
     }
 
+    [Theory]
+    [InlineData("transactionId")]
+    [InlineData("amount")]
+    public async Task AssociateStandaloneTransactionAsync_v2_replay_rejects_mismatched_transaction_id_or_amount_without_writes(
+        string mutationKind
+    )
+    {
+        var uow = new UsageCapturingUnitOfWork();
+        SeedSessionAndPlan(uow, "Brewing");
+        SeedPackage(uow, packageId, "Dextrose", null, 500m, "g", "Adjunct");
+
+        var standaloneTxId = Guid.NewGuid();
+        var otherTxId = Guid.NewGuid();
+        uow.Transactions.Add(
+            new InventoryTransactionRow
+            {
+                Id = standaloneTxId,
+                UserId = ownerId,
+                InventoryItemId = packageId,
+                OperationId = Guid.NewGuid(),
+                LineNumber = 0,
+                Kind = "Waste",
+                AmountDelta = -100m,
+                Reason = "Used earlier",
+                OccurredAt = fixedNow.AddHours(-1),
+                CreatedAt = fixedNow.AddHours(-1),
+            }
+        );
+
+        var recalc = new NoOpAutoRecalculator();
+        var db = CreateDummyDbContext(fixedNow);
+        var repo = new BrewSessionUsageWriteRepository(
+            uow,
+            db,
+            recalc,
+            new FixedTimeProvider(fixedNow)
+        );
+
+        var cmd = new PreparedAssociateBrewUsageTransaction(
+            $"assoc-v2-mismatch-{mutationKind}",
+            validHash,
+            sessionId,
+            1L,
+            standaloneTxId,
+            60m,
+            null,
+            "Associate 60g",
+            ConfirmAssociation: true,
+            ConfirmTerminalSessionMutation: false
+        );
+        var committed = await repo.AssociateStandaloneTransactionAsync(ownerId, cmd);
+        Assert.True(committed.IsSuccess, $"Initial associate failed: {committed.Error}");
+
+        var auditId = uow.Audits.Single(a => a.OperationId == committed.Value!.OperationId).Id;
+        var originalJson = uow.GetCapturedAuditJson(auditId);
+        var mutatedJson = mutationKind switch
+        {
+            "transactionId" => ReplaceNestedProperty(
+                originalJson,
+                "associationPreview",
+                "inventoryTransactionId",
+                $"\"{otherTxId:D}\""
+            ),
+            "amount" => ReplaceNestedProperty(originalJson, "usage", "amount", "\"59\""),
+            _ => throw new ArgumentOutOfRangeException(nameof(mutationKind)),
+        };
+        uow.SetCapturedAuditJson(auditId, mutatedJson);
+
+        var saveBefore = uow.SaveChangesCallCount;
+        var recalcBefore = recalc.CallCount;
+        var usageCountBefore = uow.Usages.Count;
+        var revCountBefore = uow.UsageRevisions.Count;
+        var allocCountBefore = uow.Allocations.Count;
+        var txCountBefore = uow.Transactions.Count;
+        var auditCountBefore = uow.Audits.Count;
+        var eventCountBefore = uow.Events.Count;
+        var sessionVerBefore = uow.Sessions.Single().ConcurrencyVersion;
+        var pkgBefore = uow.Packages.Single();
+        var pkgAmountBefore = pkgBefore.CurrentAmount;
+        var pkgVerBefore = pkgBefore.ConcurrencyVersion;
+
+        var replay = await repo.AssociateStandaloneTransactionAsync(ownerId, cmd);
+
+        Assert.False(replay.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, replay.Error!.Kind);
+        Assert.Equal("IdempotencyKey", replay.Error.Field);
+        Assert.True(uow.LastTransaction is { RolledBackCleanly: true, Committed: false });
+        Assert.Equal(saveBefore, uow.SaveChangesCallCount);
+        Assert.Equal(recalcBefore, recalc.CallCount);
+        Assert.Equal(usageCountBefore, uow.Usages.Count);
+        Assert.Equal(revCountBefore, uow.UsageRevisions.Count);
+        Assert.Equal(allocCountBefore, uow.Allocations.Count);
+        Assert.Equal(txCountBefore, uow.Transactions.Count);
+        Assert.Equal(auditCountBefore, uow.Audits.Count);
+        Assert.Equal(eventCountBefore, uow.Events.Count);
+        Assert.Equal(sessionVerBefore, uow.Sessions.Single().ConcurrencyVersion);
+        Assert.Equal(pkgAmountBefore, uow.Packages.Single().CurrentAmount);
+        Assert.Equal(pkgVerBefore, uow.Packages.Single().ConcurrencyVersion);
+
+        // Hash mismatch on the same key must still return Conflict/IdempotencyKey.
+        var conflict = await repo.AssociateStandaloneTransactionAsync(
+            ownerId,
+            cmd with
+            {
+                RequestHash = new string('b', 64),
+            }
+        );
+        Assert.False(conflict.IsSuccess);
+        Assert.Equal(CommandFailureKind.Conflict, conflict.Error!.Kind);
+        Assert.Equal("IdempotencyKey", conflict.Error.Field);
+        Assert.True(uow.LastTransaction is { RolledBackCleanly: true, Committed: false });
+        Assert.Equal(saveBefore, uow.SaveChangesCallCount);
+    }
+
+    private static string ReplaceNestedProperty(
+        string json,
+        string parentPropertyName,
+        string childPropertyName,
+        string rawJsonValue
+    )
+    {
+        using var doc = JsonDocument.Parse(json);
+        using var ms = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(ms))
+        {
+            writer.WriteStartObject();
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (prop.Name == parentPropertyName && prop.Value.ValueKind == JsonValueKind.Object)
+                {
+                    writer.WritePropertyName(parentPropertyName);
+                    writer.WriteStartObject();
+                    var replaced = false;
+                    foreach (var child in prop.Value.EnumerateObject())
+                    {
+                        if (child.Name == childPropertyName)
+                        {
+                            writer.WritePropertyName(childPropertyName);
+                            using var valDoc = JsonDocument.Parse(rawJsonValue);
+                            valDoc.RootElement.WriteTo(writer);
+                            replaced = true;
+                        }
+                        else
+                        {
+                            child.WriteTo(writer);
+                        }
+                    }
+
+                    if (!replaced)
+                    {
+                        writer.WritePropertyName(childPropertyName);
+                        using var valDoc = JsonDocument.Parse(rawJsonValue);
+                        valDoc.RootElement.WriteTo(writer);
+                    }
+
+                    writer.WriteEndObject();
+                }
+                else
+                {
+                    prop.WriteTo(writer);
+                }
+            }
+
+            writer.WriteEndObject();
+        }
+
+        return System.Text.Encoding.UTF8.GetString(ms.ToArray());
+    }
+
     private static string ReplaceRootProperty(string json, string propertyName, string rawJsonValue)
     {
         using var doc = JsonDocument.Parse(json);

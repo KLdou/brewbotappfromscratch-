@@ -1589,6 +1589,21 @@ public sealed partial class BrewSessionUsageWriteRepository
         );
         if (replayResult is not null)
         {
+            if (
+                replayResult.IsSuccess
+                && replayResult.Value?.AssociationPreview is { } replayPreview
+                && (
+                    replayPreview.InventoryTransactionId != command.InventoryTransactionId
+                    || replayResult.Value.Usage is null
+                    || replayResult.Value.Usage.Amount != command.Amount
+                )
+            )
+            {
+                return CommandResult<BrewIngredientUsageOperationResult>.Failure(
+                    new CommandError(CommandFailureKind.InvalidData, "IdempotencyKey")
+                );
+            }
+
             return replayResult;
         }
 
