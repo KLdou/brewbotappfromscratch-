@@ -52,7 +52,7 @@ public sealed class BrewActualResultHistoryReadTests(PersistentGetFixture fixtur
             ["BOIL_STEP_MISSING", "FG_MISSING"],
             fullPage.Value.Items[2].MissingInputCodes
         );
-        Assert.InRange(recorder.SelectCount, 1, 3);
+        Assert.Equal(1, recorder.SelectCount);
 
         // Split the tied CreatedAt (11:30 UTC) across two single-item pages
         recorder.AssertZeroMutations();
@@ -101,7 +101,7 @@ public sealed class BrewActualResultHistoryReadTests(PersistentGetFixture fixtur
         Assert.Equal(3, beyondEnd.Value!.TotalRows);
         Assert.Empty(beyondEnd.Value.Items);
         Assert.False(beyondEnd.Value.HasMore);
-        Assert.Equal(2, recorder.SelectCount);
+        Assert.Equal(1, recorder.SelectCount);
 
         recorder.AssertZeroMutations();
         Assert.Empty(context.ChangeTracker.Entries());
@@ -127,7 +127,7 @@ public sealed class BrewActualResultHistoryReadTests(PersistentGetFixture fixtur
         Assert.Equal(0, empty.Value!.TotalRows);
         Assert.Empty(empty.Value.Items);
         Assert.False(empty.Value.HasMore);
-        Assert.Equal(2, recorder.SelectCount);
+        Assert.Equal(1, recorder.SelectCount);
 
         var cancelled = await queries.ListHistoryAsync(
             new BrewActualResultHistoryQuery(ActualResultFixtureIds.CancelledSession)

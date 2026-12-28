@@ -172,88 +172,181 @@ public sealed partial class BrewActualResultReadRepository : IBrewActualResultRe
 
         ArgumentNullException.ThrowIfNull(query);
 
-        var session = await this.LoadVisibleSessionAsync(
-            ownerId,
-            query.BrewSessionId,
-            query.IncludeArchived,
-            cancellationToken
-        );
-        if (session is null)
+        var rows = await BuildHistorySnapshotQueryable(
+                this.unitOfWork.GetTable<BrewSessionRow>(),
+                this.unitOfWork.GetTable<BrewCalculationRow>(),
+                ownerId,
+                query
+            )
+            .ToListAsync(cancellationToken);
+
+        if (rows.Count == 0)
         {
             return QueryResult<BrewActualResultPage>.Failure(
                 new QueryError(QueryFailureKind.NotFound)
             );
         }
 
-        var scoped = this
-            .unitOfWork.GetTable<BrewCalculationRow>()
-            .AsNoTracking()
-            .Where(c =>
-                c.UserId == ownerId
-                && c.BrewSessionId == session.Id
-                && c.BrewPlanId == session.BrewPlanId
-                && c.PlanRevisionId == session.PlanRevisionId
-                && c.Scope == actualResultScope
-            );
-
-        var totalRows = await scoped.CountAsync(cancellationToken);
-        if (totalRows == 0 || query.Offset >= totalRows)
+        var header = rows[0];
+        var totalRows = header.TotalRows;
+        var items = new List<BrewActualResultSummary>(rows.Count);
+        foreach (var row in rows)
         {
-            return QueryResult<BrewActualResultPage>.Success(
-                new BrewActualResultPage(query, [], totalRows, false)
+            if (!row.CalculationId.HasValue)
+            {
+                continue;
+            }
+
+            var isCurrent =
+                header.SessionCurrentCalculationId.HasValue
+                && header.SessionCurrentCalculationId.Value == row.CalculationId.Value;
+            items.Add(
+                MapSummary(
+                    new CalculationSummaryProjection
+                    {
+                        Id = row.CalculationId.Value,
+                        BrewSessionId = row.BrewSessionId,
+                        BrewPlanId = row.BrewPlanId!.Value,
+                        PlanRevisionId = row.PlanRevisionId!.Value,
+                        PlanVersion = row.PlanVersion!.Value,
+                        SessionVersion = row.SessionVersion,
+                        CalculationPolicyId = row.CalculationPolicyId,
+                        CreatedAt = row.CreatedAt!.Value,
+                        EngineVersion = row.EngineVersion!,
+                        AbvPercent = row.AbvPercent,
+                        AbvMethod = row.AbvMethod,
+                        AbvFormulaVersion = row.AbvFormulaVersion,
+                        Ibu = row.Ibu,
+                        IbuMethod = row.IbuMethod,
+                        IbuFormulaVersion = row.IbuFormulaVersion,
+                        ColorEbc = row.ColorEbc,
+                        OgBrix = row.OgBrix,
+                        FgBrix = row.FgBrix,
+                        PreBoilMl = row.PreBoilMl,
+                        PostBoilMl = row.PostBoilMl,
+                        IntoFermenterMl = row.IntoFermenterMl,
+                        PackagedMl = row.PackagedMl,
+                        PredictedIntoFermenterMl = row.PredictedIntoFermenterMl,
+                        EffectiveEfficiencyPercent = row.EffectiveEfficiencyPercent,
+                        EffectiveEfficiencyBasis = row.EffectiveEfficiencyBasis,
+                        EfficiencySource = row.EfficiencySource!,
+                        MissingInputCodes = row.MissingInputCodes,
+                    },
+                    header.SessionId,
+                    isCurrent
+                )
             );
         }
 
-        var pageRows = await scoped
+        var hasMore = items.Count > 0 && (long)query.Offset + items.Count < totalRows;
+        return QueryResult<BrewActualResultPage>.Success(
+            new BrewActualResultPage(query, items, totalRows, hasMore)
+        );
+    }
+
+    internal static IQueryable<HistorySnapshotRow> BuildHistorySnapshotQueryable(
+        IQueryable<BrewSessionRow> sessions,
+        IQueryable<BrewCalculationRow> calculations,
+        Guid ownerId,
+        BrewActualResultHistoryQuery query
+    ) =>
+        from s in sessions.AsNoTracking()
+        where
+            s.UserId == ownerId
+            && s.Id == query.BrewSessionId
+            && (query.IncludeArchived || s.ArchivedAt == null)
+        let totalRows = calculations
+            .AsNoTracking()
+            .Count(c =>
+                c.UserId == s.UserId
+                && c.BrewSessionId == s.Id
+                && c.BrewPlanId == s.BrewPlanId
+                && c.PlanRevisionId == s.PlanRevisionId
+                && c.Scope == actualResultScope
+            )
+        from c in calculations
+            .AsNoTracking()
+            .Where(c =>
+                c.UserId == s.UserId
+                && c.BrewSessionId == s.Id
+                && c.BrewPlanId == s.BrewPlanId
+                && c.PlanRevisionId == s.PlanRevisionId
+                && c.Scope == actualResultScope
+            )
             .OrderByDescending(c => c.CreatedAt)
             .ThenByDescending(c => c.Id)
             .Skip(query.Offset)
             .Take(query.Limit)
-            .Select(c => new CalculationSummaryProjection
-            {
-                Id = c.Id,
-                BrewSessionId = c.BrewSessionId,
-                BrewPlanId = c.BrewPlanId,
-                PlanRevisionId = c.PlanRevisionId,
-                PlanVersion = c.PlanVersion,
-                SessionVersion = c.SessionVersion,
-                CalculationPolicyId = c.CalculationPolicyId,
-                CreatedAt = c.CreatedAt,
-                EngineVersion = c.EngineVersion,
-                AbvPercent = c.AbvPercent,
-                AbvMethod = c.AbvMethod,
-                AbvFormulaVersion = c.AbvFormulaVersion,
-                Ibu = c.Ibu,
-                IbuMethod = c.IbuMethod,
-                IbuFormulaVersion = c.IbuFormulaVersion,
-                ColorEbc = c.ColorEbc,
-                OgBrix = c.OgBrix,
-                FgBrix = c.FgBrix,
-                PreBoilMl = c.PreBoilMl,
-                PostBoilMl = c.PostBoilMl,
-                IntoFermenterMl = c.IntoFermenterMl,
-                PackagedMl = c.PackagedMl,
-                PredictedIntoFermenterMl = c.PredictedIntoFermenterMl,
-                EffectiveEfficiencyPercent = c.EffectiveEfficiencyPercent,
-                EffectiveEfficiencyBasis = c.EffectiveEfficiencyBasis,
-                EfficiencySource = c.EfficiencySource,
-                MissingInputCodes = c.MissingInputCodes,
-            })
-            .ToListAsync(cancellationToken);
-
-        var items = new List<BrewActualResultSummary>(pageRows.Count);
-        foreach (var row in pageRows)
+            .DefaultIfEmpty()
+        orderby c != null ? (DateTimeOffset?)c.CreatedAt : null descending, c != null
+            ? (Guid?)c.Id
+            : null descending
+        select new HistorySnapshotRow
         {
-            var isCurrent =
-                session.CurrentCalculationId.HasValue
-                && session.CurrentCalculationId.Value == row.Id;
-            items.Add(MapSummary(row, session.Id, isCurrent));
-        }
+            SessionId = s.Id,
+            SessionCurrentCalculationId = s.CurrentCalculationId,
+            TotalRows = totalRows,
+            CalculationId = c != null ? (Guid?)c.Id : null,
+            BrewSessionId = c != null ? c.BrewSessionId : null,
+            BrewPlanId = c != null ? (Guid?)c.BrewPlanId : null,
+            PlanRevisionId = c != null ? (Guid?)c.PlanRevisionId : null,
+            PlanVersion = c != null ? (long?)c.PlanVersion : null,
+            SessionVersion = c != null ? c.SessionVersion : null,
+            CalculationPolicyId = c != null ? c.CalculationPolicyId : null,
+            CreatedAt = c != null ? (DateTimeOffset?)c.CreatedAt : null,
+            EngineVersion = c != null ? c.EngineVersion : null,
+            AbvPercent = c != null ? c.AbvPercent : null,
+            AbvMethod = c != null ? c.AbvMethod : null,
+            AbvFormulaVersion = c != null ? c.AbvFormulaVersion : null,
+            Ibu = c != null ? c.Ibu : null,
+            IbuMethod = c != null ? c.IbuMethod : null,
+            IbuFormulaVersion = c != null ? c.IbuFormulaVersion : null,
+            ColorEbc = c != null ? c.ColorEbc : null,
+            OgBrix = c != null ? c.OgBrix : null,
+            FgBrix = c != null ? c.FgBrix : null,
+            PreBoilMl = c != null ? c.PreBoilMl : null,
+            PostBoilMl = c != null ? c.PostBoilMl : null,
+            IntoFermenterMl = c != null ? c.IntoFermenterMl : null,
+            PackagedMl = c != null ? c.PackagedMl : null,
+            PredictedIntoFermenterMl = c != null ? c.PredictedIntoFermenterMl : null,
+            EffectiveEfficiencyPercent = c != null ? c.EffectiveEfficiencyPercent : null,
+            EffectiveEfficiencyBasis = c != null ? c.EffectiveEfficiencyBasis : null,
+            EfficiencySource = c != null ? c.EfficiencySource : null,
+            MissingInputCodes = c != null ? c.MissingInputCodes : null,
+        };
 
-        var hasMore = (long)query.Offset + items.Count < totalRows;
-        return QueryResult<BrewActualResultPage>.Success(
-            new BrewActualResultPage(query, items, totalRows, hasMore)
-        );
+    internal sealed class HistorySnapshotRow
+    {
+        public Guid SessionId { get; init; }
+        public Guid? SessionCurrentCalculationId { get; init; }
+        public int TotalRows { get; init; }
+        public Guid? CalculationId { get; init; }
+        public Guid? BrewSessionId { get; init; }
+        public Guid? BrewPlanId { get; init; }
+        public Guid? PlanRevisionId { get; init; }
+        public long? PlanVersion { get; init; }
+        public long? SessionVersion { get; init; }
+        public Guid? CalculationPolicyId { get; init; }
+        public DateTimeOffset? CreatedAt { get; init; }
+        public string? EngineVersion { get; init; }
+        public decimal? AbvPercent { get; init; }
+        public string? AbvMethod { get; init; }
+        public string? AbvFormulaVersion { get; init; }
+        public decimal? Ibu { get; init; }
+        public string? IbuMethod { get; init; }
+        public string? IbuFormulaVersion { get; init; }
+        public decimal? ColorEbc { get; init; }
+        public decimal? OgBrix { get; init; }
+        public decimal? FgBrix { get; init; }
+        public decimal? PreBoilMl { get; init; }
+        public decimal? PostBoilMl { get; init; }
+        public decimal? IntoFermenterMl { get; init; }
+        public decimal? PackagedMl { get; init; }
+        public decimal? PredictedIntoFermenterMl { get; init; }
+        public decimal? EffectiveEfficiencyPercent { get; init; }
+        public string? EffectiveEfficiencyBasis { get; init; }
+        public string? EfficiencySource { get; init; }
+        public string[]? MissingInputCodes { get; init; }
     }
 
     public async Task<QueryResult<BrewActualResultDetails>> GetDetailsAsync(

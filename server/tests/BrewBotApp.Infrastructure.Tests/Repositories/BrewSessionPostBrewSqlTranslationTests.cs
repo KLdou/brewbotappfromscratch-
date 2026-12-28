@@ -19,25 +19,38 @@ public sealed class BrewSessionPostBrewSqlTranslationTests
             .Options;
         using var db = new BrewBotDbContext(options);
 
-        var headerSql = BrewSessionPostBrewReadRepository
-            .BuildSessionHeaderQueryable(db.Set<BrewSessionRow>(), ownerId, sessionId)
-            .ToQueryString();
-        Assert.Contains("brew_session", headerSql, StringComparison.OrdinalIgnoreCase);
-
         var usesSql = BrewSessionPostBrewReadRepository
-            .BuildEquipmentUsesQueryable(
+            .BuildEquipmentUsesSnapshotQueryable(
+                db.Set<BrewSessionRow>(),
                 db.Set<BrewEquipmentUseRow>(),
                 db.Set<EquipmentRow>(),
                 ownerId,
-                sessionId
+                sessionId,
+                includeArchivedSession: false
             )
             .ToQueryString();
+        Assert.Contains("brew_session", usesSql, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("brew_equipment_use", usesSql, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("equipment", usesSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("LEFT JOIN", usesSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("ORDER BY", usesSql, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(";\nSELECT", usesSql, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(";\r\nSELECT", usesSql, StringComparison.OrdinalIgnoreCase);
 
         var packagingSql = BrewSessionPostBrewReadRepository
-            .BuildPackagingEntriesQueryable(db.Set<PackagingEntryRow>(), ownerId, sessionId)
+            .BuildPackagingSnapshotQueryable(
+                db.Set<BrewSessionRow>(),
+                db.Set<PackagingEntryRow>(),
+                ownerId,
+                sessionId,
+                includeArchivedSession: false
+            )
             .ToQueryString();
+        Assert.Contains("brew_session", packagingSql, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("packaging_entry", packagingSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("LEFT JOIN", packagingSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("ORDER BY", packagingSql, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(";\nSELECT", packagingSql, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(";\r\nSELECT", packagingSql, StringComparison.OrdinalIgnoreCase);
     }
 }
