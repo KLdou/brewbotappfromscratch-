@@ -56,20 +56,20 @@ summary or `commands_stopped`. Integration selection and authorizations are unch
   `-- RunConfiguration.MaxCpuCount=0 xUnit.MaxParallelThreads=0` (preserve collection locks; a
   smaller limit needs a diagnosed conflict). Do not inherit the legacy serial API exception.
 - **Standard offline step gate runner (`scripts/run-task-gates.ps1`):** use this shared script to
-  verify task phases (baseline/RED/focused and final style + build + focused + concurrent
+  verify task phases (baseline/RED/focused and final build + focused + concurrent
   `Application.Tests` / `Infrastructure.Tests`) instead of generating ad-hoc inline PowerShell
   wrappers. Run from the repo root with a **new** directory for every attempt, e.g.:
-  - Baseline/RED/focused: `./scripts/run-task-gates.ps1 -OutDir .artifacts/my-task/baseline -Phase baseline -SkipStyle -SkipFull -FocusedFilter 'FullyQualifiedName~BrewSessionUsage'`.
+  - Baseline/RED/focused: `./scripts/run-task-gates.ps1 -OutDir .artifacts/my-task/baseline -Phase baseline -SkipFull -FocusedFilter 'FullyQualifiedName~BrewSessionUsage'`.
     `-SkipFull` requires a filter. Choose `-FocusedProject infra` (default), `app` or `both`;
     both projects must independently match tests. A RED run must fail for the intended reason.
-  - Final: `./scripts/run-task-gates.ps1 -OutDir .artifacts/my-task/final -Phase final -Format`.
-    Add the assigned focus filter/project if needed. `-Format` edits files across the repo;
-    omit it for check-only style verification. Default configuration is Release.
+  - Final: `./scripts/run-task-gates.ps1 -OutDir .artifacts/my-task/final -Phase final`.
+    Add the assigned focus filter/project if needed. Style runs in pre-commit;
+    the runner never formats files. Default configuration is Release.
     Use `-SkipBuild` only for diagnostics with matching binaries, never for final evidence.
   - **Test-only changes:** when a task modifies **only** test files (no production `src/` code,
     shared `TestSupport`/harness/fixture infrastructure, build config, or package changes), run
-    style/format, a single full solution build (`-m`), and only the focused tests covering the
-    changed test files (`-Phase final -Format -SkipFull -FocusedFilter ... -FocusedProject ...`)
+    a single full solution build (`-m`), and only the focused tests covering the
+    changed test files (`-Phase final -SkipFull -FocusedFilter ... -FocusedProject ...`)
     instead of running the full `Application.Tests` and `Infrastructure.Tests` suites. If shared
     test helpers, fixtures, or harness files used by other tests change, widen the filter to all
     affected tests or run the full affected test project.

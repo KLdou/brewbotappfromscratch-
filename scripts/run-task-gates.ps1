@@ -1,20 +1,20 @@
 <#
 .SYNOPSIS
-Runs BrewBotApp style, build, focused, and concurrent full test gates with retained evidence.
+Runs BrewBotApp build, focused, and concurrent full test gates with retained evidence.
 
 .DESCRIPTION
 PowerShell 5.1+ gate runner. Use a new directory under .artifacts/ (relative to repo root).
 -SkipFull requires a nonblank -FocusedFilter. -FocusedProject defaults to infra.
--Format edits files repository-wide before checking style. -SkipBuild reuses existing binaries.
+Style runs at pre-commit. Legacy -Format and -SkipStyle are ignored. -SkipBuild reuses existing binaries.
 Captures per-step .log, .exit, .elapsed files, deterministic named TRX files,
 git-status.txt, env.txt, and summary.json under -OutDir, and validates all
 executed test runs fail-closed via scripts/TestRunEvidence.ps1.
 
 .EXAMPLE
-.\scripts\run-task-gates.ps1 -OutDir .artifacts\my-task-800\baseline -Phase baseline -SkipStyle -SkipFull -FocusedFilter "FullyQualifiedName~BrewSessionUsage"
+.\scripts\run-task-gates.ps1 -OutDir .artifacts\my-task-800\baseline -Phase baseline -SkipFull -FocusedFilter "FullyQualifiedName~BrewSessionUsage"
 
 .EXAMPLE
-.\scripts\run-task-gates.ps1 -OutDir .artifacts\my-task-800\final -Phase final -Format -FocusedFilter "FullyQualifiedName~BrewSessionUsage"
+.\scripts\run-task-gates.ps1 -OutDir .artifacts\my-task-800\final -Phase final -FocusedFilter "FullyQualifiedName~BrewSessionUsage"
 #>
 [CmdletBinding()]
 param(
@@ -73,16 +73,12 @@ $hasFocused = -not [string]::IsNullOrWhiteSpace($FocusedFilter)
 if ($SkipFull -and -not $hasFocused) {
     throw 'Specify -FocusedFilter when using -SkipFull to avoid an empty test run.'
 }
-if ($SkipStyle -and $Format) {
-    throw 'Cannot combine -Format with -SkipStyle.'
-}
 # Never reuse logs, exit files or TRX from another invocation.
 New-Item -ItemType Directory -Path $resolvedOutDir | Out-Null
 
 $solutionPath = Join-Path $repoRoot 'server\BrewBotApp.slnx'
 $appProjPath = Join-Path $repoRoot 'server\tests\BrewBotApp.Application.Tests\BrewBotApp.Application.Tests.csproj'
 $infraProjPath = Join-Path $repoRoot 'server\tests\BrewBotApp.Infrastructure.Tests\BrewBotApp.Infrastructure.Tests.csproj'
-$styleScriptPath = Join-Path $PSScriptRoot 'check-code-style.ps1'
 
 $cpuCount = [Environment]::ProcessorCount
 $envLines = @(
@@ -212,7 +208,7 @@ function Write-Summary {
         configuration         = $Configuration
         max_cpu_count         = $MaxCpuCount
         max_parallel_threads  = $MaxParallelThreads
-        skip_style            = [bool]$SkipStyle
+        skip_style            = $true
         skip_build            = [bool]$SkipBuild
         skip_full             = [bool]$SkipFull
         focused_filter        = $FocusedFilter
@@ -221,7 +217,7 @@ function Write-Summary {
         build_errors          = $buildErrors
         concurrent_wall_sec   = $concurrentWallSec
         all_passed            = $AllPassed
-        tests_final_candidate = ($Phase -eq 'final' -and $AllPassed -and (-not $SkipStyle) -and (-not $SkipBuild) -and (-not $SkipFull))
+        tests_final_candidate = ($Phase -eq 'final' -and $AllPassed -and (-not $SkipBuild) -and (-not $SkipFull))
         steps                 = $stepsArray
         tests                 = $testsSummary
         validation_errors     = $validationErrors
@@ -238,25 +234,8 @@ $finished = $false
 Push-Location -LiteralPath $repoRoot
 try {
     do {
-        if (-not $SkipStyle) {
-            if ($Format) {
-                $exit = Invoke-GateStep -Name 'tool-restore' -Action { dotnet tool restore }
-                if ($exit -ne 0) { $overallExit = $exit; Show-GateFailure -Name 'tool-restore'; break }
-                $exit = Invoke-GateStep -Name 'dotnet-format' -Action {
-                    dotnet format style $solutionPath --diagnostics IDE0011 IDE0009 IDE1006 --no-restore
-                }
-                if ($exit -ne 0) { $overallExit = $exit; Show-GateFailure -Name 'dotnet-format'; break }
-
-                $exit = Invoke-GateStep -Name 'csharpier' -Action { dotnet csharpier format . }
-                if ($exit -ne 0) { $overallExit = $exit; Show-GateFailure -Name 'csharpier'; break }
-            }
-
-            $exit = Invoke-GateStep -Name 'check-style' -Action { & $styleScriptPath }
-            if ($exit -ne 0) { $overallExit = $exit; Show-GateFailure -Name 'check-style'; break }
-
-            $exit = Invoke-GateStep -Name 'diff-check' -Action { git diff --check }
-            if ($exit -ne 0) { $overallExit = $exit; Show-GateFailure -Name 'diff-check'; break }
-        }
+        $exit = Invoke-GateStep -Name 'diff-check' -Action { git diff --check }
+        if ($exit -ne 0) { $overallExit = $exit; Show-GateFailure -Name 'diff-check'; break }
 
         $statusPath = Join-Path $resolvedOutDir 'git-status.txt'
         $exit = Invoke-GateStep -Name 'git-status' -Action {
@@ -267,7 +246,7 @@ try {
 
         if (-not $SkipBuild) {
             $exit = Invoke-GateStep -Name 'build' -Action {
-                dotnet build $solutionPath -c $Configuration -m
+                dotnet build $solutionPath -c $Configuration -m '-p:EnforceCodeStyleInBuild=false'
             }
             $buildLog = Join-Path $resolvedOutDir 'build.log'
             if (Test-Path -LiteralPath $buildLog -PathType Leaf) {

@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Git invokes hooks at the checkout root, with the commit's own index.
+list=$(mktemp)
+trap 'rm -f "$list"' EXIT
+git diff --cached --name-only --diff-filter=ACMRT -z -- '*.cs' > "$list"
+files=()
+while IFS= read -r -d '' file; do
+    if [[ ! -f "$file" || -L "$file" ]]; then
+        echo "Cannot format non-regular path: $file" >&2
+        exit 1
+    fi
+    files+=("$file")
+done < "$list"
+(( ${#files[@]} )) || exit 0
+
+# Never include unstaged hunks when re-staging formatted files.
+if ! git --literal-pathspecs diff --quiet -- "${files[@]}"; then
+    echo 'Partially staged C# files: separate the unstaged edits before formatting.' >&2
+    exit 1
+fi
+shell=pwsh
+command -v pwsh >/dev/null || shell=powershell
+"$shell" -NoProfile -NonInteractive -File scripts/check-code-style.ps1 -FixStaged "${files[@]}"
+git --literal-pathspecs add -- "${files[@]}"
+git diff --cached --check
