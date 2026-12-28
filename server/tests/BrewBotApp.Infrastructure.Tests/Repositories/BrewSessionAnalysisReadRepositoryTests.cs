@@ -1,10 +1,13 @@
 using System.Text.Json;
 using BrewBotApp.Application.BrewMeasurements;
 using BrewBotApp.Application.BrewMeasurements.Models.Results;
+using BrewBotApp.Application.BrewSessions;
 using BrewBotApp.Application.BrewSessions.Models.Queries;
 using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.Application.Persistence;
+using BrewBotApp.BrewingCalculations.Common;
 using BrewBotApp.BrewingCalculations.Measurements;
+using BrewBotApp.BrewingCalculations.Recipes;
 using BrewBotApp.BrewingCalculations.Units;
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
@@ -3119,6 +3122,55 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
         Assert.Contains("effective_from", sqlRefs, StringComparison.Ordinal);
     }
 
+    private sealed class CapturingForecastRecipeCalculator(IBrewRecipeAndBatchCalculator inner)
+        : IBrewRecipeAndBatchCalculator
+    {
+        public IReadOnlyList<HopAdditionInput> LastHopInputs { get; private set; } = [];
+
+        public CalculationResult<OriginalGravityData> CalculateOriginalGravity(
+            OriginalGravityRequest request
+        ) => inner.CalculateOriginalGravity(request);
+
+        public CalculationResult<BatchRecalculationData> RecalculateBatchForGrainBillChange(
+            BatchRecalculationRequest request
+        ) => inner.RecalculateBatchForGrainBillChange(request);
+
+        public CalculationResult<BitternessData> CalculateBitterness(BitternessRequest request)
+        {
+            this.LastHopInputs = request.HopAdditions;
+            return inner.CalculateBitterness(request);
+        }
+
+        public CalculationResult<ColorData> CalculateColor(ColorRequest request) =>
+            inner.CalculateColor(request);
+
+        public CalculationResult<FermentationAndAlcoholData> CalculateFermentationAndAlcohol(
+            FermentationAndAlcoholRequest request
+        ) => inner.CalculateFermentationAndAlcohol(request);
+
+        public CalculationResult<HopSubstitutionData> SubstituteHop(
+            HopSubstitutionRequest request
+        ) => inner.SubstituteHop(request);
+
+        public CalculationResult<FermentableSubstitutionData> SubstituteFermentable(
+            FermentableSubstitutionRequest request
+        ) => inner.SubstituteFermentable(request);
+
+        public CalculationResult<HopAgingData> CalculateAgedHopAlphaAcid(HopAgingRequest request) =>
+            inner.CalculateAgedHopAlphaAcid(request);
+
+        public CalculationResult<RecipeScalingData> ScaleRecipe(RecipeScalingRequest request) =>
+            inner.ScaleRecipe(request);
+
+        public CalculationResult<RecipeSummaryData> CalculateRecipeSummary(
+            RecipeSummaryRequest request
+        )
+        {
+            this.LastHopInputs = request.HopAdditions;
+            return inner.CalculateRecipeSummary(request);
+        }
+    }
+
     private static BrewIngredientUsageRow MakeUsageRow(
         Guid usageId,
         Guid currentRevId,
@@ -3437,6 +3489,7 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
         var uForeignParent = Guid.NewGuid();
         var uNoOffset = Guid.NewGuid();
         var uExplicitZero = Guid.NewGuid();
+        var uMalt = Guid.NewGuid();
 
         var parentRuId = Guid.NewGuid();
         var parentEnId = Guid.NewGuid();
@@ -3761,6 +3814,42 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
                 }
             );
         }
+        var maltRevId = Guid.NewGuid();
+        revs.Add(
+            new BrewUsageRevisionRow
+            {
+                Id = maltRevId,
+                UserId = ownerId,
+                UsageId = uMalt,
+                BrewSessionId = sessionId,
+                RevisionNumber = 1,
+                OperationId = opId,
+                OriginalName = "Pilsner Malt",
+                Amount = 4500m,
+                Unit = "g",
+                IngredientKind = "Malt",
+                ExtractPercent = 80m,
+                ExtractBasis = "AsIs",
+                ColorEbc = 4m,
+                IsVoid = false,
+                CreatedAt = t0,
+            }
+        );
+        usages.Add(
+            new BrewIngredientUsageRow
+            {
+                Id = uMalt,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                PlanIngredientId = null,
+                StockMode = "Tracked",
+                CurrentRevisionId = maltRevId,
+                ConcurrencyVersion = 1L,
+                CreatedAt = t0,
+            }
+        );
         innerUow.RegisterTable(usages);
         innerUow.RegisterTable(revs);
         innerUow.RegisterTable(Array.Empty<IngredientReferenceRow>());
@@ -3786,6 +3875,7 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
         Assert.Null(byId[uRu].PlannedRelativeOffsetSeconds);
         Assert.Null(byId[uRu].PlannedTotalBoilDurationSeconds);
         Assert.Equal(600, byId[uEn].PlannedDurationSeconds);
+        Assert.Null(byId[uEn].PlannedWhirlpoolTemperatureC);
         Assert.Null(byId[uEn].PlannedRelativeOffsetSeconds);
         Assert.Null(byId[uEn].PlannedTotalBoilDurationSeconds);
 
@@ -3819,8 +3909,50 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
         Assert.Null(swappedById[uRu].PlannedRelativeOffsetSeconds);
         Assert.Null(swappedById[uRu].PlannedTotalBoilDurationSeconds);
         Assert.Equal(600, swappedById[uEn].PlannedDurationSeconds);
+        Assert.Null(swappedById[uEn].PlannedWhirlpoolTemperatureC);
         Assert.Null(swappedById[uEn].PlannedRelativeOffsetSeconds);
         Assert.Null(swappedById[uEn].PlannedTotalBoilDurationSeconds);
+
+        // End-to-end repository-to-IBU verification: feed actual uRu unchanged from each load
+        // with minimal complete malt/volume/gravity (no unrelated negative controls) into the real forecast calculator.
+        var capturingCalc = new CapturingForecastRecipeCalculator(
+            new BrewRecipeAndBatchCalculator()
+        );
+        var forecastQuery = new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 23000m);
+
+        var forecast600 = BrewSessionActualForecastCalculator.Compute(
+            res.Value! with
+            {
+                Usages = [byId[uMalt], byId[uRu]],
+            },
+            forecastQuery,
+            capturingCalc
+        );
+        var hop600 = Assert.Single(capturingCalc.LastHopInputs);
+        Assert.Equal(uRu.ToString("D"), hop600.Id);
+        Assert.Equal("Cascade", hop600.Name);
+        Assert.Equal(TimeSpan.FromSeconds(600), hop600.BoilTime);
+        Assert.False(forecast600.IsBitternessIncomplete);
+        Assert.DoesNotContain(uRu, forecast600.ExcludedUsageIds);
+        Assert.NotNull(forecast600.PredictedIbu);
+        Assert.True(forecast600.PredictedIbu > 0m);
+
+        var forecast900 = BrewSessionActualForecastCalculator.Compute(
+            swapped.Value! with
+            {
+                Usages = [swappedById[uMalt], swappedById[uRu]],
+            },
+            forecastQuery,
+            capturingCalc
+        );
+        var hop900 = Assert.Single(capturingCalc.LastHopInputs);
+        Assert.Equal(uRu.ToString("D"), hop900.Id);
+        Assert.Equal("Cascade", hop900.Name);
+        Assert.Equal(TimeSpan.FromSeconds(900), hop900.BoilTime);
+        Assert.False(forecast900.IsBitternessIncomplete);
+        Assert.DoesNotContain(uRu, forecast900.ExcludedUsageIds);
+        Assert.NotNull(forecast900.PredictedIbu);
+        Assert.True(forecast900.PredictedIbu > forecast600.PredictedIbu);
 
         steps.Single(step => step.Position == 14).RelativeOffsetSeconds = 3600;
         steps.Single(step => step.Position == 6).TemperatureMaxC = 81.5m;

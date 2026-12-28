@@ -2,6 +2,7 @@ using System.Globalization;
 using BrewBotApp.Application.BrewPlans.Models.Commands;
 using BrewBotApp.Application.BrewPlans.Models.Queries;
 using BrewBotApp.Application.BrewPlans.Models.Results;
+using BrewBotApp.Application.BrewSessions;
 using BrewBotApp.Application.Canonical;
 using BrewBotApp.Application.Canonical.Models.Results;
 using BrewBotApp.Application.Common.Commands;
@@ -2150,40 +2151,7 @@ public sealed class BrewPlanAdaptationQueries : IBrewPlanAdaptationQueries
             _ => null,
         };
 
-    private static HopForm? ParseHopForm(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            return null;
-        }
-
-        var trimmed = raw.Trim();
-        if (
-            string.Equals(trimmed, "Pellet", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(trimmed, "Pellets", StringComparison.OrdinalIgnoreCase)
-        )
-        {
-            return HopForm.Pellet;
-        }
-
-        if (string.Equals(trimmed, "Plug", StringComparison.OrdinalIgnoreCase))
-        {
-            return HopForm.Plug;
-        }
-
-        if (
-            string.Equals(trimmed, "WholeLeaf", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(trimmed, "WholeCone", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(trimmed, "Whole", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(trimmed, "Cone", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(trimmed, "Leaf", StringComparison.OrdinalIgnoreCase)
-        )
-        {
-            return HopForm.WholeLeaf;
-        }
-
-        return null;
-    }
+    private static HopForm? ParseHopForm(string? raw) => BrewSessionHopForm.Parse(raw);
 
     private static QueryError ToQueryError(CommandError error) =>
         error.Kind switch

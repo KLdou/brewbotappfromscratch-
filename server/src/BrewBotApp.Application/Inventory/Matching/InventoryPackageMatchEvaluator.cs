@@ -1,4 +1,5 @@
 using System.Globalization;
+using BrewBotApp.Application.BrewSessions;
 using BrewBotApp.Application.Canonical;
 using BrewBotApp.Application.Inventory.Freshness;
 using BrewBotApp.Application.Inventory.Models.Queries;
@@ -991,23 +992,7 @@ internal static class InventoryPackageMatchEvaluator
         return (descendants, ancestors);
     }
 
-    private static HopForm? ParseHopForm(string? rawForm)
-    {
-        if (string.IsNullOrWhiteSpace(rawForm))
-        {
-            return null;
-        }
-
-        var normalized = rawForm.Trim().ToLowerInvariant();
-        return normalized switch
-        {
-            "pellet" or "pellets" => HopForm.Pellet,
-            "plug" or "plugs" => HopForm.Plug,
-            "whole" or "wholeleaf" or "whole leaf" or "leaf" or "cone" or "cones" =>
-                HopForm.WholeLeaf,
-            _ => null,
-        };
-    }
+    private static HopForm? ParseHopForm(string? rawForm) => BrewSessionHopForm.Parse(rawForm);
 
     private static ExtractBasis? ParseExtractBasis(string? rawBasis) =>
         rawBasis switch

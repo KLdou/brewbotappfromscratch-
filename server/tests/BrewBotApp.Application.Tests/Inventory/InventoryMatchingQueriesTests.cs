@@ -1027,6 +1027,91 @@ public sealed class InventoryMatchingQueriesTests
             kind
         );
 
+    [Fact]
+    public async Task MatchPackagesAsync_HopForm_recognizes_WholeCone_alias_for_hop_form_recalculation()
+    {
+        var wholeLeafId = Guid.NewGuid();
+        var wholeConeId = Guid.NewGuid();
+        var wholeLeafPkg = CreatePkg(
+            wholeLeafId,
+            targetId,
+            "Hop",
+            "Magnum",
+            100m,
+            "g",
+            "Sealed",
+            alphaAcid: 10.0m
+        );
+        wholeLeafPkg = wholeLeafPkg with
+        {
+            Details = wholeLeafPkg.Details with { Form = "WholeLeaf" },
+        };
+        var wholeConePkg = CreatePkg(
+            wholeConeId,
+            targetId,
+            "Hop",
+            "Magnum",
+            100m,
+            "g",
+            "Sealed",
+            alphaAcid: 10.0m
+        );
+        wholeConePkg = wholeConePkg with
+        {
+            Details = wholeConePkg.Details with { Form = " WholeCone " },
+        };
+
+        var repo = new MatchingRepositoryFake
+        {
+            TargetCanonical = new InventoryMatchingCanonicalInfo(
+                targetId,
+                null,
+                "Hop",
+                "Magnum",
+                true
+            ),
+            SameCanonicalPackages = [wholeLeafPkg, wholeConePkg],
+        };
+        var sut = CreateSut(repo, ownerA);
+
+        var result = await sut.MatchPackagesAsync(
+            new InventoryPackageMatchQuery(
+                targetId,
+                20m,
+                "g",
+                AsOfDate: defaultDate,
+                IncludeSubstitutes: false,
+                ReferenceProperties: new InventoryMatchReferenceProperties(
+                    AlphaAcidPercent: 10.0m,
+                    Form: "Pellet"
+                )
+            )
+        );
+
+        Assert.True(result.IsSuccess, $"Unexpected error: {result.Error}");
+        var wholeLeafCandidate = result.Value!.SameCanonicalPackages.Single(x =>
+            x.Package.Package.Id == wholeLeafId
+        );
+        var wholeConeCandidate = result.Value.SameCanonicalPackages.Single(x =>
+            x.Package.Package.Id == wholeConeId
+        );
+
+        Assert.Equal(
+            InventorySubstitutionAdjustmentStatus.Calculated,
+            wholeLeafCandidate.Adjustment.Status
+        );
+        Assert.Equal(
+            InventorySubstitutionAdjustmentStatus.Calculated,
+            wholeConeCandidate.Adjustment.Status
+        );
+        Assert.NotNull(wholeLeafCandidate.Adjustment.AdjustedAmount);
+        Assert.True(wholeLeafCandidate.Adjustment.AdjustedAmount > 20m);
+        Assert.Equal(
+            wholeLeafCandidate.Adjustment.AdjustedAmount,
+            wholeConeCandidate.Adjustment.AdjustedAmount
+        );
+    }
+
     private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;

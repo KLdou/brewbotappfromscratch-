@@ -1,4 +1,5 @@
 using System.Globalization;
+using BrewBotApp.Application.BrewSessions;
 using BrewBotApp.Application.Canonical;
 using BrewBotApp.Application.Canonical.Models.Results;
 using BrewBotApp.Application.Common.Commands;
@@ -837,40 +838,7 @@ public sealed class RecipePreviewQueries : IRecipePreviewQueries
         return (null, null);
     }
 
-    private static HopForm? MapHopForm(string? form)
-    {
-        if (string.IsNullOrWhiteSpace(form))
-        {
-            return null;
-        }
-
-        var trimmed = form.Trim();
-        if (
-            trimmed.Equals("Pellet", StringComparison.OrdinalIgnoreCase)
-            || trimmed.Equals("Pellets", StringComparison.OrdinalIgnoreCase)
-        )
-        {
-            return HopForm.Pellet;
-        }
-
-        if (
-            trimmed.Equals("Whole", StringComparison.OrdinalIgnoreCase)
-            || trimmed.Equals("WholeLeaf", StringComparison.OrdinalIgnoreCase)
-            || trimmed.Equals("WholeCone", StringComparison.OrdinalIgnoreCase)
-            || trimmed.Equals("Cone", StringComparison.OrdinalIgnoreCase)
-            || trimmed.Equals("Leaf", StringComparison.OrdinalIgnoreCase)
-        )
-        {
-            return HopForm.WholeLeaf;
-        }
-
-        if (trimmed.Equals("Plug", StringComparison.OrdinalIgnoreCase))
-        {
-            return HopForm.Plug;
-        }
-
-        return null;
-    }
+    private static HopForm? MapHopForm(string? form) => BrewSessionHopForm.Parse(form);
 
     private static (
         decimal? EfficiencyPercent,

@@ -406,6 +406,113 @@ public sealed class RecipePreviewQueriesTests
     }
 
     [Fact]
+    public async Task PreviewAndCalculateAsync_HopForm_accepts_whole_leaf_and_cones_plugs_aliases_with_equal_positive_ibu()
+    {
+        var readRepo = new PreviewRepoFake();
+        readRepo.Canonicals[pilsnerMaltId] = new RecipeCanonicalIngredientSummary(
+            pilsnerMaltId,
+            "Malt",
+            "Pilsner Malt",
+            IsActive: true
+        );
+        readRepo.Canonicals[saazHopId] = new RecipeCanonicalIngredientSummary(
+            saazHopId,
+            "Hop",
+            "Saaz",
+            IsActive: true
+        );
+        var queries = CreateQueries(readRepo, new StyleRepoFake());
+
+        async Task<RecipePreviewResult> RunWithHopFormAsync(string? form)
+        {
+            var query = new RecipePreviewQuery(
+                Name: "Hop Alias Preview",
+                Targets: new RecipeTargetsInput(
+                    TargetVolumeMl: 20000m,
+                    TargetVolumeBasis: "IntoFermenter",
+                    EfficiencyPercent: 75m,
+                    EfficiencyBasis: "IntoFermenter"
+                ),
+                Ingredients:
+                [
+                    new RecipeIngredientInput(
+                        "Weyermann Pilsner",
+                        4500m,
+                        "g",
+                        0,
+                        "Mash",
+                        ClientKey: "malt-1",
+                        CanonicalIngredientId: pilsnerMaltId,
+                        ColorEbc: 3.5m,
+                        ExtractPercent: 80m,
+                        ExtractBasis: "DryBasis",
+                        MoisturePercent: 4m
+                    ),
+                    new RecipeIngredientInput(
+                        "Saaz Bittering",
+                        40m,
+                        "g",
+                        1,
+                        "Boil",
+                        ClientKey: "hop-1",
+                        CanonicalIngredientId: saazHopId,
+                        Form: form,
+                        AlphaAcidPercent: 5.0m
+                    ),
+                ],
+                Steps:
+                [
+                    new RecipeStepInput(
+                        "Timed",
+                        0,
+                        "Boil 60 min",
+                        ClientKey: "boil-root",
+                        DurationSeconds: 3600
+                    ),
+                    new RecipeStepInput(
+                        "Action",
+                        0,
+                        "Add Saaz 60 min",
+                        ClientKey: "add-hop-1",
+                        ParentStepClientKey: "boil-root",
+                        IngredientClientKey: "hop-1",
+                        RelativeOffsetSeconds: 0
+                    ),
+                ],
+                PreBoilVolumeMl: 23000m,
+                YeastApparentAttenuationPercent: 78m
+            );
+
+            var res = await queries.PreviewAndCalculateAsync(query);
+            Assert.True(res.IsSuccess, $"Unexpected error for form '{form}': {res.Error}");
+            return res.Value!;
+        }
+
+        var wholeLeaf = await RunWithHopFormAsync("WholeLeaf");
+        var cones = await RunWithHopFormAsync(" cones ");
+        var wholeLeafSpaced = await RunWithHopFormAsync(" whole leaf ");
+        var plugs = await RunWithHopFormAsync(" plugs ");
+        var unknown = await RunWithHopFormAsync("cryo");
+
+        Assert.Equal(MetricStatus.Calculated, wholeLeaf.Summary!.Bitterness!.TotalIbu.Status);
+        Assert.True(wholeLeaf.Summary.Bitterness.TotalIbu.Value > 0m);
+        Assert.Equal(MetricStatus.Calculated, cones.Summary!.Bitterness!.TotalIbu.Status);
+        Assert.Equal(
+            wholeLeaf.Summary.Bitterness.TotalIbu.Value,
+            cones.Summary.Bitterness.TotalIbu.Value
+        );
+        Assert.Equal(
+            wholeLeaf.Summary.Bitterness.TotalIbu.Value,
+            wholeLeafSpaced.Summary!.Bitterness!.TotalIbu.Value
+        );
+        Assert.Equal(MetricStatus.Calculated, plugs.Summary!.Bitterness!.TotalIbu.Status);
+        Assert.True(plugs.Summary.Bitterness.TotalIbu.Value > 0m);
+        Assert.Empty(cones.MissingInputs);
+        Assert.Empty(plugs.MissingInputs);
+        Assert.Contains(unknown.MissingInputs, m => m.Code == DiagnosticCodes.MissingHopForm);
+    }
+
+    [Fact]
     public async Task PreviewAndCalculateAsync_uses_calculation_policy_default_efficiency_when_omitted()
     {
         var readRepo = new PreviewRepoFake

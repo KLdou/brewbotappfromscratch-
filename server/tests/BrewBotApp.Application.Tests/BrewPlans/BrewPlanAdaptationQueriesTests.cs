@@ -245,6 +245,61 @@ public sealed class BrewPlanAdaptationQueriesTests
     }
 
     [Fact]
+    public async Task PreviewAdaptationAsync_HopForm_accepts_whole_leaf_and_cones_plugs_aliases_with_equal_positive_ibu()
+    {
+        async Task<BrewPlanAdaptationPreview> RunWithHopFormAsync(string? form)
+        {
+            var baseRecipe = CreateStandardRecipeVersion(
+                targetVolumeMl: 20000m,
+                efficiencyPercent: 75m
+            );
+            var updatedIngredients = baseRecipe
+                .Ingredients.Select(i => i.OriginalName == "Magnum" ? i with { Form = form } : i)
+                .ToArray();
+            var repo = new AdaptationReadRepoFake
+            {
+                SourceRecipeResult = QueryResult<BrewPlanSourceRecipeVersionRead>.Success(
+                    baseRecipe with
+                    {
+                        Ingredients = updatedIngredients,
+                    }
+                ),
+            };
+            var queries = CreateQueries(repo, new StyleReadRepoFake(), ownerId);
+            var result = await queries.PreviewAdaptationAsync(
+                new BrewPlanAdaptationPreviewQuery(
+                    recipeVersionId,
+                    TargetVolumeMl: 20000m,
+                    PreBoilVolumeMl: 23000m,
+                    YeastApparentAttenuationPercent: 78m
+                )
+            );
+            Assert.True(result.IsSuccess, $"Unexpected error for form '{form}': {result.Error}");
+            return result.Value!;
+        }
+
+        var wholeLeaf = await RunWithHopFormAsync("WholeLeaf");
+        var cones = await RunWithHopFormAsync(" cones ");
+        var wholeLeafSpaced = await RunWithHopFormAsync(" whole leaf ");
+        var plugs = await RunWithHopFormAsync(" plugs ");
+        var unknown = await RunWithHopFormAsync("cryo");
+
+        Assert.NotNull(wholeLeaf.CalculatedTargets.TargetIbu);
+        Assert.True(wholeLeaf.CalculatedTargets.TargetIbu > 0m);
+        Assert.Equal(wholeLeaf.CalculatedTargets.TargetIbu, cones.CalculatedTargets.TargetIbu);
+        Assert.Equal(
+            wholeLeaf.CalculatedTargets.TargetIbu,
+            wholeLeafSpaced.CalculatedTargets.TargetIbu
+        );
+        Assert.NotNull(plugs.CalculatedTargets.TargetIbu);
+        Assert.True(plugs.CalculatedTargets.TargetIbu > 0m);
+
+        Assert.DoesNotContain(cones.Diagnostics, d => d.Code == DiagnosticCodes.MissingHopForm);
+        Assert.DoesNotContain(plugs.Diagnostics, d => d.Code == DiagnosticCodes.MissingHopForm);
+        Assert.Contains(unknown.Diagnostics, d => d.Code == DiagnosticCodes.MissingHopForm);
+    }
+
+    [Fact]
     public async Task PreviewAdaptationAsync_handles_missing_original_volume_without_crashing_and_emits_non_blocking_equipment_warnings()
     {
         var repo = new AdaptationReadRepoFake
