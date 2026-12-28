@@ -88,6 +88,64 @@ public static class ActualResultGetSnapshot
     }
 }
 
+public static class ActualResultGetCompensationOutcomes
+{
+    public const string Restored = "Restored";
+    public const string SkippedExternalA = "SkippedExternalA";
+    public const string WriteFailed = "WriteFailed";
+    public const string Unconfirmed = "Unconfirmed";
+
+    private static readonly HashSet<string> allowed = new(StringComparer.Ordinal)
+    {
+        Restored,
+        SkippedExternalA,
+        WriteFailed,
+        Unconfirmed,
+    };
+
+    private static readonly HashSet<string> allowedAuxiliaryConflicts = new(StringComparer.Ordinal)
+    {
+        "BackupChangedDuringVerification",
+        "TargetChangedDuringVerification",
+    };
+
+    public static string? ValidateOptional(string? value)
+    {
+        if (value is null)
+        {
+            return null;
+        }
+
+        if (!allowed.Contains(value))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(value),
+                "Compensation outcome must be an allowlisted token."
+            );
+        }
+
+        return value;
+    }
+
+    public static string? ValidateOptionalAuxiliaryConflict(string? value)
+    {
+        if (value is null)
+        {
+            return null;
+        }
+
+        if (!allowedAuxiliaryConflicts.Contains(value))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(value),
+                "Auxiliary conflict must be an allowlisted token."
+            );
+        }
+
+        return value;
+    }
+}
+
 public sealed class ActualResultGetOperationException : InvalidOperationException
 {
     public ActualResultGetOperationException(
@@ -95,14 +153,33 @@ public sealed class ActualResultGetOperationException : InvalidOperationExceptio
         string stage,
         string failureKind,
         string? sqlState = null,
-        Exception? innerException = null
+        Exception? innerException = null,
+        string? compensationOutcome = null,
+        string? auxiliaryConflict = null
     )
-        : base(FormatSafeDiagnostic(operation, stage, failureKind, sqlState), innerException)
+        : base(
+            FormatSafeDiagnostic(
+                operation,
+                stage,
+                failureKind,
+                sqlState,
+                compensationOutcome,
+                auxiliaryConflict
+            ),
+            innerException
+        )
     {
         this.Operation = operation;
         this.Stage = stage;
         this.FailureKind = failureKind;
         this.SqlState = sqlState;
+        this.CompensationOutcome = ActualResultGetCompensationOutcomes.ValidateOptional(
+            compensationOutcome
+        );
+        this.AuxiliaryConflict =
+            ActualResultGetCompensationOutcomes.ValidateOptionalAuxiliaryConflict(
+                auxiliaryConflict
+            );
     }
 
     public string Operation { get; }
@@ -113,13 +190,42 @@ public sealed class ActualResultGetOperationException : InvalidOperationExceptio
 
     public string? SqlState { get; }
 
+    public string? CompensationOutcome { get; }
+
+    public string? AuxiliaryConflict { get; }
+
     public static string FormatSafeDiagnostic(
         string operation,
         string stage,
         string failureKind,
-        string? sqlState = null
-    ) =>
-        $"operation={operation} stage={stage} failure={failureKind} sqlstate={(string.IsNullOrWhiteSpace(sqlState) ? "none" : sqlState)}";
+        string? sqlState = null,
+        string? compensationOutcome = null,
+        string? auxiliaryConflict = null
+    )
+    {
+        var validatedOutcome = ActualResultGetCompensationOutcomes.ValidateOptional(
+            compensationOutcome
+        );
+        var validatedAux = ActualResultGetCompensationOutcomes.ValidateOptionalAuxiliaryConflict(
+            auxiliaryConflict
+        );
+        var diag =
+            $"operation={operation} stage={stage} failure={failureKind} sqlstate={(string.IsNullOrWhiteSpace(sqlState) ? "none" : sqlState)}";
+        if (validatedOutcome is not null)
+        {
+            diag = $"{diag} compensation={validatedOutcome}";
+        }
+
+        if (
+            validatedAux is not null
+            && !string.Equals(validatedAux, failureKind, StringComparison.Ordinal)
+        )
+        {
+            diag = $"{diag} auxiliary={validatedAux}";
+        }
+
+        return diag;
+    }
 
     public static string? TryExtractSqlState(Exception exception)
     {

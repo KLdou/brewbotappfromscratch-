@@ -49,7 +49,9 @@ public static class ActualResultGetCommands
                     ex.Operation,
                     ex.Stage,
                     ex.FailureKind,
-                    ex.SqlState
+                    ex.SqlState,
+                    ex.CompensationOutcome,
+                    ex.AuxiliaryConflict
                 )
             );
             return 1;
@@ -135,7 +137,9 @@ public static class ActualResultGetCommands
                     ex.Operation,
                     ex.Stage,
                     ex.FailureKind,
-                    ex.SqlState
+                    ex.SqlState,
+                    ex.CompensationOutcome,
+                    ex.AuxiliaryConflict
                 )
             );
             return 1;

@@ -13,6 +13,7 @@ public sealed class ActualResultGetSelection : IActualResultGetSelection
     private readonly Func<string, ReadTestDatabaseSettings>? loadEffectiveReader;
     private readonly TimeSpan lockTimeout;
     private readonly Action<string>? beforeReplaceHook;
+    private readonly Action<string>? beforeRecoverySaveHook;
 
     public ActualResultGetSelection(
         ActualResultGetPaths paths,
@@ -21,7 +22,8 @@ public sealed class ActualResultGetSelection : IActualResultGetSelection
         Action<string, string>? validateGitIgnoredAndUntracked = null,
         Func<string, ReadTestDatabaseSettings>? loadEffectiveReader = null,
         TimeSpan? lockTimeout = null,
-        Action<string>? beforeReplaceHook = null
+        Action<string>? beforeReplaceHook = null,
+        Action<string>? beforeRecoverySaveHook = null
     )
     {
         this.paths = paths ?? throw new ArgumentNullException(nameof(paths));
@@ -31,6 +33,7 @@ public sealed class ActualResultGetSelection : IActualResultGetSelection
         this.loadEffectiveReader = loadEffectiveReader;
         this.lockTimeout = lockTimeout ?? TimeSpan.FromSeconds(30);
         this.beforeReplaceHook = beforeReplaceHook;
+        this.beforeRecoverySaveHook = beforeRecoverySaveHook;
     }
 
     public async Task<ActualResultGetSelectionResult> ActivateAsync(
@@ -656,22 +659,118 @@ public sealed class ActualResultGetSelection : IActualResultGetSelection
                 } auxEx
                 ? auxEx.FailureKind
                 : this.DetectAuxiliaryConflictKind(expectedBSha, expectedRSha, checkBackupFirst);
+            var primaryFailureKind = auxiliaryConflict ?? "PostReplaceVerificationFailed";
+            var restoreSourceSha = ActualResultGetGuard.ComputeBytesSha256(restoreSourceBytes);
+            TryReadFileSha256(
+                this.paths.ActiveSettingsPathA,
+                out var currentASha,
+                out var activeReadError
+            );
 
-            var currentASha = TryComputeFileSha256(this.paths.ActiveSettingsPathA);
+            // Persist manual-only restore intent BEFORE branching or attempting compensation so
+            // interruption before or after replace cannot silently reselect A on retry.
+            var restoreIntentSaved = this.TrySaveRestoreIntent(
+                restoreFailedPhase,
+                sourceASha,
+                expectedBSha,
+                expectedRSha,
+                oldGeneration,
+                newGeneration,
+                out var saveError
+            );
+
+            if (activeReadError)
+            {
+                throw new ActualResultGetOperationException(
+                    operation,
+                    "restore-a",
+                    primaryFailureKind,
+                    sqlState,
+                    verifyEx,
+                    ActualResultGetCompensationOutcomes.Unconfirmed,
+                    auxiliaryConflict
+                );
+            }
 
             if (string.Equals(currentASha, publishedBytesSha, StringComparison.Ordinal))
             {
-                this.paths.ValidateAll(false, this.validateGitIgnoredAndUntracked);
-                await this.PublishGuardedAsync(
-                    this.paths.ActiveSettingsPathA,
-                    restoreSourceBytes,
-                    expectedCurrentSha256: publishedBytesSha,
-                    requireAbsent: false,
-                    operation,
-                    "restore-a",
-                    "RestoreFailed",
-                    CancellationToken.None
-                );
+                if (!restoreIntentSaved)
+                {
+                    throw new ActualResultGetOperationException(
+                        operation,
+                        "restore-a",
+                        primaryFailureKind,
+                        sqlState
+                            ?? (
+                                saveError is null
+                                    ? null
+                                    : ActualResultGetOperationException.TryExtractSqlState(
+                                        saveError
+                                    )
+                            ),
+                        verifyEx,
+                        ActualResultGetCompensationOutcomes.Unconfirmed
+                    );
+                }
+
+                try
+                {
+                    this.beforeReplaceHook?.Invoke(restoreFailedPhase);
+                    this.paths.ValidateAll(false, this.validateGitIgnoredAndUntracked);
+                    await this.PublishGuardedAsync(
+                        this.paths.ActiveSettingsPathA,
+                        restoreSourceBytes,
+                        expectedCurrentSha256: publishedBytesSha,
+                        requireAbsent: false,
+                        operation,
+                        "restore-a",
+                        "RestoreFailed",
+                        CancellationToken.None
+                    );
+                }
+                catch (Exception restoreEx)
+                {
+                    TryReadFileSha256(
+                        this.paths.ActiveSettingsPathA,
+                        out var postAttemptASha,
+                        out var postReadError
+                    );
+                    var compensationOutcome =
+                        postReadError ? ActualResultGetCompensationOutcomes.Unconfirmed
+                        : !string.Equals(
+                            postAttemptASha,
+                            publishedBytesSha,
+                            StringComparison.Ordinal
+                        )
+                        && !string.Equals(
+                            postAttemptASha,
+                            restoreSourceSha,
+                            StringComparison.Ordinal
+                        )
+                            ? ActualResultGetCompensationOutcomes.SkippedExternalA
+                        : ActualResultGetCompensationOutcomes.WriteFailed;
+
+                    throw new ActualResultGetOperationException(
+                        operation,
+                        "restore-a",
+                        primaryFailureKind,
+                        sqlState ?? ActualResultGetOperationException.TryExtractSqlState(restoreEx),
+                        verifyEx,
+                        compensationOutcome
+                    );
+                }
+
+                if (!FileBytesMatch(this.paths.ActiveSettingsPathA, restoreSourceSha))
+                {
+                    throw new ActualResultGetOperationException(
+                        operation,
+                        "restore-a",
+                        primaryFailureKind,
+                        sqlState,
+                        verifyEx,
+                        ActualResultGetCompensationOutcomes.WriteFailed
+                    );
+                }
 
                 if (auxiliaryConflict is not null)
                 {
@@ -680,7 +779,8 @@ public sealed class ActualResultGetSelection : IActualResultGetSelection
                         "verify-a",
                         auxiliaryConflict,
                         sqlState,
-                        verifyEx
+                        verifyEx,
+                        ActualResultGetCompensationOutcomes.Restored
                     );
                 }
 
@@ -690,10 +790,40 @@ public sealed class ActualResultGetSelection : IActualResultGetSelection
                     "verify-a",
                     "PostReplaceVerificationFailed",
                     sqlState,
-                    verifyEx
+                    verifyEx,
+                    ActualResultGetCompensationOutcomes.Restored
                 );
             }
 
+            throw new ActualResultGetOperationException(
+                operation,
+                "restore-a",
+                "ActiveModifiedExternally",
+                sqlState,
+                verifyEx,
+                restoreIntentSaved
+                    ? ActualResultGetCompensationOutcomes.SkippedExternalA
+                    : ActualResultGetCompensationOutcomes.Unconfirmed,
+                auxiliaryConflict
+            );
+        }
+
+        ActualResultGetRecovery.Clear(this.paths.RecoveryStatePath);
+    }
+
+    private bool TrySaveRestoreIntent(
+        string restoreFailedPhase,
+        string sourceASha,
+        string expectedBSha,
+        string expectedRSha,
+        string oldGeneration,
+        string newGeneration,
+        out Exception? saveError
+    )
+    {
+        try
+        {
+            this.beforeRecoverySaveHook?.Invoke(restoreFailedPhase);
             ActualResultGetRecovery.Save(
                 this.paths.RecoveryStatePath,
                 new ActualResultGetRecoveryState(
@@ -707,16 +837,14 @@ public sealed class ActualResultGetSelection : IActualResultGetSelection
                     DateTimeOffset.UtcNow
                 )
             );
-            throw new ActualResultGetOperationException(
-                operation,
-                "restore-a",
-                "ActiveModifiedExternally",
-                sqlState,
-                verifyEx
-            );
+            saveError = null;
+            return true;
         }
-
-        ActualResultGetRecovery.Clear(this.paths.RecoveryStatePath);
+        catch (Exception ex)
+        {
+            saveError = ex;
+            return false;
+        }
     }
 
     private string? DetectAuxiliaryConflictKind(
@@ -761,22 +889,30 @@ public sealed class ActualResultGetSelection : IActualResultGetSelection
 
     private static string? TryComputeFileSha256(string filePath)
     {
+        TryReadFileSha256(filePath, out var sha256, out _);
+        return sha256;
+    }
+
+    private static void TryReadFileSha256(string filePath, out string? sha256, out bool readError)
+    {
+        sha256 = null;
+        readError = false;
         if (!File.Exists(filePath))
         {
-            return null;
+            return;
         }
 
         try
         {
-            return ActualResultGetGuard.ComputeBytesSha256(File.ReadAllBytes(filePath));
+            sha256 = ActualResultGetGuard.ComputeBytesSha256(File.ReadAllBytes(filePath));
         }
         catch (IOException)
         {
-            return null;
+            readError = true;
         }
         catch (UnauthorizedAccessException)
         {
-            return null;
+            readError = true;
         }
     }
 

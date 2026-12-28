@@ -1,0 +1,58 @@
+# P2-GET-RESTORE-20 — Implementer Report (Antigravity)
+
+- **Task:** `P2-GET-RESTORE-20` (`20.1` & `14.1`) — compensation evidence and safe interruption
+- **Branch / Base:** `feat/application` at `a9ecea7`
+- **Plan:** `docs/superpowers/plans/2026-12-28-get-restore-failures.md`
+- **Status:** `completed` (`tests_final=true`, `commands_stopped=true`)
+
+## Independent Validation (Both Verdicts)
+- **14.1 (`ExternalReview/brewbot-review-5e3dd14c6e36.md:7`, P2 at design C2 `5e3dd14c6e36` vs C3 `722b93c25f43` and `HEAD` `a9ecea7`):** **Partially mitigated already at `HEAD`, with one interruption-before-compensation gap confirmed and closed.**
+  - **Already manual-only at `HEAD`:** `ActualResultGetRecovery.HasMatchingSelectionRecoveryFiles` (`ActualResultGetRecovery.cs:306-320`, verified by `ActualResultGetRecoveryTests.cs:610-611`) already rejects `VerifyingA` + restored A (`R` on activate, `B` on rollback) as `UnresolvedRecoveryState` (left strictly untouched).
+  - **Confirmed gap before compensation:** `ActualResultGetSelection.VerifyAndRestoreAfterReplaceAsync` (`ActualResultGetSelection.cs:662-674`) did NOT persist a manual-only restore intent marker before attempting compensation `PublishGuardedAsync`. An interruption or write error before replacing A left `VerifyingA` + `A == publishedBytesSha` on disk, which `ValidateCanProceedForActivate`/`ValidateCanProceedForRollback` (`ActualResultGetRecoveryTests.cs:704,707`) treated as retryable, allowing a retry to silently reselect A.
+- **20.1 (`ExternalReview/brewbot-review-722b93c25f43.md:9`, P2 at design C3 `722b93c25f43` vs `HEAD` `a9ecea7`):** **Confirmed.** In `ActualResultGetSelection.VerifyAndRestoreAfterReplaceAsync` (`ActualResultGetSelection.cs:664-674`), an error during compensation `ValidateAll` or `PublishGuardedAsync` threw `RestoreFailed` (or raw `IOException`), losing the primary `BackupChangedDuringVerification` / `TargetChangedDuringVerification` / `PostReplaceVerificationFailed` cause, failing to transition the marker to `restoreFailedPhase`, and lacking a separate safe CLI diagnostic token distinguishing confirmed restore, external A skip, and failed/unconfirmed write.
+
+## Changes Made (Strictly Within Scope)
+- `server/tests/BrewBotApp.TestSupport/Postgres/Reads/ActualResultGetSnapshot.cs` (+55/-6): Added fixed allowlisted `ActualResultGetCompensationOutcomes` (`Restored`, `SkippedExternalA`, `WriteFailed`) with strict validation, optional `CompensationOutcome` on `ActualResultGetOperationException`, and optional `compensation=<token>` suffix in `FormatSafeDiagnostic` (byte-identical when `null`, zero raw messages/paths/secrets).
+- `server/tests/BrewBotApp.TestSupport/Postgres/Reads/ActualResultGetCommands.cs` (+4/-2): Forwarded `ex.CompensationOutcome` into `FormatSafeDiagnostic` in both `RunPrepareAsync` and `RunSelectAsync`.
+- `server/tests/BrewBotApp.TestSupport/Postgres/Reads/ActualResultGetSelection.cs` (+77/-15): In `VerifyAndRestoreAfterReplaceAsync`, before attempting compensation replace, persists manual-only `restoreFailedPhase` (`PhaseActivateRestoreFailed` / `PhaseRollbackRestoreFailed`); wraps compensation (`beforeReplaceHook` seam, `ValidateAll`, `PublishGuardedAsync`) + post-restore SHA confirmation so write/validation errors retain the manual-only marker, never retry automatically, preserve primary `FailureKind`, and report `compensation=WriteFailed` (or `SkippedExternalA` if A changed externally at the guard). Confirmed restores report `compensation=Restored` (clearing marker on ordinary `verify-a` failure, retaining marker on auxiliary B/R conflicts); external A skips preserve `ActiveModifiedExternally` + `compensation=SkippedExternalA`.
+- `server/tests/BrewBotApp.Infrastructure.Tests/Postgres/ActualResultGetSelectionRestoreTests.cs` (new): 12 synthetic test cases covering activate & rollback compensation write failures (preserving `BackupChangedDuringVerification`, `TargetChangedDuringVerification`, `PostReplaceVerificationFailed` + `compensation=WriteFailed`), CLI diagnostic distinction (`Restored` vs `SkippedExternalA` vs `WriteFailed` with secret/path redaction checks), actual A/B/R bytes, marker retention, and manual-only retry blocking before and after restore.
+
+## Verification & Evidence
+- **Behavioral RED (`.artifacts/restore201/red4`):** `./scripts/run-task-gates.ps1 -OutDir .artifacts/restore201/red4 -Phase red -SkipFull -FocusedProject infra -FocusedFilter 'FullyQualifiedName~ActualResultGetSelection|FullyQualifiedName~ActualResultGetRecovery'` -> `build` EXIT 0 (`0W/0E`, `19.45s`), `focused` EXIT 1 (`75/87` passed, `12` failed; prior `red`..`red3` resolved synthetic fake helper property names).
+- **Final Offline Gates (`.artifacts/restore201/final2`):** `./scripts/run-task-gates.ps1 -OutDir .artifacts/restore201/final2 -Phase final -FocusedProject infra -FocusedFilter 'FullyQualifiedName~ActualResultGet'` -> `ALL_PASSED=True` (`cpu_count=16`, `max_cpu_count=0`, `max_parallel_threads=0`, `skip_style=true`; prior `.artifacts/restore201/final` had `135/136` due to `ValidateAll` multi-path count in test hook, fixed to deterministic `beforeReplaceHook` seam):
+  - `diff-check`: EXIT 0 (`0.10s`) | `git-status`: EXIT 0 (`0.07s`) | `build` (Release): EXIT 0 (`20.79s`, `0W/0E`)
+  - `focused` (`ActualResultGet`): EXIT 0 (`20.76s`, `136/136` passed) — `.artifacts/restore201/final2/trx-focused/focused.trx`
+  - `app` (`Application.Tests`): EXIT 0 (`4.55s`, `1307/1307` passed) — `.artifacts/restore201/final2/trx-app/app.trx`
+  - `infra` (`Infrastructure.Tests`): EXIT 0 (`54.87s`, `3473/3473` passed, `0` failed, `0` skipped) — `.artifacts/restore201/final2/trx-infra/infra.trx` | `CONCURRENT_WALL`: `56.98s`
+
+## Cleanup, Residual Failure Window & Gaps
+- **Residual failure window:** If the process terminates after `verify-a` fails but *before* the atomic `ActualResultGetRecovery.Save(..., restoreFailedPhase)` finishes, the marker remains `VerifyingA` with `A == publishedBytesSha`; once `Save` commits (before `PublishGuardedAsync`), all subsequent interruptions before or after compensation fail closed as `UnresolvedRecoveryState`.
+- Offline synthetic files only; no real settings, DB, lifecycle commands, staging, or commits performed. Style check deferred to pre-commit per plan. All task writes and commands stopped prior to publishing `RESULT`.
+
+
+## Codex Correction 1 (`P2-GET-RESTORE-20-C1`)
+- **Status:** `completed` (`tests_final=true`, `commands_stopped=true`)
+- **Fixes Applied:**
+  - `ActualResultGetSnapshot.cs` + `ActualResultGetCommands.cs`: Added allowlisted `Unconfirmed` token to `ActualResultGetCompensationOutcomes` and allowlisted optional `AuxiliaryConflict` (`BackupChangedDuringVerification` / `TargetChangedDuringVerification`) to `ActualResultGetOperationException` and `FormatSafeDiagnostic` (`auxiliary=<token>` emitted only when non-null and distinct from `failure=<kind>`).
+  - `ActualResultGetSelection.cs`: Wrapped `ActualResultGetRecovery.Save(..., restoreFailedPhase)` in `try/catch` on **both** own-A and external-A branches. When intent `Save` fails on the own-A branch, compensation is skipped (zero writes to A, existing marker preserved on disk) and primary failure + `compensation=Unconfirmed` are reported. Split `TryReadFileSha256` into `(sha256, readError)` so unreadable A (`IOException`/`UnauthorizedAccessException`) is reported as `compensation=Unconfirmed` rather than `SkippedExternalA`. Simultaneous external A + auxiliary B/R conflict retains established `FailureKind = "ActiveModifiedExternally"` while emitting both `compensation=SkippedExternalA` (or `Unconfirmed` if marker save failed) and `auxiliary=BackupChangedDuringVerification`/`TargetChangedDuringVerification`.
+  - `ActualResultGetSelectionRestoreTests.cs`: Added 8 new cases (both `activate` and `rollback`): real locked-marker `IOException` on intent `Save` before compensation, simultaneous external A + auxiliary conflict with and without intent `Save` failure, and locked/unreadable A during compensation.
+- **Behavioral RED (`.artifacts/restore201/red5`):** `./scripts/run-task-gates.ps1 -OutDir .artifacts/restore201/red5 -Phase red -SkipFull -FocusedProject infra -FocusedFilter 'FullyQualifiedName~ActualResultGetSelection|FullyQualifiedName~ActualResultGetRecovery'` -> `build` EXIT 0 (`0W/0E`, `19.50s`), `focused` EXIT 1 (`87/91` passed, `4` failed on intent-save `IOException` and missing `auxiliary=` token).
+- **Final Offline Gates (`.artifacts/restore201/final3`):** `./scripts/run-task-gates.ps1 -OutDir .artifacts/restore201/final3 -Phase final -FocusedProject infra -FocusedFilter 'FullyQualifiedName~ActualResultGet'` -> `ALL_PASSED=True` (`cpu_count=16`, `max_cpu_count=0`, `max_parallel_threads=0`, `skip_style=true`):
+  - `diff-check`: EXIT 0 (`0.07s`) | `git-status`: EXIT 0 (`0.09s`) | `build` (Release): EXIT 0 (`23.17s`, `0W/0E`)
+  - `focused` (`ActualResultGet`): EXIT 0 (`21.09s`, `144/144` passed) — `.artifacts/restore201/final3/trx-focused/focused.trx`
+  - `app` (`Application.Tests`): EXIT 0 (`3.84s`, `1307/1307` passed) — `.artifacts/restore201/final3/trx-app/app.trx`
+  - `infra` (`Infrastructure.Tests`): EXIT 0 (`54.07s`, `3481/3481` passed, `0` failed, `0` skipped) — `.artifacts/restore201/final3/trx-infra/infra.trx` | `CONCURRENT_WALL`: `56.22s`
+- **Unavoidable Pre-Intent Window & Retained Evidence:** Hard process termination *before* `ActualResultGetRecovery.Save` commits cannot be caught in-process and leaves `VerifyingA` + `A == publishedBytesSha`; all caught `Save` errors now fail closed without mutating A. Prior `.artifacts/restore201/red4` and `.artifacts/restore201/final2` preserved. No DB, staging, or commits. All task writes and commands stopped prior to publishing `RESULT`.
+
+
+## Codex Correction 2 (`P2-GET-RESTORE-20-C2`)
+- **Status:** `completed` (`tests_final=true`, `commands_stopped=true`)
+- **Fixes Applied:**
+  - `ActualResultGetSelection.cs`: Added optional instance-local `Action<string>? beforeRecoverySaveHook = null` constructor callback (no static/global state, no production guard bypass) and deduplicated all three restore-intent `ActualResultGetRecovery.Save` blocks into a single `TrySaveRestoreIntent(...)` call executed once before branching into unreadable-A, own-A, and external-A outcomes (preserving exact C1 semantics).
+  - `ActualResultGetSelectionRestoreTests.cs`: Replaced both non-portable `markerLock` (`FileShare.None` on `RecoveryStatePath`) injections with deterministic `beforeRecoverySaveHook` `IOException` injection; retained full assertions for both `activate` and `rollback`, exact A/B/R/marker byte preservation, and safe CLI diagnostics.
+- **Final Offline Gates (`.artifacts/restore201/final4`):** `./scripts/run-task-gates.ps1 -OutDir .artifacts/restore201/final4 -Phase final -FocusedProject infra -FocusedFilter 'FullyQualifiedName~ActualResultGet'` -> `ALL_PASSED=True` (`cpu_count=16`, `max_cpu_count=0`, `max_parallel_threads=0`, `skip_style=true`):
+  - `diff-check`: EXIT 0 (`0.09s`) | `git-status`: EXIT 0 (`0.09s`) | `build` (Release): EXIT 0 (`25.57s`, `0W/0E`)
+  - `focused` (`ActualResultGet`): EXIT 0 (`19.94s`, `144/144` passed) — `.artifacts/restore201/final4/trx-focused/focused.trx`
+  - `app` (`Application.Tests`): EXIT 0 (`3.87s`, `1307/1307` passed) — `.artifacts/restore201/final4/trx-app/app.trx`
+  - `infra` (`Infrastructure.Tests`): EXIT 0 (`54.94s`, `3481/3481` passed, `0` failed, `0` skipped) — `.artifacts/restore201/final4/trx-infra/infra.trx` | `CONCURRENT_WALL`: `56.96s`
+- **Retained Evidence & Cleanup:** Prior `.artifacts/restore201/{red4,final2,red5,final3}` preserved. No DB, staging, or commits. All task writes and commands stopped prior to publishing `RESULT`.
