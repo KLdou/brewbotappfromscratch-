@@ -1522,4 +1522,197 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         Assert.False(foreign.IsSuccess);
         Assert.Equal(CommandFailureKind.NotFound, foreign.Error!.Kind);
     }
+
+    [Fact]
+    public async Task Projection_input_skips_terminal_immutable_own_fulfilled_pin_on_archived_package_while_preserving_active_pin_rejection()
+    {
+        var session = CreateStandardSession("Completed", concurrencyVersion: 1L);
+        var pkgA = session.Packages.Single(p => p.Id == package1Id);
+        pkgA.CurrentAmount = 0m;
+        pkgA.ArchivedAt = baseNow.AddHours(-1);
+
+        var pkgB = session.Packages.Single(p => p.Id == package2Id);
+        pkgB.CurrentAmount = 15m;
+        pkgB.ArchivedAt = null;
+
+        var priorUsageId = Guid.NewGuid();
+        var priorRevId = Guid.NewGuid();
+        session.Usages.Add(
+            new BrewIngredientUsageRow
+            {
+                Id = priorUsageId,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                BrewPlanId = planId,
+                PlanRevisionId = planRevisionId,
+                PlanIngredientId = planIngId,
+                InventoryItemId = package1Id,
+                CanonicalIngredientId = canonicalHopId,
+                StockMode = "Tracked",
+                CurrentRevisionId = priorRevId,
+                ConcurrencyVersion = 1L,
+            }
+        );
+        session.UsageRevisions.Add(
+            new BrewUsageRevisionRow
+            {
+                Id = priorRevId,
+                UserId = ownerId,
+                UsageId = priorUsageId,
+                BrewSessionId = sessionId,
+                RevisionNumber = 1,
+                OperationId = Guid.NewGuid(),
+                OriginalName = "Archived Bag A",
+                CanonicalAtUseId = canonicalHopId,
+                Amount = 20m,
+                Unit = "g",
+                IsVoid = false,
+            }
+        );
+
+        var ownResId = Guid.NewGuid();
+        var ownRes = new InventoryReservationRow
+        {
+            Id = ownResId,
+            UserId = ownerId,
+            BrewPlanId = planId,
+            PlanRevisionId = planRevisionId,
+            PlanIngredientId = planIngId,
+            CanonicalIngredientId = canonicalHopId,
+            InventoryItemId = package1Id,
+            RequiredAmount = 20m,
+            FulfilledAmount = 20m,
+            ReservedAmount = 0m,
+            RequiredUnit = "g",
+            Status = "Fulfilled",
+            ConcurrencyVersion = 1L,
+        };
+        session.Reservations.Add(ownRes);
+
+        var otherPlanId = Guid.Parse("77777777-7777-7777-7777-777777775401");
+        var otherPlanRevId = Guid.NewGuid();
+        var otherResId = Guid.NewGuid();
+        session.Plans.Add(
+            new BrewPlanRow
+            {
+                Id = otherPlanId,
+                UserId = ownerId,
+                Name = "Future Plan B",
+                Status = "Planned",
+                ScheduledAt = baseNow.AddDays(3),
+                ScheduledOn = DateOnly.FromDateTime(baseNow.AddDays(3).UtcDateTime),
+                CurrentRevisionId = otherPlanRevId,
+                ConcurrencyVersion = 1L,
+            }
+        );
+        session.PlanRevisions.Add(
+            new BrewPlanRevisionRow
+            {
+                Id = otherPlanRevId,
+                UserId = ownerId,
+                BrewPlanId = otherPlanId,
+                RevisionNumber = 1,
+                NameSnapshot = "Future Plan B",
+            }
+        );
+        session.Reservations.Add(
+            new InventoryReservationRow
+            {
+                Id = otherResId,
+                UserId = ownerId,
+                BrewPlanId = otherPlanId,
+                PlanRevisionId = otherPlanRevId,
+                PlanIngredientId = Guid.NewGuid(),
+                CanonicalIngredientId = canonicalHopId,
+                InventoryItemId = package2Id,
+                RequiredAmount = 15m,
+                FulfilledAmount = 0m,
+                ReservedAmount = 15m,
+                RequiredUnit = "g",
+                Status = "Active",
+                ConcurrencyVersion = 1L,
+            }
+        );
+
+        using var db = CreateDummyDbContext(baseNow);
+        var repo = CreateRealRepo(session, dbOverride: db);
+
+        // 1. Terminal record of +5g from live B with explicit line L: Valid, 0 own changes, -5 other plan, A excluded
+        var terminalRes = await repo.BuildUsageProjectionAsync(
+            new(
+                ownerId,
+                sessionId,
+                planId,
+                planRevisionId,
+                SessionIsActive: false,
+                Unit: "g",
+                OperationKind: BrewSessionUsageWriteRepository
+                    .BrewUsageProjectionOperationKind
+                    .Record,
+                ExistingUsageId: null,
+                ProposedPlanIngredientId: planIngId,
+                ProposedAmount: 5m,
+                PackageDeltas: [new(package2Id, -5m)]
+            )
+        );
+        Assert.True(terminalRes.IsSuccess, $"Terminal projection failed: {terminalRes.Error}");
+        var ev = terminalRes.Value!;
+        Assert.Equal(BrewSessionUsageProjection.UsageProjectionStatus.Valid, ev.Result.Status);
+        Assert.DoesNotContain(ev.Packages, p => p.PackageId == package1Id);
+        Assert.DoesNotContain(ev.Reservations, r => r.ReservationId == ownResId);
+        Assert.Empty(ev.Result.OwnChanges);
+        Assert.Empty(ev.Result.SiblingChanges);
+        var otherCut = Assert.Single(ev.Result.OtherPlanChanges);
+        Assert.Single(ev.Result.AllChanges);
+        Assert.Equal(otherResId, otherCut.ReservationId);
+        Assert.Equal(-5m, otherCut.ReservedDelta);
+
+        // 2. Contradictory active positive own reservation on terminal session MUST still fail closed
+        ownRes.Status = "Active";
+        ownRes.ReservedAmount = 5m;
+        var corruptTerminal = await repo.BuildUsageProjectionAsync(
+            new(
+                ownerId,
+                sessionId,
+                planId,
+                planRevisionId,
+                SessionIsActive: false,
+                Unit: "g",
+                OperationKind: BrewSessionUsageWriteRepository
+                    .BrewUsageProjectionOperationKind
+                    .Record,
+                ExistingUsageId: null,
+                ProposedPlanIngredientId: planIngId,
+                ProposedAmount: 5m,
+                PackageDeltas: [new(package2Id, -5m)]
+            )
+        );
+        Assert.False(corruptTerminal.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, corruptTerminal.Error!.Kind);
+
+        // 3. Active session with Fulfilled own pin on archived A MUST still fail closed (active pin protection preserved)
+        ownRes.Status = "Fulfilled";
+        ownRes.ReservedAmount = 0m;
+        session.Sessions.Single(s => s.Id == sessionId).Status = "Brewing";
+        var activePinnedArchived = await repo.BuildUsageProjectionAsync(
+            new(
+                ownerId,
+                sessionId,
+                planId,
+                planRevisionId,
+                SessionIsActive: true,
+                Unit: "g",
+                OperationKind: BrewSessionUsageWriteRepository
+                    .BrewUsageProjectionOperationKind
+                    .Record,
+                ExistingUsageId: null,
+                ProposedPlanIngredientId: planIngId,
+                ProposedAmount: 5m,
+                PackageDeltas: [new(package2Id, -5m)]
+            )
+        );
+        Assert.False(activePinnedArchived.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, activePinnedArchived.Error!.Kind);
+        Assert.Equal("InventoryItemId", activePinnedArchived.Error.Field);
+    }
 }

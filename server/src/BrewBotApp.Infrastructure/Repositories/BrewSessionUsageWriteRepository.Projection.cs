@@ -226,6 +226,9 @@ public sealed partial class BrewSessionUsageWriteRepository
 
         // 3. Load touched own reservations once to discover touched exact pins & touched UNPINNED canonicals.
         // Pinned rows depend ONLY on their exact package and its CURRENT canonical (never historical canonical).
+        // On terminal sessions, immutable own Fulfilled rows (ReservedAmount == 0) do not require live packages
+        // or supply capacity.
+        var includeImmutableFulfilled = request.SessionIsActive;
         var ownTouchedReservations =
             touchedLineIds.Count == 0
                 ? []
@@ -238,7 +241,13 @@ public sealed partial class BrewSessionUsageWriteRepository
                         && r.PlanRevisionId == request.PlanRevisionId
                         && r.RequiredUnit == request.Unit
                         && touchedLineIds.Contains(r.PlanIngredientId)
-                        && (r.Status == "Active" || r.Status == "Fulfilled")
+                        && (
+                            r.Status == "Active"
+                            || (
+                                r.Status == "Fulfilled"
+                                && (includeImmutableFulfilled || r.ReservedAmount != 0m)
+                            )
+                        )
                     )
                     .Select(r => new
                     {
@@ -427,6 +436,15 @@ public sealed partial class BrewSessionUsageWriteRepository
             if (
                 !string.Equals(r.Status, "Active", StringComparison.Ordinal)
                 && !string.Equals(r.Status, "Fulfilled", StringComparison.Ordinal)
+            )
+            {
+                continue;
+            }
+
+            if (
+                !request.SessionIsActive
+                && string.Equals(r.Status, "Fulfilled", StringComparison.Ordinal)
+                && r.ReservedAmount == 0m
             )
             {
                 continue;

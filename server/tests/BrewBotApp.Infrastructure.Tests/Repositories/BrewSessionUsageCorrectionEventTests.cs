@@ -804,4 +804,137 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
             );
         }
     }
+
+    [Fact]
+    public async Task Correction_event_metadata_distinguishes_explicit_null_plan_line_patch_from_omitted_patch_on_Void()
+    {
+        var session = CreateStandardSession("Brewing", concurrencyVersion: 1L);
+        using var db = CreateDummyDbContext(baseNow);
+        var repo = CreateRealRepo(session, dbOverride: db);
+
+        var rec1 = await repo.RecordIngredientUsageAsync(
+            ownerId,
+            CreateRecordCmd(
+                "void-detach-rec-1",
+                1L,
+                "Tracked",
+                package1Id,
+                amount: 20m,
+                alphaAcid: 12m,
+                occurredAt: boilStart
+            ) with
+            {
+                PlanIngredientId = planIngId,
+            }
+        );
+        Assert.True(rec1.IsSuccess, $"rec1 failed: {rec1.Error}");
+        var u1Id = rec1.Value!.Usage!.UsageId;
+        var u1RevId = rec1.Value.Usage.RevisionId;
+
+        var rec2 = await repo.RecordIngredientUsageAsync(
+            ownerId,
+            CreateRecordCmd(
+                "void-detach-rec-2",
+                rec1.Value.SessionConcurrencyVersion,
+                "Tracked",
+                package1Id,
+                amount: 20m,
+                alphaAcid: 12m,
+                occurredAt: boilStart
+            ) with
+            {
+                PlanIngredientId = planIngId,
+            }
+        );
+        Assert.True(rec2.IsSuccess, $"rec2 failed: {rec2.Error}");
+        var u2Id = rec2.Value!.Usage!.UsageId;
+        var u2RevId = rec2.Value.Usage.RevisionId;
+        var stockBeforeVoids = session.Packages.Single(p => p.Id == package1Id).CurrentAmount;
+
+        // 1. Void u1 with OMITTED PlanIngredientId patch -> explicitPlanLineDetach = false
+        var voidOmitted = await repo.CorrectIngredientUsageAsync(
+            ownerId,
+            CreateCorrectCmd(
+                "void-omitted",
+                u1Id,
+                rec2.Value.SessionConcurrencyVersion,
+                voidUsage: true
+            ) with
+            {
+                Reason = "removed duplicate",
+            }
+        );
+        Assert.True(voidOmitted.IsSuccess, $"voidOmitted failed: {voidOmitted.Error}");
+        Assert.Equal(20m, voidOmitted.Value!.StockDeltaAmount);
+        Assert.Equal(
+            stockBeforeVoids + 20m,
+            session.Packages.Single(p => p.Id == package1Id).CurrentAmount
+        );
+
+        var evOmitted = session.Events.Single(e => e.OperationId == voidOmitted.Value.OperationId);
+        Assert.Equal("IngredientUsageVoided", evOmitted.Kind);
+        using (var doc = JsonDocument.Parse(session.EventMetadataJsonById[evOmitted.Id]!))
+        {
+            var root = doc.RootElement;
+            Assert.Equal("Void", root.GetProperty("action").GetString());
+            Assert.False(root.GetProperty("explicitPlanLineDetach").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, root.GetProperty("after").ValueKind);
+            Assert.Empty(root.GetProperty("changes").EnumerateObject());
+            Assert.Equal(
+                u1RevId.ToString("D"),
+                root.GetProperty("before").GetProperty("revisionId").GetString()
+            );
+            Assert.Equal(
+                planIngId.ToString("D"),
+                root.GetProperty("before").GetProperty("planIngredientId").GetString()
+            );
+            Assert.False(string.IsNullOrWhiteSpace(root.GetProperty("voidRevisionId").GetString()));
+        }
+
+        // 2. Void u2 with EXPLICIT null PlanIngredientId patch -> explicitPlanLineDetach = true
+        var voidExplicitNull = await repo.CorrectIngredientUsageAsync(
+            ownerId,
+            CreateCorrectCmd(
+                "void-explicit-null",
+                u2Id,
+                voidOmitted.Value.SessionConcurrencyVersion,
+                voidUsage: true
+            ) with
+            {
+                PlanIngredientId = BrewSessionFieldPatch<Guid?>.Of(null),
+                Reason = "removed and detached",
+            }
+        );
+        Assert.True(
+            voidExplicitNull.IsSuccess,
+            $"voidExplicitNull failed: {voidExplicitNull.Error}"
+        );
+        Assert.Equal(20m, voidExplicitNull.Value!.StockDeltaAmount);
+        Assert.Equal(
+            stockBeforeVoids + 40m,
+            session.Packages.Single(p => p.Id == package1Id).CurrentAmount
+        );
+
+        var evExplicit = session.Events.Single(e =>
+            e.OperationId == voidExplicitNull.Value.OperationId
+        );
+        Assert.Equal("IngredientUsageVoided", evExplicit.Kind);
+        using (var doc = JsonDocument.Parse(session.EventMetadataJsonById[evExplicit.Id]!))
+        {
+            var root = doc.RootElement;
+            Assert.Equal("Void", root.GetProperty("action").GetString());
+            Assert.True(root.GetProperty("explicitPlanLineDetach").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, root.GetProperty("after").ValueKind);
+            Assert.Empty(root.GetProperty("changes").EnumerateObject());
+            Assert.Equal(
+                u2RevId.ToString("D"),
+                root.GetProperty("before").GetProperty("revisionId").GetString()
+            );
+            Assert.Equal(
+                planIngId.ToString("D"),
+                root.GetProperty("before").GetProperty("planIngredientId").GetString()
+            );
+            Assert.False(string.IsNullOrWhiteSpace(root.GetProperty("voidRevisionId").GetString()));
+        }
+    }
 }

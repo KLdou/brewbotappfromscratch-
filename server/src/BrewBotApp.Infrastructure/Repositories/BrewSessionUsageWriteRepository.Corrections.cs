@@ -917,7 +917,8 @@ public sealed partial class BrewSessionUsageWriteRepository
                 var (voidEventMetadataDoc, _) = BuildCorrectionEventMetadata(
                     action: "Void",
                     normalizedReason: command.Reason,
-                    explicitPlanLineDetach: false,
+                    explicitPlanLineDetach: command.PlanIngredientId.IsSpecified
+                        && !command.PlanIngredientId.Value.HasValue,
                     oldUsageId: usage.Id,
                     oldRevision: currentRev,
                     oldInventoryItemId: usage.InventoryItemId,

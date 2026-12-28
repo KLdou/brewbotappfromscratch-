@@ -592,4 +592,125 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         Assert.Equal(20m, resEvidence.RequiredAmount);
         Assert.Equal(20m, resEvidence.FulfilledAmount);
     }
+
+    [Fact]
+    public async Task History_loader_rejects_impossible_or_duplicate_rev1_fulfillment_events_and_accepts_partial_valid_fulfillment()
+    {
+        async Task<
+            CommandResult<BrewSessionUsageWriteRepository.EffectiveTrackedUsageLoadResult>
+        > RunWithEventsAsync(params (decimal FulfilledDelta, decimal ReservedDelta)[] eventDeltas)
+        {
+            var session = CreateStandardSession("Brewing", concurrencyVersion: 1L);
+            var usageId = Guid.NewGuid();
+            var revId = Guid.NewGuid();
+            var opId = Guid.NewGuid();
+            var resId = Guid.NewGuid();
+
+            session.Usages.Add(
+                new BrewIngredientUsageRow
+                {
+                    Id = usageId,
+                    UserId = ownerId,
+                    BrewSessionId = sessionId,
+                    BrewPlanId = planId,
+                    PlanRevisionId = planRevisionId,
+                    PlanIngredientId = null,
+                    InventoryItemId = package1Id,
+                    CanonicalIngredientId = canonicalHopId,
+                    StockMode = "Tracked",
+                    CurrentRevisionId = revId,
+                    ConcurrencyVersion = 1L,
+                }
+            );
+            session.UsageRevisions.Add(
+                new BrewUsageRevisionRow
+                {
+                    Id = revId,
+                    UserId = ownerId,
+                    UsageId = usageId,
+                    BrewSessionId = sessionId,
+                    RevisionNumber = 1,
+                    OperationId = opId,
+                    OriginalName = "Legacy Cascade 5g",
+                    CanonicalAtUseId = canonicalHopId,
+                    Amount = 5m,
+                    Unit = "g",
+                    IsVoid = false,
+                }
+            );
+            session.Reservations.Add(
+                new InventoryReservationRow
+                {
+                    Id = resId,
+                    UserId = ownerId,
+                    BrewPlanId = planId,
+                    PlanRevisionId = planRevisionId,
+                    PlanIngredientId = planIngId,
+                    CanonicalIngredientId = canonicalHopId,
+                    RequiredAmount = 20m,
+                    FulfilledAmount = 3m,
+                    ReservedAmount = 17m,
+                    RequiredUnit = "g",
+                    Status = "Active",
+                    ConcurrencyVersion = 1L,
+                }
+            );
+
+            foreach (var (fulfilledDelta, reservedDelta) in eventDeltas)
+            {
+                session.ReservationEvents.Add(
+                    new ReservationEventRow
+                    {
+                        Id = Guid.NewGuid(),
+                        UserId = ownerId,
+                        ReservationId = resId,
+                        OperationId = opId,
+                        ReservedDelta = reservedDelta,
+                        FulfilledDelta = fulfilledDelta,
+                        Reason = "SessionUsageFulfillment",
+                        CreatedAt = baseNow,
+                    }
+                );
+            }
+
+            using var db = CreateDummyDbContext(baseNow);
+            var repo = CreateRealRepo(session, dbOverride: db);
+            return await repo.LoadEffectiveOwnTrackedUsagesAsync(
+                ownerId,
+                sessionId,
+                planId,
+                planRevisionId,
+                "g"
+            );
+        }
+
+        // 1. Single +6g fulfillment on 5g usage -> InvalidData
+        var exceedsUsage = await RunWithEventsAsync((6m, -6m));
+        Assert.False(exceedsUsage.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, exceedsUsage.Error!.Kind);
+        Assert.Equal("PlanIngredientId", exceedsUsage.Error.Field);
+
+        // 2. Two +4g fulfillment events on same reservation for 5g usage -> InvalidData
+        var duplicateSameReservation = await RunWithEventsAsync((4m, -4m), (4m, -4m));
+        Assert.False(duplicateSameReservation.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, duplicateSameReservation.Error!.Kind);
+        Assert.Equal("PlanIngredientId", duplicateSameReservation.Error.Field);
+
+        // 3. Contradictory ReservedDelta (positive or releasing more than fulfilled) -> InvalidData
+        var overReleasedReserve = await RunWithEventsAsync((3m, -4m));
+        Assert.False(overReleasedReserve.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, overReleasedReserve.Error!.Kind);
+
+        var positiveReserveDelta = await RunWithEventsAsync((3m, 1m));
+        Assert.False(positiveReserveDelta.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, positiveReserveDelta.Error!.Kind);
+
+        // 4. Valid +3g fulfillment on 5g usage (2g excess over plan) -> recovers planIngId
+        var validPartial = await RunWithEventsAsync((3m, -3m));
+        Assert.True(validPartial.IsSuccess, $"Valid +3g recovery failed: {validPartial.Error}");
+        var fact = Assert.Single(validPartial.Value!.Facts);
+        Assert.Equal(planIngId, fact.PlanIngredientId);
+        Assert.True(fact.RecoveredFromLegacyEvent);
+        Assert.Equal(5m, fact.Amount);
+    }
 }

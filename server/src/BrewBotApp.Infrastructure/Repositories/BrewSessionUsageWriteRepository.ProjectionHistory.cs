@@ -177,13 +177,20 @@ public sealed partial class BrewSessionUsageWriteRepository
                     && nullLineUsageIds.Contains(r.UsageId)
                     && r.RevisionNumber == 1
                 )
-                .Select(r => new { r.UsageId, r.OperationId })
+                .Select(r => new
+                {
+                    r.UsageId,
+                    r.OperationId,
+                    r.Amount,
+                    r.Unit,
+                })
                 .ToListAsync(cancellationToken);
 
-            var rev1ByUsageId = new Dictionary<Guid, Guid>();
+            var rev1ByUsageId =
+                new Dictionary<Guid, (Guid OperationId, decimal Amount, string Unit)>();
             foreach (var r in rev1Rows)
             {
-                if (!rev1ByUsageId.TryAdd(r.UsageId, r.OperationId))
+                if (!rev1ByUsageId.TryAdd(r.UsageId, (r.OperationId, r.Amount, r.Unit)))
                 {
                     return CommandResult<EffectiveTrackedUsageLoadResult>.Failure(
                         new CommandError(CommandFailureKind.InvalidData, "UsageId")
@@ -201,7 +208,7 @@ public sealed partial class BrewSessionUsageWriteRepository
                 }
             }
 
-            var rev1OpIds = rev1ByUsageId.Values.Distinct().ToArray();
+            var rev1OpIds = rev1ByUsageId.Values.Select(v => v.OperationId).Distinct().ToArray();
 
             var opUsageCounts = await this
                 .unitOfWork.GetTable<BrewUsageRevisionRow>()
@@ -239,8 +246,11 @@ public sealed partial class BrewSessionUsageWriteRepository
                     (e, r) =>
                         new
                         {
+                            e.Id,
                             e.OperationId,
                             e.ReservationId,
+                            e.FulfilledDelta,
+                            e.ReservedDelta,
                             r.PlanIngredientId,
                         }
                 )
@@ -248,10 +258,7 @@ public sealed partial class BrewSessionUsageWriteRepository
 
             var eventsByOp = events
                 .GroupBy(x => x.OperationId)
-                .ToDictionary(
-                    g => g.Key,
-                    g => g.Select(x => (x.ReservationId, x.PlanIngredientId)).Distinct().ToList()
-                );
+                .ToDictionary(g => g.Key, g => g.ToList());
 
             foreach (
                 var row in activeRows
@@ -259,13 +266,31 @@ public sealed partial class BrewSessionUsageWriteRepository
                     .OrderBy(r => r.UsageId)
             )
             {
-                var rev1OpId = rev1ByUsageId[row.UsageId];
-                if (!eventsByOp.TryGetValue(rev1OpId, out var matches) || matches.Count == 0)
+                var rev1 = rev1ByUsageId[row.UsageId];
+                if (
+                    !eventsByOp.TryGetValue(rev1.OperationId, out var matches)
+                    || matches.Count == 0
+                )
                 {
                     continue;
                 }
 
                 if (matches.Count > 1)
+                {
+                    return CommandResult<EffectiveTrackedUsageLoadResult>.Failure(
+                        new CommandError(CommandFailureKind.InvalidData, "PlanIngredientId")
+                    );
+                }
+
+                var ev = matches[0];
+                if (
+                    !string.Equals(rev1.Unit, unit, StringComparison.Ordinal)
+                    || rev1.Amount <= 0m
+                    || ev.FulfilledDelta <= 0m
+                    || ev.FulfilledDelta > rev1.Amount
+                    || ev.ReservedDelta > 0m
+                    || ev.ReservedDelta < -ev.FulfilledDelta
+                )
                 {
                     return CommandResult<EffectiveTrackedUsageLoadResult>.Failure(
                         new CommandError(CommandFailureKind.InvalidData, "PlanIngredientId")
@@ -281,16 +306,16 @@ public sealed partial class BrewSessionUsageWriteRepository
                     continue;
                 }
 
-                if (opUsageCounts.GetValueOrDefault(rev1OpId) != 1)
+                if (opUsageCounts.GetValueOrDefault(rev1.OperationId) != 1)
                 {
                     return CommandResult<EffectiveTrackedUsageLoadResult>.Failure(
                         new CommandError(CommandFailureKind.InvalidData, "PlanIngredientId")
                     );
                 }
 
-                recoveredByUsageId[row.UsageId] = matches[0].PlanIngredientId;
+                recoveredByUsageId[row.UsageId] = ev.PlanIngredientId;
                 legacyNotes.Add(
-                    $"Usage {row.UsageId} recovered plan line {matches[0].PlanIngredientId} from unambiguous rev1 fulfillment event."
+                    $"Usage {row.UsageId} recovered plan line {ev.PlanIngredientId} from unambiguous rev1 fulfillment event."
                 );
             }
         }
