@@ -66,6 +66,13 @@ summary or `commands_stopped`. Integration selection and authorizations are unch
     Add the assigned focus filter/project if needed. `-Format` edits files across the repo;
     omit it for check-only style verification. Default configuration is Release.
     Use `-SkipBuild` only for diagnostics with matching binaries, never for final evidence.
+  - **Test-only changes:** when a task modifies **only** test files (no production `src/` code,
+    shared `TestSupport`/harness/fixture infrastructure, build config, or package changes), run
+    style/format, a single full solution build (`-m`), and only the focused tests covering the
+    changed test files (`-Phase final -Format -SkipFull -FocusedFilter ... -FocusedProject ...`)
+    instead of running the full `Application.Tests` and `Infrastructure.Tests` suites. If shared
+    test helpers, fixtures, or harness files used by other tests change, widen the filter to all
+    affected tests or run the full affected test project.
   - Inspect the process exit code, `summary.json`, `env.txt`, `git-status.txt`, per-step
     `.log`, `.exit`, `.elapsed` and named TRX under `-OutDir`. The runner validates test runs
     via `scripts/TestRunEvidence.ps1`. A missing result or failed step is not a pass;
