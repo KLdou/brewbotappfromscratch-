@@ -2,6 +2,7 @@ using System.Reflection;
 using BrewBotApp.Application.BrewSessions;
 using BrewBotApp.Application.BrewSessions.Models.Commands;
 using BrewBotApp.Application.Common.Commands;
+using BrewBotApp.Application.Persistence;
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
@@ -143,6 +144,241 @@ public sealed class BrewSessionUsageSaveConflictTests
         Assert.Equal(1, recalc.CallCount);
         Assert.Equal(1, session.CommitCount);
         Assert.Equal(0, session.RollbackCount);
+        Assert.Equal(1, session.DisposeTransactionCount);
+        Assert.Equal(0, GetSuppressionDepth(db));
+    }
+
+    [Theory]
+    [InlineData(1, "concurrency", "rollback")]
+    [InlineData(1, "concurrency", "dispose")]
+    [InlineData(1, "concurrency", "both")]
+    [InlineData(1, "idempotency", "rollback")]
+    [InlineData(1, "idempotency", "dispose")]
+    [InlineData(1, "idempotency", "both")]
+    [InlineData(2, "concurrency", "rollback")]
+    [InlineData(2, "concurrency", "both")]
+    [InlineData(2, "idempotency", "dispose")]
+    [InlineData(2, "idempotency", "both")]
+    public async Task Mapped_save_conflict_with_independent_cleanup_failure_propagates_primary_and_attached_diagnostics(
+        int failOnFlush,
+        string faultKind,
+        string cleanupFailureMode
+    )
+    {
+        var primaryFault =
+            faultKind == "concurrency"
+                ? (Exception)new DbUpdateConcurrencyException("concurrency conflict")
+                : CreateUniqueViolation("uq_domain_operation_idempotency");
+        var rollbackFault = new IOException("rollback transport failed");
+        var disposeFault = new ObjectDisposedException("transaction dispose failed");
+
+        var session = SeedSession("record", out var usageId, out var txId);
+        session.FailOnFlush(failOnFlush, primaryFault);
+        if (cleanupFailureMode is "rollback" or "both")
+        {
+            session.FailOnRollback(rollbackFault);
+        }
+
+        if (cleanupFailureMode is "dispose" or "both")
+        {
+            session.FailOnDisposeTransaction(disposeFault);
+        }
+
+        await using var uow = new EfUnitOfWork(session, new FixedTimeProvider(now));
+        using var db = BrewSessionBoilStepTestData.CreateDummyDbContext(now);
+        var recalc = new SpyAutoRecalculator();
+        var repo = new BrewSessionUsageWriteRepository(uow, db, recalc, new FixedTimeProvider(now));
+
+        var actual = await Record.ExceptionAsync(() =>
+            ExecutePhaseAsync(repo, "record", usageId, txId)
+        );
+
+        Assert.Same(primaryFault, actual);
+        var attached = actual!.Data["PersistenceCleanupFailure"];
+        if (cleanupFailureMode == "rollback")
+        {
+            Assert.Same(rollbackFault, attached);
+        }
+        else if (cleanupFailureMode == "dispose")
+        {
+            Assert.Same(disposeFault, attached);
+        }
+        else
+        {
+            var list = Assert.IsType<List<Exception>>(attached);
+            Assert.Equal(2, list.Count);
+            Assert.Same(rollbackFault, list[0]);
+            Assert.Same(disposeFault, list[1]);
+        }
+
+        Assert.Equal(failOnFlush, session.FlushCount);
+        Assert.Equal(0, recalc.CallCount);
+        Assert.Equal(0, session.CommitCount);
+        Assert.Equal(1, session.RollbackCount);
+        Assert.Equal(1, session.DisposeTransactionCount);
+        Assert.Equal(0, GetSuppressionDepth(db));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => uow.BeginTransactionAsync());
+    }
+
+    [Theory]
+    [InlineData("concurrency")]
+    [InlineData("idempotency")]
+    public async Task Record_implicit_commit_flush_3_propagates_unchanged_while_explicit_flush_2_maps(
+        string faultKind
+    )
+    {
+        var fault =
+            faultKind == "concurrency"
+                ? (Exception)new DbUpdateConcurrencyException("commit flush concurrency")
+                : CreateUniqueViolation("uq_domain_operation_idempotency");
+        var expectedField =
+            faultKind == "concurrency" ? "ExpectedSessionConcurrencyVersion" : "IdempotencyKey";
+
+        // Explicit flush 2 maps to typed Conflict before recalculation
+        var explicitSession = SeedSession("record", out var explicitUsageId, out var explicitTxId);
+        explicitSession.FailOnFlush(2, fault);
+        await using (
+            var explicitUow = new EfUnitOfWork(explicitSession, new FixedTimeProvider(now))
+        )
+        {
+            using var explicitDb = BrewSessionBoilStepTestData.CreateDummyDbContext(now);
+            var explicitRecalc = new SpyAutoRecalculator();
+            var explicitRepo = new BrewSessionUsageWriteRepository(
+                explicitUow,
+                explicitDb,
+                explicitRecalc,
+                new FixedTimeProvider(now)
+            );
+
+            var explicitResult = await ExecutePhaseAsync(
+                explicitRepo,
+                "record",
+                explicitUsageId,
+                explicitTxId
+            );
+
+            Assert.False(explicitResult.IsSuccess);
+            Assert.Equal(CommandFailureKind.Conflict, explicitResult.Error!.Kind);
+            Assert.Equal(expectedField, explicitResult.Error.Field);
+            Assert.Equal(2, explicitSession.FlushCount);
+            Assert.Equal(0, explicitRecalc.CallCount);
+            Assert.Equal(0, explicitSession.CommitCount);
+            Assert.Equal(1, explicitSession.RollbackCount);
+            Assert.Equal(1, explicitSession.DisposeTransactionCount);
+            Assert.Equal(0, GetSuppressionDepth(explicitDb));
+        }
+
+        // Implicit flush 3 (inside EfUnitOfWork.CommitAsync) propagates exact exception unchanged
+        var implicitSession = SeedSession("record", out var implicitUsageId, out var implicitTxId);
+        implicitSession.FailOnFlush(3, fault);
+        await using var implicitUow = new EfUnitOfWork(implicitSession, new FixedTimeProvider(now));
+        using var implicitDb = BrewSessionBoilStepTestData.CreateDummyDbContext(now);
+        var implicitRecalc = new SpyAutoRecalculator();
+        var implicitRepo = new BrewSessionUsageWriteRepository(
+            implicitUow,
+            implicitDb,
+            implicitRecalc,
+            new FixedTimeProvider(now)
+        );
+
+        var actual = await Record.ExceptionAsync(() =>
+            ExecutePhaseAsync(implicitRepo, "record", implicitUsageId, implicitTxId)
+        );
+
+        Assert.Same(fault, actual);
+        Assert.Equal(3, implicitSession.FlushCount);
+        Assert.Equal(1, implicitRecalc.CallCount);
+        Assert.Equal(0, implicitSession.CommitCount);
+        Assert.Equal(1, implicitSession.RollbackCount);
+        Assert.Equal(1, implicitSession.DisposeTransactionCount);
+        Assert.Equal(0, GetSuppressionDepth(implicitDb));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            implicitUow.BeginTransactionAsync()
+        );
+    }
+
+    [Fact]
+    public async Task Record_recalculation_fault_propagates_unchanged_before_commit()
+    {
+        var faults = new Exception[]
+        {
+            new InvalidOperationException("recalculation failure"),
+            CreateUniqueViolation("uq_domain_operation_idempotency"),
+        };
+
+        foreach (var fault in faults)
+        {
+            var session = SeedSession("record", out var usageId, out var txId);
+            await using var uow = new EfUnitOfWork(session, new FixedTimeProvider(now));
+            using var db = BrewSessionBoilStepTestData.CreateDummyDbContext(now);
+            var recalc = new SpyAutoRecalculator(fault);
+            var repo = new BrewSessionUsageWriteRepository(
+                uow,
+                db,
+                recalc,
+                new FixedTimeProvider(now)
+            );
+
+            var actual = await Record.ExceptionAsync(() =>
+                ExecutePhaseAsync(repo, "record", usageId, txId)
+            );
+
+            Assert.Same(fault, actual);
+            Assert.Equal(2, session.FlushCount);
+            Assert.Equal(1, recalc.CallCount);
+            Assert.Equal(0, session.CommitCount);
+            Assert.Equal(1, session.RollbackCount);
+            Assert.Equal(1, session.DisposeTransactionCount);
+            Assert.Equal(0, GetSuppressionDepth(db));
+        }
+    }
+
+    [Fact]
+    public async Task Record_provider_commit_failure_surfaces_CommitOutcomeUnknownException_not_conflict()
+    {
+        var commitFault = CreateUniqueViolation("uq_domain_operation_idempotency");
+        var session = SeedSession("record", out var usageId, out var txId);
+        session.FailOnCommit(commitFault);
+        await using var uow = new EfUnitOfWork(session, new FixedTimeProvider(now));
+        using var db = BrewSessionBoilStepTestData.CreateDummyDbContext(now);
+        var recalc = new SpyAutoRecalculator();
+        var repo = new BrewSessionUsageWriteRepository(uow, db, recalc, new FixedTimeProvider(now));
+
+        var actual = await Assert.ThrowsAsync<CommitOutcomeUnknownException>(() =>
+            ExecutePhaseAsync(repo, "record", usageId, txId)
+        );
+
+        Assert.Same(commitFault, actual.InnerException);
+        Assert.Equal(3, session.FlushCount);
+        Assert.Equal(1, recalc.CallCount);
+        Assert.Equal(1, session.CommitCount);
+        Assert.Equal(0, session.RollbackCount);
+        Assert.Equal(1, session.DisposeTransactionCount);
+        Assert.Equal(0, GetSuppressionDepth(db));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => uow.BeginTransactionAsync());
+    }
+
+    [Fact]
+    public async Task Actual_caller_cancellation_during_explicit_flush_propagates_OperationCanceledException()
+    {
+        using var cts = new CancellationTokenSource();
+        var session = SeedSession("record", out var usageId, out var txId);
+        session.CancelBeforeFlush(2, cts);
+        await using var uow = new EfUnitOfWork(session, new FixedTimeProvider(now));
+        using var db = BrewSessionBoilStepTestData.CreateDummyDbContext(now);
+        var recalc = new SpyAutoRecalculator();
+        var repo = new BrewSessionUsageWriteRepository(uow, db, recalc, new FixedTimeProvider(now));
+
+        var actual = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            ExecutePhaseAsync(repo, "record", usageId, txId, cts.Token)
+        );
+
+        Assert.Equal(cts.Token, actual.CancellationToken);
+        Assert.Equal(1, session.FlushCount);
+        Assert.Equal(0, recalc.CallCount);
+        Assert.Equal(0, session.CommitCount);
+        Assert.Equal(1, session.RollbackCount);
+        Assert.Equal(1, session.DisposeTransactionCount);
         Assert.Equal(0, GetSuppressionDepth(db));
     }
 
@@ -152,7 +388,8 @@ public sealed class BrewSessionUsageSaveConflictTests
         BrewSessionUsageWriteRepository repo,
         string phase,
         Guid usageId,
-        Guid txId
+        Guid txId,
+        CancellationToken cancellationToken = default
     ) =>
         phase switch
         {
@@ -191,7 +428,8 @@ public sealed class BrewSessionUsageSaveConflictTests
                     TargetAffectedPlanId: null,
                     ConfirmTerminalSessionMutation: false,
                     OutsidePlan: true
-                )
+                ),
+                cancellationToken
             ),
             "associate" => repo.AssociateStandaloneTransactionAsync(
                 ownerId,
@@ -483,7 +721,8 @@ public sealed class BrewSessionUsageSaveConflictTests
             routine: null
         );
 
-    private sealed class SpyAutoRecalculator : IBrewActualResultAutoRecalculator
+    private sealed class SpyAutoRecalculator(Exception? exceptionToThrow = null)
+        : IBrewActualResultAutoRecalculator
     {
         public int CallCount { get; private set; }
 
@@ -496,6 +735,13 @@ public sealed class BrewSessionUsageSaveConflictTests
         )
         {
             this.CallCount++;
+            if (exceptionToThrow is not null)
+            {
+                return Task.FromException<CommandResult<BrewActualResultAutoRecalculationResult>>(
+                    exceptionToThrow
+                );
+            }
+
             return Task.FromResult(
                 CommandResult<BrewActualResultAutoRecalculationResult>.Success(
                     new BrewActualResultAutoRecalculationResult(Receipt: null)
@@ -513,6 +759,11 @@ public sealed class BrewSessionUsageSaveConflictTests
     {
         private int? failOnFlushNumber;
         private Exception? flushException;
+        private int? cancelBeforeFlushNumber;
+        private CancellationTokenSource? cancelSource;
+        private Exception? commitException;
+        private Exception? rollbackException;
+        private Exception? disposeTransactionException;
 
         public List<DomainOperationRow> Operations { get; } = [];
         public List<DomainAuditRow> Audits { get; } = [];
@@ -534,6 +785,7 @@ public sealed class BrewSessionUsageSaveConflictTests
         public int FlushCount { get; private set; }
         public int CommitCount { get; private set; }
         public int RollbackCount { get; private set; }
+        public int DisposeTransactionCount { get; private set; }
         public bool HasQueryFault => false;
 
         public void FailOnFlush(int flushNumber, Exception exception)
@@ -541,6 +793,19 @@ public sealed class BrewSessionUsageSaveConflictTests
             this.failOnFlushNumber = flushNumber;
             this.flushException = exception;
         }
+
+        public void CancelBeforeFlush(int flushNumber, CancellationTokenSource cts)
+        {
+            this.cancelBeforeFlushNumber = flushNumber;
+            this.cancelSource = cts;
+        }
+
+        public void FailOnCommit(Exception exception) => this.commitException = exception;
+
+        public void FailOnRollback(Exception exception) => this.rollbackException = exception;
+
+        public void FailOnDisposeTransaction(Exception exception) =>
+            this.disposeTransactionException = exception;
 
         public IQueryable<T> GetTable<T>()
             where T : class
@@ -619,6 +884,14 @@ public sealed class BrewSessionUsageSaveConflictTests
 
         public Task FlushAsync(CancellationToken cancellationToken)
         {
+            if (
+                this.cancelBeforeFlushNumber == this.FlushCount + 1
+                && this.cancelSource is not null
+            )
+            {
+                this.cancelSource.Cancel();
+            }
+
             cancellationToken.ThrowIfCancellationRequested();
             this.FlushCount++;
             if (this.failOnFlushNumber == this.FlushCount && this.flushException is not null)
@@ -633,17 +906,35 @@ public sealed class BrewSessionUsageSaveConflictTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             this.CommitCount++;
+            if (this.commitException is not null)
+            {
+                return Task.FromException(this.commitException);
+            }
+
             return Task.CompletedTask;
         }
 
         public Task RollbackAsync(CancellationToken cancellationToken)
         {
             this.RollbackCount++;
+            if (this.rollbackException is not null)
+            {
+                return Task.FromException(this.rollbackException);
+            }
+
             return Task.CompletedTask;
         }
 
-        public Task DisposeTransactionAsync(CancellationToken cancellationToken) =>
-            Task.CompletedTask;
+        public Task DisposeTransactionAsync(CancellationToken cancellationToken)
+        {
+            this.DisposeTransactionCount++;
+            if (this.disposeTransactionException is not null)
+            {
+                return Task.FromException(this.disposeTransactionException);
+            }
+
+            return Task.CompletedTask;
+        }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }

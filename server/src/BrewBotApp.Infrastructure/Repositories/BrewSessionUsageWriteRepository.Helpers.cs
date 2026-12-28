@@ -4,6 +4,7 @@ using BrewBotApp.Application.BrewSessions.Models.Results;
 using BrewBotApp.Application.Common.Commands;
 using BrewBotApp.Application.Inventory.Balances;
 using BrewBotApp.Application.Persistence;
+using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Brewing;
 using BrewBotApp.Infrastructure.Persistence.Models.Dictionary;
 using BrewBotApp.Infrastructure.Persistence.Models.Identity;
@@ -445,7 +446,7 @@ public sealed partial class BrewSessionUsageWriteRepository
             await this.unitOfWork.SaveChangesAsync(cancellationToken);
             return null;
         }
-        catch (DbUpdateConcurrencyException)
+        catch (DbUpdateConcurrencyException ex) when (!EfUnitOfWork.HasCleanupFailure(ex))
         {
             return new CommandError(
                 CommandFailureKind.Conflict,
@@ -453,7 +454,8 @@ public sealed partial class BrewSessionUsageWriteRepository
             );
         }
         catch (DbUpdateException ex)
-            when (ex.InnerException is PostgresException pg
+            when (!EfUnitOfWork.HasCleanupFailure(ex)
+                && ex.InnerException is PostgresException pg
                 && pg.SqlState == PostgresErrorCodes.UniqueViolation
                 && string.Equals(
                     pg.ConstraintName,

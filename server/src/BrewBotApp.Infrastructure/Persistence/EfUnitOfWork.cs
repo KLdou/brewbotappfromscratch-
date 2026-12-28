@@ -854,15 +854,24 @@ public sealed class EfUnitOfWork : IUnitOfWork
         }
     }
 
+    internal const string PersistenceCleanupFailureDataKey = "PersistenceCleanupFailure";
+
+    internal static bool HasCleanupFailure(Exception exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        return exception.Data.Contains(PersistenceCleanupFailureDataKey)
+            && exception.Data[PersistenceCleanupFailureDataKey] is not null;
+    }
+
     private static void AttachCleanupFailure(Exception primaryFailure, Exception cleanupFailure)
     {
-        if (primaryFailure.Data["PersistenceCleanupFailure"] is List<Exception> failures)
+        if (primaryFailure.Data[PersistenceCleanupFailureDataKey] is List<Exception> failures)
         {
             failures.Add(cleanupFailure);
         }
-        else if (primaryFailure.Data["PersistenceCleanupFailure"] is Exception previousFailure)
+        else if (primaryFailure.Data[PersistenceCleanupFailureDataKey] is Exception previousFailure)
         {
-            primaryFailure.Data["PersistenceCleanupFailure"] = new List<Exception>
+            primaryFailure.Data[PersistenceCleanupFailureDataKey] = new List<Exception>
             {
                 previousFailure,
                 cleanupFailure,
@@ -870,7 +879,7 @@ public sealed class EfUnitOfWork : IUnitOfWork
         }
         else
         {
-            primaryFailure.Data["PersistenceCleanupFailure"] = cleanupFailure;
+            primaryFailure.Data[PersistenceCleanupFailureDataKey] = cleanupFailure;
         }
     }
 
