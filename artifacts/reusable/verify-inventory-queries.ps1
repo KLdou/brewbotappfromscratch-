@@ -12,6 +12,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 . (Join-Path $repoRoot 'scripts/TestRunEvidence.ps1')
+. (Join-Path $repoRoot 'scripts/VerificationLogRedaction.ps1')
 Set-Location -LiteralPath $repoRoot
 $runId = [Guid]::NewGuid().ToString('N')
 $stopwatch = [Diagnostics.Stopwatch]::StartNew()
@@ -119,16 +120,6 @@ finally {
             $cleanupExit = 1
             Set-Content -LiteralPath (Join-Path $artifactDirectory 'cleanup.log') -Value 'Test-support cleanup command was unavailable.'
         }
-    }
-}
-
-function Write-RedactedLog([string]$Path) {
-    if (-not (Test-Path -LiteralPath $Path)) { return }
-    Get-Content -LiteralPath $Path | ForEach-Object {
-        $line = $_ -replace '(?i)(password\s*=\s*)[^;\s]+', '$1[REDACTED]'
-        $line = $line -replace '(?i)(username\s*=\s*)[^;\s]+', '$1[REDACTED]'
-        $line = $line -replace '(?i)(BREWBOT_TEST_(ADMIN|RUNTIME)_CONNECTION\s*[:=]\s*)[^\r\n]+', '$1[REDACTED]'
-        Write-Output $line
     }
 }
 
