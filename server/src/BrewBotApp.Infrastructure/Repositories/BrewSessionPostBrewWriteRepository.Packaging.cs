@@ -73,6 +73,19 @@ public sealed partial class BrewSessionPostBrewWriteRepository
             }
         }
 
+        if (
+            command.Entries is null
+            || command.Entries.Any(entry => entry is null)
+            || command.RequiresHistoricalPrecisionReplay
+        )
+        {
+            return await RollbackCleanAndFailAsync<RecordBrewPackagingResult>(
+                transaction,
+                new CommandError(CommandFailureKind.InvalidRequest, "Entries"),
+                cancellationToken
+            );
+        }
+
         var (session, sessionErr) = await this.LoadOwnedSessionForUpdateAsync(
             ownerId,
             command.BrewSessionId,

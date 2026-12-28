@@ -574,6 +574,47 @@ public sealed class BrewSessionPostBrewCommandsTests
         }
     }
 
+    [Fact]
+    public async Task RecordPackagingAsync_forwards_exact_historical_precision_for_replay()
+    {
+        var repo = new FakePostBrewWriteRepo();
+        var sut = CreateSut(ownerId, repo);
+
+        var result = await sut.RecordPackagingAsync(
+            new RecordBrewPackagingCommand(
+                "legacy-key",
+                sessionId,
+                9L,
+                [new BrewPackagingEntryInput("Bottle", 1, 500.0000004m)]
+            )
+        );
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(1, repo.CallCount);
+        Assert.Equal(500.0000004m, repo.LastPackaging!.Entries[0].NominalVolumeMl);
+    }
+
+    [Fact]
+    public async Task RecordPackagingAsync_rejects_overprecision_that_rounds_to_zero()
+    {
+        var repo = new FakePostBrewWriteRepo();
+        var sut = CreateSut(ownerId, repo);
+
+        var result = await sut.RecordPackagingAsync(
+            new RecordBrewPackagingCommand(
+                "tiny-volume",
+                sessionId,
+                1L,
+                [new BrewPackagingEntryInput("Bottle", 1, 0.0000004m)]
+            )
+        );
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidRequest, result.Error!.Kind);
+        Assert.Equal("Entries", result.Error.Field);
+        Assert.Equal(0, repo.CallCount);
+    }
+
     private static BrewSessionPostBrewCommands CreateSut(
         Guid actorUserId,
         FakePostBrewWriteRepo repo,

@@ -239,10 +239,6 @@ public sealed partial class BrewSessionPostBrewWriteRepository
         var hasPackagedVolumeSelection = selectionRoles.Any(r =>
             string.Equals(r, "PackagedVolume", StringComparison.Ordinal)
         );
-        var hasPackagingEntries = await this
-            .unitOfWork.GetTable<PackagingEntryRow>()
-            .AsNoTracking()
-            .AnyAsync(p => p.UserId == ownerId && p.BrewSessionId == session.Id, cancellationToken);
         var hasUnfinishedSteps = await this
             .unitOfWork.GetTable<BrewSessionStepRow>()
             .AsNoTracking()
@@ -268,7 +264,7 @@ public sealed partial class BrewSessionPostBrewWriteRepository
             );
         }
 
-        if (!hasPackagedVolumeSelection && !hasPackagingEntries)
+        if (!hasPackagedVolumeSelection)
         {
             warnings.Add(
                 new BrewSessionPostBrewWarning(

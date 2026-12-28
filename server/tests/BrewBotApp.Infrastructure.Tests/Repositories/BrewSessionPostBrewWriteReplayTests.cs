@@ -1,10 +1,12 @@
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
+using BrewBotApp.Application.BrewSessions.Commands;
 using BrewBotApp.Application.BrewSessions.Models.Commands;
 using BrewBotApp.Application.BrewSessions.Models.Queries;
 using BrewBotApp.Application.BrewSessions.Models.Results;
 using BrewBotApp.Application.Common.Commands;
+using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Infrastructure.Persistence;
@@ -38,6 +40,11 @@ public sealed class BrewSessionPostBrewWriteReplayTests
     private static readonly DateTimeOffset fixedNow = new(2026, 12, 14, 12, 0, 0, TimeSpan.Zero);
     private static readonly string hashA = new('a', 64);
     private static readonly string hashB = new('b', 64);
+    private const string historicalPackagingRequestHash =
+        "358c64c7ffb620bdc6e93feb5ecbbc984cc74ec20f3636714dc922e9e1e2da08";
+    private static readonly Guid historicalPackagingOperationId = Guid.Parse(
+        "cccccccc-cccc-cccc-cccc-cccccccccc01"
+    );
 
     [Fact]
     public void AuditSnapshots_round_trip_all_five_operations_and_reject_corrupt_documents()
@@ -665,6 +672,32 @@ public sealed class BrewSessionPostBrewWriteReplayTests
                 ConcurrencyVersion = 1L,
             }
         );
+        uow.PackagingEntries.AddRange([
+            new PackagingEntryRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                ContainerKind = "Bottle",
+                FilledCount = 10,
+                NominalVolumeMl = 500m,
+                PackagedOn = new DateOnly(2026, 12, 13),
+                OperationId = Guid.NewGuid(),
+                CreatedAt = t0,
+            },
+            new PackagingEntryRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                ContainerKind = "Keg",
+                FilledCount = 1,
+                NominalVolumeMl = 19000m,
+                PackagedOn = new DateOnly(2026, 12, 14),
+                OperationId = Guid.NewGuid(),
+                CreatedAt = t0.AddDays(1),
+            },
+        ]);
 
         var repo = new BrewSessionPostBrewWriteRepository(
             uow,
@@ -686,6 +719,108 @@ public sealed class BrewSessionPostBrewWriteReplayTests
         Assert.Equal(0m, uow.Reservations[0].ReservedAmount);
         Assert.Single(uow.ReservationEvents);
         Assert.Equal(-5000m, uow.ReservationEvents[0].ReservedDelta);
+
+        uow.PackagingEntries.Add(
+            new PackagingEntryRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                ContainerKind = "Can",
+                FilledCount = 6,
+                NominalVolumeMl = 330m,
+                PackagedOn = new DateOnly(2026, 12, 20),
+                OperationId = Guid.NewGuid(),
+                CreatedAt = t0.AddDays(7),
+            }
+        );
+        var replayed = await repo.CompleteSessionAsync(
+            ownerId,
+            new PreparedCompleteBrewSession("k-comp", hashA, sessionId, 1L, fixedNow, [], null)
+        );
+        Assert.True(replayed.IsSuccess);
+        Assert.True(replayed.Value!.WasReplayed);
+        Assert.Contains(replayed.Value.Warnings, w => w.Code == "MissingPackagedVolume");
+    }
+
+    [Fact]
+    public async Task RecordPackagingAsync_rejects_overprecision_for_a_new_direct_repository_command()
+    {
+        var uow = new PostBrewCapturingUnitOfWork();
+        using var db = CreateDummyDbContext(fixedNow);
+        SeedActiveSessionAndEquipment(uow);
+        var repo = new BrewSessionPostBrewWriteRepository(
+            uow,
+            db,
+            new NoOpAutoRecalculator(),
+            new FixedTimeProvider(fixedNow)
+        );
+
+        var result = await repo.RecordPackagingAsync(
+            ownerId,
+            new PreparedRecordBrewPackaging(
+                "new-overprecision",
+                hashA,
+                sessionId,
+                1L,
+                [new BrewPackagingEntryInput("Bottle", 1, 500.0000004m)],
+                new DateOnly(2026, 12, 14),
+                fixedNow,
+                TransitionToPackaging: false,
+                [],
+                null
+            )
+        );
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidRequest, result.Error!.Kind);
+        Assert.Equal("Entries", result.Error.Field);
+        Assert.Equal(0, uow.SaveChangesCallCount);
+        Assert.True(uow.LastTransaction is { RolledBackCleanly: true, Committed: false });
+    }
+
+    [Fact]
+    public async Task CompleteSessionAsync_does_not_warn_when_packaged_volume_is_selected()
+    {
+        var uow = new PostBrewCapturingUnitOfWork();
+        using var db = CreateDummyDbContext(fixedNow);
+        SeedActiveSessionAndEquipment(uow);
+        uow.MeasurementSelections.Add(
+            new BrewMeasurementSelectionRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                Role = "PackagedVolume",
+                MeasurementId = Guid.NewGuid(),
+                OperationId = Guid.NewGuid(),
+                CreatedAt = fixedNow,
+                UpdatedAt = fixedNow,
+                ConcurrencyVersion = 1L,
+            }
+        );
+        var repo = new BrewSessionPostBrewWriteRepository(
+            uow,
+            db,
+            new NoOpAutoRecalculator(),
+            new FixedTimeProvider(fixedNow)
+        );
+
+        var result = await repo.CompleteSessionAsync(
+            ownerId,
+            new PreparedCompleteBrewSession(
+                "selected-packaged",
+                hashA,
+                sessionId,
+                1L,
+                fixedNow,
+                [],
+                null
+            )
+        );
+
+        Assert.True(result.IsSuccess);
+        Assert.DoesNotContain(result.Value!.Warnings, w => w.Code == "MissingPackagedVolume");
     }
 
     [Fact]
@@ -1693,6 +1828,82 @@ public sealed class BrewSessionPostBrewWriteReplayTests
         Assert.Equal("IdempotencyKey", res.Error.Field);
     }
 
+    private static JsonDocument CreateHistoricalPackagingAudit()
+    {
+        const decimal historicalVolumeMl = 500.0000004m;
+        var snapshot = new RecordBrewPackagingResult(
+            historicalPackagingOperationId,
+            sessionId,
+            "Fermenting",
+            "Fermenting",
+            2L,
+            [
+                new BrewSessionPackagingEntrySummary(
+                    Guid.Parse("eeeeeeee-eeee-eeee-eeee-eeeeeeeeee01"),
+                    "Bottle",
+                    1,
+                    historicalVolumeMl,
+                    historicalVolumeMl,
+                    new DateOnly(2026, 12, 14),
+                    historicalPackagingOperationId,
+                    fixedNow
+                ),
+            ],
+            [],
+            historicalVolumeMl,
+            1,
+            new BrewSessionEventSummary(
+                Guid.Parse("eeeeeeee-eeee-eeee-eeee-eeeeeeeeee02"),
+                historicalPackagingOperationId,
+                "PackagingRecorded",
+                fixedNow,
+                "Packaged",
+                null,
+                fixedNow
+            ),
+            fixedNow,
+            WasReplayed: false
+        );
+        return BrewSessionPostBrewAuditSnapshots.CreatePackagingAudit(snapshot);
+    }
+
+    private static (
+        BrewSessionPostBrewCommands Commands,
+        PostBrewCapturingUnitOfWork Uow
+    ) CreateHistoricalPackagingCommands(BrewBotDbContext db, JsonDocument audit, string requestHash)
+    {
+        var (repo, uow) = CreateReplayRepo(
+            db,
+            historicalPackagingOperationId,
+            "BrewSessionRecordPackaging",
+            "BrewSessionPackagingRecorded",
+            sessionId,
+            audit,
+            requestHash: requestHash
+        );
+        return (new BrewSessionPostBrewCommands(new FixedCommandAccessService(ownerId), repo), uow);
+    }
+
+    private static RecordBrewPackagingCommand CreateHistoricalPackagingRequest(
+        string idempotencyKey = "k-c",
+        decimal volumeMl = 500.0000004m
+    ) =>
+        new(
+            idempotencyKey,
+            sessionId,
+            1L,
+            [new BrewPackagingEntryInput("Bottle", 1, volumeMl)],
+            PackagedOn: new DateOnly(2026, 12, 14),
+            TransitionToPackaging: false
+        );
+
+    private sealed class FixedCommandAccessService(Guid userId) : ICommandAccessService
+    {
+        public (Guid UserId, CommandError? Error) CheckMutationAccess(
+            CancellationToken cancellationToken = default
+        ) => (userId, null);
+    }
+
     private static (
         BrewSessionPostBrewWriteRepository Repo,
         PostBrewCapturingUnitOfWork Uow
@@ -1708,7 +1919,8 @@ public sealed class BrewSessionPostBrewWriteReplayTests
         Guid? operationTargetPlanId = null,
         bool useDefaultOperationTargets = true,
         DateTimeOffset? operationCommittedAt = null,
-        DateTimeOffset? clockNow = null
+        DateTimeOffset? clockNow = null,
+        string? requestHash = null
     )
     {
         var committedAt = operationCommittedAt ?? fixedNow;
@@ -1720,7 +1932,7 @@ public sealed class BrewSessionPostBrewWriteReplayTests
                 UserId = ownerId,
                 Kind = opKind,
                 IdempotencyKey = "k-c",
-                RequestHash = hashA,
+                RequestHash = requestHash ?? hashA,
                 Status = "Committed",
                 TargetPlanId = useDefaultOperationTargets ? planId : operationTargetPlanId,
                 TargetSessionId = useDefaultOperationTargets ? sessionId : operationTargetSessionId,
@@ -3430,6 +3642,125 @@ public sealed class BrewSessionPostBrewWriteReplayTests
         Assert.Equal(30980m, replayed.Value.TotalPackagedVolumeMl);
         Assert.Equal(27, replayed.Value.TotalFilledContainers);
         Assert.Equal(1, uow.SaveChangesCallCount);
+        Assert.True(uow.LastTransaction is { RolledBackCleanly: true, Committed: false });
+    }
+
+    [Fact]
+    public void Prepared_packaging_without_historical_precision_is_not_replay_only()
+    {
+        var command = new PreparedRecordBrewPackaging(
+            "key",
+            "hash",
+            Guid.NewGuid(),
+            1,
+            [new BrewPackagingEntryInput("Bottle", 1, 500m)],
+            null,
+            null,
+            false,
+            [],
+            null
+        );
+        Assert.False(command.RequiresHistoricalPrecisionReplay);
+    }
+
+    [Fact]
+    public void Prepared_packaging_with_historical_precision_is_replay_only()
+    {
+        var command = new PreparedRecordBrewPackaging(
+            "key",
+            "hash",
+            Guid.NewGuid(),
+            1,
+            [new BrewPackagingEntryInput("Bottle", 1, 500.0000004m)],
+            null,
+            null,
+            false,
+            [],
+            null
+        );
+        Assert.True(command.RequiresHistoricalPrecisionReplay);
+    }
+
+    [Fact]
+    public async Task Public_command_replays_historical_precision_through_real_repository_with_pinned_hash()
+    {
+        using var audit = CreateHistoricalPackagingAudit();
+        using var db = CreateDummyDbContext(fixedNow);
+        var (commands, uow) = CreateHistoricalPackagingCommands(
+            db,
+            audit,
+            historicalPackagingRequestHash
+        );
+        var replayed = await commands.RecordPackagingAsync(CreateHistoricalPackagingRequest());
+
+        Assert.True(replayed.IsSuccess);
+        Assert.True(replayed.Value!.WasReplayed);
+        Assert.Equal(500.0000004m, replayed.Value.AddedEntries[0].NominalVolumeMl);
+        Assert.Equal(500.0000004m, replayed.Value.TotalPackagedVolumeMl);
+        Assert.Equal(0, uow.SaveChangesCallCount);
+        Assert.True(uow.LastTransaction is { RolledBackCleanly: true, Committed: false });
+    }
+
+    [Fact]
+    public async Task Public_command_changed_decimal_with_same_key_does_not_replay_historical_operation()
+    {
+        using var audit = CreateHistoricalPackagingAudit();
+        using var db = CreateDummyDbContext(fixedNow);
+        var (commands, uow) = CreateHistoricalPackagingCommands(
+            db,
+            audit,
+            historicalPackagingRequestHash
+        );
+
+        var result = await commands.RecordPackagingAsync(
+            CreateHistoricalPackagingRequest(volumeMl: 500.0000005m)
+        );
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal("IdempotencyKey", result.Error!.Field);
+        Assert.Equal(0, uow.SaveChangesCallCount);
+        Assert.True(uow.LastTransaction is { RolledBackCleanly: true, Committed: false });
+    }
+
+    [Fact]
+    public async Task Public_command_new_key_with_historical_precision_is_rejected_without_write()
+    {
+        using var audit = CreateHistoricalPackagingAudit();
+        using var db = CreateDummyDbContext(fixedNow);
+        var (commands, uow) = CreateHistoricalPackagingCommands(
+            db,
+            audit,
+            historicalPackagingRequestHash
+        );
+
+        var result = await commands.RecordPackagingAsync(
+            CreateHistoricalPackagingRequest(idempotencyKey: "new-key")
+        );
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidRequest, result.Error!.Kind);
+        Assert.Equal("Entries", result.Error.Field);
+        Assert.Equal(0, uow.SaveChangesCallCount);
+        Assert.True(uow.LastTransaction is { RolledBackCleanly: true, Committed: false });
+    }
+
+    [Fact]
+    public async Task Public_command_historical_replay_fails_closed_for_malformed_audit()
+    {
+        using var audit = JsonDocument.Parse("{\"schemaVersion\":999}");
+        using var db = CreateDummyDbContext(fixedNow);
+        var (commands, uow) = CreateHistoricalPackagingCommands(
+            db,
+            audit,
+            historicalPackagingRequestHash
+        );
+
+        var result = await commands.RecordPackagingAsync(CreateHistoricalPackagingRequest());
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, result.Error!.Kind);
+        Assert.Equal("IdempotencyKey", result.Error.Field);
+        Assert.Equal(0, uow.SaveChangesCallCount);
         Assert.True(uow.LastTransaction is { RolledBackCleanly: true, Committed: false });
     }
 
