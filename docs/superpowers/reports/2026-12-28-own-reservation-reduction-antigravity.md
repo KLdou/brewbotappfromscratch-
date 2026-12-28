@@ -1,0 +1,27 @@
+# P2-OWN-REDUCTION-53 Implementer Report (Antigravity)
+
+- **Branch / Base:** `feat/application` at `9755fe7` (uncommitted; no stage/commit/push/DB)
+- **Plan:** `docs/superpowers/plans/2026-12-28-own-reservation-reduction.md`
+- **Verdict:** **Confirmed at `c813b8c043a0` and `HEAD` (`9755fe7`)** — `ExternalReview/brewbot-review-c813b8c043a0.md:11` P2 #1 reproduced behaviorally: pool cuts on an explicitly affected own line (even at zero fulfillment delta, e.g. association-to-stock swap of 10 g on single line C with required 20 g / fulfilled 10 g / reserved 10 g) were classified as `SiblingReduction` (`SiblingReservationPoolImpact`, `RequiresSiblingConfirmation=true`) instead of an independent own-reservation-loss category.
+- **tests_final:** `true` (zero edits to code, tests, build inputs, config, or fixtures after `.artifacts/own53/final2`)
+- **commands_stopped:** `true`
+
+## Changes (strictly within allowlist)
+- **Projection (`BrewSessionUsageProjection.cs`):** Appended `UsageReservationChangeKind.OwnReservationReduction = 4`, `OwnReservationReductions` (defaulting non-null empty for legacy positional callers), and `RequiresOwnReservationConfirmation`. Preserved exact allocation order, amounts, eligibility, and validation; classified pool cuts on explicitly affected own reservation IDs (`affectedByReservationId.ContainsKey(r.ReservationId)`) with `OwnReservationReduction` and reason `"OwnReservationPoolImpact"`, distinct from `OwnChanges`, `OtherPlanChanges`, and `SiblingChanges`.
+- **Commands, Models & Hashes (`RecordBrewIngredientUsageCommand.cs`, `CorrectBrewIngredientUsageCommand.cs`, `PreparedRecordBrewIngredientUsage.cs`, `PreparedCorrectBrewIngredientUsage.cs`, `BrewSessionUsageCommands.cs`, `BrewSessionUsageRecordRequestHash.cs`, `BrewSessionUsageCorrectionRequestHash.cs`, `BrewUsageReservationPreview.cs`, `BrewIngredientUsageOperationResult.cs`):** Appended optional default-false `ConfirmOwnReservationImpact` and `RequiresOwnReservationConfirmation`; propagated through Application. Preserved all existing request hashes when `ConfirmOwnReservationImpact=false` (`v4` Record / `v3` Correct only when `true`) and preserved `brew-session-usage-impact-preview:v1` when `requiresOwnReservationConfirmation=false` (`v2` only when `true`) so unrelated prior previews and committed replays remain unaffected.
+- **Repository (`BrewSessionUsageWriteRepository*.cs`):** Wired `ConfirmOwnReservationImpact` into `UsageImpactGateRequest`, `EvaluateProjectionGateAsync`, `CreateGateResult`, `BuildReservationImpactPreview` (including `ProposedReductionAmount` and preview hash binding), `GroupAffectedPlans`, and `AssociateStandaloneTransactionAsync` guard. Enforced independent own consent + existing trusted owner-bound expiring preview hash with zero writes on refusal/stale evidence. Extended `ApplyProjection` to validate `OwnReservationReductions` ordering/invariants and reject malformed inputs (wrong list, foreign plan, inactive session, non-affected line, invalid scope/delta) atomically.
+- **Tests:** Added projection RED + mixed own/sibling/other/pinned/fulfillment/reversal controls (`BrewSessionUsageProjectionTests.cs`), Application forwarding + hash/preview-hash preservation (`BrewSessionUsageCommandsTests.cs`), `ApplyProjection` single-version-bump + malformed input rejections (`BrewSessionUsageProjectionApplyTests.cs`), and end-to-end repository preview -> wrong-consent/missing-trusted/stale-evidence refusal -> verified commit -> replay for single-line #53.1 and 3-category mixed consent (`BrewSessionUsageCorrectionImpactTests.cs`).
+
+## Verification Evidence
+- **RED (pre-fix):** `./scripts/run-task-gates.ps1 -OutDir .artifacts/own53/red -Phase red -SkipFull -FocusedProject app -FocusedFilter 'FullyQualifiedName~BrewSessionUsageProjectionTests'` -> exit `1`, build 0W/0E (`37.37s`), focused `19/20` passed, `1` failed (`Single_own_line_association_to_stock_correction_at_zero_fulfillment_delta_is_not_classified_as_sibling_reduction` failed on `Assert.Empty(result.SiblingChanges)`). Evidence: `.artifacts/own53/red/summary.json`, `.artifacts/own53/red/trx-focused/focused.trx`.
+- **Final retry 1 (`.artifacts/own53/final`):** build exit `1` (6 test-only compile errors: `FakeUsageWriteRepo`/`CreateSut`/`packageId` names and xUnit `Assert.NotNull` void return); fixed in tests.
+- **Final (`.artifacts/own53/final2`):** `./scripts/run-task-gates.ps1 -OutDir .artifacts/own53/final2 -Phase final -FocusedProject infra -FocusedFilter 'FullyQualifiedName~BrewSessionUsage'` -> exit `0`, `ALL_PASSED=True`, `tests_final_candidate=True`, CPU `16`, Release, `MaxCpuCount=0`, `MaxParallelThreads=0`, `skip_style=true`:
+  - `diff-check` exit `0` (`0.12s`), `git-status` exit `0` (`0.07s`), `build` exit `0` (`20.63s`, 0W/0E)
+  - `focused` (`BrewSessionUsage` Infra): `129/129` passed (`20.3s`), TRX `.artifacts/own53/final2/trx-focused/focused.trx`
+  - `app` (`Application.Tests`): `1307/1307` passed (`4.3s`), TRX `.artifacts/own53/final2/trx-app/app.trx`
+  - `infra` (`Infrastructure.Tests`): `3395/3395` passed (`55.78s`), `CONCURRENT_WALL=57.78s`, TRX `.artifacts/own53/final2/trx-infra/infra.trx`
+  - Summary: `.artifacts/own53/final2/summary.json`
+
+## Cleanup, Limitations & Handoff
+- No temp files, schema edits, staging, commits, or live PostgreSQL runs performed. Style/format deferred to Codex pre-commit per policy.
+- All task writes and verification commands have stopped cleanly.

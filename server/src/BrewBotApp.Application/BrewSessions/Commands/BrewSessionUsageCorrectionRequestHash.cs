@@ -41,8 +41,11 @@ public static class BrewSessionUsageCorrectionRequestHash
         ArgumentNullException.ThrowIfNull(command);
 
         var hasChoices = command.ExplicitAffectedPlanChoices is { Count: > 0 };
-        var useV2 = command.ConfirmSiblingReservationImpact || hasChoices;
-        var versionTag = useV2 ? "CorrectBrewIngredientUsage:v2" : "CorrectBrewIngredientUsage:v1";
+        var useV3 = command.ConfirmOwnReservationImpact;
+        var useV2 = !useV3 && (command.ConfirmSiblingReservationImpact || hasChoices);
+        var versionTag = useV3
+            ? "CorrectBrewIngredientUsage:v3"
+            : (useV2 ? "CorrectBrewIngredientUsage:v2" : "CorrectBrewIngredientUsage:v1");
 
         var writer = new BrewSessionRequestHashWriter();
         writer.WriteString(versionTag);
@@ -77,7 +80,16 @@ public static class BrewSessionUsageCorrectionRequestHash
         writer.WriteBool(command.ConfirmCrossPlanReservationImpact);
         writer.WriteNullableString(command.TargetAffectedPlanId?.ToString("D"));
         writer.WriteBool(command.ConfirmTerminalSessionMutation);
-        if (useV2)
+        if (useV3)
+        {
+            writer.WriteBool(command.ConfirmSiblingReservationImpact);
+            BrewSessionUsageRecordRequestHash.WriteScopedChoices(
+                writer,
+                command.ExplicitAffectedPlanChoices
+            );
+            writer.WriteBool(command.ConfirmOwnReservationImpact);
+        }
+        else if (useV2)
         {
             writer.WriteBool(command.ConfirmSiblingReservationImpact);
             BrewSessionUsageRecordRequestHash.WriteScopedChoices(
@@ -128,7 +140,8 @@ public static class BrewSessionUsageCorrectionRequestHash
         writer.WriteNullableStringPatch(command.Notes);
         writer.WriteNullableString(command.Reason);
         // Consent flags (ConfirmCrossPlanReservationImpact, ConfirmSiblingReservationImpact,
-        // ConfirmTerminalSessionMutation, ConfirmedPreviewHash) are intentionally neutralized.
+        // ConfirmOwnReservationImpact, ConfirmTerminalSessionMutation, ConfirmedPreviewHash)
+        // are intentionally neutralized.
         writer.WriteNullableString(command.TargetAffectedPlanId?.ToString("D"));
         BrewSessionUsageRecordRequestHash.WriteScopedChoices(
             writer,

@@ -393,6 +393,7 @@ public sealed partial class BrewSessionUsageWriteRepository
             || result.OwnChanges is null
             || result.OtherPlanChanges is null
             || result.SiblingChanges is null
+            || result.OwnReservationReductions is null
             || result.AllChanges is null
         )
         {
@@ -539,8 +540,23 @@ public sealed partial class BrewSessionUsageWriteRepository
             }
         }
 
+        foreach (var c in result.OwnReservationReductions)
+        {
+            if (
+                c is null
+                || c.Kind
+                    != BrewSessionUsageProjection.UsageReservationChangeKind.OwnReservationReduction
+            )
+            {
+                return false;
+            }
+        }
+
         var expectedCount =
-            result.OwnChanges.Count + result.OtherPlanChanges.Count + result.SiblingChanges.Count;
+            result.OwnChanges.Count
+            + result.OtherPlanChanges.Count
+            + result.SiblingChanges.Count
+            + result.OwnReservationReductions.Count;
         if (result.AllChanges.Count != expectedCount)
         {
             return false;
@@ -564,6 +580,14 @@ public sealed partial class BrewSessionUsageWriteRepository
         }
 
         foreach (var c in result.SiblingChanges)
+        {
+            if (!Equals(c, result.AllChanges[idx++]))
+            {
+                return false;
+            }
+        }
+
+        foreach (var c in result.OwnReservationReductions)
         {
             if (!Equals(c, result.AllChanges[idx++]))
             {
@@ -638,11 +662,26 @@ public sealed partial class BrewSessionUsageWriteRepository
                     var isOther =
                         c.Kind
                         == BrewSessionUsageProjection.UsageReservationChangeKind.OtherPlanReduction;
+                    var isOwnReduction =
+                        c.Kind
+                        == BrewSessionUsageProjection
+                            .UsageReservationChangeKind
+                            .OwnReservationReduction;
                     if (
                         (
                             isOther
                                 ? c.BrewPlanId == evidence.BrewPlanId
                                 : c.BrewPlanId != evidence.BrewPlanId
+                        )
+                        || (
+                            isOwnReduction
+                            && (
+                                !evidence.SessionIsActive
+                                || evidence.AffectedLines is null
+                                || !evidence.AffectedLines.Any(l =>
+                                    l.PlanIngredientId == c.PlanIngredientId
+                                )
+                            )
                         )
                         || c.FulfilledDelta != 0m
                         || c.ReservedDelta >= 0m

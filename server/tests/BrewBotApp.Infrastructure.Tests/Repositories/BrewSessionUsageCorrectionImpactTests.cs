@@ -2186,6 +2186,527 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         Assert.Single(secSession.Operations);
     }
 
+    [Fact]
+    public async Task Correction_from_standalone_association_to_stock_deduction_requires_own_consent_rejects_wrong_consent_and_stale_evidence_then_commits_and_replays()
+    {
+        // Exact #53.1 scenario:
+        // Single line C: required 20g, fulfilled 0g -> 10g via standalone association A (A now 0g), reserved 20g -> 10g.
+        // Package B (same canonical): 10g.
+        // Correct usage linked to standalone A -> actual stock deduction of 10g from B on same line C.
+        // No physical refund of A; B 10 -> 0; fulfillment 10 -> 10; reserve 10 -> 0; deficit 10.
+        var session = CreateStandardSession("Brewing", concurrencyVersion: 1L);
+        var pkgA = session.Packages.Single(p => p.Id == package1Id);
+        var pkgB = session.Packages.Single(p => p.Id == package2Id);
+        pkgA.CurrentAmount = 0m;
+        pkgB.CurrentAmount = 10m;
+        pkgB.CanonicalIngredientId = canonicalHopId;
+
+        var ownRes = new InventoryReservationRow
+        {
+            Id = Guid.NewGuid(),
+            UserId = ownerId,
+            BrewPlanId = planId,
+            PlanRevisionId = planRevisionId,
+            PlanIngredientId = planIngId,
+            CanonicalIngredientId = canonicalHopId,
+            RequiredAmount = 20m,
+            FulfilledAmount = 0m,
+            ReservedAmount = 20m,
+            RequiredUnit = "g",
+            Status = "Active",
+            ConcurrencyVersion = 1L,
+            UpdatedAt = baseNow,
+        };
+        session.Reservations.Add(ownRes);
+
+        var standaloneTxId = Guid.NewGuid();
+        session.Transactions.Add(
+            new InventoryTransactionRow
+            {
+                Id = standaloneTxId,
+                UserId = ownerId,
+                InventoryItemId = package1Id,
+                OperationId = Guid.NewGuid(),
+                LineNumber = 0,
+                Kind = "ManualAdjustment",
+                AmountDelta = -10m,
+                CreatedAt = baseNow.AddMinutes(-5),
+            }
+        );
+
+        var clock = new MutableTimeProvider(baseNow);
+        var ctx = new TestUsageConfirmationContext();
+        using var db = CreateDummyDbContext(baseNow);
+        var repo = CreateRecordImpactRepo(session, db, ctx, clock);
+
+        var assoc = await repo.AssociateStandaloneTransactionAsync(
+            ownerId,
+            new PreparedAssociateBrewUsageTransaction(
+                "own53-assoc-10",
+                validHash,
+                sessionId,
+                1L,
+                standaloneTxId,
+                10m,
+                planIngId,
+                null,
+                ConfirmAssociation: true,
+                ConfirmTerminalSessionMutation: false,
+                OutsidePlan: false
+            )
+        );
+        Assert.True(assoc.IsSuccess, $"assoc failed: {assoc.Error}");
+        var assocUsageId = assoc.Value!.Usage!.UsageId;
+        Assert.Equal(10m, ownRes.FulfilledAmount);
+        Assert.Equal(10m, ownRes.ReservedAmount);
+        Assert.Equal("Active", ownRes.Status);
+        var resVersionBefore = ownRes.ConcurrencyVersion;
+        var opsBefore = session.Operations.Count;
+
+        var baseCorrCmd = CreateCorrectCmd(
+            "own53-corr-swap",
+            assocUsageId,
+            2L,
+            replacementPackageId: package2Id
+        );
+
+        // 1. Preview without consent -> ConfirmationRequired for OWN reservation ONLY (not sibling, not cross-plan)
+        var previewRes = await repo.CorrectIngredientUsageAsync(ownerId, baseCorrCmd);
+        Assert.True(previewRes.IsSuccess, $"preview failed: {previewRes.Error}");
+        Assert.Equal(
+            BrewIngredientUsageOperationStatus.ConfirmationRequired,
+            previewRes.Value!.Status
+        );
+        Assert.True(previewRes.Value.RequiresOwnReservationConfirmation);
+        Assert.False(previewRes.Value.RequiresSiblingConfirmation);
+        Assert.False(previewRes.Value.RequiresCrossPlanConfirmation);
+        Assert.Null(previewRes.Value.ProposedAffectedPlanId);
+
+        var preview = previewRes.Value.ReservationImpactPreview!;
+        Assert.NotNull(preview);
+        Assert.True(preview.RequiresOwnReservationConfirmation);
+        Assert.False(preview.RequiresSiblingConfirmation);
+        Assert.False(preview.RequiresOtherPlanConfirmation);
+        var previewLine = Assert.Single(preview.Changes);
+        Assert.Equal(
+            BrewSessionUsageProjection.UsageReservationChangeKind.OwnReservationReduction,
+            previewLine.Kind
+        );
+        Assert.Equal(ownRes.Id, previewLine.ReservationId);
+        Assert.Equal(10m, previewLine.OldFulfilledAmount);
+        Assert.Equal(10m, previewLine.NewFulfilledAmount);
+        Assert.Equal(10m, previewLine.OldReservedAmount);
+        Assert.Equal(0m, previewLine.NewReservedAmount);
+        Assert.Equal(10m, previewLine.ProposedReductionAmount);
+        Assert.Equal(10m, previewLine.ResultingDeficitAmount);
+
+        var affectedPlan = Assert.Single(previewRes.Value.AffectedPlans);
+        Assert.Equal(planId, affectedPlan.BrewPlanId);
+        Assert.Equal(10m, affectedPlan.ProposedReductionAmount);
+        Assert.Equal(10m, affectedPlan.ResultingDeficitAmount);
+
+        // Zero writes on preview
+        Assert.Equal(10m, pkgB.CurrentAmount);
+        Assert.Equal(10m, ownRes.ReservedAmount);
+        Assert.Equal(resVersionBefore, ownRes.ConcurrencyVersion);
+        Assert.Equal(opsBefore, session.Operations.Count);
+
+        // 2. Wrong consent category (sibling + cross-plan true, own false) with trusted hash -> STILL refused, zero writes
+        ctx.Current = new BrewSessionUsageConfirmation(
+            ownerId,
+            "CorrectBrewIngredientUsage",
+            "own53-corr-swap",
+            sessionId,
+            preview.PreviewHash,
+            preview.IssuedAtUtc,
+            preview.ExpiresAtUtc,
+            baseNow,
+            null,
+            Enumerable.Repeat((byte)0x53, 32).ToArray()
+        );
+        var wrongCategory = await repo.CorrectIngredientUsageAsync(
+            ownerId,
+            baseCorrCmd with
+            {
+                ConfirmCrossPlanReservationImpact = true,
+                ConfirmSiblingReservationImpact = true,
+                ConfirmOwnReservationImpact = false,
+                ConfirmedPreviewHash = preview.PreviewHash,
+            }
+        );
+        Assert.True(wrongCategory.IsSuccess);
+        Assert.Equal(
+            BrewIngredientUsageOperationStatus.ConfirmationRequired,
+            wrongCategory.Value!.Status
+        );
+        Assert.True(wrongCategory.Value.RequiresOwnReservationConfirmation);
+        Assert.Equal(10m, pkgB.CurrentAmount);
+        Assert.Equal(opsBefore, session.Operations.Count);
+
+        // 3. Missing trusted confirmation (even with ConfirmOwnReservationImpact=true + hash) -> PermissionDenied, zero writes
+        ctx.Current = null;
+        var missingTrusted = await repo.CorrectIngredientUsageAsync(
+            ownerId,
+            baseCorrCmd with
+            {
+                ConfirmOwnReservationImpact = true,
+                ConfirmedPreviewHash = preview.PreviewHash,
+            }
+        );
+        Assert.False(missingTrusted.IsSuccess);
+        Assert.Equal(CommandFailureKind.PermissionDenied, missingTrusted.Error!.Kind);
+        Assert.Equal(10m, pkgB.CurrentAmount);
+        Assert.Equal(opsBefore, session.Operations.Count);
+
+        // 4. Stale evidence (package B version bumps before commit) -> refreshed preview, zero writes
+        pkgB.ConcurrencyVersion++;
+        clock.Now = baseNow.AddMinutes(1);
+        ctx.Current = new BrewSessionUsageConfirmation(
+            ownerId,
+            "CorrectBrewIngredientUsage",
+            "own53-corr-swap",
+            sessionId,
+            preview.PreviewHash,
+            preview.IssuedAtUtc,
+            preview.ExpiresAtUtc,
+            baseNow,
+            null,
+            Enumerable.Repeat((byte)0x53, 32).ToArray()
+        );
+        var staleRes = await repo.CorrectIngredientUsageAsync(
+            ownerId,
+            baseCorrCmd with
+            {
+                ConfirmOwnReservationImpact = true,
+                ConfirmedPreviewHash = preview.PreviewHash,
+            }
+        );
+        Assert.True(staleRes.IsSuccess);
+        Assert.Equal(
+            BrewIngredientUsageOperationStatus.ConfirmationRequired,
+            staleRes.Value!.Status
+        );
+        Assert.True(staleRes.Value.RequiresOwnReservationConfirmation);
+        var refreshedPreview = staleRes.Value.ReservationImpactPreview!;
+        Assert.NotNull(refreshedPreview);
+        Assert.NotEqual(preview.PreviewHash, refreshedPreview.PreviewHash);
+        Assert.Equal(10m, pkgB.CurrentAmount);
+        Assert.Equal(opsBefore, session.Operations.Count);
+
+        // 5. Verified commit with refreshed trusted preview + ConfirmOwnReservationImpact=true
+        ctx.Current = new BrewSessionUsageConfirmation(
+            ownerId,
+            "CorrectBrewIngredientUsage",
+            "own53-corr-swap",
+            sessionId,
+            refreshedPreview.PreviewHash,
+            refreshedPreview.IssuedAtUtc,
+            refreshedPreview.ExpiresAtUtc,
+            clock.Now,
+            null,
+            Enumerable.Repeat((byte)0x54, 32).ToArray()
+        );
+        var commitCmd = baseCorrCmd with
+        {
+            ConfirmOwnReservationImpact = true,
+            ConfirmedPreviewHash = refreshedPreview.PreviewHash,
+        };
+        var committed = await repo.CorrectIngredientUsageAsync(ownerId, commitCmd);
+        Assert.True(committed.IsSuccess, $"commit failed: {committed.Error}");
+        Assert.Equal(BrewIngredientUsageOperationStatus.Committed, committed.Value!.Status);
+        Assert.False(committed.Value.WasReplayed);
+        Assert.Equal(0m, pkgA.CurrentAmount);
+        Assert.Equal(0m, pkgB.CurrentAmount);
+        Assert.Equal(10m, ownRes.FulfilledAmount);
+        Assert.Equal(0m, ownRes.ReservedAmount);
+        Assert.Equal("Active", ownRes.Status);
+        Assert.Equal(resVersionBefore + 1L, ownRes.ConcurrencyVersion);
+
+        var opId = committed.Value.OperationId!.Value;
+        var cutEvent = Assert.Single(
+            session.ReservationEvents,
+            e => e.OperationId == opId && e.ReservationId == ownRes.Id
+        );
+        Assert.Equal("OwnReservationPoolImpact", cutEvent.Reason);
+        Assert.Equal(0m, cutEvent.FulfilledDelta);
+        Assert.Equal(-10m, cutEvent.ReservedDelta);
+
+        var impact = Assert.Single(
+            session.PlanImpacts,
+            i => i.OperationId == opId && i.ReservationId == ownRes.Id
+        );
+        Assert.Equal(10m, impact.ReservedReduction);
+        Assert.Equal(10m, impact.ResultingDeficit);
+
+        // 6. Replay succeeds without re-mutating stock or reservations
+        ctx.Current = null;
+        var replay = await repo.CorrectIngredientUsageAsync(ownerId, commitCmd);
+        Assert.True(replay.IsSuccess, $"replay failed: {replay.Error}");
+        Assert.True(replay.Value!.WasReplayed);
+        Assert.Equal(opId, replay.Value.OperationId);
+        Assert.Equal(0m, pkgB.CurrentAmount);
+        Assert.Equal(resVersionBefore + 1L, ownRes.ConcurrencyVersion);
+    }
+
+    [Fact]
+    public async Task Correction_affecting_other_plan_true_sibling_and_own_reservation_requires_all_three_independent_consents()
+    {
+        var session = CreateStandardSession("Brewing", concurrencyVersion: 1L);
+        var pkgA = session.Packages.Single(p => p.Id == package1Id);
+        var pkgB = session.Packages.Single(p => p.Id == package2Id);
+        pkgA.CurrentAmount = 0m;
+        pkgB.CurrentAmount = 25m;
+        pkgB.CanonicalIngredientId = canonicalHopId;
+
+        var siblingLineId = Guid.Parse("99999999-9999-9999-9999-999999999953");
+        var futurePlanId = Guid.Parse("77777777-7777-7777-7777-777777777753");
+        var futureRevId = Guid.Parse("77777777-7777-7777-7777-777777777754");
+        var futureLineId = Guid.Parse("99999999-9999-9999-9999-999999999954");
+
+        session.Plans.Add(
+            new BrewPlanRow
+            {
+                Id = futurePlanId,
+                UserId = ownerId,
+                CurrentRevisionId = futureRevId,
+                ScheduledAt = baseNow.AddDays(3),
+                ScheduledOn = DateOnly.FromDateTime(baseNow.AddDays(3).UtcDateTime),
+                Status = "Planned",
+            }
+        );
+        session.PlanRevisions.Add(
+            new BrewPlanRevisionRow
+            {
+                Id = futureRevId,
+                UserId = ownerId,
+                BrewPlanId = futurePlanId,
+                RevisionNumber = 1,
+                NameSnapshot = "Future Brew 53",
+            }
+        );
+
+        var ownRes = new InventoryReservationRow
+        {
+            Id = Guid.NewGuid(),
+            UserId = ownerId,
+            BrewPlanId = planId,
+            PlanRevisionId = planRevisionId,
+            PlanIngredientId = planIngId,
+            CanonicalIngredientId = canonicalHopId,
+            RequiredAmount = 30m,
+            FulfilledAmount = 0m,
+            ReservedAmount = 30m,
+            RequiredUnit = "g",
+            Status = "Active",
+            ConcurrencyVersion = 1L,
+            UpdatedAt = baseNow,
+        };
+        var sibRes = new InventoryReservationRow
+        {
+            Id = Guid.NewGuid(),
+            UserId = ownerId,
+            BrewPlanId = planId,
+            PlanRevisionId = planRevisionId,
+            PlanIngredientId = siblingLineId,
+            CanonicalIngredientId = canonicalHopId,
+            RequiredAmount = 10m,
+            FulfilledAmount = 0m,
+            ReservedAmount = 10m,
+            RequiredUnit = "g",
+            Status = "Active",
+            ConcurrencyVersion = 1L,
+            UpdatedAt = baseNow,
+        };
+        var futRes = new InventoryReservationRow
+        {
+            Id = Guid.NewGuid(),
+            UserId = ownerId,
+            BrewPlanId = futurePlanId,
+            PlanRevisionId = futureRevId,
+            PlanIngredientId = futureLineId,
+            CanonicalIngredientId = canonicalHopId,
+            RequiredAmount = 5m,
+            FulfilledAmount = 0m,
+            ReservedAmount = 5m,
+            RequiredUnit = "g",
+            Status = "Active",
+            ConcurrencyVersion = 1L,
+            UpdatedAt = baseNow,
+        };
+        session.Reservations.AddRange([ownRes, sibRes, futRes]);
+
+        var standaloneTxId = Guid.NewGuid();
+        session.Transactions.Add(
+            new InventoryTransactionRow
+            {
+                Id = standaloneTxId,
+                UserId = ownerId,
+                InventoryItemId = package1Id,
+                OperationId = Guid.NewGuid(),
+                LineNumber = 0,
+                Kind = "ManualAdjustment",
+                AmountDelta = -20m,
+                CreatedAt = baseNow.AddMinutes(-5),
+            }
+        );
+
+        var clock = new MutableTimeProvider(baseNow);
+        var ctx = new TestUsageConfirmationContext();
+        using var db = CreateDummyDbContext(baseNow);
+        var repo = CreateRecordImpactRepo(session, db, ctx, clock);
+
+        var assoc = await repo.AssociateStandaloneTransactionAsync(
+            ownerId,
+            new PreparedAssociateBrewUsageTransaction(
+                "own53-mix-assoc",
+                validHash,
+                sessionId,
+                1L,
+                standaloneTxId,
+                20m,
+                planIngId,
+                null,
+                ConfirmAssociation: true,
+                ConfirmTerminalSessionMutation: false,
+                OutsidePlan: false
+            )
+        );
+        Assert.True(assoc.IsSuccess, $"assoc failed: {assoc.Error}");
+        var assocUsageId = assoc.Value!.Usage!.UsageId;
+        Assert.Equal(20m, ownRes.FulfilledAmount);
+        Assert.Equal(10m, ownRes.ReservedAmount);
+        // Post-association: own(10) + sib(10) + fut(5) = 25g reserved on pkgB(25g).
+        // Swap 20g to pkgB (25 -> 5g) => cutNeeded = 20g: fut(-5), own(-10), sib(-5).
+
+        var cmd = CreateCorrectCmd(
+            "own53-mix-swap",
+            assocUsageId,
+            2L,
+            replacementPackageId: package2Id
+        );
+        var prevRes = await repo.CorrectIngredientUsageAsync(ownerId, cmd);
+        Assert.True(prevRes.IsSuccess, $"mix preview failed: {prevRes.Error}");
+        Assert.Equal(
+            BrewIngredientUsageOperationStatus.ConfirmationRequired,
+            prevRes.Value!.Status
+        );
+        Assert.True(prevRes.Value.RequiresCrossPlanConfirmation);
+        Assert.True(prevRes.Value.RequiresSiblingConfirmation);
+        Assert.True(prevRes.Value.RequiresOwnReservationConfirmation);
+
+        var mixPreview = prevRes.Value.ReservationImpactPreview!;
+        Assert.NotNull(mixPreview);
+        Assert.True(mixPreview.RequiresOtherPlanConfirmation);
+        Assert.True(mixPreview.RequiresSiblingConfirmation);
+        Assert.True(mixPreview.RequiresOwnReservationConfirmation);
+        Assert.Contains(
+            mixPreview.Changes,
+            c =>
+                c.ReservationId == futRes.Id
+                && c.Kind
+                    == BrewSessionUsageProjection.UsageReservationChangeKind.OtherPlanReduction
+                && c.ProposedReductionAmount == 5m
+        );
+        Assert.Contains(
+            mixPreview.Changes,
+            c =>
+                c.ReservationId == ownRes.Id
+                && c.Kind
+                    == BrewSessionUsageProjection.UsageReservationChangeKind.OwnReservationReduction
+                && c.ProposedReductionAmount == 10m
+        );
+        Assert.Contains(
+            mixPreview.Changes,
+            c =>
+                c.ReservationId == sibRes.Id
+                && c.Kind == BrewSessionUsageProjection.UsageReservationChangeKind.SiblingReduction
+                && c.ProposedReductionAmount == 5m
+        );
+
+        ctx.Current = new BrewSessionUsageConfirmation(
+            ownerId,
+            "CorrectBrewIngredientUsage",
+            "own53-mix-swap",
+            sessionId,
+            mixPreview.PreviewHash,
+            mixPreview.IssuedAtUtc,
+            mixPreview.ExpiresAtUtc,
+            baseNow,
+            null,
+            Enumerable.Repeat((byte)0x55, 32).ToArray()
+        );
+
+        // Missing any one of the 3 flags -> refused, zero writes
+        var missingOwn = await repo.CorrectIngredientUsageAsync(
+            ownerId,
+            cmd with
+            {
+                ConfirmCrossPlanReservationImpact = true,
+                ConfirmSiblingReservationImpact = true,
+                ConfirmOwnReservationImpact = false,
+                ConfirmedPreviewHash = mixPreview.PreviewHash,
+            }
+        );
+        Assert.Equal(
+            BrewIngredientUsageOperationStatus.ConfirmationRequired,
+            missingOwn.Value!.Status
+        );
+        Assert.Equal(25m, pkgB.CurrentAmount);
+
+        var missingSib = await repo.CorrectIngredientUsageAsync(
+            ownerId,
+            cmd with
+            {
+                ConfirmCrossPlanReservationImpact = true,
+                ConfirmSiblingReservationImpact = false,
+                ConfirmOwnReservationImpact = true,
+                ConfirmedPreviewHash = mixPreview.PreviewHash,
+            }
+        );
+        Assert.Equal(
+            BrewIngredientUsageOperationStatus.ConfirmationRequired,
+            missingSib.Value!.Status
+        );
+        Assert.Equal(25m, pkgB.CurrentAmount);
+
+        var missingOther = await repo.CorrectIngredientUsageAsync(
+            ownerId,
+            cmd with
+            {
+                ConfirmCrossPlanReservationImpact = false,
+                ConfirmSiblingReservationImpact = true,
+                ConfirmOwnReservationImpact = true,
+                ConfirmedPreviewHash = mixPreview.PreviewHash,
+            }
+        );
+        Assert.Equal(
+            BrewIngredientUsageOperationStatus.ConfirmationRequired,
+            missingOther.Value!.Status
+        );
+        Assert.Equal(25m, pkgB.CurrentAmount);
+
+        // All 3 confirmed + trusted preview hash -> commits cleanly
+        var allConfirmed = cmd with
+        {
+            ConfirmCrossPlanReservationImpact = true,
+            ConfirmSiblingReservationImpact = true,
+            ConfirmOwnReservationImpact = true,
+            ConfirmedPreviewHash = mixPreview.PreviewHash,
+        };
+        var ok = await repo.CorrectIngredientUsageAsync(ownerId, allConfirmed);
+        Assert.True(ok.IsSuccess, $"mix commit failed: {ok.Error}");
+        Assert.Equal(BrewIngredientUsageOperationStatus.Committed, ok.Value!.Status);
+        Assert.Equal(5m, pkgB.CurrentAmount);
+        Assert.Equal(0m, futRes.ReservedAmount);
+        Assert.Equal(0m, ownRes.ReservedAmount);
+        Assert.Equal(5m, sibRes.ReservedAmount);
+
+        var mixReplay = await repo.CorrectIngredientUsageAsync(ownerId, allConfirmed);
+        Assert.True(mixReplay.IsSuccess);
+        Assert.True(mixReplay.Value!.WasReplayed);
+        Assert.Equal(ok.Value.OperationId, mixReplay.Value.OperationId);
+    }
+
     private static (
         UsageAutoRecalcTestSession Session,
         Guid FuturePlanId,

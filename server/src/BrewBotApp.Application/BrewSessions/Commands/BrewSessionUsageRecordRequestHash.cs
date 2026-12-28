@@ -38,14 +38,24 @@ public static class BrewSessionUsageRecordRequestHash
         bool outsidePlan = false,
         bool confirmSiblingReservationImpact = false,
         IReadOnlyList<BrewSessionUsageProjection.ScopedPlanChoice>? explicitAffectedPlanChoices =
-            null
+            null,
+        bool confirmOwnReservationImpact = false
     )
     {
         var hasChoices = explicitAffectedPlanChoices is { Count: > 0 };
-        var useV3 = confirmSiblingReservationImpact || hasChoices;
-        var versionTag = useV3
-            ? "RecordBrewIngredientUsage:v3"
-            : (outsidePlan ? "RecordBrewIngredientUsage:v2" : "RecordBrewIngredientUsage:v1");
+        var useV4 = confirmOwnReservationImpact;
+        var useV3 = !useV4 && (confirmSiblingReservationImpact || hasChoices);
+        var versionTag = useV4
+            ? "RecordBrewIngredientUsage:v4"
+            : (
+                useV3
+                    ? "RecordBrewIngredientUsage:v3"
+                    : (
+                        outsidePlan
+                            ? "RecordBrewIngredientUsage:v2"
+                            : "RecordBrewIngredientUsage:v1"
+                    )
+            );
 
         var writer = new BrewSessionRequestHashWriter();
         writer.WriteString(versionTag);
@@ -78,7 +88,14 @@ public static class BrewSessionUsageRecordRequestHash
         writer.WriteBool(confirmCrossPlanReservationImpact);
         writer.WriteNullableString(targetAffectedPlanId?.ToString("D"));
         writer.WriteBool(confirmTerminalSessionMutation);
-        if (useV3)
+        if (useV4)
+        {
+            writer.WriteBool(outsidePlan);
+            writer.WriteBool(confirmSiblingReservationImpact);
+            WriteScopedChoices(writer, explicitAffectedPlanChoices);
+            writer.WriteBool(confirmOwnReservationImpact);
+        }
+        else if (useV3)
         {
             writer.WriteBool(outsidePlan);
             writer.WriteBool(confirmSiblingReservationImpact);
@@ -129,7 +146,8 @@ public static class BrewSessionUsageRecordRequestHash
         writer.WriteNullableUtcDateTimeOffset(command.OccurredAt);
         writer.WriteNullableString(command.Notes);
         // Consent flags (ConfirmCrossPlanReservationImpact, ConfirmSiblingReservationImpact,
-        // ConfirmTerminalSessionMutation, ConfirmedPreviewHash) are intentionally neutralized.
+        // ConfirmOwnReservationImpact, ConfirmTerminalSessionMutation, ConfirmedPreviewHash)
+        // are intentionally neutralized.
         writer.WriteNullableString(command.TargetAffectedPlanId?.ToString("D"));
         WriteScopedChoices(writer, command.ExplicitAffectedPlanChoices);
         return writer.ComputeHexHash();
@@ -153,7 +171,8 @@ public static class BrewSessionUsageRecordRequestHash
         IReadOnlyList<BrewUsageAffectedPackagePreview> packages,
         IReadOnlyList<BrewUsageReservationPreviewLine> changes,
         DateTimeOffset issuedAtUtc,
-        DateTimeOffset expiresAtUtc
+        DateTimeOffset expiresAtUtc,
+        bool requiresOwnReservationConfirmation = false
     )
     {
         ArgumentNullException.ThrowIfNull(resolvedChoices);
@@ -161,7 +180,11 @@ public static class BrewSessionUsageRecordRequestHash
         ArgumentNullException.ThrowIfNull(changes);
 
         var writer = new BrewSessionRequestHashWriter();
-        writer.WriteString("brew-session-usage-impact-preview:v1");
+        writer.WriteString(
+            requiresOwnReservationConfirmation
+                ? "brew-session-usage-impact-preview:v2"
+                : "brew-session-usage-impact-preview:v1"
+        );
         writer.WriteGuid(ownerId);
         writer.WriteString(idempotencyKey);
         writer.WriteString(operationKind);
@@ -175,6 +198,10 @@ public static class BrewSessionUsageRecordRequestHash
         writer.WriteBool(outsidePlan);
         writer.WriteBool(requiresOtherPlanConfirmation);
         writer.WriteBool(requiresSiblingConfirmation);
+        if (requiresOwnReservationConfirmation)
+        {
+            writer.WriteBool(true);
+        }
         WriteScopedChoices(writer, resolvedChoices);
 
         writer.WriteInt32(packages.Count);

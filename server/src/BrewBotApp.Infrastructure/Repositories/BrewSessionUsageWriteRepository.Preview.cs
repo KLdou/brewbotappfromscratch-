@@ -23,7 +23,8 @@ public sealed partial class BrewSessionUsageWriteRepository
         bool ConfirmSiblingReservationImpact,
         Guid? TargetAffectedPlanId,
         IReadOnlyList<BrewSessionUsageProjection.ScopedPlanChoice>? ExplicitAffectedPlanChoices,
-        string? ConfirmedPreviewHash
+        string? ConfirmedPreviewHash,
+        bool ConfirmOwnReservationImpact = false
     );
 
     private sealed record UsageImpactGateOutcome(
@@ -144,7 +145,8 @@ public sealed partial class BrewSessionUsageWriteRepository
                     warnings: warnings,
                     requiresSiblingConfirmation: false,
                     reservationImpactPreview: null,
-                    targetPlanClarification: MapTargetPlanClarification(clar)
+                    targetPlanClarification: MapTargetPlanClarification(clar),
+                    requiresOwnReservationConfirmation: false
                 ),
                 null,
                 null,
@@ -170,7 +172,9 @@ public sealed partial class BrewSessionUsageWriteRepository
         var proposedAffectedPlanId = ResolveSingleProposedOtherPlanId(evidence.Result);
 
         var hasPoolCuts =
-            evidence.Result.OtherPlanChanges.Count > 0 || evidence.Result.SiblingChanges.Count > 0;
+            evidence.Result.OtherPlanChanges.Count > 0
+            || evidence.Result.SiblingChanges.Count > 0
+            || evidence.Result.OwnReservationReductions.Count > 0;
 
         if (!hasPoolCuts)
         {
@@ -198,9 +202,11 @@ public sealed partial class BrewSessionUsageWriteRepository
 
         var needsOther = evidence.Result.RequiresOtherPlanConfirmation;
         var needsSibling = evidence.Result.RequiresSiblingConfirmation;
+        var needsOwn = evidence.Result.RequiresOwnReservationConfirmation;
         if (
             (needsOther && !gate.ConfirmCrossPlanReservationImpact)
             || (needsSibling && !gate.ConfirmSiblingReservationImpact)
+            || (needsOwn && !gate.ConfirmOwnReservationImpact)
             || gate.ConfirmedPreviewHash is null
         )
         {
@@ -227,7 +233,8 @@ public sealed partial class BrewSessionUsageWriteRepository
                     warnings: warnings,
                     requiresSiblingConfirmation: needsSibling,
                     reservationImpactPreview: preview,
-                    targetPlanClarification: null
+                    targetPlanClarification: null,
+                    requiresOwnReservationConfirmation: needsOwn
                 ),
                 null,
                 null,
@@ -264,7 +271,8 @@ public sealed partial class BrewSessionUsageWriteRepository
                     warnings: warnings,
                     requiresSiblingConfirmation: needsSibling,
                     reservationImpactPreview: refreshedPreview,
-                    targetPlanClarification: null
+                    targetPlanClarification: null,
+                    requiresOwnReservationConfirmation: needsOwn
                 ),
                 null,
                 null,
@@ -322,6 +330,9 @@ public sealed partial class BrewSessionUsageWriteRepository
                             or BrewSessionUsageProjection
                                 .UsageReservationChangeKind
                                 .SiblingReduction
+                            or BrewSessionUsageProjection
+                                .UsageReservationChangeKind
+                                .OwnReservationReduction
                         ? -c.ReservedDelta
                         : 0m;
                 return new BrewUsageReservationPreviewLine(
@@ -366,7 +377,8 @@ public sealed partial class BrewSessionUsageWriteRepository
             packages,
             changes,
             issuedAtUtc,
-            expiresAtUtc
+            expiresAtUtc,
+            evidence.Result.RequiresOwnReservationConfirmation
         );
 
         return new BrewUsageReservationPreview(
@@ -378,7 +390,8 @@ public sealed partial class BrewSessionUsageWriteRepository
             evidence.Result.RequiresSiblingConfirmation,
             resolvedChoices.ToArray(),
             packages,
-            changes
+            changes,
+            evidence.Result.RequiresOwnReservationConfirmation
         );
     }
 
@@ -386,7 +399,10 @@ public sealed partial class BrewSessionUsageWriteRepository
         BrewSessionUsageProjection.UsageProjectionResult result
     )
     {
-        var cuts = result.OtherPlanChanges.Concat(result.SiblingChanges).ToList();
+        var cuts = result
+            .OtherPlanChanges.Concat(result.SiblingChanges)
+            .Concat(result.OwnReservationReductions)
+            .ToList();
         if (cuts.Count == 0)
         {
             return [];

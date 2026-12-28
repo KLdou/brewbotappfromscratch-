@@ -666,7 +666,8 @@ public sealed partial class BrewSessionUsageWriteRepository
                 command.ConfirmSiblingReservationImpact,
                 command.TargetAffectedPlanId,
                 command.ExplicitAffectedPlanChoices,
-                command.ConfirmedPreviewHash
+                command.ConfirmedPreviewHash,
+                command.ConfirmOwnReservationImpact
             );
 
             var gateOutcome = await this.EvaluateProjectionGateAsync(
@@ -1822,8 +1823,10 @@ public sealed partial class BrewSessionUsageWriteRepository
         if (
             projectionEvidence.Result.OtherPlanChanges.Count > 0
             || projectionEvidence.Result.SiblingChanges.Count > 0
+            || projectionEvidence.Result.OwnReservationReductions.Count > 0
             || projectionEvidence.Result.RequiresOtherPlanConfirmation
             || projectionEvidence.Result.RequiresSiblingConfirmation
+            || projectionEvidence.Result.RequiresOwnReservationConfirmation
         )
         {
             return await RollbackCleanAndFailAsync(

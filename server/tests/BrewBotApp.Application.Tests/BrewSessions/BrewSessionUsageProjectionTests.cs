@@ -1689,6 +1689,187 @@ public sealed class BrewSessionUsageProjectionTests
         );
     }
 
+    [Fact]
+    public void Single_own_line_association_to_stock_correction_at_zero_fulfillment_delta_is_not_classified_as_sibling_reduction()
+    {
+        // Single line C: required 20g, fulfilled 10g, reserved 10g.
+        // Correct usage linked to earlier standalone package A (no physical refund of A)
+        // to actual deduction of 10g from package B (10 -> 0g) on the same line C.
+        var resC = Guid.NewGuid();
+        var lineC = Guid.NewGuid();
+        var pkgA = Guid.NewGuid();
+        var pkgB = Guid.NewGuid();
+
+        var result = Project(
+            new ProjectionInput(
+                sessionPlanId,
+                SessionIsActive: true,
+                Packages: [new(pkgA, canonicalC, "g", 0m, 0m), new(pkgB, canonicalC, "g", 10m, 0m)],
+                Reservations:
+                [
+                    Res(resC, sessionPlanId, lineC, canonicalC, null, "g", 20m, 10m, 10m, "Active"),
+                ],
+                AffectedOwnLines: [new(lineC, EffectiveUsageBefore: 10m, EffectiveUsageAfter: 10m)]
+            )
+        );
+
+        Assert.Equal(UsageProjectionStatus.Valid, result.Status);
+        Assert.Empty(result.OwnChanges);
+        Assert.Empty(result.OtherPlanChanges);
+        Assert.Empty(result.SiblingChanges);
+        Assert.False(result.RequiresOtherPlanConfirmation);
+        Assert.False(result.RequiresSiblingConfirmation);
+        Assert.True(result.RequiresOwnReservationConfirmation);
+
+        var ownCut = Assert.Single(result.OwnReservationReductions);
+        var cut = Assert.Single(result.AllChanges);
+        Assert.Equal(ownCut, cut);
+        Assert.Equal(UsageReservationChangeKind.OwnReservationReduction, cut.Kind);
+        Assert.Equal(UsageReservationPoolScope.CanonicalPool, cut.Scope);
+        Assert.Equal("OwnReservationPoolImpact", cut.Reason);
+        Assert.Equal(resC, cut.ReservationId);
+        Assert.Equal(lineC, cut.PlanIngredientId);
+        Assert.Equal(10m, cut.OldFulfilledAmount);
+        Assert.Equal(10m, cut.NewFulfilledAmount);
+        Assert.Equal(0m, cut.FulfilledDelta);
+        Assert.Equal(10m, cut.OldReservedAmount);
+        Assert.Equal(0m, cut.NewReservedAmount);
+        Assert.Equal(-10m, cut.ReservedDelta);
+        Assert.Equal(10m, cut.ResultingDeficitAmount);
+        Assert.Equal("Active", cut.OldStatus);
+        Assert.Equal("Active", cut.NewStatus);
+    }
+
+    [Fact]
+    public void Own_reservation_reduction_is_distinct_from_other_plan_true_sibling_and_ordinary_fulfillment_or_reversal()
+    {
+        // 1. Mixed other-plan + own + true sibling in canonical pool:
+        //    Own line C (required 20, fulfilled 10, reserved 10) + true sibling S (required 15, fulfilled 0, reserved 15)
+        //    + future plan F (required 5, fulfilled 0, reserved 5).
+        //    Stock drops 30 -> 5 (cutNeeded = 25): cuts F (-5), then deterministic PlanIngredientId order for C (-10) and S (-10).
+        var resC = Guid.NewGuid();
+        var resS = Guid.NewGuid();
+        var resF = Guid.NewGuid();
+        var lineC = Guid.Parse("10000000-0000-0000-0000-000000000001");
+        var lineS = Guid.Parse("20000000-0000-0000-0000-000000000002");
+        var lineF = Guid.NewGuid();
+        var pkg = Guid.NewGuid();
+
+        var mixed = Project(
+            new ProjectionInput(
+                sessionPlanId,
+                SessionIsActive: true,
+                Packages: [new(pkg, canonicalC, "g", 30m, 5m)],
+                Reservations:
+                [
+                    Res(resC, sessionPlanId, lineC, canonicalC, null, "g", 20m, 10m, 10m, "Active"),
+                    Res(resS, sessionPlanId, lineS, canonicalC, null, "g", 15m, 0m, 15m, "Active"),
+                    Res(
+                        resF,
+                        plan2Id,
+                        lineF,
+                        canonicalC,
+                        null,
+                        "g",
+                        5m,
+                        0m,
+                        5m,
+                        "Active",
+                        at: new DateTimeOffset(2026, 12, 30, 12, 0, 0, TimeSpan.Zero)
+                    ),
+                ],
+                AffectedOwnLines: [new(lineC, EffectiveUsageBefore: 10m, EffectiveUsageAfter: 10m)]
+            )
+        );
+
+        Assert.Equal(UsageProjectionStatus.Valid, mixed.Status);
+        Assert.Empty(mixed.OwnChanges);
+        Assert.True(mixed.RequiresOtherPlanConfirmation);
+        Assert.True(mixed.RequiresSiblingConfirmation);
+        Assert.True(mixed.RequiresOwnReservationConfirmation);
+
+        var otherCut = Assert.Single(mixed.OtherPlanChanges);
+        Assert.Equal(UsageReservationChangeKind.OtherPlanReduction, otherCut.Kind);
+        Assert.Equal(resF, otherCut.ReservationId);
+        Assert.Equal(-5m, otherCut.ReservedDelta);
+
+        var sibCut = Assert.Single(mixed.SiblingChanges);
+        Assert.Equal(UsageReservationChangeKind.SiblingReduction, sibCut.Kind);
+        Assert.Equal("SiblingReservationPoolImpact", sibCut.Reason);
+        Assert.Equal(resS, sibCut.ReservationId);
+        Assert.Equal(-10m, sibCut.ReservedDelta);
+        Assert.Equal(10m, sibCut.ResultingDeficitAmount);
+
+        var ownCut = Assert.Single(mixed.OwnReservationReductions);
+        Assert.Equal(UsageReservationChangeKind.OwnReservationReduction, ownCut.Kind);
+        Assert.Equal("OwnReservationPoolImpact", ownCut.Reason);
+        Assert.Equal(resC, ownCut.ReservationId);
+        Assert.Equal(-10m, ownCut.ReservedDelta);
+        Assert.Equal(10m, ownCut.ResultingDeficitAmount);
+        Assert.Equal(3, mixed.AllChanges.Count);
+
+        // 2. Pinned-package own reduction uses Package scope.
+        var pinned = Project(
+            new ProjectionInput(
+                sessionPlanId,
+                SessionIsActive: true,
+                Packages: [new(pkg, canonicalC, "g", 10m, 0m)],
+                Reservations:
+                [
+                    Res(resC, sessionPlanId, lineC, canonicalC, pkg, "g", 20m, 10m, 10m, "Active"),
+                ],
+                AffectedOwnLines: [new(lineC, EffectiveUsageBefore: 10m, EffectiveUsageAfter: 10m)]
+            )
+        );
+        Assert.Equal(UsageProjectionStatus.Valid, pinned.Status);
+        Assert.True(pinned.RequiresOwnReservationConfirmation);
+        Assert.False(pinned.RequiresSiblingConfirmation);
+        var pinnedCut = Assert.Single(pinned.OwnReservationReductions);
+        Assert.Equal(UsageReservationPoolScope.Package, pinnedCut.Scope);
+        Assert.Equal(-10m, pinnedCut.ReservedDelta);
+
+        // 3. Ordinary fulfillment control: no false own reservation confirmation.
+        var fulfill = Project(
+            new ProjectionInput(
+                sessionPlanId,
+                SessionIsActive: true,
+                Packages: [new(pkg, canonicalC, "g", 20m, 10m)],
+                Reservations:
+                [
+                    Res(resC, sessionPlanId, lineC, canonicalC, null, "g", 20m, 0m, 20m, "Active"),
+                ],
+                AffectedOwnLines: [new(lineC, EffectiveUsageBefore: 0m, EffectiveUsageAfter: 10m)]
+            )
+        );
+        Assert.Equal(UsageProjectionStatus.Valid, fulfill.Status);
+        Assert.Single(fulfill.OwnChanges);
+        Assert.Empty(fulfill.OwnReservationReductions);
+        Assert.Empty(fulfill.SiblingChanges);
+        Assert.False(fulfill.RequiresOwnReservationConfirmation);
+        Assert.False(fulfill.RequiresSiblingConfirmation);
+
+        // 4. Ordinary reversal control: no false own reservation confirmation.
+        var reversal = Project(
+            new ProjectionInput(
+                sessionPlanId,
+                SessionIsActive: true,
+                Packages: [new(pkg, canonicalC, "g", 10m, 20m)],
+                Reservations:
+                [
+                    Res(resC, sessionPlanId, lineC, canonicalC, null, "g", 20m, 10m, 10m, "Active"),
+                ],
+                AffectedOwnLines: [new(lineC, EffectiveUsageBefore: 10m, EffectiveUsageAfter: 0m)]
+            )
+        );
+        Assert.Equal(UsageProjectionStatus.Valid, reversal.Status);
+        var revChange = Assert.Single(reversal.OwnChanges);
+        Assert.Equal(UsageReservationChangeKind.OwnFulfillmentReversal, revChange.Kind);
+        Assert.Empty(reversal.OwnReservationReductions);
+        Assert.Empty(reversal.SiblingChanges);
+        Assert.False(reversal.RequiresOwnReservationConfirmation);
+        Assert.False(reversal.RequiresSiblingConfirmation);
+    }
+
     private static ReservationSnapshot Res(
         Guid id,
         Guid planId,

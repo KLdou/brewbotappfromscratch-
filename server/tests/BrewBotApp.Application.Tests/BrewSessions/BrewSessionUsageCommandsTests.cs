@@ -918,6 +918,147 @@ public sealed class BrewSessionUsageCommandsTests
         Assert.NotEqual(baseHash, abHash);
     }
 
+    [Fact]
+    public async Task Application_forwards_ConfirmOwnReservationImpact_preserves_unaffected_hashes_and_binds_preview_hash()
+    {
+        var repo = new FakeUsageWriteRepo();
+        var sut = CreateSut(ownerId, repo);
+
+        // 1. Record: default-false keeps legacy hash unchanged; true forwards flag and changes hash
+        var recDefault = await sut.RecordIngredientUsageAsync(
+            new RecordBrewIngredientUsageCommand(
+                "k-rec-own-0",
+                sessionId,
+                1L,
+                "Tracked",
+                packageId,
+                10m,
+                "g"
+            )
+        );
+        Assert.True(recDefault.IsSuccess);
+        Assert.False(repo.LastRecord!.ConfirmOwnReservationImpact);
+        var recDefaultHash = repo.LastRecord.RequestHash;
+
+        var recOwnTrue = await sut.RecordIngredientUsageAsync(
+            new RecordBrewIngredientUsageCommand(
+                "k-rec-own-1",
+                sessionId,
+                1L,
+                "Tracked",
+                packageId,
+                10m,
+                "g",
+                ConfirmOwnReservationImpact: true
+            )
+        );
+        Assert.True(recOwnTrue.IsSuccess);
+        Assert.True(repo.LastRecord!.ConfirmOwnReservationImpact);
+        Assert.NotEqual(recDefaultHash, repo.LastRecord.RequestHash);
+
+        // 2. Correct: default-false preserves exact v1 hash; true forwards flag and changes hash
+        var corrDefault = await sut.CorrectIngredientUsageAsync(
+            new CorrectBrewIngredientUsageCommand(
+                "k-corr-own-0",
+                sessionId,
+                usageId,
+                1L,
+                NewAmount: 10m
+            )
+        );
+        Assert.True(corrDefault.IsSuccess);
+        Assert.False(repo.LastCorrect!.ConfirmOwnReservationImpact);
+        Assert.Equal(
+            ComputeExpectedCorrectV1Hash(sessionId, usageId, 1L, 10m),
+            repo.LastCorrect.RequestHash
+        );
+
+        var corrOwnTrue = await sut.CorrectIngredientUsageAsync(
+            new CorrectBrewIngredientUsageCommand(
+                "k-corr-own-1",
+                sessionId,
+                usageId,
+                1L,
+                NewAmount: 10m,
+                ConfirmOwnReservationImpact: true
+            )
+        );
+        Assert.True(corrOwnTrue.IsSuccess);
+        Assert.True(repo.LastCorrect!.ConfirmOwnReservationImpact);
+        Assert.NotEqual(
+            ComputeExpectedCorrectV1Hash(sessionId, usageId, 1L, 10m),
+            repo.LastCorrect.RequestHash
+        );
+
+        // 3. Preview hash: false matches omitted (unrelated prior previews remain valid); true differs
+        var issued = new DateTimeOffset(2026, 12, 28, 12, 0, 0, TimeSpan.Zero);
+        var expires = issued.AddMinutes(30);
+        var hashOmitted = BrewSessionUsageRecordRequestHash.ComputeImpactPreviewHash(
+            ownerId,
+            "k-prev",
+            "CorrectBrewIngredientUsage",
+            "intent-hash",
+            sessionId,
+            "Brewing",
+            1L,
+            Guid.Parse("11111111-1111-1111-1111-111111111111"),
+            Guid.Parse("22222222-2222-2222-2222-222222222222"),
+            null,
+            false,
+            true,
+            false,
+            [],
+            [],
+            [],
+            issued,
+            expires
+        );
+        var hashFalse = BrewSessionUsageRecordRequestHash.ComputeImpactPreviewHash(
+            ownerId,
+            "k-prev",
+            "CorrectBrewIngredientUsage",
+            "intent-hash",
+            sessionId,
+            "Brewing",
+            1L,
+            Guid.Parse("11111111-1111-1111-1111-111111111111"),
+            Guid.Parse("22222222-2222-2222-2222-222222222222"),
+            null,
+            false,
+            true,
+            false,
+            [],
+            [],
+            [],
+            issued,
+            expires,
+            requiresOwnReservationConfirmation: false
+        );
+        var hashTrue = BrewSessionUsageRecordRequestHash.ComputeImpactPreviewHash(
+            ownerId,
+            "k-prev",
+            "CorrectBrewIngredientUsage",
+            "intent-hash",
+            sessionId,
+            "Brewing",
+            1L,
+            Guid.Parse("11111111-1111-1111-1111-111111111111"),
+            Guid.Parse("22222222-2222-2222-2222-222222222222"),
+            null,
+            false,
+            true,
+            false,
+            [],
+            [],
+            [],
+            issued,
+            expires,
+            requiresOwnReservationConfirmation: true
+        );
+        Assert.Equal(hashOmitted, hashFalse);
+        Assert.NotEqual(hashFalse, hashTrue);
+    }
+
     private static string ComputeExpectedCorrectV1Hash(
         Guid brewSessionId,
         Guid targetUsageId,

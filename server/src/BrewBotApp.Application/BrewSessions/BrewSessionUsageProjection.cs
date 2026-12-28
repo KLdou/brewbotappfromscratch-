@@ -27,6 +27,7 @@ public static class BrewSessionUsageProjection
         OwnFulfillmentReversal = 1,
         OtherPlanReduction = 2,
         SiblingReduction = 3,
+        OwnReservationReduction = 4,
     }
 
     public enum UsageReservationPoolScope
@@ -121,8 +122,14 @@ public static class BrewSessionUsageProjection
         IReadOnlyList<ReservationChange> AllChanges,
         TargetPlanClarification? Clarification,
         bool RequiresOtherPlanConfirmation,
-        bool RequiresSiblingConfirmation
-    );
+        bool RequiresSiblingConfirmation,
+        IReadOnlyList<ReservationChange>? OwnReservationReductions = null,
+        bool RequiresOwnReservationConfirmation = false
+    )
+    {
+        public IReadOnlyList<ReservationChange> OwnReservationReductions { get; init; } =
+            OwnReservationReductions ?? [];
+    }
 
     public static UsageProjectionResult Project(ProjectionInput input)
     {
@@ -533,6 +540,7 @@ public static class BrewSessionUsageProjection
         // Step 4: Build clean, non-zero, categorized change records
         var ownChanges = new List<ReservationChange>();
         var siblingChanges = new List<ReservationChange>();
+        var ownReservationReductions = new List<ReservationChange>();
 
         var orderedReservations = reservationsById
             .Values.OrderBy(r => r.PlanIngredientId)
@@ -591,32 +599,47 @@ public static class BrewSessionUsageProjection
                     0m,
                     r.RequiredAmount - afterOwnFulfilled - finalReserved
                 );
-                siblingChanges.Add(
-                    new ReservationChange(
-                        r.ReservationId,
-                        r.BrewPlanId,
-                        r.PlanIngredientId,
-                        r.PlanName,
-                        r.ScheduledAt,
-                        r.ScheduledOn,
-                        UsageReservationChangeKind.SiblingReduction,
-                        sibCut.Scope,
-                        afterOwnFulfilled,
-                        afterOwnFulfilled,
-                        0m,
-                        afterOwnReserved,
-                        finalReserved,
-                        -sibCut.Cut,
-                        finalDeficit,
-                        hasOwnChange ? afterOwnStatus : r.Status,
-                        statusActive,
-                        "SiblingReservationPoolImpact"
-                    )
+                var isExplicitlyAffectedOwn = affectedByReservationId.ContainsKey(r.ReservationId);
+                var cutChange = new ReservationChange(
+                    r.ReservationId,
+                    r.BrewPlanId,
+                    r.PlanIngredientId,
+                    r.PlanName,
+                    r.ScheduledAt,
+                    r.ScheduledOn,
+                    isExplicitlyAffectedOwn
+                        ? UsageReservationChangeKind.OwnReservationReduction
+                        : UsageReservationChangeKind.SiblingReduction,
+                    sibCut.Scope,
+                    afterOwnFulfilled,
+                    afterOwnFulfilled,
+                    0m,
+                    afterOwnReserved,
+                    finalReserved,
+                    -sibCut.Cut,
+                    finalDeficit,
+                    hasOwnChange ? afterOwnStatus : r.Status,
+                    statusActive,
+                    isExplicitlyAffectedOwn
+                        ? "OwnReservationPoolImpact"
+                        : "SiblingReservationPoolImpact"
                 );
+                if (isExplicitlyAffectedOwn)
+                {
+                    ownReservationReductions.Add(cutChange);
+                }
+                else
+                {
+                    siblingChanges.Add(cutChange);
+                }
             }
         }
 
-        var allChanges = ownChanges.Concat(otherCuts).Concat(siblingChanges).ToArray();
+        var allChanges = ownChanges
+            .Concat(otherCuts)
+            .Concat(siblingChanges)
+            .Concat(ownReservationReductions)
+            .ToArray();
         return new UsageProjectionResult(
             UsageProjectionStatus.Valid,
             ErrorCode: null,
@@ -627,7 +650,9 @@ public static class BrewSessionUsageProjection
             allChanges,
             Clarification: null,
             RequiresOtherPlanConfirmation: otherCuts.Count > 0,
-            RequiresSiblingConfirmation: siblingChanges.Count > 0
+            RequiresSiblingConfirmation: siblingChanges.Count > 0,
+            OwnReservationReductions: ownReservationReductions,
+            RequiresOwnReservationConfirmation: ownReservationReductions.Count > 0
         );
     }
 
@@ -721,7 +746,9 @@ public static class BrewSessionUsageProjection
                             IsSiblingPool: false
                         ),
                         RequiresOtherPlanConfirmation: false,
-                        RequiresSiblingConfirmation: false
+                        RequiresSiblingConfirmation: false,
+                        OwnReservationReductions: [],
+                        RequiresOwnReservationConfirmation: false
                     );
                 }
             }
@@ -1231,6 +1258,8 @@ public static class BrewSessionUsageProjection
             AllChanges: [],
             Clarification: null,
             RequiresOtherPlanConfirmation: false,
-            RequiresSiblingConfirmation: false
+            RequiresSiblingConfirmation: false,
+            OwnReservationReductions: [],
+            RequiresOwnReservationConfirmation: false
         );
 }

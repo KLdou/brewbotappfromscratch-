@@ -40,7 +40,8 @@ public sealed record BrewUsageReservationPreview(
     bool RequiresSiblingConfirmation,
     IReadOnlyList<BrewSessionUsageProjection.ScopedPlanChoice> ResolvedChoices,
     IReadOnlyList<BrewUsageAffectedPackagePreview> Packages,
-    IReadOnlyList<BrewUsageReservationPreviewLine> Changes
+    IReadOnlyList<BrewUsageReservationPreviewLine> Changes,
+    bool RequiresOwnReservationConfirmation = false
 );
 
 public sealed record BrewUsageTargetPlanClarification(

@@ -992,6 +992,217 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         );
     }
 
+    [Fact]
+    public async Task Apply_projection_applies_OwnReservationReduction_with_single_version_bump_and_rejects_malformed_inputs()
+    {
+        var applyTime = new DateTimeOffset(2026, 12, 28, 12, 0, 0, TimeSpan.Zero);
+        var (session, _, _, _, futureLineId) = Create100gDecisionSession();
+        var counter = new CountingUnitOfWorkSession(session);
+        using var db = CreateDummyDbContext(baseNow);
+        var repo = CreateCountingRepo(counter, db);
+
+        var ownRes = session.Reservations.Single(r => r.PlanIngredientId == planIngId);
+        ownRes.RequiredAmount = 20m;
+        ownRes.FulfilledAmount = 10m;
+        ownRes.ReservedAmount = 10m;
+        ownRes.Status = "Active";
+        ownRes.ConcurrencyVersion = 3L;
+
+        var ownCut = new BrewSessionUsageProjection.ReservationChange(
+            ownRes.Id,
+            planId,
+            planIngId,
+            null,
+            null,
+            null,
+            BrewSessionUsageProjection.UsageReservationChangeKind.OwnReservationReduction,
+            BrewSessionUsageProjection.UsageReservationPoolScope.CanonicalPool,
+            10m,
+            10m,
+            0m,
+            10m,
+            0m,
+            -10m,
+            10m,
+            "Active",
+            "Active",
+            "OwnReservationPoolImpact"
+        );
+        var snap = new BrewSessionUsageWriteRepository.BrewUsageProjectionReservationEvidence(
+            ownRes.Id,
+            ownRes.BrewPlanId,
+            ownRes.PlanRevisionId,
+            ownRes.PlanIngredientId,
+            ownRes.CanonicalIngredientId,
+            ownRes.InventoryItemId,
+            ownRes.RequiredUnit,
+            ownRes.RequiredAmount,
+            ownRes.FulfilledAmount,
+            ownRes.ReservedAmount,
+            ownRes.Status,
+            ownRes.ConcurrencyVersion,
+            null,
+            null,
+            null
+        );
+
+        var validEv = new BrewSessionUsageWriteRepository.BrewUsageProjectionEvidence(
+            sessionId,
+            planId,
+            planRevisionId,
+            SessionIsActive: true,
+            Unit: "g",
+            Packages: [],
+            Reservations: [snap],
+            AffectedLines: [new(planIngId, 10m, 10m)],
+            Result: new BrewSessionUsageProjection.UsageProjectionResult(
+                BrewSessionUsageProjection.UsageProjectionStatus.Valid,
+                null,
+                null,
+                OwnChanges: [],
+                OtherPlanChanges: [],
+                SiblingChanges: [],
+                AllChanges: [ownCut],
+                Clarification: null,
+                RequiresOtherPlanConfirmation: false,
+                RequiresSiblingConfirmation: false,
+                OwnReservationReductions: [ownCut],
+                RequiresOwnReservationConfirmation: true
+            ),
+            LegacyNotes: []
+        );
+
+        // 1. Malformed: OwnReservationReduction placed in SiblingChanges
+        var wrongListEv = validEv with
+        {
+            Result = validEv.Result with
+            {
+                SiblingChanges = [ownCut],
+                OwnReservationReductions = [],
+            },
+        };
+        var wrongListRes = await repo.ApplyProjectedReservationEffectsAsync(
+            ownerId,
+            Guid.NewGuid(),
+            wrongListEv,
+            applyTime
+        );
+        Assert.False(wrongListRes.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, wrongListRes.Error!.Kind);
+
+        // 2. Malformed: OwnReservationReduction for unaffected line (AffectedLines empty)
+        var unaffectedEv = validEv with
+        {
+            AffectedLines = [],
+        };
+        var unaffectedRes = await repo.ApplyProjectedReservationEffectsAsync(
+            ownerId,
+            Guid.NewGuid(),
+            unaffectedEv,
+            applyTime
+        );
+        Assert.False(unaffectedRes.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, unaffectedRes.Error!.Kind);
+
+        // 3. Malformed: OwnReservationReduction on terminal/inactive session
+        var inactiveEv = validEv with
+        {
+            SessionIsActive = false,
+        };
+        var inactiveRes = await repo.ApplyProjectedReservationEffectsAsync(
+            ownerId,
+            Guid.NewGuid(),
+            inactiveEv,
+            applyTime
+        );
+        Assert.False(inactiveRes.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, inactiveRes.Error!.Kind);
+
+        // 4. Malformed: OwnReservationReduction on foreign plan reservation
+        var futRes = session.Reservations.Single(r => r.PlanIngredientId == futureLineId);
+        var foreignCut = ownCut with
+        {
+            ReservationId = futRes.Id,
+            BrewPlanId = futRes.BrewPlanId,
+            PlanIngredientId = futRes.PlanIngredientId,
+            OldFulfilledAmount = futRes.FulfilledAmount,
+            NewFulfilledAmount = futRes.FulfilledAmount,
+            OldReservedAmount = futRes.ReservedAmount,
+            NewReservedAmount = futRes.ReservedAmount - 10m,
+            ResultingDeficitAmount = 10m,
+        };
+        var foreignEv = validEv with
+        {
+            Reservations =
+            [
+                new(
+                    futRes.Id,
+                    futRes.BrewPlanId,
+                    futRes.PlanRevisionId,
+                    futRes.PlanIngredientId,
+                    futRes.CanonicalIngredientId,
+                    futRes.InventoryItemId,
+                    futRes.RequiredUnit,
+                    futRes.RequiredAmount,
+                    futRes.FulfilledAmount,
+                    futRes.ReservedAmount,
+                    futRes.Status,
+                    futRes.ConcurrencyVersion,
+                    null,
+                    null,
+                    null
+                ),
+            ],
+            AffectedLines = [new(futRes.PlanIngredientId, 0m, 0m)],
+            Result = validEv.Result with
+            {
+                OwnReservationReductions = [foreignCut],
+                AllChanges = [foreignCut],
+            },
+        };
+        var foreignApply = await repo.ApplyProjectedReservationEffectsAsync(
+            ownerId,
+            Guid.NewGuid(),
+            foreignEv,
+            applyTime
+        );
+        Assert.False(foreignApply.IsSuccess);
+        Assert.Equal(CommandFailureKind.InvalidData, foreignApply.Error!.Kind);
+
+        // Verify zero mutations after all malformed rejections
+        Assert.Equal(3L, ownRes.ConcurrencyVersion);
+        Assert.Equal(10m, ownRes.ReservedAmount);
+        Assert.Empty(session.ReservationEvents);
+        Assert.Empty(session.PlanImpacts);
+
+        // 5. Valid OwnReservationReduction applies cleanly: version increments ONCE, audit & impact written
+        var opId = Guid.NewGuid();
+        var ok = await repo.ApplyProjectedReservationEffectsAsync(
+            ownerId,
+            opId,
+            validEv,
+            applyTime
+        );
+        Assert.True(ok.IsSuccess, $"valid OwnReservationReduction failed: {ok.Error}");
+        Assert.Equal(1, ok.Value!.UpdatedReservationCount);
+        Assert.Equal(1, ok.Value.AddedEventCount);
+        Assert.Equal(1, ok.Value.AddedPlanImpactCount);
+        Assert.Equal(4L, ownRes.ConcurrencyVersion);
+        Assert.Equal(10m, ownRes.FulfilledAmount);
+        Assert.Equal(0m, ownRes.ReservedAmount);
+        Assert.Equal("Active", ownRes.Status);
+
+        var evRow = Assert.Single(session.ReservationEvents, e => e.OperationId == opId);
+        Assert.Equal("OwnReservationPoolImpact", evRow.Reason);
+        Assert.Equal(0m, evRow.FulfilledDelta);
+        Assert.Equal(-10m, evRow.ReservedDelta);
+
+        var impactRow = Assert.Single(session.PlanImpacts, i => i.OperationId == opId);
+        Assert.Equal(ownRes.Id, impactRow.ReservationId);
+        Assert.Equal(10m, impactRow.ReservedReduction);
+        Assert.Equal(10m, impactRow.ResultingDeficit);
+    }
+
     private sealed class CountingUnitOfWorkSession(UsageAutoRecalcTestSession inner)
         : IUnitOfWorkSession
     {

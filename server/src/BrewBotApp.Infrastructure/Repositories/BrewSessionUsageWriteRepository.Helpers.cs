@@ -645,7 +645,8 @@ public sealed partial class BrewSessionUsageWriteRepository
         IReadOnlyList<BrewSessionUsageWarning>? warnings = null,
         bool requiresSiblingConfirmation = false,
         BrewUsageReservationPreview? reservationImpactPreview = null,
-        BrewUsageTargetPlanClarification? targetPlanClarification = null
+        BrewUsageTargetPlanClarification? targetPlanClarification = null,
+        bool requiresOwnReservationConfirmation = false
     ) =>
         new(
             status,
@@ -675,7 +676,8 @@ public sealed partial class BrewSessionUsageWriteRepository
             PlanIngredientChoices: null,
             RequiresSiblingConfirmation: requiresSiblingConfirmation,
             ReservationImpactPreview: reservationImpactPreview,
-            TargetPlanClarification: targetPlanClarification
+            TargetPlanClarification: targetPlanClarification,
+            RequiresOwnReservationConfirmation: requiresOwnReservationConfirmation
         );
 
     private static BrewSessionActualIngredient MapActualIngredient(

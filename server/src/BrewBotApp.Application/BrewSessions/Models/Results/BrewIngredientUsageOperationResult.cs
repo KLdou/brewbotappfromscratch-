@@ -28,5 +28,6 @@ public sealed record BrewIngredientUsageOperationResult(
     IReadOnlyList<BrewUsagePlanLineChoice>? PlanIngredientChoices = null,
     bool RequiresSiblingConfirmation = false,
     BrewUsageReservationPreview? ReservationImpactPreview = null,
-    BrewUsageTargetPlanClarification? TargetPlanClarification = null
+    BrewUsageTargetPlanClarification? TargetPlanClarification = null,
+    bool RequiresOwnReservationConfirmation = false
 );

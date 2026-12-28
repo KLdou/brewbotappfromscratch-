@@ -261,7 +261,8 @@ public sealed class BrewSessionUsageCommands : IBrewSessionUsageCommands
             command.ConfirmTerminalSessionMutation,
             command.OutsidePlan,
             command.ConfirmSiblingReservationImpact,
-            normalizedChoices
+            normalizedChoices,
+            command.ConfirmOwnReservationImpact
         );
 
         var prepared = new PreparedRecordBrewIngredientUsage(
@@ -299,7 +300,8 @@ public sealed class BrewSessionUsageCommands : IBrewSessionUsageCommands
             command.OutsidePlan,
             command.ConfirmSiblingReservationImpact,
             normalizedChoices,
-            normalizedPreviewHash
+            normalizedPreviewHash,
+            command.ConfirmOwnReservationImpact
         );
 
         return this.writeRepository.RecordIngredientUsageAsync(
@@ -582,7 +584,8 @@ public sealed class BrewSessionUsageCommands : IBrewSessionUsageCommands
             command.ConfirmTerminalSessionMutation,
             command.ConfirmSiblingReservationImpact,
             normalizedChoices,
-            normalizedPreviewHash
+            normalizedPreviewHash,
+            command.ConfirmOwnReservationImpact
         );
 
         prepared = prepared with

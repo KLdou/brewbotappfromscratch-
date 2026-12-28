@@ -309,7 +309,8 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
                 command.ConfirmSiblingReservationImpact,
                 command.TargetAffectedPlanId,
                 command.ExplicitAffectedPlanChoices,
-                command.ConfirmedPreviewHash
+                command.ConfirmedPreviewHash,
+                command.ConfirmOwnReservationImpact
             );
 
             var gateOutcome = await this.EvaluateProjectionGateAsync(
