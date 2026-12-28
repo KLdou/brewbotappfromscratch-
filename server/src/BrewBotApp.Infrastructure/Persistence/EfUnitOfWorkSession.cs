@@ -8,7 +8,18 @@ internal sealed class EfUnitOfWorkSession(BrewBotDbContext context) : IUnitOfWor
 
     public bool HasQueryFault => context.QueryFaultState.IsFaulted;
 
-    public bool HasPendingChanges => context.ChangeTracker.HasChanges();
+    public bool HasPendingChanges
+    {
+        get
+        {
+            if (!context.ChangeTracker.AutoDetectChangesEnabled)
+            {
+                context.ChangeTracker.DetectChanges();
+            }
+
+            return context.ChangeTracker.HasChanges();
+        }
+    }
 
     public void AttachDeferredCommitCleanup(CommitCleanup cleanup) =>
         context.AttachDeferredCommitCleanup(cleanup);

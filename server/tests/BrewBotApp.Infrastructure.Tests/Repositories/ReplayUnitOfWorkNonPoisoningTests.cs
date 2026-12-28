@@ -91,6 +91,199 @@ public sealed class ReplayUnitOfWorkNonPoisoningTests
     }
 
     [Fact]
+    public async Task Account_profile_replay_clean_scope_allows_subsequent_repository_command_in_same_scope()
+    {
+        await using var db = CreateDummyDbContext();
+        var session = new InMemorySession(db);
+        var opId = Guid.NewGuid();
+        using var auditDoc = RegisterAccountProfileReplay(session, opId);
+        var ownerUser = new AppUserRow
+        {
+            Id = ownerId,
+            DisplayName = "Replayed",
+            CreatedAt = fixedNow.AddDays(-2),
+            UpdatedAt = fixedNow.AddDays(-1),
+            ConcurrencyVersion = 2L,
+        };
+        session.RegisterTable([ownerUser]);
+
+        await using var uow = new EfUnitOfWork(session, TimeProvider.System);
+        var repo = new AccountWriteRepository(uow, db, new FixedTimeProvider(fixedNow));
+
+        var replayRes = await repo.UpdateProfileAsync(
+            ownerId,
+            new PreparedAccountProfileUpdate(
+                "k-prof",
+                validHash,
+                1L,
+                AccountFieldPatch<string>.Set("Replayed")
+            )
+        );
+
+        Assert.True(replayRes.IsSuccess, $"Unexpected error: {replayRes.Error}");
+        Assert.True(replayRes.Value!.WasReplayed);
+        Assert.Equal(opId, replayRes.Value.OperationId);
+        Assert.Equal(1, session.BeginCount);
+        Assert.Equal(0, session.FlushCount);
+        Assert.Equal(0, session.CommitCount);
+        Assert.Equal(1, session.RollbackCount);
+
+        // A real second repository write command in the same clean scope must succeed and commit.
+        var secondRes = await repo.UpdateProfileAsync(
+            ownerId,
+            new PreparedAccountProfileUpdate(
+                "k-prof-second",
+                validHash,
+                2L,
+                AccountFieldPatch<string>.Set("Updated After Replay")
+            )
+        );
+
+        Assert.True(secondRes.IsSuccess, $"Unexpected error: {secondRes.Error}");
+        Assert.False(secondRes.Value!.WasReplayed);
+        Assert.Equal("Updated After Replay", secondRes.Value.DisplayName);
+        Assert.Equal(3L, secondRes.Value.ProfileConcurrencyVersion);
+        Assert.Equal(2, session.BeginCount);
+        Assert.Equal(1, session.FlushCount);
+        Assert.Equal(1, session.CommitCount);
+        Assert.Equal(1, session.RollbackCount);
+        Assert.Equal("Updated After Replay", ownerUser.DisplayName);
+        Assert.Equal(3L, ownerUser.ConcurrencyVersion);
+    }
+
+    [Fact]
+    public async Task Account_profile_replay_dirty_scope_with_disabled_AutoDetectChanges_rejects_without_flush_preserves_setting_and_poisons_uow()
+    {
+        await using var db = CreateDummyDbContext();
+        db.ChangeTracker.AutoDetectChangesEnabled = false;
+        var unrelated = new AppUserRow
+        {
+            Id = unrelatedUserId,
+            DisplayName = "Original Name",
+            CreatedAt = fixedNow.AddDays(-2),
+            UpdatedAt = fixedNow.AddDays(-2),
+            ConcurrencyVersion = 1L,
+        };
+        db.Attach(unrelated);
+        unrelated.DisplayName = "Hidden unsaved profile edit";
+
+        var session = new InMemorySession(db);
+        var opId = Guid.NewGuid();
+        using var auditDoc = RegisterAccountProfileReplay(session, opId);
+
+        await using var uow = new EfUnitOfWork(session, TimeProvider.System);
+        var repo = new AccountWriteRepository(uow, db, new FixedTimeProvider(fixedNow));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            repo.UpdateProfileAsync(
+                ownerId,
+                new PreparedAccountProfileUpdate(
+                    "k-prof",
+                    validHash,
+                    1L,
+                    AccountFieldPatch<string>.Set("Replayed")
+                )
+            )
+        );
+
+        Assert.Equal(
+            "Cannot cleanly roll back a transaction with pending or flushed changes, or after a fault.",
+            ex.Message
+        );
+        Assert.False(db.ChangeTracker.AutoDetectChangesEnabled);
+        Assert.Equal(1, session.BeginCount);
+        Assert.Equal(0, session.FlushCount);
+        Assert.Equal(0, session.CommitCount);
+        Assert.Equal(1, session.RollbackCount);
+        Assert.Equal(1, session.DisposeTransactionCount);
+        Assert.Empty(session.AddedEntities);
+        Assert.Empty(session.RemovedEntities);
+
+        // Pending tracker edit must be preserved without flushing or clearing.
+        Assert.Equal("Hidden unsaved profile edit", unrelated.DisplayName);
+        Assert.Equal(EntityState.Modified, db.Entry(unrelated).State);
+        Assert.True(db.ChangeTracker.HasChanges());
+
+        // Poisoned UoW rejects subsequent SaveChangesAsync and BeginTransactionAsync while disabled...
+        var saveWhileDisabled = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            uow.SaveChangesAsync()
+        );
+        Assert.Equal(
+            "The Unit of Work has failed and cannot be reused.",
+            saveWhileDisabled.Message
+        );
+        var beginWhileDisabled = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            uow.BeginTransactionAsync()
+        );
+        Assert.Equal(
+            "The Unit of Work has failed and cannot be reused.",
+            beginWhileDisabled.Message
+        );
+
+        // ...and stays poisoned even after AutoDetectChangesEnabled is re-enabled.
+        db.ChangeTracker.AutoDetectChangesEnabled = true;
+        var saveAfterReenable = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            uow.SaveChangesAsync()
+        );
+        Assert.Equal(
+            "The Unit of Work has failed and cannot be reused.",
+            saveAfterReenable.Message
+        );
+        var beginAfterReenable = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            uow.BeginTransactionAsync()
+        );
+        Assert.Equal(
+            "The Unit of Work has failed and cannot be reused.",
+            beginAfterReenable.Message
+        );
+        Assert.Equal(0, session.FlushCount);
+        Assert.Equal(0, session.CommitCount);
+    }
+
+    [Fact]
+    public async Task Account_profile_replay_clean_scope_with_disabled_AutoDetectChanges_rolls_back_preserves_setting_and_keeps_uow_usable()
+    {
+        await using var db = CreateDummyDbContext();
+        db.ChangeTracker.AutoDetectChangesEnabled = false;
+        var unrelated = new AppUserRow
+        {
+            Id = unrelatedUserId,
+            DisplayName = "Original Name",
+            CreatedAt = fixedNow.AddDays(-2),
+            UpdatedAt = fixedNow.AddDays(-2),
+            ConcurrencyVersion = 1L,
+        };
+        db.Attach(unrelated);
+
+        var session = new InMemorySession(db);
+        var opId = Guid.NewGuid();
+        using var auditDoc = RegisterAccountProfileReplay(session, opId);
+
+        await using var uow = new EfUnitOfWork(session, TimeProvider.System);
+        var repo = new AccountWriteRepository(uow, db, new FixedTimeProvider(fixedNow));
+
+        var res = await repo.UpdateProfileAsync(
+            ownerId,
+            new PreparedAccountProfileUpdate(
+                "k-prof",
+                validHash,
+                1L,
+                AccountFieldPatch<string>.Set("Replayed")
+            )
+        );
+
+        Assert.True(res.IsSuccess, $"Unexpected error: {res.Error}");
+        Assert.True(res.Value!.WasReplayed);
+        Assert.Equal(opId, res.Value.OperationId);
+        Assert.Equal("Replayed", res.Value.DisplayName);
+        Assert.Equal(2L, res.Value.ProfileConcurrencyVersion);
+        Assert.False(db.ChangeTracker.AutoDetectChangesEnabled);
+        Assert.Equal(EntityState.Unchanged, db.Entry(unrelated).State);
+        await AssertCleanRollbackAndUsableUowAsync(session, uow, db);
+        Assert.False(db.ChangeTracker.AutoDetectChangesEnabled);
+    }
+
+    [Fact]
     public async Task Account_settings_replay_clean_scope_rolls_back_without_flush_and_keeps_uow_usable()
     {
         await using var db = CreateDummyDbContext();
@@ -908,9 +1101,10 @@ public sealed class ReplayUnitOfWorkNonPoisoningTests
 
     private sealed class InMemorySession(BrewBotDbContext context) : IUnitOfWorkSession
     {
+        private readonly EfUnitOfWorkSession innerSession = new(context);
         private readonly Dictionary<Type, object> tables = new();
         public bool HasQueryFault { get; set; }
-        public bool HasPendingChanges => context.ChangeTracker.HasChanges();
+        public bool HasPendingChanges => this.innerSession.HasPendingChanges;
         public List<object> AddedEntities { get; } = [];
         public List<object> RemovedEntities { get; } = [];
         public int BeginCount { get; private set; }
