@@ -225,6 +225,7 @@ public static class DependencyInjection
             BrewSessionBoilStepWriteRepository
         >();
         services.AddScoped<ISessionReminderWriteRepository, SessionReminderWriteRepository>();
+        services.AddScoped<IReminderReconciliationRepository, ReminderReconciliationRepository>();
         services.TryAddScoped<
             IBrewSessionUsageConfirmationContext,
             UnavailableBrewSessionUsageConfirmationContext
