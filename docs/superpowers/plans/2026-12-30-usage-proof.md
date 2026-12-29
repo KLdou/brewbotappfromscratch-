@@ -26,3 +26,15 @@ No production change, no database access. Verify current code, keep test helpers
   xUnit.MaxParallelThreads=0. Evidence under .artifacts/p2usageproof/ unique attempts.
   Report redacted commands, CPU, elapsed, exits/logs/TRX and tests_final. No staging
   or commit. STOP wins. Halt commands and writes before RESULT.
+
+## C1 — retain previous append-only checks
+Only BrewSessionUsageCorrectionEventTests.cs and new report
+docs/superpowers/reports/2026-12-30-usage-proof-c1-antigravity.md. Keep all prior files.
+Restore lost checks: both paths assert the original single recorded event kind,
+record operation ID and null metadata after recording. Preserve it through prior
+correction in rollback baseline. For committed Correct, Swap, Void assert exact
+counts 2/3/4 and all preceding immutable events preserved. Check swapSpy and voidSpy
+tentative event equals committed event, as for Correct. No other changes.
+Test-only assertions: style, Release solution build -m and focused
+FullyQualifiedName~BrewSessionUsageAutoRecalculationTests only using final gates
+-SkipFull with TRX under .artifacts/p2usageproofc1. No live DB.
