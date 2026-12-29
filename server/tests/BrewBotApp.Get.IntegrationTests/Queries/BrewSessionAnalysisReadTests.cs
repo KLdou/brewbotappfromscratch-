@@ -91,15 +91,60 @@ public sealed class BrewSessionAnalysisReadTests(PersistentGetFixture fixture)
         Assert.Equal(4.5m, lateUsage.ReferenceMoisturePercent);
         Assert.Equal(3.4m, lateUsage.ReferenceColorEbc);
 
-        // Verify live ForecastActualCompositionAsync provenance and exact AsIs equivalence (81.25% * 0.955 = 77.59375%)
+        // Verify live ForecastActualCompositionAsync on unchanged Saved Revision 5:
+        // zero/missing targets (TargetVolumeMl=0, TargetOgBrix=0, PlanEfficiencyPercent=0)
+        // must yield null predictions, explicit diagnostics, and no inaccurate reference provenance.
+        Assert.Equal(0m, source.TargetVolumeMl);
+        Assert.Equal(0m, source.TargetOgBrix);
+        Assert.Equal(0m, source.PlanEfficiencyPercent);
+
         var forecastRes = await queries.ForecastActualCompositionAsync(
             new BrewSessionActualForecastQuery(session1Id)
         );
         Assert.True(forecastRes.IsSuccess, $"Unexpected error: {forecastRes.Error}");
         var forecast = forecastRes.Value!;
+        Assert.Null(forecast.PredictedIntoFermenterMl);
+        Assert.Null(forecast.PredictedPostBoilMl);
+        Assert.Null(forecast.OgAtOriginalVolumeSg);
+        Assert.Null(forecast.OgAtOriginalVolumeBrix);
+        Assert.Null(forecast.PredictedColorEbc);
+        Assert.Contains("TargetVolumeNotPositive", forecast.Diagnostics);
+        Assert.Contains("SummaryVolumeUnavailable", forecast.Diagnostics);
+        Assert.DoesNotContain(
+            forecast.Assumptions,
+            a => a.Key == $"Extract:{SessionAnalysisFixtureIds.UsageNullCanonical}"
+        );
+        Assert.DoesNotContain(
+            forecast.Assumptions,
+            a => a.Key == $"Moisture:{SessionAnalysisFixtureIds.UsageNullCanonical}"
+        );
+        Assert.DoesNotContain(
+            forecast.Assumptions,
+            a => a.Key == $"Color:{SessionAnalysisFixtureIds.UsageNullCanonical}"
+        );
+
+        // Positive provenance and exact math check on real B projection:
+        // lateUsage alone with rev2 DryBasis 81.25% at 4.5% == 77.59375% AsIs (NOT rev1 78.5%).
+        // Seeded Saved Revision 5 has TargetVolumeMl=0/TargetOgBrix=0/EfficiencyPercent=0, so supply positive
+        // target inputs on the probe copy to verify applied provenance, zero color, volume, and OG.
+        var calc = new BrewRecipeAndBatchCalculator();
+        var lateOnlySource = source with
+        {
+            TargetVolumeMl = 25000m,
+            TargetVolumeBasis = "IntoFermenter",
+            TargetOgBrix = 12.5m,
+            PlanEfficiencyPercent = 75m,
+            PlanEfficiencyBasis = "IntoFermenter",
+            Usages = [lateUsage],
+        };
+        var lateOnlyForecast = BrewSessionActualForecastCalculator.Compute(
+            lateOnlySource,
+            new BrewSessionActualForecastQuery(session1Id, PreBoilVolumeMl: 25000m),
+            calc
+        );
 
         var extractAssumption = Assert.Single(
-            forecast.Assumptions,
+            lateOnlyForecast.Assumptions,
             a => a.Key == $"Extract:{SessionAnalysisFixtureIds.UsageNullCanonical}"
         );
         Assert.Equal("CanonicalReference", extractAssumption.Source);
@@ -117,7 +162,7 @@ public sealed class BrewSessionAnalysisReadTests(PersistentGetFixture fixture)
         Assert.Contains("ReferenceRevision=2", extractAssumption.Notes, StringComparison.Ordinal);
 
         var moistureAssumption = Assert.Single(
-            forecast.Assumptions,
+            lateOnlyForecast.Assumptions,
             a => a.Key == $"Moisture:{SessionAnalysisFixtureIds.UsageNullCanonical}"
         );
         Assert.Equal("CanonicalReference", moistureAssumption.Source);
@@ -136,28 +181,10 @@ public sealed class BrewSessionAnalysisReadTests(PersistentGetFixture fixture)
 
         // Known lot color 0 must NOT trigger reference color fallback
         Assert.DoesNotContain(
-            forecast.Assumptions,
+            lateOnlyForecast.Assumptions,
             a => a.Key == $"Color:{SessionAnalysisFixtureIds.UsageNullCanonical}"
         );
-
-        // Exact math check: lateUsage alone with rev2 DryBasis 81.25% at 4.5% == 77.59375% AsIs (NOT rev1 78.5%).
-        // Seeded Saved Revision 5 has TargetVolumeMl=0/TargetOgBrix=0/EfficiencyPercent=0, so supply positive
-        // target inputs on the probe copy to compare calculated volume, OG, and color.
-        var calc = new BrewRecipeAndBatchCalculator();
-        var lateOnlySource = source with
-        {
-            TargetVolumeMl = 25000m,
-            TargetVolumeBasis = "IntoFermenter",
-            TargetOgBrix = 12.5m,
-            PlanEfficiencyPercent = 75m,
-            PlanEfficiencyBasis = "IntoFermenter",
-            Usages = [lateUsage],
-        };
-        var lateOnlyForecast = BrewSessionActualForecastCalculator.Compute(
-            lateOnlySource,
-            new BrewSessionActualForecastQuery(session1Id, PreBoilVolumeMl: 25000m),
-            calc
-        );
+        Assert.Equal(0m, lateOnlyForecast.PredictedColorEbc);
         var expectedAsIs = 81.25m * (1m - 4.5m / 100m);
         Assert.Equal(77.59375m, expectedAsIs);
         var asIsForecast = BrewSessionActualForecastCalculator.Compute(

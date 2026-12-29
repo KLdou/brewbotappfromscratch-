@@ -148,6 +148,11 @@ public sealed class PersistentGetFixture : IAsyncLifetime
             BrewSessionBoilStepWriteRepository
         >();
         services.AddScoped<ISessionReminderReadRepository, ReminderReadRepository>();
+        services.AddScoped<ISessionReminderWriteRepository, SessionReminderWriteRepository>();
+        services.AddScoped<
+            IReminderAcknowledgementWriteRepository,
+            ReminderAcknowledgementWriteRepository
+        >();
         services.AddScoped<IBrewSessionUsageWriteRepository, BrewSessionUsageWriteRepository>();
         services.AddScoped<IBrewSessionAnalysisReadRepository, BrewSessionAnalysisReadRepository>();
         services.AddScoped<
