@@ -32,6 +32,16 @@ public sealed class ReminderScheduleTests
             actualEndAt
         );
 
+    private static readonly DateTimeOffset defaultStartedAt = new(
+        2026,
+        12,
+        29,
+        9,
+        30,
+        0,
+        TimeSpan.Zero
+    );
+
     private static ReminderSchedule.SessionInput Input(
         IReadOnlyList<BrewSessionStepScheduler.StepScheduleNode> steps,
         string sessionStatus = "Brewing",
@@ -39,7 +49,11 @@ public sealed class ReminderScheduleTests
         bool globalEnabled = true,
         bool sessionEnabled = true,
         int repeatSeconds = 300,
-        Guid? mashInStepId = null
+        Guid? mashInStepId = null,
+        DateTimeOffset? startedAt = null,
+        Guid? boilStepId = null,
+        Guid? gravityCheckStepId = null,
+        Guid? mashOutStepId = null
     ) =>
         new(
             userId,
@@ -50,8 +64,12 @@ public sealed class ReminderScheduleTests
             globalEnabled,
             sessionEnabled,
             repeatSeconds,
+            startedAt ?? defaultStartedAt,
             mashInStepId,
-            steps
+            steps,
+            boilStepId,
+            gravityCheckStepId,
+            mashOutStepId
         );
 
     [Fact]
@@ -71,7 +89,9 @@ public sealed class ReminderScheduleTests
         foreach (var activeStatus in new[] { "Brewing", "Fermenting", "Packaging" })
         {
             var res = ReminderSchedule.ForSession(Input([activeStep], sessionStatus: activeStatus));
-            Assert.Single(res);
+            Assert.Equal(2, res.Count);
+            Assert.Single(res, c => c.Kind == ReminderSchedule.KindWaterSalts);
+            Assert.Single(res, c => c.Kind == ReminderSchedule.KindStepDue);
         }
     }
 
@@ -122,7 +142,7 @@ public sealed class ReminderScheduleTests
         var actualPlus3 = new DateTimeOffset(2026, 12, 29, 9, 59, 0, TimeSpan.FromHours(3));
         var expectedPhUtc = new DateTimeOffset(2026, 12, 29, 7, 14, 0, TimeSpan.Zero);
 
-        // 1. Explicit MashIn step (Active) with duration 2400 s -> emits BOTH MashPh (07:14Z) and StepDue (07:39Z).
+        // 1. Explicit MashIn step (Active) with duration 2400 s -> emits WaterSalts, MashPh (07:14Z), and StepDue (07:39Z).
         var activeMash = Step(
             mashStepId,
             0,
@@ -131,7 +151,8 @@ public sealed class ReminderScheduleTests
             actualStartAt: actualPlus3
         );
         var activeRes = ReminderSchedule.ForSession(Input([activeMash], mashInStepId: mashStepId));
-        Assert.Equal(2, activeRes.Count);
+        Assert.Equal(3, activeRes.Count);
+        Assert.Single(activeRes, c => c.Kind == ReminderSchedule.KindWaterSalts);
         var phCandidate = Assert.Single(activeRes, c => c.Kind == ReminderSchedule.KindMashPh);
         var dueCandidate = Assert.Single(activeRes, c => c.Kind == ReminderSchedule.KindStepDue);
         Assert.Equal(expectedPhUtc, phCandidate.PlannedAtUtc);
@@ -145,7 +166,7 @@ public sealed class ReminderScheduleTests
         );
         Assert.NotEqual(phCandidate.DeduplicationKey, dueCandidate.DeduplicationKey);
 
-        // 2. Completing grain addition keeps MashPh (no StepDue because step is Completed).
+        // 2. Completing grain addition keeps WaterSalts + MashPh (no StepDue because step is Completed).
         var completedMash = activeMash with
         {
             Status = "Completed",
@@ -154,8 +175,9 @@ public sealed class ReminderScheduleTests
         var completedRes = ReminderSchedule.ForSession(
             Input([completedMash], mashInStepId: mashStepId)
         );
-        var completedPh = Assert.Single(completedRes);
-        Assert.Equal(ReminderSchedule.KindMashPh, completedPh.Kind);
+        Assert.Equal(2, completedRes.Count);
+        Assert.Single(completedRes, c => c.Kind == ReminderSchedule.KindWaterSalts);
+        var completedPh = Assert.Single(completedRes, c => c.Kind == ReminderSchedule.KindMashPh);
         Assert.Equal(expectedPhUtc, completedPh.PlannedAtUtc);
         Assert.Equal(phCandidate.DeduplicationKey, completedPh.DeduplicationKey);
 
@@ -167,14 +189,19 @@ public sealed class ReminderScheduleTests
         var correctedRes = ReminderSchedule.ForSession(
             Input([correctedMash], mashInStepId: mashStepId)
         );
-        var correctedPh = Assert.Single(correctedRes);
+        Assert.Equal(2, correctedRes.Count);
+        var correctedPh = Assert.Single(correctedRes, c => c.Kind == ReminderSchedule.KindMashPh);
         Assert.Equal(expectedPhUtc.AddMinutes(2), correctedPh.PlannedAtUtc);
         Assert.Equal(phCandidate.DeduplicationKey, correctedPh.DeduplicationKey);
 
-        // 4. Absent selection, missing actual start, or skipped/cancelled mash step -> NO phantom MashPh.
-        Assert.Empty(ReminderSchedule.ForSession(Input([completedMash], mashInStepId: null)));
-        Assert.Empty(
-            ReminderSchedule.ForSession(Input([completedMash], mashInStepId: otherStepId))
+        // 4. Absent selection, missing actual start, or skipped/cancelled mash step -> NO phantom MashPh (only WaterSalts).
+        Assert.DoesNotContain(
+            ReminderSchedule.ForSession(Input([completedMash], mashInStepId: null)),
+            c => c.Kind == ReminderSchedule.KindMashPh
+        );
+        Assert.DoesNotContain(
+            ReminderSchedule.ForSession(Input([completedMash], mashInStepId: otherStepId)),
+            c => c.Kind == ReminderSchedule.KindMashPh
         );
         var pendingWithEstimate = Step(
             mashStepId,
@@ -183,18 +210,21 @@ public sealed class ReminderScheduleTests
             plannedDurationSeconds: 2400,
             estimatedStartAt: actualPlus3
         );
-        Assert.Empty(
-            ReminderSchedule.ForSession(Input([pendingWithEstimate], mashInStepId: mashStepId))
+        Assert.DoesNotContain(
+            ReminderSchedule.ForSession(Input([pendingWithEstimate], mashInStepId: mashStepId)),
+            c => c.Kind == ReminderSchedule.KindMashPh
         );
-        Assert.Empty(
+        Assert.DoesNotContain(
             ReminderSchedule.ForSession(
                 Input([completedMash with { Status = "Cancelled" }], mashInStepId: mashStepId)
-            )
+            ),
+            c => c.Kind == ReminderSchedule.KindMashPh
         );
-        Assert.Empty(
+        Assert.DoesNotContain(
             ReminderSchedule.ForSession(
                 Input([completedMash with { Status = "Skipped" }], mashInStepId: mashStepId)
-            )
+            ),
+            c => c.Kind == ReminderSchedule.KindMashPh
         );
     }
 
@@ -230,8 +260,9 @@ public sealed class ReminderScheduleTests
         );
 
         var res = ReminderSchedule.ForSession(Input([heatCompleted, restActive]));
-        var restDue = Assert.Single(res);
-        Assert.Equal(ReminderSchedule.KindStepDue, restDue.Kind);
+        Assert.Equal(2, res.Count);
+        Assert.Single(res, c => c.Kind == ReminderSchedule.KindWaterSalts);
+        var restDue = Assert.Single(res, c => c.Kind == ReminderSchedule.KindStepDue);
         Assert.Equal(restStepId, restDue.StepId);
         Assert.Equal(reportTime.AddMinutes(19), restDue.PlannedAtUtc); // 10:24Z
         Assert.Equal(1200, restDue.DelaySeconds);
@@ -245,18 +276,23 @@ public sealed class ReminderScheduleTests
             estimatedEndAt: reportTime.AddMinutes(25),
             actualStartAt: targetReached
         );
-        var fallbackDue = Assert.Single(ReminderSchedule.ForSession(Input([fallbackStep])));
+        var fallbackDue = Assert.Single(
+            ReminderSchedule.ForSession(Input([fallbackStep])),
+            c => c.Kind == ReminderSchedule.KindStepDue
+        );
         Assert.Equal(reportTime.AddMinutes(25), fallbackDue.PlannedAtUtc);
         Assert.Null(fallbackDue.DelaySeconds);
 
-        // Active step without actual start OR with actual end -> no StepDue.
-        Assert.Empty(
-            ReminderSchedule.ForSession(Input([restActive with { ActualStartAt = null }]))
+        // Active step without actual start OR with actual end -> no StepDue (only WaterSalts).
+        Assert.DoesNotContain(
+            ReminderSchedule.ForSession(Input([restActive with { ActualStartAt = null }])),
+            c => c.Kind == ReminderSchedule.KindStepDue
         );
-        Assert.Empty(
+        Assert.DoesNotContain(
             ReminderSchedule.ForSession(
                 Input([restActive with { ActualEndAt = targetReached.AddMinutes(5) }])
-            )
+            ),
+            c => c.Kind == ReminderSchedule.KindStepDue
         );
 
         // Zero duration (0 s) is valid and distinct from timestamp overflow (no invented event).
@@ -267,7 +303,10 @@ public sealed class ReminderScheduleTests
             plannedDurationSeconds: 0,
             actualStartAt: targetReached
         );
-        var zeroDue = Assert.Single(ReminderSchedule.ForSession(Input([zeroDurationStep])));
+        var zeroDue = Assert.Single(
+            ReminderSchedule.ForSession(Input([zeroDurationStep])),
+            c => c.Kind == ReminderSchedule.KindStepDue
+        );
         Assert.Equal(targetReached, zeroDue.PlannedAtUtc);
         Assert.Equal(0, zeroDue.DelaySeconds);
 
@@ -278,7 +317,13 @@ public sealed class ReminderScheduleTests
             plannedDurationSeconds: 3600,
             actualStartAt: DateTimeOffset.MaxValue.AddSeconds(-10)
         );
-        Assert.Empty(ReminderSchedule.ForSession(Input([overflowStep])));
-        Assert.Empty(ReminderSchedule.ForSession(Input([overflowStep], mashInStepId: restStepId)));
+        Assert.DoesNotContain(
+            ReminderSchedule.ForSession(Input([overflowStep])),
+            c => c.Kind == ReminderSchedule.KindStepDue
+        );
+        Assert.DoesNotContain(
+            ReminderSchedule.ForSession(Input([overflowStep], mashInStepId: restStepId)),
+            c => c.Kind is ReminderSchedule.KindStepDue or ReminderSchedule.KindMashPh
+        );
     }
 }

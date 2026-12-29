@@ -7,7 +7,13 @@ public static class ReminderSchedule
 {
     public const string KindStepDue = "StepDue";
     public const string KindMashPh = "MashPh";
+    public const string KindWaterSalts = "WaterSalts";
+    public const string KindBoilGravity = "BoilGravity";
+    public const string KindFinalWortGravity = "FinalWortGravity";
+    public const string KindIodineTest = "IodineTest";
+    public const string KindPlanOverdue = "PlanOverdue";
     public const int MashPhDelaySeconds = 900;
+    public const int IodineTestLeadSeconds = 600;
 
     public sealed record SessionInput(
         Guid UserId,
@@ -18,15 +24,19 @@ public static class ReminderSchedule
         bool GlobalRemindersEnabled,
         bool SessionRemindersEnabled,
         int RepeatSeconds,
+        DateTimeOffset StartedAt,
         Guid? MashInStepId,
-        IReadOnlyList<BrewSessionStepScheduler.StepScheduleNode> Steps
+        IReadOnlyList<BrewSessionStepScheduler.StepScheduleNode> Steps,
+        Guid? BoilStepId = null,
+        Guid? GravityCheckStepId = null,
+        Guid? MashOutStepId = null
     );
 
     public sealed record Candidate(
         Guid UserId,
         Guid BrewPlanId,
-        Guid BrewSessionId,
-        Guid StepId,
+        Guid? BrewSessionId,
+        Guid? StepId,
         string Kind,
         string DeduplicationKey,
         DateTimeOffset PlannedAtUtc,
@@ -58,6 +68,21 @@ public static class ReminderSchedule
         if (input.MashInStepId == Guid.Empty)
         {
             throw new ArgumentException("MashInStepId must not be empty.", nameof(input));
+        }
+
+        if (input.BoilStepId == Guid.Empty)
+        {
+            throw new ArgumentException("BoilStepId must not be empty.", nameof(input));
+        }
+
+        if (input.GravityCheckStepId == Guid.Empty)
+        {
+            throw new ArgumentException("GravityCheckStepId must not be empty.", nameof(input));
+        }
+
+        if (input.MashOutStepId == Guid.Empty)
+        {
+            throw new ArgumentException("MashOutStepId must not be empty.", nameof(input));
         }
 
         var seenStepIds = new HashSet<Guid>();
@@ -101,6 +126,22 @@ public static class ReminderSchedule
         }
 
         var candidates = new List<Candidate>();
+        var startedAtUtc = BrewSessionValidation.NormalizeUtcToMicroseconds(input.StartedAt);
+        candidates.Add(
+            new Candidate(
+                input.UserId,
+                input.BrewPlanId,
+                input.BrewSessionId,
+                StepId: null,
+                KindWaterSalts,
+                FormatSessionLogicalKey(KindWaterSalts, input.BrewSessionId),
+                startedAtUtc,
+                startedAtUtc,
+                DelaySeconds: null,
+                input.RepeatSeconds
+            )
+        );
+
         foreach (var step in input.Steps)
         {
             if (
@@ -111,14 +152,15 @@ public static class ReminderSchedule
                 continue;
             }
 
+            var isActiveOrCompleted =
+                string.Equals(step.Status, "Active", StringComparison.Ordinal)
+                || string.Equals(step.Status, "Completed", StringComparison.Ordinal);
+
             if (
                 input.MashInStepId.HasValue
                 && step.StepId == input.MashInStepId.Value
                 && step.ActualStartAt.HasValue
-                && (
-                    string.Equals(step.Status, "Active", StringComparison.Ordinal)
-                    || string.Equals(step.Status, "Completed", StringComparison.Ordinal)
-                )
+                && isActiveOrCompleted
             )
             {
                 var basisUtc = BrewSessionValidation.NormalizeUtcToMicroseconds(
@@ -141,6 +183,93 @@ public static class ReminderSchedule
                             mashPhAtUtc.Value,
                             basisUtc,
                             MashPhDelaySeconds,
+                            input.RepeatSeconds
+                        )
+                    );
+                }
+            }
+
+            if (
+                input.BoilStepId.HasValue
+                && step.StepId == input.BoilStepId.Value
+                && step.ActualStartAt.HasValue
+                && isActiveOrCompleted
+            )
+            {
+                var basisUtc = BrewSessionValidation.NormalizeUtcToMicroseconds(
+                    step.ActualStartAt.Value
+                );
+                candidates.Add(
+                    new Candidate(
+                        input.UserId,
+                        input.BrewPlanId,
+                        input.BrewSessionId,
+                        step.StepId,
+                        KindBoilGravity,
+                        FormatLogicalKey(KindBoilGravity, input.BrewSessionId, step.StepId),
+                        basisUtc,
+                        basisUtc,
+                        DelaySeconds: null,
+                        input.RepeatSeconds
+                    )
+                );
+            }
+
+            if (
+                input.GravityCheckStepId.HasValue
+                && step.StepId == input.GravityCheckStepId.Value
+                && string.Equals(step.Status, "Completed", StringComparison.Ordinal)
+                && step.ActualEndAt.HasValue
+            )
+            {
+                var endedAtUtc = BrewSessionValidation.NormalizeUtcToMicroseconds(
+                    step.ActualEndAt.Value
+                );
+                candidates.Add(
+                    new Candidate(
+                        input.UserId,
+                        input.BrewPlanId,
+                        input.BrewSessionId,
+                        step.StepId,
+                        KindFinalWortGravity,
+                        FormatLogicalKey(KindFinalWortGravity, input.BrewSessionId, step.StepId),
+                        endedAtUtc,
+                        BasisActualStartAtUtc: null,
+                        DelaySeconds: null,
+                        input.RepeatSeconds
+                    )
+                );
+            }
+
+            if (
+                input.MashOutStepId.HasValue
+                && step.StepId == input.MashOutStepId.Value
+                && string.Equals(step.Status, "Pending", StringComparison.Ordinal)
+                && !step.ActualStartAt.HasValue
+                && !step.ActualEndAt.HasValue
+                && step.EstimatedStartAt.HasValue
+            )
+            {
+                var estStartUtc = BrewSessionValidation.NormalizeUtcToMicroseconds(
+                    step.EstimatedStartAt.Value
+                );
+                var iodineAtUtc = BrewSessionValidation.AddSecondsOrNull(
+                    estStartUtc,
+                    -IodineTestLeadSeconds
+                );
+                if (iodineAtUtc.HasValue)
+                {
+                    candidates.Add(
+                        new Candidate(
+                            input.UserId,
+                            input.BrewPlanId,
+                            input.BrewSessionId,
+                            step.StepId,
+                            KindIodineTest,
+                            FormatLogicalKey(KindIodineTest, input.BrewSessionId, step.StepId),
+                            iodineAtUtc.Value,
+                            BasisActualStartAtUtc: null,
+                            DelaySeconds: null,
                             input.RepeatSeconds
                         )
                     );
@@ -214,6 +343,9 @@ public static class ReminderSchedule
         string.Equals(status, "Brewing", StringComparison.Ordinal)
         || string.Equals(status, "Fermenting", StringComparison.Ordinal)
         || string.Equals(status, "Packaging", StringComparison.Ordinal);
+
+    private static string FormatSessionLogicalKey(string kind, Guid sessionId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{kind}:{sessionId:D}");
 
     private static string FormatLogicalKey(string kind, Guid sessionId, Guid stepId) =>
         string.Create(CultureInfo.InvariantCulture, $"{kind}:{sessionId:D}:{stepId:D}");
