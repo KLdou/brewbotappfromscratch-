@@ -233,6 +233,8 @@ public static class DependencyInjection
         >();
         services.AddScoped<IReminderReconciliationRepository, ReminderReconciliationRepository>();
         services.AddScoped<IReminderDispatchRepository, ReminderDispatchRepository>();
+        services.AddScoped<IReminderSendRepository, ReminderSendRepository>();
+        services.AddScoped<IReminderSendService, ReminderSendService>();
         services.AddScoped<ISessionReminderReadRepository, ReminderReadRepository>();
         services.TryAddScoped<
             IBrewSessionUsageConfirmationContext,

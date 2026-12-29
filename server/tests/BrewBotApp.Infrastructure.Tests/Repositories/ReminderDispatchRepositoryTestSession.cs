@@ -19,9 +19,13 @@ internal sealed class ReminderDispatchRepositoryTestSession : IUnitOfWorkSession
     internal sealed record DeliverySnapshot(
         Guid Id,
         string Status,
+        DateTimeOffset NotBefore,
+        DateTimeOffset? SentAt,
+        long? TelegramMessageId,
         Guid? LeaseOwner,
         DateTimeOffset? LeaseUntil,
         int Attempts,
+        string? ErrorCode,
         DateTimeOffset UpdatedAt,
         long ConcurrencyVersion
     );
@@ -221,9 +225,13 @@ internal sealed class ReminderDispatchRepositoryTestSession : IUnitOfWorkSession
                     priorDeliveries.TryGetValue(row.Id, out var prev)
                     && (
                         row.Status != prev.Status
+                        || row.NotBefore != prev.NotBefore
+                        || row.SentAt != prev.SentAt
+                        || row.TelegramMessageId != prev.TelegramMessageId
                         || row.LeaseOwner != prev.LeaseOwner
                         || row.LeaseUntil != prev.LeaseUntil
                         || row.Attempts != prev.Attempts
+                        || row.ErrorCode != prev.ErrorCode
                         || row.UpdatedAt != prev.UpdatedAt
                     )
                 )
@@ -289,9 +297,13 @@ internal sealed class ReminderDispatchRepositoryTestSession : IUnitOfWorkSession
                 .. this.Deliveries.Select(d => new DeliverySnapshot(
                     d.Id,
                     d.Status,
+                    d.NotBefore,
+                    d.SentAt,
+                    d.TelegramMessageId,
                     d.LeaseOwner,
                     d.LeaseUntil,
                     d.Attempts,
+                    d.ErrorCode,
                     d.UpdatedAt,
                     d.ConcurrencyVersion
                 )),
@@ -323,9 +335,13 @@ internal sealed class ReminderDispatchRepositoryTestSession : IUnitOfWorkSession
             if (deliveryById.TryGetValue(row.Id, out var state))
             {
                 row.Status = state.Status;
+                row.NotBefore = state.NotBefore;
+                row.SentAt = state.SentAt;
+                row.TelegramMessageId = state.TelegramMessageId;
                 row.LeaseOwner = state.LeaseOwner;
                 row.LeaseUntil = state.LeaseUntil;
                 row.Attempts = state.Attempts;
+                row.ErrorCode = state.ErrorCode;
                 row.UpdatedAt = state.UpdatedAt;
                 row.ConcurrencyVersion = state.ConcurrencyVersion;
             }
