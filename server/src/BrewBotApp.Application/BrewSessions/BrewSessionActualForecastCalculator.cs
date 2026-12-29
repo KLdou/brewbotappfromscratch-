@@ -137,10 +137,11 @@ public static class BrewSessionActualForecastCalculator
         foreach (var usage in source.Usages)
         {
             actualUsageIds.Add(usage.UsageId);
+            var effectiveKind = ResolveEffectiveFermentableKind(usage);
             if (
-                string.Equals(usage.IngredientKind, "Malt", StringComparison.Ordinal)
+                string.Equals(effectiveKind, "Malt", StringComparison.Ordinal)
                 || (
-                    string.Equals(usage.IngredientKind, "Adjunct", StringComparison.Ordinal)
+                    string.Equals(effectiveKind, "Adjunct", StringComparison.Ordinal)
                     && (usage.ExtractPercent.HasValue || usage.ReferenceExtractPercent.HasValue)
                 )
             )
@@ -271,7 +272,7 @@ public static class BrewSessionActualForecastCalculator
                         moisture,
                         color,
                         AffectedByMashEfficiency: string.Equals(
-                            usage.IngredientKind,
+                            effectiveKind,
                             "Malt",
                             StringComparison.Ordinal
                         ) || string.Equals(usage.PlanStage, "Mash", StringComparison.Ordinal)
@@ -1369,5 +1370,34 @@ public static class BrewSessionActualForecastCalculator
             usage.PlannedTotalBoilDurationSeconds
         );
         return resolved is >= 0 ? resolved : null;
+    }
+
+    private static string? ResolveEffectiveFermentableKind(BrewSessionForecastUsageInput usage)
+    {
+        if (usage.IngredientKind is not null)
+        {
+            return usage.IngredientKind;
+        }
+
+        if (
+            usage.CurrentCanonicalIngredientId.HasValue
+            && (
+                string.Equals(
+                    usage.CurrentCanonicalIngredientKind,
+                    "Malt",
+                    StringComparison.Ordinal
+                )
+                || string.Equals(
+                    usage.CurrentCanonicalIngredientKind,
+                    "Adjunct",
+                    StringComparison.Ordinal
+                )
+            )
+        )
+        {
+            return usage.CurrentCanonicalIngredientKind;
+        }
+
+        return null;
     }
 }

@@ -27,7 +27,8 @@ public sealed record BrewSessionForecastUsageInput(
     Guid? CurrentCanonicalIngredientId = null,
     Guid? ReferenceId = null,
     int? ReferenceRevisionNumber = null,
-    decimal? ReferenceMoisturePercent = null
+    decimal? ReferenceMoisturePercent = null,
+    string? CurrentCanonicalIngredientKind = null
 );
 
 public sealed record BrewSessionForecastSourceContext(

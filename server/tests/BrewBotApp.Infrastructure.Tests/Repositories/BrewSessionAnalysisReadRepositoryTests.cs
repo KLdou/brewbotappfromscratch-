@@ -3122,6 +3122,701 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
         Assert.Contains("effective_from", sqlRefs, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task LoadForecastSourceAsync_recovers_missing_fermentable_kind_from_current_canonical_mapping_through_real_calculator()
+    {
+        var canonicalBMalt = Guid.Parse("bbbbbbbb-6810-0000-0000-000000000001");
+        var refBMalt = Guid.Parse("bbbbbbbb-6810-0000-0000-000000000002");
+        var controlSessionId = Guid.Parse("20000000-6810-0000-0000-000000000001");
+        var ownLotSessionId = Guid.Parse("20000000-6810-0000-0000-000000000002");
+        var opId = Guid.NewGuid();
+        var uMissingKind = Guid.NewGuid();
+        var rMissingKind = Guid.NewGuid();
+        var uControlMalt = Guid.NewGuid();
+        var rControlMalt = Guid.NewGuid();
+        var uOwnLot = Guid.NewGuid();
+        var rOwnLot = Guid.NewGuid();
+
+        var innerUow = new RepositoryTestUnitOfWork();
+        var uow = new CountingUnitOfWork(innerUow);
+
+        innerUow.RegisterTable([
+            new BrewSessionRow
+            {
+                Id = sessionId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                Status = "Brewing",
+                StartedAt = t0,
+                ConcurrencyVersion = 1L,
+            },
+            new BrewSessionRow
+            {
+                Id = controlSessionId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                Status = "Brewing",
+                StartedAt = t0,
+                ConcurrencyVersion = 1L,
+            },
+            new BrewSessionRow
+            {
+                Id = ownLotSessionId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                Status = "Brewing",
+                StartedAt = t0,
+                ConcurrencyVersion = 1L,
+            },
+        ]);
+        innerUow.RegisterTable([
+            new BrewPlanRevisionRow
+            {
+                Id = revId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                RevisionNumber = 1,
+                NameSnapshot = "20L Missing Kind Plan",
+                TargetVolumeMl = 20000m,
+                TargetVolumeBasis = "IntoFermenter",
+                TargetOgBrix = 12.0m,
+                EfficiencyPercent = 75m,
+                EfficiencyBasis = "IntoFermenter",
+            },
+        ]);
+        innerUow.RegisterTable(Array.Empty<BrewPlanIngredientRow>());
+        innerUow.RegisterTable(Array.Empty<BrewPlanStepRow>());
+        innerUow.RegisterTable(Array.Empty<BrewMeasurementSelectionRow>());
+        innerUow.RegisterTable(Array.Empty<BrewMeasurementRow>());
+        innerUow.RegisterTable(Array.Empty<MeasurementRevisionRow>());
+        innerUow.RegisterTable([
+            new CanonicalIngredientRow
+            {
+                Id = canonicalBMalt,
+                CanonicalKey = "pilsner-malt-b",
+                Kind = "Malt",
+                Name = "Pilsner Malt B",
+                Aliases = [],
+                IsActive = true,
+                DefaultStockMode = "Tracked",
+            },
+        ]);
+        innerUow.RegisterTable([
+            new IngredientReferenceRow
+            {
+                Id = refBMalt,
+                CanonicalIngredientId = canonicalBMalt,
+                RevisionNumber = 2,
+                EffectiveFrom = t0,
+                ExtractPercent = 80m,
+                ExtractBasis = "AsIs",
+                ColorEbc = 4.0m,
+            },
+        ]);
+        innerUow.RegisterTable([
+            new BrewIngredientUsageRow
+            {
+                Id = uMissingKind,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                CurrentRevisionId = rMissingKind,
+                CanonicalIngredientId = canonicalBMalt,
+                StockMode = "Tracked",
+                CreatedAt = t0,
+                UpdatedAt = t0,
+            },
+            new BrewIngredientUsageRow
+            {
+                Id = uControlMalt,
+                UserId = ownerId,
+                BrewSessionId = controlSessionId,
+                CurrentRevisionId = rControlMalt,
+                CanonicalIngredientId = canonicalBMalt,
+                StockMode = "Tracked",
+                CreatedAt = t0,
+                UpdatedAt = t0,
+            },
+            new BrewIngredientUsageRow
+            {
+                Id = uOwnLot,
+                UserId = ownerId,
+                BrewSessionId = ownLotSessionId,
+                CurrentRevisionId = rOwnLot,
+                CanonicalIngredientId = canonicalBMalt,
+                StockMode = "Tracked",
+                CreatedAt = t0,
+                UpdatedAt = t0,
+            },
+        ]);
+        innerUow.RegisterTable([
+            new BrewUsageRevisionRow
+            {
+                Id = rMissingKind,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                UsageId = uMissingKind,
+                RevisionNumber = 1,
+                OperationId = opId,
+                OriginalName = "Late Mapped Unknown Kind Grain",
+                CanonicalAtUseId = null,
+                IngredientKind = null,
+                Amount = 4000m,
+                Unit = "g",
+                OccurredAt = t0.AddMinutes(1),
+                CreatedAt = t0.AddMinutes(1),
+            },
+            new BrewUsageRevisionRow
+            {
+                Id = rControlMalt,
+                UserId = ownerId,
+                BrewSessionId = controlSessionId,
+                UsageId = uControlMalt,
+                RevisionNumber = 1,
+                OperationId = opId,
+                OriginalName = "Known Malt Control",
+                CanonicalAtUseId = null,
+                IngredientKind = "Malt",
+                Amount = 4000m,
+                Unit = "g",
+                OccurredAt = t0.AddMinutes(1),
+                CreatedAt = t0.AddMinutes(1),
+            },
+            new BrewUsageRevisionRow
+            {
+                Id = rOwnLot,
+                UserId = ownerId,
+                BrewSessionId = ownLotSessionId,
+                UsageId = uOwnLot,
+                RevisionNumber = 1,
+                OperationId = opId,
+                OriginalName = "Late Mapped Own Lot Grain",
+                CanonicalAtUseId = null,
+                IngredientKind = null,
+                Amount = 4000m,
+                Unit = "g",
+                ExtractPercent = 80m,
+                ExtractBasis = "AsIs",
+                ColorEbc = 0m,
+                OccurredAt = t0.AddMinutes(1),
+                CreatedAt = t0.AddMinutes(1),
+            },
+        ]);
+
+        var repo = new BrewSessionAnalysisReadRepository(uow);
+        var calc = new BrewRecipeAndBatchCalculator();
+
+        var recoveredRes = await repo.LoadForecastSourceAsync(ownerId, sessionId, false);
+        Assert.True(recoveredRes.IsSuccess);
+        Assert.Equal(0, uow.WriteCount);
+
+        var recoveredUsage = Assert.Single(recoveredRes.Value!.Usages);
+        Assert.Null(recoveredUsage.IngredientKind);
+        Assert.Null(recoveredUsage.CanonicalAtUseId);
+        Assert.Equal(canonicalBMalt, recoveredUsage.CurrentCanonicalIngredientId);
+        Assert.Equal("Malt", recoveredUsage.CurrentCanonicalIngredientKind);
+        Assert.Equal(1, uow.CanonicalIngredientQueryCount);
+        Assert.Equal(refBMalt, recoveredUsage.ReferenceId);
+        Assert.Equal(2, recoveredUsage.ReferenceRevisionNumber);
+        Assert.Equal(80m, recoveredUsage.ReferenceExtractPercent);
+        Assert.Equal("AsIs", recoveredUsage.ReferenceExtractBasis);
+        Assert.Equal(4.0m, recoveredUsage.ReferenceColorEbc);
+
+        var recoveredForecast = BrewSessionActualForecastCalculator.Compute(
+            recoveredRes.Value,
+            new BrewSessionActualForecastQuery(sessionId),
+            calc
+        );
+
+        uow.ResetCanonicalIngredientQueryCount();
+        var controlRes = await repo.LoadForecastSourceAsync(ownerId, controlSessionId, false);
+        Assert.True(controlRes.IsSuccess);
+        Assert.Equal(0, uow.CanonicalIngredientQueryCount);
+        Assert.Null(Assert.Single(controlRes.Value!.Usages).CurrentCanonicalIngredientKind);
+        var controlForecast = BrewSessionActualForecastCalculator.Compute(
+            controlRes.Value!,
+            new BrewSessionActualForecastQuery(controlSessionId),
+            calc
+        );
+
+        // Independent numeric oracle: 4000g @ 80% AsIs, 75% IntoFermenter eff, 20000ml -> 1.04616 SG / 11.472 Brix
+        Assert.Equal(1, recoveredForecast.FermentableUsageCount);
+        Assert.Equal(1.04616m, recoveredForecast.OgAtOriginalVolumeSg);
+        Assert.Equal(11.472m, recoveredForecast.OgAtOriginalVolumeBrix);
+        Assert.Equal(controlForecast.OgAtOriginalVolumeSg, recoveredForecast.OgAtOriginalVolumeSg);
+        Assert.Equal(
+            controlForecast.OgAtOriginalVolumeBrix,
+            recoveredForecast.OgAtOriginalVolumeBrix
+        );
+        Assert.Equal(
+            controlForecast.PredictedIntoFermenterMl,
+            recoveredForecast.PredictedIntoFermenterMl
+        );
+        Assert.Equal(controlForecast.PredictedColorEbc, recoveredForecast.PredictedColorEbc);
+
+        var extractAssumption = Assert.Single(
+            recoveredForecast.Assumptions,
+            a => a.Key == $"Extract:{uMissingKind}"
+        );
+        Assert.Equal("CanonicalReference", extractAssumption.Source);
+        Assert.Contains($"CanonicalIngredientId={canonicalBMalt:D}", extractAssumption.Notes);
+        Assert.Contains($"ReferenceId={refBMalt:D}", extractAssumption.Notes);
+        Assert.Contains("ReferenceRevision=2", extractAssumption.Notes);
+
+        // Own lot extract + zero color preserved without reference query or fabricated provenance
+        uow.ResetReferenceQueryCount();
+        var ownLotRes = await repo.LoadForecastSourceAsync(ownerId, ownLotSessionId, false);
+        Assert.True(ownLotRes.IsSuccess);
+        Assert.Equal(0, uow.ReferenceQueryCount);
+        var ownLotForecast = BrewSessionActualForecastCalculator.Compute(
+            ownLotRes.Value!,
+            new BrewSessionActualForecastQuery(ownLotSessionId),
+            calc
+        );
+        Assert.Equal(1, ownLotForecast.FermentableUsageCount);
+        Assert.Equal(1.04616m, ownLotForecast.OgAtOriginalVolumeSg);
+        Assert.Equal(11.472m, ownLotForecast.OgAtOriginalVolumeBrix);
+        Assert.Equal(0m, ownLotForecast.PredictedColorEbc);
+        Assert.DoesNotContain(ownLotForecast.Assumptions, a => a.Source == "CanonicalReference");
+
+        // Verify EF SQL translation of batched canonical-kind projection query
+        var options = new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql("Host=localhost;Database=unused_sql_test;Username=u")
+            .Options;
+        await using var db = new BrewBotDbContext(options);
+        var sqlKinds = BrewSessionAnalysisReadRepository
+            .BuildCanonicalKindsQuery(db.Set<CanonicalIngredientRow>(), [canonicalBMalt])
+            .ToQueryString();
+        Assert.Contains("canonical_ingredient", sqlKinds, StringComparison.Ordinal);
+        Assert.Contains("kind", sqlKinds, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task LoadForecastSourceAsync_missing_kind_fallback_rejects_unmapped_nonfermentable_missing_canonical_conflict_and_foreign_leakage()
+    {
+        var canonicalAMalt = Guid.Parse("aaaaaaaa-6811-0000-0000-000000000001");
+        var canonicalBMalt = Guid.Parse("bbbbbbbb-6811-0000-0000-000000000002");
+        var canonicalBAdjunct = Guid.Parse("bbbbbbbb-6811-0000-0000-000000000003");
+        var canonicalHop = Guid.Parse("cccccccc-6811-0000-0000-000000000004");
+        var canonicalYeast = Guid.Parse("dddddddd-6811-0000-0000-000000000005");
+        var missingCanonicalB = Guid.Parse("eeeeeeee-6811-0000-0000-000000000006");
+        var adjunctSessionId = Guid.Parse("20000000-6811-0000-0000-000000000009");
+        var opId = Guid.NewGuid();
+
+        var uUnmappedWithAtUse = Guid.NewGuid();
+        var rUnmappedWithAtUse = Guid.NewGuid();
+        var uHopCanonical = Guid.NewGuid();
+        var rHopCanonical = Guid.NewGuid();
+        var uYeastCanonical = Guid.NewGuid();
+        var rYeastCanonical = Guid.NewGuid();
+        var uMissingB = Guid.NewGuid();
+        var rMissingB = Guid.NewGuid();
+        var uConflictingKind = Guid.NewGuid();
+        var rConflictingKind = Guid.NewGuid();
+        var uVoidMapped = Guid.NewGuid();
+        var rVoidMapped = Guid.NewGuid();
+        var uForeignOwner = Guid.NewGuid();
+        var rForeignOwner = Guid.NewGuid();
+        var uAdjunct = Guid.NewGuid();
+        var rAdjunct = Guid.NewGuid();
+
+        var innerUow = new RepositoryTestUnitOfWork();
+        var uow = new CountingUnitOfWork(innerUow);
+
+        innerUow.RegisterTable([
+            new BrewSessionRow
+            {
+                Id = sessionId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                Status = "Brewing",
+                StartedAt = t0,
+                ConcurrencyVersion = 1L,
+            },
+            new BrewSessionRow
+            {
+                Id = adjunctSessionId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = revId,
+                Status = "Brewing",
+                StartedAt = t0,
+                ConcurrencyVersion = 1L,
+            },
+        ]);
+        innerUow.RegisterTable([
+            new BrewPlanRevisionRow
+            {
+                Id = revId,
+                UserId = ownerId,
+                BrewPlanId = planId,
+                RevisionNumber = 1,
+                NameSnapshot = "Negative Controls Plan",
+                TargetVolumeMl = 20000m,
+                TargetVolumeBasis = "IntoFermenter",
+                TargetOgBrix = 12.0m,
+                EfficiencyPercent = 75m,
+                EfficiencyBasis = "IntoFermenter",
+            },
+        ]);
+        innerUow.RegisterTable(Array.Empty<BrewPlanIngredientRow>());
+        innerUow.RegisterTable(Array.Empty<BrewPlanStepRow>());
+        innerUow.RegisterTable(Array.Empty<BrewMeasurementSelectionRow>());
+        innerUow.RegisterTable(Array.Empty<BrewMeasurementRow>());
+        innerUow.RegisterTable(Array.Empty<MeasurementRevisionRow>());
+        innerUow.RegisterTable([
+            new CanonicalIngredientRow
+            {
+                Id = canonicalAMalt,
+                CanonicalKey = "malt-a",
+                Kind = "Malt",
+                Name = "Malt A",
+                Aliases = [],
+                IsActive = true,
+                DefaultStockMode = "Tracked",
+            },
+            new CanonicalIngredientRow
+            {
+                Id = canonicalBMalt,
+                CanonicalKey = "malt-b",
+                Kind = "Malt",
+                Name = "Malt B",
+                Aliases = [],
+                IsActive = true,
+                DefaultStockMode = "Tracked",
+            },
+            new CanonicalIngredientRow
+            {
+                Id = canonicalBAdjunct,
+                CanonicalKey = "sugar-b",
+                Kind = "Adjunct",
+                Name = "Brewing Sugar B",
+                Aliases = [],
+                IsActive = true,
+                DefaultStockMode = "Tracked",
+            },
+            new CanonicalIngredientRow
+            {
+                Id = canonicalHop,
+                CanonicalKey = "cascade-hop",
+                Kind = "Hop",
+                Name = "Cascade",
+                Aliases = [],
+                IsActive = true,
+                DefaultStockMode = "Tracked",
+            },
+            new CanonicalIngredientRow
+            {
+                Id = canonicalYeast,
+                CanonicalKey = "us-05",
+                Kind = "Yeast",
+                Name = "US-05",
+                Aliases = [],
+                IsActive = true,
+                DefaultStockMode = "Tracked",
+            },
+        ]);
+        innerUow.RegisterTable([
+            new IngredientReferenceRow
+            {
+                Id = Guid.NewGuid(),
+                CanonicalIngredientId = canonicalAMalt,
+                RevisionNumber = 1,
+                EffectiveFrom = t0,
+                ExtractPercent = 78m,
+                ExtractBasis = "AsIs",
+            },
+            new IngredientReferenceRow
+            {
+                Id = Guid.NewGuid(),
+                CanonicalIngredientId = canonicalBMalt,
+                RevisionNumber = 1,
+                EffectiveFrom = t0,
+                ExtractPercent = 80m,
+                ExtractBasis = "AsIs",
+            },
+            new IngredientReferenceRow
+            {
+                Id = Guid.NewGuid(),
+                CanonicalIngredientId = canonicalBAdjunct,
+                RevisionNumber = 1,
+                EffectiveFrom = t0,
+                ExtractPercent = 80m,
+                ExtractBasis = "AsIs",
+            },
+            new IngredientReferenceRow
+            {
+                Id = Guid.NewGuid(),
+                CanonicalIngredientId = missingCanonicalB,
+                RevisionNumber = 1,
+                EffectiveFrom = t0,
+                ExtractPercent = 82m,
+                ExtractBasis = "AsIs",
+            },
+        ]);
+        innerUow.RegisterTable([
+            new BrewIngredientUsageRow
+            {
+                Id = uUnmappedWithAtUse,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                CurrentRevisionId = rUnmappedWithAtUse,
+                CanonicalIngredientId = null,
+                StockMode = "Tracked",
+                CreatedAt = t0,
+                UpdatedAt = t0,
+            },
+            new BrewIngredientUsageRow
+            {
+                Id = uHopCanonical,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                CurrentRevisionId = rHopCanonical,
+                CanonicalIngredientId = canonicalHop,
+                StockMode = "Tracked",
+                CreatedAt = t0,
+                UpdatedAt = t0,
+            },
+            new BrewIngredientUsageRow
+            {
+                Id = uYeastCanonical,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                CurrentRevisionId = rYeastCanonical,
+                CanonicalIngredientId = canonicalYeast,
+                StockMode = "Tracked",
+                CreatedAt = t0,
+                UpdatedAt = t0,
+            },
+            new BrewIngredientUsageRow
+            {
+                Id = uMissingB,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                CurrentRevisionId = rMissingB,
+                CanonicalIngredientId = missingCanonicalB,
+                StockMode = "Tracked",
+                CreatedAt = t0,
+                UpdatedAt = t0,
+            },
+            new BrewIngredientUsageRow
+            {
+                Id = uConflictingKind,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                CurrentRevisionId = rConflictingKind,
+                CanonicalIngredientId = canonicalBMalt,
+                StockMode = "Tracked",
+                CreatedAt = t0,
+                UpdatedAt = t0,
+            },
+            new BrewIngredientUsageRow
+            {
+                Id = uVoidMapped,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                CurrentRevisionId = rVoidMapped,
+                CanonicalIngredientId = canonicalBMalt,
+                StockMode = "Tracked",
+                CreatedAt = t0,
+                UpdatedAt = t0,
+            },
+            new BrewIngredientUsageRow
+            {
+                Id = uForeignOwner,
+                UserId = otherOwnerId,
+                BrewSessionId = sessionId,
+                CurrentRevisionId = rForeignOwner,
+                CanonicalIngredientId = canonicalBMalt,
+                StockMode = "Tracked",
+                CreatedAt = t0,
+                UpdatedAt = t0,
+            },
+            new BrewIngredientUsageRow
+            {
+                Id = uAdjunct,
+                UserId = ownerId,
+                BrewSessionId = adjunctSessionId,
+                CurrentRevisionId = rAdjunct,
+                CanonicalIngredientId = canonicalBAdjunct,
+                StockMode = "Tracked",
+                CreatedAt = t0,
+                UpdatedAt = t0,
+            },
+        ]);
+        innerUow.RegisterTable([
+            new BrewUsageRevisionRow
+            {
+                Id = rUnmappedWithAtUse,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                UsageId = uUnmappedWithAtUse,
+                RevisionNumber = 1,
+                OperationId = opId,
+                OriginalName = "Pilsner Malt",
+                CanonicalAtUseId = canonicalAMalt,
+                IngredientKind = null,
+                Amount = 4000m,
+                Unit = "g",
+                OccurredAt = t0.AddMinutes(1),
+                CreatedAt = t0.AddMinutes(1),
+            },
+            new BrewUsageRevisionRow
+            {
+                Id = rHopCanonical,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                UsageId = uHopCanonical,
+                RevisionNumber = 1,
+                OperationId = opId,
+                OriginalName = "Late Mapped Hop",
+                CanonicalAtUseId = null,
+                IngredientKind = null,
+                Amount = 50m,
+                Unit = "g",
+                AlphaAcidPercent = 6.5m,
+                OccurredAt = t0.AddMinutes(2),
+                CreatedAt = t0.AddMinutes(2),
+            },
+            new BrewUsageRevisionRow
+            {
+                Id = rYeastCanonical,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                UsageId = uYeastCanonical,
+                RevisionNumber = 1,
+                OperationId = opId,
+                OriginalName = "Late Mapped Yeast",
+                CanonicalAtUseId = null,
+                IngredientKind = null,
+                Amount = 11m,
+                Unit = "g",
+                OccurredAt = t0.AddMinutes(3),
+                CreatedAt = t0.AddMinutes(3),
+            },
+            new BrewUsageRevisionRow
+            {
+                Id = rMissingB,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                UsageId = uMissingB,
+                RevisionNumber = 1,
+                OperationId = opId,
+                OriginalName = "Missing B",
+                CanonicalAtUseId = canonicalAMalt,
+                IngredientKind = null,
+                Amount = 4000m,
+                Unit = "g",
+                OccurredAt = t0.AddMinutes(4),
+                CreatedAt = t0.AddMinutes(4),
+            },
+            new BrewUsageRevisionRow
+            {
+                Id = rConflictingKind,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                UsageId = uConflictingKind,
+                RevisionNumber = 1,
+                OperationId = opId,
+                OriginalName = "Recorded Other Mapped To Malt",
+                CanonicalAtUseId = null,
+                IngredientKind = "Other",
+                Amount = 4000m,
+                Unit = "g",
+                OccurredAt = t0.AddMinutes(5),
+                CreatedAt = t0.AddMinutes(5),
+            },
+            new BrewUsageRevisionRow
+            {
+                Id = rVoidMapped,
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                UsageId = uVoidMapped,
+                RevisionNumber = 1,
+                OperationId = opId,
+                OriginalName = "Voided Malt",
+                CanonicalAtUseId = null,
+                IngredientKind = null,
+                Amount = 4000m,
+                Unit = "g",
+                IsVoid = true,
+                OccurredAt = t0.AddMinutes(6),
+                CreatedAt = t0.AddMinutes(6),
+            },
+            new BrewUsageRevisionRow
+            {
+                Id = rForeignOwner,
+                UserId = otherOwnerId,
+                BrewSessionId = sessionId,
+                UsageId = uForeignOwner,
+                RevisionNumber = 1,
+                OperationId = opId,
+                OriginalName = "Foreign Malt",
+                CanonicalAtUseId = null,
+                IngredientKind = null,
+                Amount = 4000m,
+                Unit = "g",
+                OccurredAt = t0.AddMinutes(7),
+                CreatedAt = t0.AddMinutes(7),
+            },
+            new BrewUsageRevisionRow
+            {
+                Id = rAdjunct,
+                UserId = ownerId,
+                BrewSessionId = adjunctSessionId,
+                UsageId = uAdjunct,
+                RevisionNumber = 1,
+                OperationId = opId,
+                OriginalName = "Late Mapped Sugar",
+                CanonicalAtUseId = null,
+                IngredientKind = null,
+                Amount = 4000m,
+                Unit = "g",
+                OccurredAt = t0.AddMinutes(1),
+                CreatedAt = t0.AddMinutes(1),
+            },
+        ]);
+
+        var repo = new BrewSessionAnalysisReadRepository(uow);
+        var calc = new BrewRecipeAndBatchCalculator();
+
+        var negRes = await repo.LoadForecastSourceAsync(ownerId, sessionId, false);
+        Assert.True(negRes.IsSuccess);
+        Assert.Equal(0, uow.ReferenceQueryCount);
+        Assert.Equal(0, uow.WriteCount);
+
+        var byId = negRes.Value!.Usages.ToDictionary(u => u.UsageId);
+        Assert.Equal(5, byId.Count);
+        Assert.False(byId.ContainsKey(uVoidMapped));
+        Assert.False(byId.ContainsKey(uForeignOwner));
+        Assert.All(byId.Values, u => Assert.Null(u.ReferenceId));
+        Assert.Equal("Other", byId[uConflictingKind].IngredientKind);
+
+        var negForecast = BrewSessionActualForecastCalculator.Compute(
+            negRes.Value,
+            new BrewSessionActualForecastQuery(sessionId),
+            calc
+        );
+        Assert.Equal(0, negForecast.FermentableUsageCount);
+        Assert.Equal(0, negForecast.HopUsageCount);
+        Assert.Null(negForecast.OgAtOriginalVolumeSg);
+
+        // Adjunct recovery without Mash stage is NOT scaled by 75% mash efficiency -> 1.06144 SG / 15.076 Brix
+        var adjunctRes = await repo.LoadForecastSourceAsync(ownerId, adjunctSessionId, false);
+        Assert.True(adjunctRes.IsSuccess);
+        var adjunctForecast = BrewSessionActualForecastCalculator.Compute(
+            adjunctRes.Value!,
+            new BrewSessionActualForecastQuery(adjunctSessionId),
+            calc
+        );
+        Assert.Equal(1, adjunctForecast.FermentableUsageCount);
+        Assert.Equal(1.06144m, adjunctForecast.OgAtOriginalVolumeSg);
+        Assert.Equal(15.076m, adjunctForecast.OgAtOriginalVolumeBrix);
+    }
+
     private sealed class CapturingForecastRecipeCalculator(IBrewRecipeAndBatchCalculator inner)
         : IBrewRecipeAndBatchCalculator
     {
@@ -4694,12 +5389,15 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
     {
         public int MeasurementSelectionQueryCount { get; private set; }
         public int ReferenceQueryCount { get; private set; }
+        public int CanonicalIngredientQueryCount { get; private set; }
         public int PlanIngredientQueryCount { get; private set; }
         public int WriteCount { get; private set; }
 
         public void ResetMeasurementQueryCount() => this.MeasurementSelectionQueryCount = 0;
 
         public void ResetReferenceQueryCount() => this.ReferenceQueryCount = 0;
+
+        public void ResetCanonicalIngredientQueryCount() => this.CanonicalIngredientQueryCount = 0;
 
         public IRepository<T> GetRepository<T>()
             where T : class => inner.GetRepository<T>();
@@ -4725,6 +5423,11 @@ public sealed class BrewSessionAnalysisReadRepositoryTests
             if (typeof(T) == typeof(IngredientReferenceRow))
             {
                 this.ReferenceQueryCount++;
+            }
+
+            if (typeof(T) == typeof(CanonicalIngredientRow))
+            {
+                this.CanonicalIngredientQueryCount++;
             }
 
             if (typeof(T) == typeof(BrewPlanIngredientRow))

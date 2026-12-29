@@ -1307,4 +1307,124 @@ public sealed class BrewSessionActualForecastCalculatorTests
             YeastApparentAttenuationPercent: 76m,
             Usages: usages
         );
+
+    [Fact]
+    public void Missing_revision_kind_recovers_current_canonical_malt_and_adjunct_with_mash_efficiency_and_strict_guards()
+    {
+        var canonicalB = Guid.Parse("bbbbbbbb-6812-0000-0000-000000000001");
+        var refB = Guid.Parse("bbbbbbbb-6812-0000-0000-000000000002");
+
+        BrewSessionForecastSourceContext Create20LSource(
+            IReadOnlyList<BrewSessionForecastUsageInput> usages
+        ) =>
+            CreateSource(usages) with
+            {
+                TargetVolumeMl = 20000m,
+                TargetOgBrix = 12.0m,
+                PlanEfficiencyPercent = 75m,
+                PlanEfficiencyBasis = "IntoFermenter",
+            };
+
+        var maltRecovered = new BrewSessionForecastUsageInput(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            null,
+            "Late Mapped Malt",
+            CanonicalAtUseId: null,
+            Amount: 4000m,
+            Unit: "g",
+            IngredientKind: null,
+            Form: null,
+            AlphaAcidPercent: null,
+            ColorEbc: null,
+            ExtractPercent: null,
+            ExtractBasis: null,
+            MoisturePercent: null,
+            DensityGPerMl: null,
+            ReferenceExtractPercent: 80m,
+            ReferenceExtractBasis: "AsIs",
+            ReferenceColorEbc: 4.0m,
+            PlanStage: null,
+            PlannedDurationSeconds: null,
+            PlannedRelativeOffsetSeconds: null,
+            PlannedWhirlpoolTemperatureC: null,
+            PlannedTotalBoilDurationSeconds: null,
+            CurrentCanonicalIngredientId: canonicalB,
+            ReferenceId: refB,
+            ReferenceRevisionNumber: 2,
+            ReferenceMoisturePercent: null,
+            CurrentCanonicalIngredientKind: "Malt"
+        );
+
+        var maltForecast = BrewSessionActualForecastCalculator.Compute(
+            Create20LSource([maltRecovered]),
+            new BrewSessionActualForecastQuery(sessionId),
+            this.calculator
+        );
+        Assert.Equal(1, maltForecast.FermentableUsageCount);
+        Assert.Equal(1.04616m, maltForecast.OgAtOriginalVolumeSg);
+        Assert.Equal(11.472m, maltForecast.OgAtOriginalVolumeBrix);
+
+        // Adjunct without Mash stage is not scaled by 75% mash efficiency -> 1.06144 SG / 15.076 Brix
+        var adjunctNonMash = maltRecovered with
+        {
+            UsageId = Guid.NewGuid(),
+            CurrentCanonicalIngredientKind = "Adjunct",
+            PlanStage = "Boil",
+        };
+        var adjunctNonMashForecast = BrewSessionActualForecastCalculator.Compute(
+            Create20LSource([adjunctNonMash]),
+            new BrewSessionActualForecastQuery(sessionId),
+            this.calculator
+        );
+        Assert.Equal(1, adjunctNonMashForecast.FermentableUsageCount);
+        Assert.Equal(1.06144m, adjunctNonMashForecast.OgAtOriginalVolumeSg);
+        Assert.Equal(15.076m, adjunctNonMashForecast.OgAtOriginalVolumeBrix);
+
+        // Adjunct with Mash stage IS scaled by 75% mash efficiency -> 1.04616 SG / 11.472 Brix
+        var adjunctMash = adjunctNonMash with
+        {
+            UsageId = Guid.NewGuid(),
+            PlanStage = "Mash",
+        };
+        var adjunctMashForecast = BrewSessionActualForecastCalculator.Compute(
+            Create20LSource([adjunctMash]),
+            new BrewSessionActualForecastQuery(sessionId),
+            this.calculator
+        );
+        Assert.Equal(1, adjunctMashForecast.FermentableUsageCount);
+        Assert.Equal(1.04616m, adjunctMashForecast.OgAtOriginalVolumeSg);
+        Assert.Equal(11.472m, adjunctMashForecast.OgAtOriginalVolumeBrix);
+
+        // Defense-in-depth guards: missing CurrentCanonicalIngredientId, Hop fallback, and recorded kind conflict
+        var unmappedCurrent = maltRecovered with
+        {
+            UsageId = Guid.NewGuid(),
+            CurrentCanonicalIngredientId = null,
+            CurrentCanonicalIngredientKind = "Malt",
+        };
+        var hopFallback = maltRecovered with
+        {
+            UsageId = Guid.NewGuid(),
+            Amount = 50m,
+            AlphaAcidPercent = 7m,
+            PlanStage = "Boil",
+            PlannedDurationSeconds = 3600,
+            CurrentCanonicalIngredientKind = "Hop",
+        };
+        var recordedConflict = maltRecovered with
+        {
+            UsageId = Guid.NewGuid(),
+            IngredientKind = "Other",
+            CurrentCanonicalIngredientKind = "Malt",
+        };
+        var guardedForecast = BrewSessionActualForecastCalculator.Compute(
+            Create20LSource([unmappedCurrent, hopFallback, recordedConflict]),
+            new BrewSessionActualForecastQuery(sessionId),
+            this.calculator
+        );
+        Assert.Equal(0, guardedForecast.FermentableUsageCount);
+        Assert.Equal(0, guardedForecast.HopUsageCount);
+        Assert.Null(guardedForecast.OgAtOriginalVolumeSg);
+    }
 }

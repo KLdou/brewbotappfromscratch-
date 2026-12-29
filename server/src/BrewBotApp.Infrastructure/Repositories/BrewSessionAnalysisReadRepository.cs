@@ -228,19 +228,46 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
             }
         }
 
+        var canonicalKindIdsNeeded = usages
+            .Where(u => u.IngredientKind is null && u.CurrentCanonicalIngredientId.HasValue)
+            .Select(u => u.CurrentCanonicalIngredientId!.Value)
+            .Distinct()
+            .ToArray();
+
+        var canonicalKindById = new Dictionary<Guid, string>();
+        if (canonicalKindIdsNeeded.Length > 0)
+        {
+            var canonicalKinds = await BuildCanonicalKindsQuery(
+                    this.unitOfWork.GetTable<CanonicalIngredientRow>(),
+                    canonicalKindIdsNeeded
+                )
+                .ToListAsync(cancellationToken);
+
+            foreach (var c in canonicalKinds)
+            {
+                canonicalKindById.TryAdd(c.Id, c.Kind);
+            }
+        }
+
         var refIdsNeeded = usages
             .Where(u =>
-                (u.CurrentCanonicalIngredientId ?? u.CanonicalAtUseId).HasValue
-                && IsReferencableFermentableKind(u.IngredientKind)
-                && (
-                    !u.ExtractPercent.HasValue
-                    || !u.ColorEbc.HasValue
-                    || (
-                        string.Equals(u.ExtractBasis, "DryBasis", StringComparison.Ordinal)
-                        && !u.MoisturePercent.HasValue
-                    )
-                )
-            )
+            {
+                var effectiveKind = ResolveEffectiveFermentableKind(
+                    u.IngredientKind,
+                    u.CurrentCanonicalIngredientId,
+                    canonicalKindById
+                );
+                return (u.CurrentCanonicalIngredientId ?? u.CanonicalAtUseId).HasValue
+                    && IsReferencableFermentableKind(effectiveKind)
+                    && (
+                        !u.ExtractPercent.HasValue
+                        || !u.ColorEbc.HasValue
+                        || (
+                            string.Equals(u.ExtractBasis, "DryBasis", StringComparison.Ordinal)
+                            && !u.MoisturePercent.HasValue
+                        )
+                    );
+            })
             .Select(u => (u.CurrentCanonicalIngredientId ?? u.CanonicalAtUseId)!.Value)
             .Distinct()
             .ToArray();
@@ -286,9 +313,15 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
                 (plannedDuration, wpTemp) = resolvedTiming;
             }
 
+            var effectiveKind = ResolveEffectiveFermentableKind(
+                u.IngredientKind,
+                u.CurrentCanonicalIngredientId,
+                canonicalKindById
+            );
+            var currentCanonicalKind = u.IngredientKind is null ? effectiveKind : null;
             var effectiveCanonicalId = u.CurrentCanonicalIngredientId ?? u.CanonicalAtUseId;
             LatestReferenceProjection? refVals = null;
-            if (effectiveCanonicalId.HasValue && IsReferencableFermentableKind(u.IngredientKind))
+            if (effectiveCanonicalId.HasValue && IsReferencableFermentableKind(effectiveKind))
             {
                 refsByCanonical.TryGetValue(effectiveCanonicalId.Value, out refVals);
             }
@@ -321,7 +354,8 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
                     CurrentCanonicalIngredientId: u.CurrentCanonicalIngredientId,
                     ReferenceId: refVals?.Id,
                     ReferenceRevisionNumber: refVals?.RevisionNumber,
-                    ReferenceMoisturePercent: refVals?.MoisturePercent
+                    ReferenceMoisturePercent: refVals?.MoisturePercent,
+                    CurrentCanonicalIngredientKind: currentCanonicalKind
                 )
             );
         }
@@ -703,9 +737,43 @@ public sealed partial class BrewSessionAnalysisReadRepository : IBrewSessionAnal
         decimal? ColorEbc
     );
 
+    internal sealed record CanonicalKindProjection(Guid Id, string Kind);
+
     private static bool IsReferencableFermentableKind(string? ingredientKind) =>
         string.Equals(ingredientKind, "Malt", StringComparison.Ordinal)
         || string.Equals(ingredientKind, "Adjunct", StringComparison.Ordinal);
+
+    private static string? ResolveEffectiveFermentableKind(
+        string? revisionKind,
+        Guid? currentCanonicalId,
+        IReadOnlyDictionary<Guid, string> canonicalKindById
+    )
+    {
+        if (revisionKind is not null)
+        {
+            return revisionKind;
+        }
+
+        if (
+            currentCanonicalId.HasValue
+            && canonicalKindById.TryGetValue(currentCanonicalId.Value, out var kind)
+            && IsReferencableFermentableKind(kind)
+        )
+        {
+            return kind;
+        }
+
+        return null;
+    }
+
+    internal static IQueryable<CanonicalKindProjection> BuildCanonicalKindsQuery(
+        IQueryable<CanonicalIngredientRow> source,
+        Guid[] canonicalIds
+    ) =>
+        source
+            .AsNoTracking()
+            .Where(c => canonicalIds.Contains(c.Id))
+            .Select(c => new CanonicalKindProjection(c.Id, c.Kind));
 
     internal static IQueryable<LatestReferenceProjection> BuildLatestReferencesQuery(
         IQueryable<IngredientReferenceRow> source,
