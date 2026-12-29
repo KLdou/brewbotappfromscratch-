@@ -185,10 +185,10 @@ public sealed partial class ReminderReconciliationRepository : IReminderReconcil
 
         var now = InventoryAuditJson.TruncateToUtcMicroseconds(normalizedNow);
 
-        ReminderReconciliationDecision decision;
+        ReminderReconciliationInput input;
         try
         {
-            decision = await ReminderStore.LoadReconciliationDecisionAsync(
+            input = await ReminderStore.LoadReconciliationInputAsync(
                 this.unitOfWork,
                 scope,
                 now,
@@ -200,6 +200,22 @@ public sealed partial class ReminderReconciliationRepository : IReminderReconcil
             this.dbContext.ChangeTracker.Clear();
             return ReminderReconciliationApplyResult.Failure(
                 new ReminderReconciliationError(ReminderReconciliationFailureKind.NotFound, field)
+            );
+        }
+
+        ReminderReconciliationDecision decision;
+        try
+        {
+            decision = ReminderReconciliation.Reconcile(input);
+        }
+        catch (Exception ex) when (ex is ArgumentException or OverflowException)
+        {
+            this.dbContext.ChangeTracker.Clear();
+            return ReminderReconciliationApplyResult.Failure(
+                new ReminderReconciliationError(
+                    ReminderReconciliationFailureKind.InvalidData,
+                    "Notifications"
+                )
             );
         }
 
