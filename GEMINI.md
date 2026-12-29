@@ -1,6 +1,7 @@
 # Antigravity/Gemini — BrewBotApp From Scratch
 
-Follow [AGENTS.md](AGENTS.md).
+Follow [AGENTS.md](AGENTS.md). In both modes, apply the [work continuity rule](AGENTS.md#work-continuity):
+never pause for “continue” while you can still advance your assignment.
 
 ## Session mode check
 

@@ -17,6 +17,15 @@
   `main` only after explicit user final acceptance; push, publication and remote changes require
   authorization.
 
+## Work continuity
+
+- **Never stop on your own while an authorized step remains.** In solo and pair mode, carry
+  your assignment through verification and any required handoff without waiting for “continue”.
+  A progress update, commit or recommendation to compact is not a stopping point.
+- If a step fails, investigate, try another permitted approach and continue independent work.
+  If nothing can proceed, report the precise blocker, what remains and what would unblock it.
+  Always honor user stop requests, `.agent-exchange/STOP`, required approvals and role boundaries.
+
 ## Context and shell output
 
 - Reuse instructions/excerpts in context; recheck changed or missing ranges by path and revision.
