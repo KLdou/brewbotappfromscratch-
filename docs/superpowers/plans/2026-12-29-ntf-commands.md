@@ -57,3 +57,23 @@ temporary PG write tests for simultaneous workers, repeats and acknowledgement a
 implementation, including removing owned temporary databases. Not during this task.
 
 Reconciled with 8aee7db. Preserve the historical GET projections. No reminder dispatcher or acknowledgement in this slice.
+
+## C1 - complete the promised command evidence
+Codex review 1107: original final3 TRX verified 3/10 focused and 1383/3617
+full green. red3 stopped at Application stubs; no infra RED there. The test at
+SessionReminderWriteRepositoryTests.cs:121 sets all roles but replaces and
+clears only MashIn. The corruption check covers toggle only; no stale session
+version request or independent step audit assertion. Do not change the contracts.
+- Only edit the existing SessionReminderWriteRepositoryTests.cs in the scope above,
+  and docs/superpowers/reports/2026-12-29-ntf-commands-c1-antigravity.md.
+  Keep original tests and evidence. Cover replace and clear for MashOut and
+  GravityCheck, wrong-current clear, stale session version and Cancelled step
+  Set rejection / Clear success. Assert exact stored step before/after, event,
+  operation linkage, other settings and boil preserved. Reuse a step key with
+  changed intent and corrupt step audit after snapshot separately; require
+  Conflict / InvalidData respectively, no writes. Exercise replay of Clear.
+- This is missing coverage of existing behavior: do not manufacture RED or
+  weaken tests; report any real discrepancy before changing production.
+  Run same final offline gates in fresh .artifacts/ntfcommands/c1final with
+  both projects. No live DB, no staging/commit. Report exits, timings, TRX,
+  limitations and commands/writes stopped, publish RESULT with tests_final.
