@@ -72,7 +72,7 @@ powershell -File artifacts/reusable/verify-get-queries.ps1
 8. [Согласованные уточнения поведения](docs/decisions/2026-10-07-product-clarifications.md).
 9. [Подробный проект схемы и правила транзакций](docs/architecture/2026-10-07-database-design.md)
    и [SVG-обзор](docs/architecture/schema/svg/overview.svg).
-10. [Выбор Antigravity/Luna на сессию и приёмка](docs/agent-collaboration.md),
+10. [Выбор исполнителя и модели](AGENTS.md#native-codex-executor-pair-mode-only), [приёмка](docs/agent-collaboration.md),
     [файловый режим Antigravity](docs/agent-file-protocol.md) и [вход для Gemini](GEMINI.md).
 
 ## Основные решения
@@ -90,8 +90,10 @@ powershell -File artifacts/reusable/verify-get-queries.ps1
   план, фактическую варку с расходом и замерами, завершение/отмену и просмотр данных в Mini App.
 - Потребности таблиц, карточек, графиков и отчётов учитываются при проектировании БД сейчас.
   API-модели чтения связывают новую модель с переиспользуемыми компонентами.
-- Codex проектирует и принимает работу. В начале каждой рабочей сессии спрашивает исполнителя:
-  Antigravity/Gemini (приоритет) или Luna внутри Codex; выбор действует в этой непрерывной сессии.
+- Codex проектирует и принимает работу. В начале сессии уточняет режим: соло или в паре
+  с Antigravity/Gemini (приоритет) либо с внутренним субагентом Codex. В последнем случае
+  для простых задач выбирает Luna High, для более сложных — GPT-6.2 Sol Medium,
+  для особенно сложных — GPT-6.2 Sol High.
   При исчерпании лимитов или недоступности исполнителя повторно согласует выбор.
   Исполнитель реализует по одной ограниченной задаче, Codex проверяет результат и коммитит.
 

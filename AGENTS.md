@@ -46,8 +46,8 @@
   unless the user's message or an active handoff establishes the mode for this session. Reuse a
   valid `.agent-exchange/session.json` only when resuming the same continuous work period;
   the file's presence or a matching date alone is not confirmation.
-  - Codex: `"Работаем в одиночку или в паре — с Antigravity (рекомендуется) или Luna внутри Codex?"`
-    (if paired and no executor was named yet, ask `"В этой сессии работаем с Antigravity (рекомендуется) или Luna внутри Codex?"`).
+  - Codex: `"Работаем в одиночку или в паре — с Antigravity (рекомендуется) или с субагентом Codex (Luna/Sol по сложности задачи)?"`
+    (if paired without a named executor, ask `"Работаем с Antigravity (рекомендуется) или с субагентом Codex (Luna/Sol по сложности задачи)?"`).
   - Gemini/Antigravity: `"Работаем в одиночку или в паре с Codex?"`
 - **Solo mode:** skip `docs/agent-rules/handoff.md`, `docs/agent-collaboration.md`, and
   `docs/agent-file-protocol.md`; apply `AGENTS.md` plus only task-relevant technical
@@ -57,8 +57,8 @@
   choice + session ID in ignored `.agent-exchange/session.json`. Reuse across
   compaction/corrections; re-ask only on exhaustion, unavailability, or user change. No silent
   switches or model substitutions. Switch only by user decision after prior task stops and is
-  reconciled. Luna: native tools, check live allowlist; high unless explicitly changed. Ask if
-  tools/model unavailable.
+  reconciled. Choosing the native Codex executor authorizes the per-task selection below,
+  not a switch to or from Antigravity.
 - Single-writer (pair mode): only the implementer edits task source while running; Codex inspects
   only after all writes/commands stop. Explicitly authorized parallel Codex work on disjoint
   docs/tooling never permits touching or reading partial task source.
@@ -66,6 +66,25 @@
   Codex runs no shared builds or RED runs until the implementer confirms all writes and commands stopped.
 - For Gemini handoffs with `tests_final=true`, [review the evidence](docs/agent-rules/verification.md#gemini-final-test-handoff)
   instead of repeating passed tests. Run only targeted checks for gaps or changes.
+
+## Native Codex executor (pair mode only)
+
+Choose the model and reasoning effort for each assignment by complexity and risk, not by
+whether it is called a fix or a test. Respect explicit user overrides.
+
+| Assignment | Model | Effort |
+| --- | --- | --- |
+| Routine: run existing tests, make a small isolated fix, update docs or perform a mechanical edit | `gpt-6-luna` | `high` |
+| Substantial: implement business rules, write nontrivial tests, diagnose a defect or change multiple layers | `gpt-6.2-sol` | `medium` |
+| Especially complex: resolve competing invariants, concurrency hazards or subtle transactional replay issues | `gpt-6.2-sol` | `high` |
+
+Use native tools and isolated context. Check the live allowlist and state the model and effort
+before dispatch. No new approval is needed for a table choice between completed assignments.
+If the required tools or model are unavailable, ask instead of substituting.
+
+This section supersedes Luna-only defaults in the collaboration and handoff guides. Apply the
+same native workflow to both models. Store the session choice as `native/native` (executor/transport)
+for automatic selection; use `luna` or `sol` for the actual assignment's report suffix.
 
 ## External code reviews
 
