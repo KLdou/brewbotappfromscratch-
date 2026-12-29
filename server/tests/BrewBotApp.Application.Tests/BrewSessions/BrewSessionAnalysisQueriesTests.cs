@@ -86,6 +86,215 @@ public sealed class BrewSessionAnalysisQueriesTests
         Assert.False(res.Value.IsBitternessIncomplete);
     }
 
+    [Fact]
+    public async Task ForecastActualComposition_preserves_independent_moisture_deferred_provenance_and_color_only_adjunct()
+    {
+        var canonicalB = Guid.Parse("bbbbbbbb-6824-0000-0000-000000000001");
+        var refB = Guid.Parse("bbbbbbbb-6824-0000-0000-000000000002");
+        var measId = Guid.NewGuid();
+        var revId = Guid.NewGuid();
+
+        var baseMalt = new BrewSessionForecastUsageInput(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            "Pilsner Malt",
+            null,
+            4000m,
+            "g",
+            "Malt",
+            "Grain",
+            null,
+            4m,
+            80m,
+            "AsIs",
+            null,
+            null,
+            null,
+            null,
+            null,
+            "Mash",
+            3600,
+            null,
+            null,
+            3600
+        );
+        var hop = new BrewSessionForecastUsageInput(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            "Cascade",
+            Guid.NewGuid(),
+            25m,
+            "g",
+            "Hop",
+            "Pellet",
+            6.5m,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "Boil",
+            3600,
+            0,
+            null,
+            3600
+        );
+
+        BrewSessionForecastSourceContext Build20LContext(
+            IReadOnlyList<BrewSessionForecastUsageInput> usages,
+            string effBasis = "IntoFermenter",
+            decimal? kettleLossMl = 1000m
+        ) =>
+            CreateSourceWithPreBoilMeasurement(measId, revId) with
+            {
+                TargetVolumeMl = 20000m,
+                TargetOgBrix = 12m,
+                PlanEfficiencyPercent = 75m,
+                PlanEfficiencyBasis = effBasis,
+                PlanKettleLossMl = kettleLossMl,
+                Usages = usages,
+            };
+
+        // 1. #68.2 via public query: observed moisture 100 matches NULL moisture with measured-gravity IBU preserved.
+        var dryId = Guid.NewGuid();
+        var dryNull = baseMalt with
+        {
+            UsageId = dryId,
+            OriginalName = "Dry Malt",
+            Amount = 100m,
+            ColorEbc = 20m,
+            ExtractPercent = 80m,
+            ExtractBasis = "DryBasis",
+            MoisturePercent = null,
+            CurrentCanonicalIngredientId = canonicalB,
+            ReferenceId = refB,
+            ReferenceRevisionNumber = 2,
+            ReferenceMoisturePercent = null,
+        };
+        var dry100 = dryNull with { MoisturePercent = 100m, ReferenceMoisturePercent = 4m };
+
+        var resNull = await CreateSut(
+                ownerId,
+                new FakeAnalysisReadRepo(Build20LContext([baseMalt, dryNull, hop])),
+                canMutateDomain: false
+            )
+            .ForecastActualCompositionAsync(new BrewSessionActualForecastQuery(sessionId));
+        var res100 = await CreateSut(
+                ownerId,
+                new FakeAnalysisReadRepo(Build20LContext([baseMalt, dry100, hop])),
+                canMutateDomain: false
+            )
+            .ForecastActualCompositionAsync(new BrewSessionActualForecastQuery(sessionId));
+
+        Assert.True(resNull.IsSuccess && res100.IsSuccess);
+        Assert.Equal(
+            resNull.Value!.PredictedIntoFermenterMl,
+            res100.Value!.PredictedIntoFermenterMl
+        );
+        Assert.Equal(resNull.Value.OgAtOriginalVolumeSg, res100.Value.OgAtOriginalVolumeSg);
+        Assert.Equal(resNull.Value.PredictedColorEbc, res100.Value.PredictedColorEbc);
+        Assert.Equal(resNull.Value.PredictedIbu, res100.Value.PredictedIbu);
+        Assert.True(res100.Value.PredictedIbu is > 0m);
+        Assert.False(res100.Value.IsBitternessIncomplete);
+        Assert.Contains("MissingFermentableMoisture", res100.Value.Diagnostics);
+        Assert.Equal([dryId], res100.Value.ExcludedUsageIds);
+        Assert.DoesNotContain(res100.Value.Assumptions, a => a.Key == $"Moisture:{dryId}");
+
+        // 2. #68.3 via public query: MashExtraction without loss suppresses unused reference color assumption.
+        var lotExtractRefColor = baseMalt with
+        {
+            UsageId = Guid.NewGuid(),
+            ColorEbc = null,
+            CurrentCanonicalIngredientId = canonicalB,
+            ReferenceId = refB,
+            ReferenceRevisionNumber = 3,
+            ReferenceColorEbc = 3.4m,
+        };
+        var resMashNoLoss = await CreateSut(
+                ownerId,
+                new FakeAnalysisReadRepo(
+                    Build20LContext(
+                        [lotExtractRefColor],
+                        effBasis: "MashExtraction",
+                        kettleLossMl: null
+                    )
+                ),
+                canMutateDomain: false
+            )
+            .ForecastActualCompositionAsync(new BrewSessionActualForecastQuery(sessionId));
+        Assert.True(resMashNoLoss.IsSuccess);
+        Assert.True(resMashNoLoss.Value!.PredictedPostBoilMl is > 0m);
+        Assert.Null(resMashNoLoss.Value.PredictedColorEbc);
+        Assert.DoesNotContain(
+            resMashNoLoss.Value.Assumptions,
+            a => a.Source == "CanonicalReference"
+        );
+
+        // 3. #68.4 via public query: 500 g 250 EBC color-only Adjunct contributes independent color & exact provenance.
+        var adjId = Guid.NewGuid();
+        var colorOnlyAdjunct = new BrewSessionForecastUsageInput(
+            adjId,
+            Guid.NewGuid(),
+            null,
+            "Caramel Coloring",
+            null,
+            500m,
+            "g",
+            "Adjunct",
+            null,
+            null,
+            ColorEbc: null,
+            ExtractPercent: null,
+            ExtractBasis: null,
+            MoisturePercent: null,
+            DensityGPerMl: null,
+            ReferenceExtractPercent: null,
+            ReferenceExtractBasis: null,
+            ReferenceColorEbc: 250m,
+            PlanStage: "Boil",
+            PlannedDurationSeconds: 600,
+            PlannedRelativeOffsetSeconds: null,
+            PlannedWhirlpoolTemperatureC: null,
+            PlannedTotalBoilDurationSeconds: 3600,
+            CurrentCanonicalIngredientId: canonicalB,
+            ReferenceId: refB,
+            ReferenceRevisionNumber: 4,
+            ReferenceMoisturePercent: null
+        );
+        var resBaseOnly = await CreateSut(
+                ownerId,
+                new FakeAnalysisReadRepo(Build20LContext([baseMalt])),
+                canMutateDomain: false
+            )
+            .ForecastActualCompositionAsync(new BrewSessionActualForecastQuery(sessionId));
+        var resWithAdj = await CreateSut(
+                ownerId,
+                new FakeAnalysisReadRepo(Build20LContext([baseMalt, colorOnlyAdjunct])),
+                canMutateDomain: false
+            )
+            .ForecastActualCompositionAsync(new BrewSessionActualForecastQuery(sessionId));
+
+        Assert.True(resBaseOnly.IsSuccess && resWithAdj.IsSuccess);
+        Assert.Null(resWithAdj.Value!.PredictedIntoFermenterMl);
+        Assert.Null(resWithAdj.Value.OgAtOriginalVolumeSg);
+        Assert.Null(resWithAdj.Value.PredictedFgSg);
+        Assert.Null(resWithAdj.Value.PredictedAbvPercent);
+        Assert.True(resWithAdj.Value.PredictedColorEbc > resBaseOnly.Value!.PredictedColorEbc);
+        Assert.Contains("MissingFermentableExtract", resWithAdj.Value.Diagnostics);
+        Assert.Equal([adjId], resWithAdj.Value.ExcludedUsageIds);
+        var adjColorA = Assert.Single(
+            resWithAdj.Value.Assumptions,
+            a => a.Key == $"Color:{adjId}" && a.Source == "CanonicalReference"
+        );
+        Assert.Equal("250 EBC", adjColorA.Value);
+        Assert.DoesNotContain(resWithAdj.Value.Assumptions, a => a.Key == $"Extract:{adjId}");
+    }
+
     private static BrewSessionForecastSourceContext CreateSourceWithPreBoilMeasurement(
         Guid measurementId,
         Guid revisionId

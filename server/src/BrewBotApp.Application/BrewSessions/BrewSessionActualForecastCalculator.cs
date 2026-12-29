@@ -127,6 +127,7 @@ public static class BrewSessionActualForecastCalculator
         );
 
         var fermentables = new List<FermentableInput>();
+        var pendingRefAssumptions = new List<PendingReferenceAssumptions>();
         var hops = new List<HopAdditionInput>();
         var actualUsageIds = new HashSet<Guid>(source.Usages.Count);
         var hasRelevantHops = false;
@@ -142,7 +143,12 @@ public static class BrewSessionActualForecastCalculator
                 string.Equals(effectiveKind, "Malt", StringComparison.Ordinal)
                 || (
                     string.Equals(effectiveKind, "Adjunct", StringComparison.Ordinal)
-                    && (usage.ExtractPercent.HasValue || usage.ReferenceExtractPercent.HasValue)
+                    && (
+                        usage.ExtractPercent.HasValue
+                        || usage.ReferenceExtractPercent.HasValue
+                        || usage.ColorEbc.HasValue
+                        || usage.ReferenceColorEbc.HasValue
+                    )
                 )
             )
             {
@@ -184,18 +190,28 @@ public static class BrewSessionActualForecastCalculator
                 var effectiveCanonicalId =
                     usage.CurrentCanonicalIngredientId ?? usage.CanonicalAtUseId;
 
-                // DryBasis needs moisture: prefer known lot moisture (including 0), otherwise
-                // use applicable reference moisture with provenance; never assume zero moisture.
-                var moisture = usage.MoisturePercent;
+                // DryBasis needs moisture in [0, 100): prefer observed lot moisture (including 0);
+                // never silently substitute reference moisture over observed unusable values (e.g. 100)
+                // and never guess 0. Non-DryBasis (e.g. AsIs) does not depend on moisture.
+                decimal? moisture = null;
                 var usedReferenceMoisture = false;
-                if (
-                    !moisture.HasValue
-                    && extractBasisEnum == ExtractBasis.DryBasis
-                    && usage.ReferenceMoisturePercent.HasValue
-                )
+                if (extractBasisEnum == ExtractBasis.DryBasis)
                 {
-                    moisture = usage.ReferenceMoisturePercent;
-                    usedReferenceMoisture = true;
+                    if (usage.MoisturePercent.HasValue)
+                    {
+                        if (IsUsableDryBasisMoisture(usage.MoisturePercent.Value))
+                        {
+                            moisture = usage.MoisturePercent.Value;
+                        }
+                    }
+                    else if (
+                        usage.ReferenceMoisturePercent.HasValue
+                        && IsUsableDryBasisMoisture(usage.ReferenceMoisturePercent.Value)
+                    )
+                    {
+                        moisture = usage.ReferenceMoisturePercent.Value;
+                        usedReferenceMoisture = true;
+                    }
                 }
 
                 // Color is resolved independently; lot color 0 is known and preserved.
@@ -210,6 +226,7 @@ public static class BrewSessionActualForecastCalculator
                 if (usedReferenceExtract || usedReferenceMoisture || usedReferenceColor)
                 {
                     var provenance = FormatReferenceProvenance(usage, effectiveCanonicalId);
+                    BrewSessionForecastAssumption? extractAssumption = null;
                     if (usedReferenceExtract)
                     {
                         var extractValue = string.IsNullOrEmpty(extractBasisRaw)
@@ -221,45 +238,50 @@ public static class BrewSessionActualForecastCalculator
                                 CultureInfo.InvariantCulture,
                                 $"{extract!.Value:0.######}% ({extractBasisRaw})"
                             );
-                        assumptions.Add(
-                            new BrewSessionForecastAssumption(
-                                $"Extract:{usage.UsageId}",
-                                extractValue,
-                                "CanonicalReference",
-                                provenance
-                            )
+                        extractAssumption = new BrewSessionForecastAssumption(
+                            $"Extract:{usage.UsageId}",
+                            extractValue,
+                            "CanonicalReference",
+                            provenance
                         );
                     }
 
+                    BrewSessionForecastAssumption? moistureAssumption = null;
                     if (usedReferenceMoisture)
                     {
-                        assumptions.Add(
-                            new BrewSessionForecastAssumption(
-                                $"Moisture:{usage.UsageId}",
-                                string.Create(
-                                    CultureInfo.InvariantCulture,
-                                    $"{moisture!.Value:0.######}%"
-                                ),
-                                "CanonicalReference",
-                                provenance
-                            )
+                        moistureAssumption = new BrewSessionForecastAssumption(
+                            $"Moisture:{usage.UsageId}",
+                            string.Create(
+                                CultureInfo.InvariantCulture,
+                                $"{moisture!.Value:0.######}%"
+                            ),
+                            "CanonicalReference",
+                            provenance
                         );
                     }
 
+                    BrewSessionForecastAssumption? colorAssumption = null;
                     if (usedReferenceColor)
                     {
-                        assumptions.Add(
-                            new BrewSessionForecastAssumption(
-                                $"Color:{usage.UsageId}",
-                                string.Create(
-                                    CultureInfo.InvariantCulture,
-                                    $"{color!.Value:0.######} EBC"
-                                ),
-                                "CanonicalReference",
-                                provenance
-                            )
+                        colorAssumption = new BrewSessionForecastAssumption(
+                            $"Color:{usage.UsageId}",
+                            string.Create(
+                                CultureInfo.InvariantCulture,
+                                $"{color!.Value:0.######} EBC"
+                            ),
+                            "CanonicalReference",
+                            provenance
                         );
                     }
+
+                    pendingRefAssumptions.Add(
+                        new PendingReferenceAssumptions(
+                            usage.UsageId,
+                            extractAssumption,
+                            moistureAssumption,
+                            colorAssumption
+                        )
+                    );
                 }
 
                 fermentables.Add(
@@ -427,6 +449,8 @@ public static class BrewSessionActualForecastCalculator
         decimal? targetOgBrix = null;
         decimal? ogAtOrigSg = null;
         decimal? ogAtOrigBrix = null;
+        var batchExtractEvaluated = false;
+        var batchExtractExcludedIds = new HashSet<Guid>();
 
         if (fermentables.Count > 0)
         {
@@ -455,6 +479,7 @@ public static class BrewSessionActualForecastCalculator
 
             if (batchRecalc.Data is { } recalcData)
             {
+                batchExtractEvaluated = true;
                 predictedPostBoilMl = GetKnownMetric(recalcData.PredictedPostBoilMl);
                 targetOgSg = GetKnownMetric(recalcData.TargetOgSg);
                 targetOgBrix = GetKnownMetric(recalcData.TargetOgBrix);
@@ -472,6 +497,7 @@ public static class BrewSessionActualForecastCalculator
                 {
                     if (Guid.TryParse(exId, out var parsed) && actualUsageIds.Contains(parsed))
                     {
+                        batchExtractExcludedIds.Add(parsed);
                         AddUniqueId(excludedIds, excludedIdSet, parsed);
                     }
                 }
@@ -491,6 +517,10 @@ public static class BrewSessionActualForecastCalculator
         decimal? predictedAbv = null;
         decimal? predictedColor = null;
         decimal? predictedIbu = null;
+        var summaryExtractEvaluated = false;
+        var summaryExtractExcludedIds = new HashSet<Guid>();
+        var summaryColorEvaluated = false;
+        var summaryColorExcludedIds = new HashSet<Guid>();
 
         if (fermentables.Count > 0 || hops.Count > 0)
         {
@@ -568,9 +598,25 @@ public static class BrewSessionActualForecastCalculator
 
                     if (summary.Data is { } summaryData)
                     {
-                        if (summaryData.Color is not null)
+                        if (summaryData.OriginalGravity is { } ogData)
                         {
-                            predictedColor = GetKnownMetric(summaryData.Color.Ebc);
+                            summaryExtractEvaluated = true;
+                            CollectUsageIds(
+                                ogData.ExcludedFermentableIds,
+                                actualUsageIds,
+                                summaryExtractExcludedIds
+                            );
+                        }
+
+                        if (summaryData.Color is { } colorData)
+                        {
+                            summaryColorEvaluated = true;
+                            CollectUsageIds(
+                                colorData.ExcludedFermentableIds,
+                                actualUsageIds,
+                                summaryColorExcludedIds
+                            );
+                            predictedColor = GetKnownMetric(colorData.Ebc);
                         }
 
                         predictedIbu = ApplyBitternessResult(
@@ -648,6 +694,34 @@ public static class BrewSessionActualForecastCalculator
         )
         {
             predictedIbu = 0m;
+        }
+
+        foreach (var pending in pendingRefAssumptions)
+        {
+            var extractUsed =
+                (batchExtractEvaluated && !batchExtractExcludedIds.Contains(pending.UsageId))
+                || (
+                    summaryExtractEvaluated && !summaryExtractExcludedIds.Contains(pending.UsageId)
+                );
+            if (extractUsed)
+            {
+                if (pending.ExtractAssumption is not null)
+                {
+                    assumptions.Add(pending.ExtractAssumption);
+                }
+
+                if (pending.MoistureAssumption is not null)
+                {
+                    assumptions.Add(pending.MoistureAssumption);
+                }
+            }
+
+            var colorUsed =
+                summaryColorEvaluated && !summaryColorExcludedIds.Contains(pending.UsageId);
+            if (colorUsed && pending.ColorAssumption is not null)
+            {
+                assumptions.Add(pending.ColorAssumption);
+            }
         }
 
         return new BrewSessionActualForecast(
@@ -759,6 +833,31 @@ public static class BrewSessionActualForecastCalculator
             ids.Add(id);
         }
     }
+
+    private static void CollectUsageIds(
+        IReadOnlyList<string> excludedIds,
+        HashSet<Guid> actualUsageIds,
+        HashSet<Guid> target
+    )
+    {
+        foreach (var exId in excludedIds)
+        {
+            if (Guid.TryParse(exId, out var parsed) && actualUsageIds.Contains(parsed))
+            {
+                target.Add(parsed);
+            }
+        }
+    }
+
+    private static bool IsUsableDryBasisMoisture(decimal moisturePercent) =>
+        moisturePercent >= 0m && moisturePercent < 100m;
+
+    private sealed record PendingReferenceAssumptions(
+        Guid UsageId,
+        BrewSessionForecastAssumption? ExtractAssumption,
+        BrewSessionForecastAssumption? MoistureAssumption,
+        BrewSessionForecastAssumption? ColorAssumption
+    );
 
     private const decimal minBoilGravitySg = 0.980m;
     private const decimal maxBoilGravitySg = 1.250m;
