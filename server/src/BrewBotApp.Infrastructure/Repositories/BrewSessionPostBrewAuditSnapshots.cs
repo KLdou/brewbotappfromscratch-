@@ -233,7 +233,7 @@ internal static class BrewSessionPostBrewAuditSnapshots
             || !TryReadPackagingEntriesArray(root, "addedEntries", out var addedEntries)
             || !TryReadEquipmentUseArray(root, "releasedEquipmentUses", out var releasedUses)
             || !TryReadRequiredDecimal(root, "totalPackagedVolumeMl", out var totalVol)
-            || !TryReadRequiredInt(root, "totalFilledContainers", out var totalContainers)
+            || !TryReadRequiredLong(root, "totalFilledContainers", out var totalContainers)
             || !root.TryGetProperty("recordedEvent", out var evEl)
             || !TryParseEventSummary(evEl, out var ev)
             || ev is null

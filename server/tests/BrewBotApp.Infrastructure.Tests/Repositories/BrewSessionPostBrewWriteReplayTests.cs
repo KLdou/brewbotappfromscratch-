@@ -780,6 +780,43 @@ public sealed class BrewSessionPostBrewWriteReplayTests
     }
 
     [Fact]
+    public void Packaging_audit_replay_accepts_a_legacy_int32_total()
+    {
+        var opId = Guid.NewGuid();
+        var snapshot = CreateValidPackagingSnapshot(
+            opId,
+            [
+                new BrewSessionPackagingEntrySummary(
+                    Guid.NewGuid(),
+                    "Bottle",
+                    10,
+                    500m,
+                    5000m,
+                    new DateOnly(2026, 12, 14),
+                    opId,
+                    fixedNow
+                ),
+            ]
+        );
+
+        using var doc = BrewSessionPostBrewAuditSnapshots.CreatePackagingAudit(snapshot);
+        Assert.True(
+            doc.RootElement.GetProperty("totalFilledContainers").TryGetInt32(out var legacyTotal)
+        );
+        Assert.Equal(10, legacyTotal);
+        Assert.True(
+            BrewSessionPostBrewAuditSnapshots.TryParsePackagingAudit(
+                doc,
+                opId,
+                fixedNow,
+                out var replayed
+            )
+        );
+        Assert.Equal(10L, (long)replayed!.TotalFilledContainers);
+        Assert.True(replayed.WasReplayed);
+    }
+
+    [Fact]
     public async Task CompleteSessionAsync_does_not_warn_when_packaged_volume_is_selected()
     {
         var uow = new PostBrewCapturingUnitOfWork();
@@ -3643,6 +3680,106 @@ public sealed class BrewSessionPostBrewWriteReplayTests
         Assert.Equal(27, replayed.Value.TotalFilledContainers);
         Assert.Equal(1, uow.SaveChangesCallCount);
         Assert.True(uow.LastTransaction is { RolledBackCleanly: true, Committed: false });
+    }
+
+    [Theory]
+    [InlineData(int.MaxValue)]
+    [InlineData(int.MaxValue - 1)]
+    public async Task RecordPackagingAsync_preserves_long_container_totals_across_write_replay_and_accumulation(
+        int bottles
+    )
+    {
+        var uow = new PostBrewCapturingUnitOfWork();
+        using var db = CreateDummyDbContext(fixedNow);
+        SeedActiveSessionAndEquipment(uow);
+        var repo = new BrewSessionPostBrewWriteRepository(
+            uow,
+            db,
+            new NoOpAutoRecalculator(),
+            new FixedTimeProvider(fixedNow)
+        );
+        var firstCommand = new PreparedRecordBrewPackaging(
+            "k-pkg-long-total-first",
+            hashA,
+            sessionId,
+            1L,
+            [
+                new BrewPackagingEntryInput("Bottle", bottles, 500m),
+                new BrewPackagingEntryInput("Can", 1, 330m),
+            ],
+            new DateOnly(2026, 12, 14),
+            fixedNow,
+            TransitionToPackaging: true,
+            [],
+            "Large packaging total"
+        );
+
+        var first = await repo.RecordPackagingAsync(ownerId, firstCommand);
+        Assert.True(first.IsSuccess);
+        Assert.Equal(2, first.Value!.AddedEntries.Count);
+        Assert.Equal(bottles, first.Value.AddedEntries[0].FilledCount);
+        Assert.Equal(1, first.Value.AddedEntries[1].FilledCount);
+        var firstExpectedTotal = (long)bottles + 1L;
+        Assert.Equal(firstExpectedTotal, (long)first.Value.TotalFilledContainers);
+        Assert.Equal(bottles * 500m + 330m, first.Value.TotalPackagedVolumeMl);
+        Assert.Equal(2, uow.PackagingEntries.Count);
+        Assert.Equal(1, uow.SaveChangesCallCount);
+        var firstSessionVersion = uow.Sessions.Single().ConcurrencyVersion;
+        var firstEventCount = uow.Events.Count;
+        var firstAuditCount = uow.Audits.Count;
+        var firstOperationCount = uow.Operations.Count;
+
+        var replayed = await repo.RecordPackagingAsync(ownerId, firstCommand);
+        Assert.True(replayed.IsSuccess);
+        Assert.True(replayed.Value!.WasReplayed);
+        Assert.Equal(firstExpectedTotal, (long)replayed.Value.TotalFilledContainers);
+        Assert.Equal(1, uow.SaveChangesCallCount);
+        Assert.Equal(firstSessionVersion, uow.Sessions.Single().ConcurrencyVersion);
+        Assert.Equal(2, uow.PackagingEntries.Count);
+        Assert.Equal(firstEventCount, uow.Events.Count);
+        Assert.Equal(firstAuditCount, uow.Audits.Count);
+        Assert.Equal(firstOperationCount, uow.Operations.Count);
+
+        var second = await repo.RecordPackagingAsync(
+            ownerId,
+            new PreparedRecordBrewPackaging(
+                "k-pkg-long-total-second",
+                hashB,
+                sessionId,
+                firstSessionVersion,
+                [new BrewPackagingEntryInput("Bottle", 2, 500m)],
+                new DateOnly(2026, 12, 14),
+                fixedNow,
+                TransitionToPackaging: false,
+                [],
+                null
+            )
+        );
+        Assert.True(second.IsSuccess);
+        Assert.Equal(firstExpectedTotal + 2L, (long)second.Value!.TotalFilledContainers);
+        Assert.Equal(bottles * 500m + 330m + 1000m, second.Value.TotalPackagedVolumeMl);
+        Assert.Equal(2, uow.SaveChangesCallCount);
+
+        var third = await repo.RecordPackagingAsync(
+            ownerId,
+            new PreparedRecordBrewPackaging(
+                "k-pkg-long-total-third",
+                new string('c', 64),
+                sessionId,
+                firstSessionVersion + 1L,
+                [new BrewPackagingEntryInput("Can", 1, 330m)],
+                new DateOnly(2026, 12, 14),
+                fixedNow,
+                TransitionToPackaging: false,
+                [],
+                null
+            )
+        );
+        Assert.True(third.IsSuccess);
+        Assert.Equal(firstExpectedTotal + 3L, (long)third.Value!.TotalFilledContainers);
+        Assert.Equal(bottles * 500m + 330m + 1330m, third.Value.TotalPackagedVolumeMl);
+        Assert.Equal(4, uow.PackagingEntries.Count);
+        Assert.Equal(3, uow.SaveChangesCallCount);
     }
 
     [Fact]

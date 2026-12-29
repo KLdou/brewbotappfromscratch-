@@ -82,6 +82,57 @@ public sealed class BrewSessionReadSnapshotTests
     }
 
     [Fact]
+    public async Task ListPackagingEntriesAsync_returns_long_total_for_int_sized_entry_counts()
+    {
+        var session = CreateSession(sessionId, ownerId, "Packaging", version: 5);
+        var entries = new List<PackagingEntryRow>
+        {
+            new()
+            {
+                Id = Guid.Parse("55555555-5555-5555-5555-555555555511"),
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                ContainerKind = "Bottle",
+                FilledCount = int.MaxValue,
+                NominalVolumeMl = 500m,
+                PackagedOn = new DateOnly(2026, 12, 21),
+                OperationId = Guid.NewGuid(),
+                CreatedAt = t0,
+            },
+            new()
+            {
+                Id = Guid.Parse("55555555-5555-5555-5555-555555555512"),
+                UserId = ownerId,
+                BrewSessionId = sessionId,
+                ContainerKind = "Can",
+                FilledCount = 1,
+                NominalVolumeMl = 330m,
+                PackagedOn = new DateOnly(2026, 12, 21),
+                OperationId = Guid.NewGuid(),
+                CreatedAt = t0.AddMinutes(1),
+            },
+        };
+        var uow = new SnapshotInterceptingUnitOfWork(
+            onQueryNumber: int.MaxValue,
+            mutateBeforeQuery: static () => { }
+        );
+        uow.RegisterTable([session]);
+        uow.RegisterTable(entries);
+
+        var repo = new BrewSessionPostBrewReadRepository(uow);
+        var result = await repo.ListPackagingEntriesAsync(
+            ownerId,
+            new BrewSessionPackagingQuery(sessionId)
+        );
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(2, result.Value!.Entries.Count);
+        Assert.Equal(int.MaxValue, result.Value.Entries[0].FilledCount);
+        Assert.Equal(1, result.Value.Entries[1].FilledCount);
+        Assert.Equal((long)int.MaxValue + 1L, (long)result.Value.TotalFilledContainers);
+    }
+
+    [Fact]
     public async Task ListEquipmentUsesAsync_executes_single_snapshot_query_and_prevents_torn_header_and_uses()
     {
         var session = CreateSession(sessionId, ownerId, "Fermenting", version: 4);

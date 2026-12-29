@@ -6,5 +6,5 @@ public sealed record BrewSessionPackagingSummary(
     long SessionConcurrencyVersion,
     IReadOnlyList<BrewSessionPackagingEntrySummary> Entries,
     decimal TotalPackagedVolumeMl,
-    int TotalFilledContainers
+    long TotalFilledContainers
 );

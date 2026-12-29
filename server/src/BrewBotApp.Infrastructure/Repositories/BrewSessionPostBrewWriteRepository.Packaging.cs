@@ -172,7 +172,7 @@ public sealed partial class BrewSessionPostBrewWriteRepository
             .ToListAsync(cancellationToken);
 
         var existingVolumeMl = 0m;
-        var existingContainers = 0;
+        long existingContainers = 0;
         foreach (var existing in existingTotals)
         {
             existingVolumeMl += existing.FilledCount * existing.NominalVolumeMl;
@@ -211,7 +211,7 @@ public sealed partial class BrewSessionPostBrewWriteRepository
 
         var addedSummaries = new List<BrewSessionPackagingEntrySummary>(command.Entries.Count);
         var addedVolumeMl = 0m;
-        var addedContainers = 0;
+        long addedContainers = 0;
         foreach (var entryInput in command.Entries)
         {
             var entryRow = new PackagingEntryRow

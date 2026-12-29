@@ -128,7 +128,7 @@ public sealed class BrewSessionPostBrewReadRepository : IBrewSessionPostBrewRead
         var header = rows[0];
         var entries = new List<BrewSessionPackagingEntrySummary>(rows.Count);
         var totalVolume = 0m;
-        var totalContainers = 0;
+        long totalContainers = 0;
         foreach (var row in rows)
         {
             if (!row.EntryId.HasValue)

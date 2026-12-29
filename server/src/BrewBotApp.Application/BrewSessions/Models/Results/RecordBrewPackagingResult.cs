@@ -9,7 +9,7 @@ public sealed record RecordBrewPackagingResult(
     IReadOnlyList<BrewSessionPackagingEntrySummary> AddedEntries,
     IReadOnlyList<BrewSessionEquipmentUseSummary> ReleasedEquipmentUses,
     decimal TotalPackagedVolumeMl,
-    int TotalFilledContainers,
+    long TotalFilledContainers,
     BrewSessionEventSummary RecordedEvent,
     DateTimeOffset CommittedAt,
     bool WasReplayed

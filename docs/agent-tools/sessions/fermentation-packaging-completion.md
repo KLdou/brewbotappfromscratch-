@@ -103,7 +103,7 @@
 
 **Аргументы:** `idempotencyKey`, `brewSessionId`, `expectedSessionConcurrencyVersion`, `entries` (`1..50` элементов: `containerKind` 1..100 символов, `filledCount >= 1`, `nominalVolumeMl > 0 && <= 1_000_000_000` мл), `packagedOn` (`DateOnly?`, `1970-01-01..2999-12-31`; при `null` вычисляется в часовом поясе пользователя), `occurredAt`, `transitionToPackaging` (`bool`, по умолчанию `true`; на `Completed` должен быть `false`), `releaseEquipmentUseIds` (`0..20` уникальных UUID открытых использований), `notes`.
 
-**Успешный ответ:** [`RecordBrewPackagingResult`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Results/RecordBrewPackagingResult.cs) (включает `TotalPackagedVolumeMl` в `ml` и `TotalFilledContainers`).
+**Успешный ответ:** [`RecordBrewPackagingResult`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Results/RecordBrewPackagingResult.cs) (включает `TotalPackagedVolumeMl` в `ml` и `TotalFilledContainers` типа `long`; `AddedEntries[].FilledCount` остаётся `int`).
 
 **Пример:**
 - Вызов: `brew_session_record_packaging({ "idempotencyKey": "pkg-01", "brewSessionId": "...", "expectedSessionConcurrencyVersion": 3, "entries": [{ "containerKind": "Bottle", "filledCount": 38, "nominalVolumeMl": 500 }], "releaseEquipmentUseIds": ["..."] })` -> `TotalPackagedVolumeMl = 19000`.
@@ -176,4 +176,4 @@
 
 **Аргументы:** `brewSessionId` (обязательный UUID), `includeArchivedSession` (`bool = false`).
 
-**Успешный ответ:** [`BrewSessionPackagingSummary`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Results/BrewSessionPackagingSummary.cs) (`NominalVolumeMl`, `LineTotalVolumeMl`, `TotalPackagedVolumeMl` в `ml`, `TotalFilledContainers` в штуках).
+**Успешный ответ:** [`BrewSessionPackagingSummary`](../../../server/src/BrewBotApp.Application/BrewSessions/Models/Results/BrewSessionPackagingSummary.cs) (`NominalVolumeMl`, `LineTotalVolumeMl`, `TotalPackagedVolumeMl` в `ml`; `TotalFilledContainers` — суммарное количество тары типа `long`, отдельный `FilledCount` записи остаётся `int`).
