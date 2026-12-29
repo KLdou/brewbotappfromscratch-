@@ -38,3 +38,11 @@ Command:
 - Offline unit/repository tests only; live PostgreSQL integration tests were not run per assignment scope.
 - No temporary files or databases were created outside `.artifacts/ntfcommands/c1final`.
 - All task writes and commands have stopped (`commands_stopped = true`).
+
+## Codex acceptance 1111
+Accepted 69b5671 after inspecting code, tests, cards and the above Gemini exits
+and TRX (no Codex reruns). Initial red3 only hit Application stubs; no infra RED
+claimed. C1 covers replacement, clear, stale versions and altered audit.
+Removed .artifacts/ntfcommands including all gate attempts and the commands
+draft after verification using individual files after recursive cleanup was
+blocked. Reports and acceptance archive retained; no DB used.
