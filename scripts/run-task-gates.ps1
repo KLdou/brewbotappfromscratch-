@@ -6,7 +6,9 @@ Runs BrewBotApp build, focused, and concurrent full test gates with retained evi
 PowerShell 5.1+ gate runner. Use a new directory under .artifacts/ (relative to repo root).
 -SkipFull requires a nonblank -FocusedFilter. -FocusedProject defaults to infra.
 Style runs at pre-commit. Legacy -Format and -SkipStyle are ignored. -SkipBuild reuses existing binaries.
-Captures per-step .log, .exit, .elapsed files, deterministic named TRX files,
+Checks both unstaged (diff-check) and staged (diff-check-staged) whitespace, polls .agent-exchange/STOP
+before and during child processes, enforces a finite -StepTimeoutSeconds with bounded owned-process-tree
+teardown, captures per-step .log, .exit, .elapsed files, deterministic named TRX files,
 git-status.txt, env.txt, and summary.json under -OutDir, and validates all
 executed test runs fail-closed via scripts/TestRunEvidence.ps1.
 
@@ -45,7 +47,13 @@ param(
     [string]$MaxCpuCount = '0',
 
     [ValidatePattern('^[0-9]+$')]
-    [string]$MaxParallelThreads = '0'
+    [string]$MaxParallelThreads = '0',
+
+    [ValidateRange(1, 86400)]
+    [int]$StepTimeoutSeconds = 900,
+
+    [ValidateRange(50, 5000)]
+    [int]$PollIntervalMs = 200
 )
 
 Set-StrictMode -Version Latest
@@ -57,6 +65,12 @@ if (-not (Test-Path -LiteralPath $evidenceScript -PathType Leaf)) {
     throw "Required helper script not found: $evidenceScript"
 }
 . $evidenceScript
+
+$processScript = Join-Path $PSScriptRoot 'TaskGateProcess.ps1'
+if (-not (Test-Path -LiteralPath $processScript -PathType Leaf)) {
+    throw "Required helper script not found: $processScript"
+}
+. $processScript
 
 $resolvedOutDir = if ([System.IO.Path]::IsPathRooted($OutDir)) {
     [System.IO.Path]::GetFullPath($OutDir)
@@ -76,6 +90,7 @@ if ($SkipFull -and -not $hasFocused) {
 # Never reuse logs, exit files or TRX from another invocation.
 New-Item -ItemType Directory -Path $resolvedOutDir | Out-Null
 
+$stopFilePath = Join-Path $repoRoot '.agent-exchange\STOP'
 $solutionPath = Join-Path $repoRoot 'server\BrewBotApp.slnx'
 $appProjPath = Join-Path $repoRoot 'server\tests\BrewBotApp.Application.Tests\BrewBotApp.Application.Tests.csproj'
 $infraProjPath = Join-Path $repoRoot 'server\tests\BrewBotApp.Infrastructure.Tests\BrewBotApp.Infrastructure.Tests.csproj'
@@ -87,6 +102,8 @@ $envLines = @(
     "CONFIG=$Configuration",
     "MAX_CPU_COUNT=$MaxCpuCount",
     "MAX_PARALLEL_THREADS=$MaxParallelThreads",
+    "STEP_TIMEOUT_SECONDS=$StepTimeoutSeconds",
+    "POLL_INTERVAL_MS=$PollIntervalMs",
     "PS_VERSION=$($PSVersionTable.PSVersion)",
     "STARTED_AT_UTC=$([DateTime]::UtcNow.ToString('o'))"
 )
@@ -99,38 +116,105 @@ $buildWarnings = $null
 $buildErrors = $null
 $overallExit = 0
 $concurrentWallSec = $null
+$stopped = $false
+$timedOut = $false
+$interruptionReason = $null
 
-function Invoke-GateStep {
+function Test-AndRecordStop {
+    param([string]$BeforeStep)
+    if (Test-GateStopRequested -StopFilePath $stopFilePath) {
+        $script:stopped = $true
+        $script:interruptionReason = "STOP file detected before step '$BeforeStep'."
+        $script:overallExit = 130
+        [Console]::Out.WriteLine("STOPPED_BEFORE=$BeforeStep")
+        return $true
+    }
+    return $false
+}
+
+function Invoke-GateCommand {
     param(
         [Parameter(Mandatory = $true)]
         [string]$Name,
 
         [Parameter(Mandatory = $true)]
-        [scriptblock]$Action
+        [string]$CommandName,
+
+        [string[]]$ArgumentList = @()
     )
+
+    if (Test-AndRecordStop -BeforeStep $Name) {
+        return 130
+    }
 
     $logPath = Join-Path $resolvedOutDir "$Name.log"
     $exitPath = Join-Path $resolvedOutDir "$Name.exit"
     $elapsedPath = Join-Path $resolvedOutDir "$Name.elapsed"
 
-    $previousEap = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    $global:LASTEXITCODE = $null
-    $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    try {
-        & $Action *> $logPath
-        $exitCode = if ($null -eq $LASTEXITCODE) { 1 } else { [int]$LASTEXITCODE }
+    $cmdInfo = Get-Command -Name $CommandName -ErrorAction Stop
+    $exitCode = 1
+    $elapsedSec = 0.0
+
+    if ($cmdInfo.CommandType -eq 'Application') {
+        $handle = $null
+        try {
+            $handle = Start-TrackedGateProcess -Name $Name -ExecutablePath $cmdInfo.Source -ArgumentList $ArgumentList -WorkingDirectory $repoRoot -LogPath $logPath
+            $waitResult = Wait-TrackedGateProcesses -Processes @($handle) -StopFilePath $stopFilePath -TimeoutSeconds $StepTimeoutSeconds -PollIntervalMs $PollIntervalMs
+            $handle = $null
+        }
+        finally {
+            if ($null -ne $handle) {
+                if (-not $handle.HasExited) {
+                    $handle.AppendLogLine("[GATE_INTERRUPTED] Aborted during step '$Name'.")
+                    [void](Stop-OwnedProcessTree -Handle $handle -GraceMs 3000)
+                }
+                $handle.DrainAndClose(2000)
+                try { $handle.Process.Dispose() } catch { }
+            }
+        }
+        $res = $waitResult.Results[0]
+        $exitCode = [int]$res.ExitCode
+        $elapsedSec = [double]$res.ElapsedSec
+
+        if ($waitResult.Stopped) {
+            $script:stopped = $true
+            $script:interruptionReason = $waitResult.Reason
+            $script:overallExit = 130
+            [Console]::Out.WriteLine("INTERRUPTED=$Name REASON=STOP")
+        }
+        elseif ($waitResult.TimedOut) {
+            $script:timedOut = $true
+            $script:interruptionReason = $waitResult.Reason
+            $script:overallExit = 124
+            [Console]::Out.WriteLine("INTERRUPTED=$Name REASON=TIMEOUT")
+        }
+        elseif ($waitResult.TeardownFailed) {
+            $script:interruptionReason = $waitResult.Reason
+            $script:overallExit = 1
+            [Console]::Out.WriteLine("TEARDOWN_FAILED=$Name")
+        }
     }
-    catch {
-        $_ | Out-File -LiteralPath $logPath -Append -Encoding UTF8
-        $exitCode = 1
-    }
-    finally {
-        $sw.Stop()
-        $ErrorActionPreference = $previousEap
+    else {
+        # In-process PowerShell function mock (used by unit-style synthetic runner tests).
+        $previousEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $global:LASTEXITCODE = $null
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        try {
+            & $CommandName @ArgumentList *> $logPath
+            $exitCode = if ($null -eq $LASTEXITCODE) { 1 } else { [int]$LASTEXITCODE }
+        }
+        catch {
+            $_ | Out-File -LiteralPath $logPath -Append -Encoding UTF8
+            $exitCode = 1
+        }
+        finally {
+            $sw.Stop()
+            $ErrorActionPreference = $previousEap
+        }
+        $elapsedSec = [math]::Round($sw.Elapsed.TotalSeconds, 2)
     }
 
-    $elapsedSec = [math]::Round($sw.Elapsed.TotalSeconds, 2)
     [string]$exitCode | Set-Content -LiteralPath $exitPath -Encoding ASCII
     $elapsedSec.ToString([System.Globalization.CultureInfo]::InvariantCulture) | Set-Content -LiteralPath $elapsedPath -Encoding ASCII
 
@@ -149,20 +233,6 @@ function Invoke-GateStep {
 function Show-GateFailure {
     param([string]$Name)
     [Console]::Out.WriteLine("FAILED=$Name LOG=$(Join-Path $resolvedOutDir "$Name.log")")
-}
-
-function Read-TrimmedIntFile {
-    param([Parameter(Mandatory = $true)][string]$Path)
-
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-        return $null
-    }
-    $text = ([string](Get-Content -LiteralPath $Path -Raw)).Trim()
-    $parsed = 0
-    if ([int]::TryParse($text, [System.Globalization.NumberStyles]::Integer, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsed)) {
-        return $parsed
-    }
-    return $null
 }
 
 function Write-Summary {
@@ -208,6 +278,7 @@ function Write-Summary {
         configuration         = $Configuration
         max_cpu_count         = $MaxCpuCount
         max_parallel_threads  = $MaxParallelThreads
+        step_timeout_seconds  = $StepTimeoutSeconds
         skip_style            = $true
         skip_build            = [bool]$SkipBuild
         skip_full             = [bool]$SkipFull
@@ -216,6 +287,9 @@ function Write-Summary {
         build_warnings        = $buildWarnings
         build_errors          = $buildErrors
         concurrent_wall_sec   = $concurrentWallSec
+        stopped               = [bool]$stopped
+        timed_out             = [bool]$timedOut
+        interruption_reason   = $interruptionReason
         all_passed            = $AllPassed
         tests_final_candidate = ($Phase -eq 'final' -and $AllPassed -and (-not $SkipBuild) -and (-not $SkipFull))
         steps                 = $stepsArray
@@ -234,20 +308,27 @@ $finished = $false
 Push-Location -LiteralPath $repoRoot
 try {
     do {
-        $exit = Invoke-GateStep -Name 'diff-check' -Action { git diff --check }
-        if ($exit -ne 0) { $overallExit = $exit; Show-GateFailure -Name 'diff-check'; break }
+        $exit = Invoke-GateCommand -Name 'diff-check' -CommandName 'git' -ArgumentList @('diff', '--check')
+        if ($exit -ne 0 -or $stopped -or $timedOut) { if ($overallExit -eq 0) { $overallExit = $exit }; Show-GateFailure -Name 'diff-check'; break }
+
+        $exit = Invoke-GateCommand -Name 'diff-check-staged' -CommandName 'git' -ArgumentList @('diff', '--cached', '--check')
+        if ($exit -ne 0 -or $stopped -or $timedOut) { if ($overallExit -eq 0) { $overallExit = $exit }; Show-GateFailure -Name 'diff-check-staged'; break }
 
         $statusPath = Join-Path $resolvedOutDir 'git-status.txt'
-        $exit = Invoke-GateStep -Name 'git-status' -Action {
-            $lines = @(git status --short)
-            [IO.File]::WriteAllLines($statusPath, [string[]]$lines)
+        $exit = Invoke-GateCommand -Name 'git-status' -CommandName 'git' -ArgumentList @('status', '--short')
+        $statusLogPath = Join-Path $resolvedOutDir 'git-status.log'
+        if (Test-Path -LiteralPath $statusLogPath -PathType Leaf) {
+            Copy-Item -LiteralPath $statusLogPath -Destination $statusPath -Force
         }
-        if ($exit -ne 0) { $overallExit = $exit; Show-GateFailure -Name 'git-status'; break }
+        else {
+            [IO.File]::WriteAllText($statusPath, '', [System.Text.UTF8Encoding]::new($false))
+        }
+        if ($exit -ne 0 -or $stopped -or $timedOut) { if ($overallExit -eq 0) { $overallExit = $exit }; Show-GateFailure -Name 'git-status'; break }
 
         if (-not $SkipBuild) {
-            $exit = Invoke-GateStep -Name 'build' -Action {
-                dotnet build $solutionPath -c $Configuration -m '-p:EnforceCodeStyleInBuild=false'
-            }
+            $exit = Invoke-GateCommand -Name 'build' -CommandName 'dotnet' -ArgumentList @(
+                'build', $solutionPath, '-c', $Configuration, '-m', '-p:EnforceCodeStyleInBuild=false'
+            )
             $buildLog = Join-Path $resolvedOutDir 'build.log'
             if (Test-Path -LiteralPath $buildLog -PathType Leaf) {
                 $warnMatch = Select-String -LiteralPath $buildLog -Pattern '^\s*(\d+)\s+Warning\(s\)' | Select-Object -Last 1
@@ -256,7 +337,7 @@ try {
                 if ($null -ne $errMatch) { $buildErrors = [int]$errMatch.Matches[0].Groups[1].Value }
                 [Console]::Out.WriteLine("BUILD_SUMMARY warnings=$buildWarnings errors=$buildErrors")
             }
-            if ($exit -ne 0) { $overallExit = $exit; Show-GateFailure -Name 'build'; break }
+            if ($exit -ne 0 -or $stopped -or $timedOut) { if ($overallExit -eq 0) { $overallExit = $exit }; Show-GateFailure -Name 'build'; break }
         }
 
         if ($hasFocused) {
@@ -274,6 +355,11 @@ try {
 
             $focusedFailed = $false
             foreach ($target in $focusedTargets) {
+                if (Test-AndRecordStop -BeforeStep $target.Name) {
+                    $focusedFailed = $true
+                    break
+                }
+
                 $trxDirPath = Join-Path $resolvedOutDir $target.TrxDir
                 New-Item -ItemType Directory -Path $trxDirPath | Out-Null
                 $loggerArg = "trx;LogFileName=$($target.TrxFile)"
@@ -283,17 +369,21 @@ try {
                     TrxFileName      = $target.TrxFile
                 }) | Out-Null
 
-                $exit = Invoke-GateStep -Name $target.Name -Action {
-                    dotnet test $target.Project -c $Configuration --no-build --filter $FocusedFilter --logger $loggerArg --results-directory $trxDirPath -- "RunConfiguration.MaxCpuCount=$MaxCpuCount" "xUnit.MaxParallelThreads=$MaxParallelThreads"
-                }
+                $exit = Invoke-GateCommand -Name $target.Name -CommandName 'dotnet' -ArgumentList @(
+                    'test', $target.Project, '-c', $Configuration, '--no-build',
+                    '--filter', $FocusedFilter,
+                    '--logger', $loggerArg,
+                    '--results-directory', $trxDirPath,
+                    '--', "RunConfiguration.MaxCpuCount=$MaxCpuCount", "xUnit.MaxParallelThreads=$MaxParallelThreads"
+                )
                 $actualChildren.Add([pscustomobject]@{
                     Name     = $target.Name
                     ExitCode = $exit
                     Log      = (Join-Path $resolvedOutDir "$($target.Name).log")
                 }) | Out-Null
 
-                if ($exit -ne 0) {
-                    $overallExit = $exit
+                if ($exit -ne 0 -or $stopped -or $timedOut) {
+                    if ($overallExit -eq 0) { $overallExit = $exit }
                     Show-GateFailure -Name $target.Name
                     $focusedFailed = $true
                     break
@@ -303,6 +393,8 @@ try {
         }
 
         if (-not $SkipFull) {
+            if (Test-AndRecordStop -BeforeStep 'full-concurrent') { break }
+
             $trxAppDir = Join-Path $resolvedOutDir 'trx-app'
             $trxInfraDir = Join-Path $resolvedOutDir 'trx-infra'
             New-Item -ItemType Directory -Path $trxAppDir | Out-Null
@@ -311,92 +403,144 @@ try {
             $expectedChildren.Add([pscustomobject]@{ Name = 'app'; ResultsDirectory = $trxAppDir; TrxFileName = 'app.trx' }) | Out-Null
             $expectedChildren.Add([pscustomobject]@{ Name = 'infra'; ResultsDirectory = $trxInfraDir; TrxFileName = 'infra.trx' }) | Out-Null
 
-            $jobScript = {
-                param($root, $outDir, $name, $projectPath, $config, $trxDir, $trxFile, $maxCpu, $maxThreads)
-                $ErrorActionPreference = 'Stop'
-                Set-Location -LiteralPath $root
-                $ErrorActionPreference = 'Continue'
-                $logPath = Join-Path $outDir "$name.log"
-                $exitPath = Join-Path $outDir "$name.exit"
-                $elapsedPath = Join-Path $outDir "$name.elapsed"
-                $loggerArg = "trx;LogFileName=$trxFile"
+            $appArgs = @(
+                'test', $appProjPath, '-c', $Configuration, '--no-build',
+                '--logger', 'trx;LogFileName=app.trx',
+                '--results-directory', $trxAppDir,
+                '--', "RunConfiguration.MaxCpuCount=$MaxCpuCount", "xUnit.MaxParallelThreads=$MaxParallelThreads"
+            )
+            $infraArgs = @(
+                'test', $infraProjPath, '-c', $Configuration, '--no-build',
+                '--logger', 'trx;LogFileName=infra.trx',
+                '--results-directory', $trxInfraDir,
+                '--', "RunConfiguration.MaxCpuCount=$MaxCpuCount", "xUnit.MaxParallelThreads=$MaxParallelThreads"
+            )
 
-                $global:LASTEXITCODE = $null
-                $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $dotnetCmd = Get-Command -Name 'dotnet' -ErrorAction Stop
+            if ($dotnetCmd.CommandType -eq 'Application') {
+                $appLog = Join-Path $resolvedOutDir 'app.log'
+                $infraLog = Join-Path $resolvedOutDir 'infra.log'
+                $handles = New-Object System.Collections.Generic.List[object]
+                $waitAll = $null
+
                 try {
-                    dotnet test $projectPath -c $config --no-build --logger $loggerArg --results-directory $trxDir -- "RunConfiguration.MaxCpuCount=$maxCpu" "xUnit.MaxParallelThreads=$maxThreads" *> $logPath
-                    $code = if ($null -eq $LASTEXITCODE) { 1 } else { [int]$LASTEXITCODE }
-                }
-                catch {
-                    $_ | Out-File -LiteralPath $logPath -Append -Encoding UTF8
-                    $code = 1
+                    $appHandle = Start-TrackedGateProcess -Name 'app' -ExecutablePath $dotnetCmd.Source -ArgumentList $appArgs -WorkingDirectory $repoRoot -LogPath $appLog
+                    $handles.Add($appHandle) | Out-Null
+
+                    # Check STOP before launching the second concurrent project.
+                    if (Test-GateStopRequested -StopFilePath $stopFilePath) {
+                        $stopped = $true
+                        $interruptionReason = "STOP file detected before launching second concurrent project 'infra'."
+                        $overallExit = 130
+                        $appHandle.AppendLogLine("[GATE_INTERRUPTED] $interruptionReason")
+                        $td = Stop-OwnedProcessTree -Handle $appHandle -GraceMs 3000
+                        if (-not $td.Succeeded) {
+                            $interruptionReason = "$interruptionReason; owned-process teardown failed."
+                            [Console]::Out.WriteLine("TEARDOWN_FAILED=app")
+                        }
+                        $appHandle.DrainAndClose(2000)
+                        $concurrentWallSec = $appHandle.GetElapsedSeconds()
+                        $concurrentWallSec.ToString([System.Globalization.CultureInfo]::InvariantCulture) | Set-Content -LiteralPath (Join-Path $resolvedOutDir 'full-wall.elapsed') -Encoding ASCII
+                        '130' | Set-Content -LiteralPath (Join-Path $resolvedOutDir 'app.exit') -Encoding ASCII
+                        $concurrentWallSec.ToString([System.Globalization.CultureInfo]::InvariantCulture) | Set-Content -LiteralPath (Join-Path $resolvedOutDir 'app.elapsed') -Encoding ASCII
+                        $stepRecords.Add([pscustomobject][ordered]@{
+                            name = 'app'; exit_code = 130; elapsed_sec = $concurrentWallSec; log_path = $appLog; exit_path = (Join-Path $resolvedOutDir 'app.exit')
+                        }) | Out-Null
+                        $actualChildren.Add([pscustomobject]@{ Name = 'app'; ExitCode = 130; Log = $appLog }) | Out-Null
+                        [Console]::Out.WriteLine("STOPPED_BEFORE=infra")
+                        break
+                    }
+
+                    $infraHandle = Start-TrackedGateProcess -Name 'infra' -ExecutablePath $dotnetCmd.Source -ArgumentList $infraArgs -WorkingDirectory $repoRoot -LogPath $infraLog
+                    $handles.Add($infraHandle) | Out-Null
+
+                    $waitAll = Wait-TrackedGateProcesses -Processes $handles.ToArray() -StopFilePath $stopFilePath -TimeoutSeconds $StepTimeoutSeconds -PollIntervalMs $PollIntervalMs
+                    $handles.Clear()
                 }
                 finally {
-                    $sw.Stop()
+                    foreach ($h in $handles) {
+                        if (-not $h.HasExited) {
+                            $h.AppendLogLine("[GATE_INTERRUPTED] Aborted due to launch/wait exception while running '$($h.Name)'.")
+                            [void](Stop-OwnedProcessTree -Handle $h -GraceMs 3000)
+                        }
+                        $h.DrainAndClose(2000)
+                        $h.DisposeProcess()
+                    }
                 }
 
-                $ErrorActionPreference = 'Stop'
-                [string]$code | Set-Content -LiteralPath $exitPath -Encoding ASCII
-                ([math]::Round($sw.Elapsed.TotalSeconds, 2)).ToString([System.Globalization.CultureInfo]::InvariantCulture) | Set-Content -LiteralPath $elapsedPath -Encoding ASCII
-                return $code
-            }
+                if ($null -eq $waitAll) {
+                    if ($overallExit -eq 0) { $overallExit = 1 }
+                    break
+                }
 
-            $jobs = @()
-            $swAll = [System.Diagnostics.Stopwatch]::StartNew()
-            try {
-                $jobs += Start-Job -Name 'gate-app' -ScriptBlock $jobScript -ArgumentList $repoRoot, $resolvedOutDir, 'app', $appProjPath, $Configuration, $trxAppDir, 'app.trx', $MaxCpuCount, $MaxParallelThreads
-                $jobs += Start-Job -Name 'gate-infra' -ScriptBlock $jobScript -ArgumentList $repoRoot, $resolvedOutDir, 'infra', $infraProjPath, $Configuration, $trxInfraDir, 'infra.trx', $MaxCpuCount, $MaxParallelThreads
-                Wait-Job -Job $jobs | Out-Null
+                $concurrentWallSec = $waitAll.WallElapsedSec
+                $concurrentWallSec.ToString([System.Globalization.CultureInfo]::InvariantCulture) | Set-Content -LiteralPath (Join-Path $resolvedOutDir 'full-wall.elapsed') -Encoding ASCII
+
+                if ($waitAll.Stopped) {
+                    $stopped = $true
+                    $interruptionReason = $waitAll.Reason
+                    $overallExit = 130
+                    [Console]::Out.WriteLine("INTERRUPTED=full-concurrent REASON=STOP")
+                }
+                elseif ($waitAll.TimedOut) {
+                    $timedOut = $true
+                    $interruptionReason = $waitAll.Reason
+                    $overallExit = 124
+                    [Console]::Out.WriteLine("INTERRUPTED=full-concurrent REASON=TIMEOUT")
+                }
+                elseif ($waitAll.TeardownFailed) {
+                    $interruptionReason = $waitAll.Reason
+                    $overallExit = 1
+                    [Console]::Out.WriteLine("TEARDOWN_FAILED=full-concurrent")
+                }
+
+                foreach ($res in $waitAll.Results) {
+                    $name = $res.Name
+                    $exitCode = [int]$res.ExitCode
+                    $elapsedSec = [double]$res.ElapsedSec
+                    $logPath = $res.LogPath
+                    $exitPath = Join-Path $resolvedOutDir "$name.exit"
+                    $elapsedPath = Join-Path $resolvedOutDir "$name.elapsed"
+
+                    [string]$exitCode | Set-Content -LiteralPath $exitPath -Encoding ASCII
+                    $elapsedSec.ToString([System.Globalization.CultureInfo]::InvariantCulture) | Set-Content -LiteralPath $elapsedPath -Encoding ASCII
+
+                    $stepRecords.Add([pscustomobject][ordered]@{
+                        name        = $name
+                        exit_code   = $exitCode
+                        elapsed_sec = $elapsedSec
+                        log_path    = $logPath
+                        exit_path   = $exitPath
+                    }) | Out-Null
+                    $actualChildren.Add([pscustomobject]@{
+                        Name     = $name
+                        ExitCode = $exitCode
+                        Log      = $logPath
+                    }) | Out-Null
+                    [Console]::Out.WriteLine("STEP=$name EXIT=$exitCode ELAPSED=${elapsedSec}s")
+                    if ($exitCode -ne 0) {
+                        if ($overallExit -eq 0) { $overallExit = $exitCode }
+                        Show-GateFailure -Name $name
+                    }
+                }
+                [Console]::Out.WriteLine("CONCURRENT_WALL=${concurrentWallSec}s")
+            }
+            else {
+                # In-process mock fallback.
+                $swAll = [System.Diagnostics.Stopwatch]::StartNew()
+                $exitApp = Invoke-GateCommand -Name 'app' -CommandName 'dotnet' -ArgumentList $appArgs
+                $actualChildren.Add([pscustomobject]@{ Name = 'app'; ExitCode = $exitApp; Log = (Join-Path $resolvedOutDir 'app.log') }) | Out-Null
+                if (-not (Test-AndRecordStop -BeforeStep 'infra')) {
+                    $exitInfra = Invoke-GateCommand -Name 'infra' -CommandName 'dotnet' -ArgumentList $infraArgs
+                    $actualChildren.Add([pscustomobject]@{ Name = 'infra'; ExitCode = $exitInfra; Log = (Join-Path $resolvedOutDir 'infra.log') }) | Out-Null
+                    if ($exitInfra -ne 0 -and $overallExit -eq 0) { $overallExit = $exitInfra }
+                }
+                if ($exitApp -ne 0 -and $overallExit -eq 0) { $overallExit = $exitApp }
                 $swAll.Stop()
-                foreach ($j in $jobs) {
-                    if ($j.State -ne 'Completed') {
-                        $overallExit = 1
-                        [Console]::Out.WriteLine("JOB_FAILED name=$($j.Name) reason=$($j.ChildJobs[0].JobStateInfo.Reason)")
-                    }
-                    Receive-Job -Job $j -ErrorAction SilentlyContinue | Out-Null
-                }
+                $concurrentWallSec = [math]::Round($swAll.Elapsed.TotalSeconds, 2)
+                $concurrentWallSec.ToString([System.Globalization.CultureInfo]::InvariantCulture) | Set-Content -LiteralPath (Join-Path $resolvedOutDir 'full-wall.elapsed') -Encoding ASCII
+                [Console]::Out.WriteLine("CONCURRENT_WALL=${concurrentWallSec}s")
             }
-            finally {
-                if ($swAll.IsRunning) { $swAll.Stop() }
-                if ($jobs.Count -gt 0) {
-                    Remove-Job -Job $jobs -Force -ErrorAction SilentlyContinue
-                }
-            }
-
-            $concurrentWallSec = [math]::Round($swAll.Elapsed.TotalSeconds, 2)
-            $concurrentWallSec.ToString([System.Globalization.CultureInfo]::InvariantCulture) | Set-Content -LiteralPath (Join-Path $resolvedOutDir 'full-wall.elapsed') -Encoding ASCII
-
-            foreach ($name in @('app', 'infra')) {
-                $exitCode = Read-TrimmedIntFile -Path (Join-Path $resolvedOutDir "$name.exit")
-                $elapsedSec = $null
-                $elapsedPath = Join-Path $resolvedOutDir "$name.elapsed"
-                if (Test-Path -LiteralPath $elapsedPath -PathType Leaf) {
-                    $elapsedText = ([string](Get-Content -LiteralPath $elapsedPath -Raw)).Trim()
-                    $parsedDouble = 0.0
-                    if ([double]::TryParse($elapsedText, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsedDouble)) {
-                        $elapsedSec = $parsedDouble
-                    }
-                }
-                $logPath = Join-Path $resolvedOutDir "$name.log"
-                $stepRecords.Add([pscustomobject][ordered]@{
-                    name        = $name
-                    exit_code   = $exitCode
-                    elapsed_sec = $elapsedSec
-                    log_path    = $logPath
-                    exit_path   = (Join-Path $resolvedOutDir "$name.exit")
-                }) | Out-Null
-                $actualChildren.Add([pscustomobject]@{
-                    Name     = $name
-                    ExitCode = $exitCode
-                    Log      = $logPath
-                }) | Out-Null
-                [Console]::Out.WriteLine("STEP=$name EXIT=$exitCode ELAPSED=${elapsedSec}s")
-                if ($null -eq $exitCode -or $exitCode -ne 0) {
-                    $overallExit = if ($null -eq $exitCode) { 1 } else { $exitCode }
-                    Show-GateFailure -Name $name
-                }
-            }
-            [Console]::Out.WriteLine("CONCURRENT_WALL=${concurrentWallSec}s")
         }
     } while ($false)
     $finished = $true
@@ -431,7 +575,11 @@ finally {
         }
     }
 
-    $allPassed = $finished -and ($overallExit -eq 0) -and ($null -eq $validation -or $validation.Passed)
+    if (($stopped -or $timedOut) -and $overallExit -eq 0) {
+        $overallExit = if ($stopped) { 130 } else { 124 }
+    }
+
+    $allPassed = $finished -and (-not $stopped) -and (-not $timedOut) -and ($overallExit -eq 0) -and ($null -eq $validation -or $validation.Passed)
     Write-Summary -Validation $validation -AllPassed $allPassed
 }
 

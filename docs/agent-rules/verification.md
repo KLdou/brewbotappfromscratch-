@@ -66,6 +66,11 @@ summary or `commands_stopped`. Integration selection and authorizations are unch
     Add the assigned focus filter/project if needed. Style runs in pre-commit;
     the runner never formats files. Default configuration is Release.
     Use `-SkipBuild` only for diagnostics with matching binaries, never for final evidence.
+    The runner checks both unstaged (`diff-check`) and staged (`diff-check-staged`) whitespace,
+    polls `.agent-exchange/STOP` before and during steps (including before the second concurrent
+    project), enforces a finite `-StepTimeoutSeconds` (default `900`, configurable with
+    `-PollIntervalMs`) with bounded owned-process-tree teardown, and records `stopped`, `timed_out`,
+    and `interruption_reason` in `summary.json`.
   - **Test-only changes:** when a task modifies **only** test files (no production `src/` code,
     shared `TestSupport`/harness/fixture infrastructure, build config, or package changes), run
     a single full solution build (`-m`), and only the focused tests covering the
