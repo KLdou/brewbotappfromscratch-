@@ -73,3 +73,49 @@ All writes were to disposable PostgreSQL databases. No writes to GET profiles by
   fulfillment; ambiguous legacy event links must not be silently repaired. Keep distinct
   from separately confirmed sibling reductions. Further test-strength findings remain
   individually tracked in the external review register.
+
+## Phase 2 server decision
+
+The roadmap's server workflow is accepted on feat/application. The acceptance
+boundary is Application calls plus persistence and the reminder worker with an
+injected transport. No Telegram sender, continuously hosted job, UI, merge, deployment
+or external publication is implied. User acceptance remains separate.
+
+The priority snapshot contains 53 P1/MAJOR references, not 53 independent defects.
+Reviewed against the dated register notes and evidence above; none is an outstanding
+functional blocker for the server workflow.
+
+| Queue | References | Evidence / disposition |
+| --- | ---: | --- |
+| A | 13 | Fill replay, confirmation binding, failed saves and clean replays, locks, reservations, measurement lineage, archive guard and log redaction: 81, 1, 2, 5, 6, 7 register entries. |
+| V | 7 | Guarded Down on populated history (12.1); Slice7B/C including swap and barriers now green (1.3, 3.16, 10.1); B reader positive (15.1, 19.1); migration history DI (5.1). |
+| B | 6 | Lock namespace follows shared unique keys; audit disposal, NUL, fermenter isolation, Whirlpool and reservation pool verified (6.3, 5.6/7/11/14/15). |
+| T | 3 | 5.16/17 and 6.14 above. |
+| D | 10 | DI, bounded cleanup, style exclusions and GET baseline corrected or verified; transaction ownership and measured-vs-possible performance costs distinguished above. |
+| X | 14 | Prior dispositions retained: usage, forecast, correction and measurement contracts (3, 7, 8), read-only mutation denial (6.1 CommandAccessServiceTests), external originals ignored and none tracked (9.1). |
+
+Additional controls: 1a7867e verified stale writer rejection and fresh metadata,
+captured four measurement revisions, required distinct matching corrections and one
+usage input from pre-command seeds. A deliberately dropped link is detected.
+Scope is the tested projections, not a general EF simulator.
+See [step C1](2026-12-30-steps-proof-c1-antigravity.md).
+
+The register remains itemized. Test-only P2/P3 observations, structural costs and
+future surfaces are not marked resolved by these passes. No legacy migration,
+profile rollback drill or blanket sign-off on unrelated findings was performed.
+
+4629599: [usage proof](2026-12-30-usage-proof-antigravity.md) and
+[C1](2026-12-30-usage-proof-c1-antigravity.md) verify rollback for record, correct,
+void, swap and associate, including non-empty prior snapshots, calculation metadata,
+stock and transactions. Successful writes preserve earlier events as the history
+grows from one to two, three and four entries.
+
+Final evidence reviewed (passed/failed/skipped, all final exits 0):
+- Step C1: 27/0/0 in 25.7 s; Infrastructure 3751/0/0 in 62 s.
+- Usage: initial null metadata exposed the fake baseline gap. After correction,
+  focused 91/0/0 in 23.27 s, Application 1418/0/0 in 5.33 s and Infrastructure
+  3753/0/0 in 59.72 s before assertion-only C1.
+- Usage C1: Release build 14.06 s, no warnings or errors; focused 91/0/0 in 23.82 s.
+
+Retained reports; removed verified transient evidence for phase2accept, p2stock,
+p2steps/C1 and p2usageproof/C1. Unrelated prior ntfpg diagnostics retained.
