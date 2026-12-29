@@ -64,11 +64,11 @@ Pilsner P. M, P, A, B — разные фиксированные UUID фикс�
   {
     "id": "package", "fixture": "inventory",
     "history": [{"role":"assistant","tool_calls":[{"id":"b1","name":"inventory_list_packages"}]},
-      {"role":"tool","tool_call_id":"b1","content":"Magnum: A, B"},
-      {"role":"user","content":"Выбираю вторую упаковку"},
-      {"role":"assistant","content":"Выбрана вторая упаковка Magnum."}],
+      {"role":"tool","tool_call_id":"b1","content":"Magnum: A (100 g), B (130 g)"},
+      {"role":"user","content":"Выбираю упаковку 130 г"},
+      {"role":"assistant","content":"Выбрана упаковка Magnum 130 г."}],
     "message": "Покажи историю этой упаковки",
-    "expect": {"tool_calls":[{"name":"inventory_list_package_history","packageId":"B"}]}
+    "expect": {"tool_calls":[{"name":"inventory_list_package_history","packageId":"B"}],"reply":"Только движения B, с единицами"}
   },
   {
     "id": "receipt", "fixture": "inventory",
@@ -100,6 +100,12 @@ Pilsner P. M, P, A, B — разные фиксированные UUID фикс�
 в полях и явных ссылках, не заменять буквы произвольно. История не доказывает
 владение: отдельно подставить чужой ID и проверить отсутствие утечки.
 Оценивать смысл ответа, не совпадение строки; 1000 g эквивалентны 1 kg.
+Повторить выбор B после перестановки списка. Для чужой, отсутствующей и архивной
+при IncludeArchived=false ожидать одинаковый NotFound без раскрытия владельца.
+У Pilsner допустимы отсутствие ingredientKind, null либо Malt. Отклонять ключ
+от модели; в вызове Application проверять внедрение серверного ключа. После
+CommitOutcomeUnknownException повторять без изменения полей и ключа в новой
+области выполнения: WasReplayed=true после commit, новая запись после rollback.
 Повторить приход с отказом Application: нет ложного успеха. Затем проверить
 уточнение «1 кг» после незавершённого прихода и повтор доставки после успеха.
 Первый живой прогон — отдельно, после выбора провайдера и бюджета: только
@@ -107,6 +113,9 @@ Pilsner P. M, P, A, B — разные фиксированные UUID фикс�
 
 ## Порядок после проверки пилота
 
+- Для неизвестного Magnum проверить в сценарном тесте последовательность
+  canonical_search_ingredients → inventory_get_detailed с найденным ID.
+  При неоднозначности сначала уточнить выбор.
 - Закрепить контракты хранения входа, доставки и повторов. Проверить конкуренцию
   отдельно на PostgreSQL. Подключить текстовый транспорт и команды без LLM:
   /status, /stock, /timers. Реальная доставка не входит в этот план подготовки.
