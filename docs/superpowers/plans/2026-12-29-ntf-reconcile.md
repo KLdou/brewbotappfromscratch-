@@ -50,3 +50,25 @@ Reconciled with 69b5671. Commands only select steps and toggle the session.
 Do not mutate them. Validate Candidate shapes against accepted schedule output
 and NotificationConfiguration. Use separate plan and session scopes; avoid
 retiring a different session or unrelated plan. Preserve historical A -> B -> A.
+
+## C1 - persisted version width and occurrence semantics
+Codex review 1115. Prior green suite missed the following. Same three existing
+source/test files only plus docs/superpowers/reports/2026-12-29-ntf-reconcile-c1-antigravity.md.
+- NotificationRow.ConcurrencyVersion is long. Use long throughout snapshots,
+  actions and guards. int.MaxValue and higher valid versions must succeed and
+  roundtrip; long.MaxValue fails before required increment. Generation remains int.
+- Original plan requires Superseded for role replacement. At line 150 missing
+  old key always cancels. When another target of same single-step role is
+  desired (MashPh, BoilGravity, FinalWortGravity, IodineTest), supersede the
+  old one. Without replacement cancel. StepDue is independent per step. Correct
+  test line 439 per contract, prove distinct cases, reject multiple desired
+  targets of one singleton role. Do not supersede unrelated StepDue.
+- Null persisted repeat means no repeat for that occurrence. Lines 183-196
+  currently manufacture a repeat for Sent with successful delivery + null
+  interval; preserve null, no due or update. Keep positive interval changes.
+- Validate managed keys match kind and actual target IDs for existing and
+  desired per schedule formats (not arbitrary nonblank text). Preserve Custom.
+- Run behavioral RED on current code before widening types (valid int.MaxValue
+  regression suffices; add long cases after), then same final gates with
+  fresh .artifacts/ntfreconcile/c1red and c1final. No staging, live DB or
+  unrelated changes. Respect STOP, report evidence and stop before RESULT.
