@@ -131,6 +131,8 @@ public static class BrewSessionActualForecastCalculator
         var hops = new List<HopAdditionInput>();
         var actualUsageIds = new HashSet<Guid>(source.Usages.Count);
         var hasRelevantHops = false;
+        var hasConfirmedGravityDependentHop = false;
+        var hasSurvivingGravityDependentHop = false;
         var isBitternessIncomplete = false;
         var allUsagesAreColdSideHops = source.Usages.Count > 0;
         var hasUnknownExtractContribution = false;
@@ -183,6 +185,7 @@ public static class BrewSessionActualForecastCalculator
                         hasUnknownExtractContribution = true;
                     }
 
+                    diagnostics.Add($"MissingFermentableMass:{usage.UsageId}");
                     AddUniqueId(excludedIds, excludedIdSet, usage.UsageId);
                     continue;
                 }
@@ -354,6 +357,8 @@ public static class BrewSessionActualForecastCalculator
                         continue;
                     }
 
+                    hasConfirmedGravityDependentHop = true;
+
                     var wpValue = usage.PlannedWhirlpoolTemperatureC.HasValue
                         ? string.Create(
                             CultureInfo.InvariantCulture,
@@ -389,6 +394,7 @@ public static class BrewSessionActualForecastCalculator
                         continue;
                     }
 
+                    hasSurvivingGravityDependentHop = true;
                     hops.Add(
                         new HopAdditionInput(
                             usage.UsageId.ToString("D"),
@@ -410,6 +416,12 @@ public static class BrewSessionActualForecastCalculator
                         diagnostics.Add($"MissingHopTiming:{usage.UsageId}");
                         AddUniqueId(excludedIds, excludedIdSet, usage.UsageId);
                         continue;
+                    }
+
+                    if (resolvedSeconds.Value > 0)
+                    {
+                        hasConfirmedGravityDependentHop = true;
+                        hasSurvivingGravityDependentHop = true;
                     }
 
                     assumptions.Add(
@@ -533,11 +545,12 @@ public static class BrewSessionActualForecastCalculator
         var summaryColorEvaluated = false;
         var summaryColorExcludedIds = new HashSet<Guid>();
 
-        if (fermentables.Count > 0 || hops.Count > 0)
+        if (fermentables.Count > 0 || hops.Count > 0 || hasRelevantHops)
         {
             if (!isMashExtractionMissingLoss && summaryVolumeMl is > 0m)
             {
-                if (hasUnknownExtractContribution && hasRelevantHops)
+                var hasCalculationInputs = fermentables.Count > 0 || hops.Count > 0;
+                if (hasCalculationInputs && hasUnknownExtractContribution && hasRelevantHops)
                 {
                     assumptions.Add(
                         new BrewSessionForecastAssumption(
@@ -563,7 +576,16 @@ public static class BrewSessionActualForecastCalculator
                     diagnostics
                 );
 
-                AppendAppliedInputAssumptions(query, source, resolvedInputs, assumptions);
+                if (hasCalculationInputs)
+                {
+                    AppendAppliedInputAssumptions(
+                        query,
+                        source,
+                        resolvedInputs,
+                        hasUnknownExtractContribution,
+                        assumptions
+                    );
+                }
 
                 if (fermentables.Count > 0)
                 {
@@ -588,6 +610,8 @@ public static class BrewSessionActualForecastCalculator
                     if (ShouldRetryWithoutDerivedBoilGravity(summary, summaryRequest))
                     {
                         AppendDiagnosticCodes(summary.Errors, diagnostics);
+                        AppendDiagnosticCodes(summary.MissingInputs, diagnostics);
+                        AppendDiagnosticCodes(summary.Warnings, diagnostics);
                         summary = recipeCalculator.CalculateRecipeSummary(
                             summaryRequest with
                             {
@@ -606,6 +630,22 @@ public static class BrewSessionActualForecastCalculator
                     AppendDiagnosticCodes(summary.Errors, diagnostics);
                     AppendDiagnosticCodes(summary.MissingInputs, diagnostics);
                     AppendDiagnosticCodes(summary.Warnings, diagnostics);
+
+                    if (!hasSurvivingGravityDependentHop && hasConfirmedGravityDependentHop)
+                    {
+                        var hasDirectGravity =
+                            resolvedInputs.BoilGravitySg.HasValue
+                            || resolvedInputs.BoilGravityBrix.HasValue;
+                        var hasDerivableGravity =
+                            !hasUnknownExtractContribution
+                            && resolvedInputs.PreBoilVolumeMl is > 0m
+                            && summary.Data?.OriginalGravity?.TotalExtractG.Status
+                                == MetricStatus.Calculated;
+                        if (!hasDirectGravity && !hasDerivableGravity)
+                        {
+                            diagnostics.Add(DiagnosticCodes.MissingBoilGravity);
+                        }
+                    }
 
                     if (summary.Data is { } summaryData)
                     {
@@ -658,7 +698,7 @@ public static class BrewSessionActualForecastCalculator
                         isBitternessIncomplete = true;
                     }
                 }
-                else
+                else if (hops.Count > 0)
                 {
                     var bitternessResult = recipeCalculator.CalculateBitterness(
                         new BitternessRequest(
@@ -675,6 +715,16 @@ public static class BrewSessionActualForecastCalculator
                     AppendDiagnosticCodes(bitternessResult.MissingInputs, diagnostics);
                     AppendDiagnosticCodes(bitternessResult.Warnings, diagnostics);
 
+                    if (
+                        !hasSurvivingGravityDependentHop
+                        && hasConfirmedGravityDependentHop
+                        && !resolvedInputs.BoilGravitySg.HasValue
+                        && !resolvedInputs.BoilGravityBrix.HasValue
+                    )
+                    {
+                        diagnostics.Add(DiagnosticCodes.MissingBoilGravity);
+                    }
+
                     predictedIbu = ApplyBitternessResult(
                         bitternessResult.Data,
                         actualUsageIds,
@@ -683,6 +733,14 @@ public static class BrewSessionActualForecastCalculator
                         hasRelevantHops,
                         ref isBitternessIncomplete
                     );
+                }
+                else if (
+                    hasConfirmedGravityDependentHop
+                    && !resolvedInputs.BoilGravitySg.HasValue
+                    && !resolvedInputs.BoilGravityBrix.HasValue
+                )
+                {
+                    diagnostics.Add(DiagnosticCodes.MissingBoilGravity);
                 }
             }
             else
@@ -1199,6 +1257,7 @@ public static class BrewSessionActualForecastCalculator
         BrewSessionActualForecastQuery query,
         BrewSessionForecastSourceContext source,
         ResolvedPreBoilInputs resolved,
+        bool hasUnknownExtractContribution,
         List<BrewSessionForecastAssumption> assumptions
     )
     {
@@ -1207,6 +1266,8 @@ public static class BrewSessionActualForecastCalculator
         var supersededGravityNote = resolved.GravityFromExplicit
             ? "Superseded by explicit boil gravity"
             : "Superseded by selected pre-boil gravity";
+        const string incompleteExtractPreBoilNote =
+            "Not applied to derive boil gravity because fermentable extract contribution is incomplete.";
 
         if (query.BoilGravitySg.HasValue)
         {
@@ -1257,15 +1318,24 @@ public static class BrewSessionActualForecastCalculator
                         $"{query.PreBoilVolumeMl.Value:0.######} ml"
                     ),
                     "ExplicitInput",
-                    hasResolvedGravity
-                        ? supersededGravityNote
+                    hasResolvedGravity ? supersededGravityNote
+                        : hasUnknownExtractContribution ? incompleteExtractPreBoilNote
                         : "Used to derive boil gravity from known extract when available"
                 )
             );
         }
         else if (resolved.SelectedVolumeAssumption is not null)
         {
-            assumptions.Add(resolved.SelectedVolumeAssumption);
+            var selectedVol = resolved.SelectedVolumeAssumption;
+            if (!hasResolvedGravity && hasUnknownExtractContribution)
+            {
+                selectedVol = selectedVol with
+                {
+                    Notes = $"{selectedVol.Notes}; {incompleteExtractPreBoilNote}",
+                };
+            }
+
+            assumptions.Add(selectedVol);
         }
 
         if (query.YeastApparentAttenuationPercent.HasValue)

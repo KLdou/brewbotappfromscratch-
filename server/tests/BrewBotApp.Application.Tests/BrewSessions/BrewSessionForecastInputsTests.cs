@@ -2457,6 +2457,14 @@ public sealed class BrewSessionForecastInputsTests
         Assert.Contains($"UnknownHopAlphaAcid:{missingAaHop.UsageId}", forecast.Diagnostics);
         Assert.Equal(1, spy.SummaryCallCount);
         Assert.Equal(0, spy.BitternessCallCount);
+        Assert.Single(
+            spy.LastSummaryRequest!.Fermentables,
+            f => f.Id == validMalt.UsageId.ToString("D")
+        );
+        Assert.Single(
+            spy.LastSummaryRequest.HopAdditions,
+            h => h.Id == validBoilHop.UsageId.ToString("D")
+        );
     }
 
     [Fact]
@@ -3117,6 +3125,495 @@ public sealed class BrewSessionForecastInputsTests
         Assert.Equal(1, mixedErrorsStub.SummaryCallCount);
         Assert.Contains(DiagnosticCodes.OutOfRangeGravity, mixedErrorsRes.Value!.Diagnostics);
         Assert.Contains(DiagnosticCodes.NonPositiveVolume, mixedErrorsRes.Value.Diagnostics);
+
+        // #110.3: NumericOverflow precisely on BoilGravitySg must NOT retry.
+        var overflowSpy = new BrewSessionForecastCalculatorSpy(
+            summaryOverride: (_, _) =>
+                new CalculationResult<RecipeSummaryData>(
+                    CalculationStatus.InvalidInput,
+                    Data: null,
+                    FormulasUsed: [],
+                    Assumptions: [],
+                    Errors:
+                    [
+                        new CalculationDiagnostic(
+                            DiagnosticCodes.NumericOverflow,
+                            DiagnosticSeverity.Error,
+                            nameof(RecipeSummaryRequest.BoilGravitySg),
+                            "overflow on boil sg"
+                        ),
+                    ],
+                    MissingInputs: [],
+                    Warnings: []
+                )
+        );
+        var overflowRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(CreateSource([malt, hop], yeastAttenuation: 76m)),
+                overflowSpy
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 3750m)
+            );
+        Assert.True(overflowRes.IsSuccess);
+        Assert.Equal(1, overflowSpy.SummaryCallCount);
+        Assert.Contains(DiagnosticCodes.NumericOverflow, overflowRes.Value!.Diagnostics);
+    }
+
+    [Fact]
+    public async Task Forecast_retry_preserves_first_attempt_missing_inputs_and_warnings_across_both_attempts_with_dedup()
+    {
+        var malt = CreateMaltUsage(4500m);
+        var hop = CreateHopUsage();
+        var spy = new BrewSessionForecastCalculatorSpy(
+            summaryOverride: (_, callIndex) =>
+                callIndex == 1
+                    ? new CalculationResult<RecipeSummaryData>(
+                        CalculationStatus.InvalidInput,
+                        Data: null,
+                        FormulasUsed: [],
+                        Assumptions:
+                        [
+                            new CalculationAssumption(
+                                "DerivedBoilGravitySg",
+                                "1.30000 SG (rejected)",
+                                AssumptionSource.Derived
+                            ),
+                        ],
+                        Errors:
+                        [
+                            new CalculationDiagnostic(
+                                DiagnosticCodes.OutOfRangeGravity,
+                                DiagnosticSeverity.Error,
+                                nameof(RecipeSummaryRequest.BoilGravitySg),
+                                "derived boil sg out of range"
+                            ),
+                        ],
+                        MissingInputs:
+                        [
+                            new CalculationDiagnostic(
+                                "FirstAttemptUniqueMissing",
+                                DiagnosticSeverity.MissingInput,
+                                "FieldA",
+                                "unique missing from attempt 1"
+                            ),
+                            new CalculationDiagnostic(
+                                DiagnosticCodes.MissingBoilGravity,
+                                DiagnosticSeverity.MissingInput,
+                                nameof(RecipeSummaryRequest.BoilGravitySg),
+                                "duplicate missing across attempts"
+                            ),
+                        ],
+                        Warnings:
+                        [
+                            new CalculationDiagnostic(
+                                "FirstAttemptUniqueWarning",
+                                DiagnosticSeverity.Warning,
+                                "FieldB",
+                                "unique warning from attempt 1"
+                            ),
+                            new CalculationDiagnostic(
+                                DiagnosticCodes.FormulaRangeExceeded,
+                                DiagnosticSeverity.Warning,
+                                "FieldC",
+                                "warning from attempt 1"
+                            ),
+                        ]
+                    )
+                    : null
+        );
+
+        var res = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(CreateSource([malt, hop], yeastAttenuation: 76m)),
+                spy
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 3750m)
+            );
+
+        Assert.True(res.IsSuccess);
+        var forecast = res.Value!;
+        Assert.Equal(2, spy.SummaryCallCount);
+        Assert.Equal(3750m, spy.SummaryRequests[0].PreBoilVolumeMl);
+        Assert.Null(spy.SummaryRequests[1].PreBoilVolumeMl);
+        Assert.NotNull(forecast.PredictedFgSg);
+        Assert.NotNull(forecast.PredictedColorEbc);
+        Assert.Null(forecast.PredictedIbu);
+        Assert.True(forecast.IsBitternessIncomplete);
+        Assert.Contains(DiagnosticCodes.OutOfRangeGravity, forecast.Diagnostics);
+        Assert.Contains("FirstAttemptUniqueMissing", forecast.Diagnostics);
+        Assert.Contains("FirstAttemptUniqueWarning", forecast.Diagnostics);
+        Assert.Contains(DiagnosticCodes.FormulaRangeExceeded, forecast.Diagnostics);
+        Assert.Single(forecast.Diagnostics, d => d == DiagnosticCodes.MissingBoilGravity);
+        Assert.DoesNotContain(forecast.Assumptions, a => a.Key == "DerivedBoilGravitySg");
+    }
+
+    [Fact]
+    public async Task Forecast_unresolved_fermentable_mass_qualifies_explicit_and_selected_preboil_volume_notes_as_not_applied()
+    {
+        var malt = CreateMaltUsage(4500m);
+        var hop = CreateHopUsage();
+        var liquidAdjunctNoDensity = new BrewSessionForecastUsageInput(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            "Liquid Syrup",
+            Guid.NewGuid(),
+            Amount: 500m,
+            Unit: "ml",
+            IngredientKind: "Adjunct",
+            Form: "Syrup",
+            AlphaAcidPercent: null,
+            ColorEbc: 8m,
+            ExtractPercent: 80m,
+            ExtractBasis: "AsIs",
+            MoisturePercent: null,
+            DensityGPerMl: null,
+            ReferenceExtractPercent: null,
+            ReferenceExtractBasis: null,
+            ReferenceColorEbc: null,
+            PlanStage: "Boil",
+            PlannedDurationSeconds: 900,
+            PlannedRelativeOffsetSeconds: null,
+            PlannedWhirlpoolTemperatureC: null,
+            PlannedTotalBoilDurationSeconds: 3600
+        );
+        var volMeasId = Guid.Parse("77777777-9730-0000-0000-000000000001");
+        var volRevId = Guid.Parse("88888888-9730-0000-0000-000000000001");
+        var selectedVolume25L = new BrewSessionForecastMeasurement(
+            volMeasId,
+            volRevId,
+            new BrewMeasurementCorrectionInput(
+                volRevId,
+                "Volume",
+                RawValue: 25m,
+                RawUnit: "L",
+                Method: "Volumetric",
+                Stage: "PreBoil",
+                FermentationContext: "BeforeAlcohol",
+                TemperatureC: null,
+                InstrumentOffset: null,
+                InstrumentOffsetUnit: null,
+                CalibrationTemperatureC: null,
+                WortCorrectionFactor: null
+            )
+        );
+        var corrService = new BrewMeasurementCorrectionService(
+            new MeasurementCorrectionCalculator(),
+            new UnitConversionCalculator()
+        );
+
+        // 1. Explicit 25 L with unresolved mass -> PreBoilVolumeMl preserved as ExplicitInput, Notes unambiguously NOT applied,
+        //    MissingFermentableMass:<id> + exact exclusion.
+        var explicitSpy = new BrewSessionForecastCalculatorSpy();
+        var explicitRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource([malt, hop, liquidAdjunctNoDensity], yeastAttenuation: 76m)
+                ),
+                explicitSpy,
+                corrService
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m)
+            );
+        Assert.True(explicitRes.IsSuccess);
+        var explicitForecast = explicitRes.Value!;
+        Assert.Null(explicitSpy.LastSummaryRequest!.PreBoilVolumeMl);
+        Assert.Equal(
+            [liquidAdjunctNoDensity.UsageId, hop.UsageId],
+            explicitForecast.ExcludedUsageIds
+        );
+        Assert.Contains(
+            $"MissingFermentableMass:{liquidAdjunctNoDensity.UsageId}",
+            explicitForecast.Diagnostics
+        );
+        var explicitVolA = Assert.Single(
+            explicitForecast.Assumptions,
+            a => a.Key == "PreBoilVolumeMl"
+        );
+        Assert.Equal("ExplicitInput", explicitVolA.Source);
+        Assert.Equal("25000 ml", explicitVolA.Value);
+        Assert.Contains(
+            "Not applied",
+            explicitVolA.Notes ?? string.Empty,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain(
+            "Superseded",
+            explicitVolA.Notes ?? string.Empty,
+            StringComparison.Ordinal
+        );
+
+        // 2. Selected 25 L with unresolved mass -> retains MeasurementId/RevisionId provenance AND qualifies as NOT applied.
+        var selectedSpy = new BrewSessionForecastCalculatorSpy();
+        var selectedRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource([malt, hop, liquidAdjunctNoDensity], yeastAttenuation: 76m) with
+                    {
+                        SelectedPreBoilVolume = selectedVolume25L,
+                    }
+                ),
+                selectedSpy,
+                corrService
+            )
+            .ForecastActualCompositionAsync(new BrewSessionActualForecastQuery(sessionId));
+        Assert.True(selectedRes.IsSuccess);
+        var selectedForecast = selectedRes.Value!;
+        Assert.Null(selectedSpy.LastSummaryRequest!.PreBoilVolumeMl);
+        Assert.Contains(
+            $"MissingFermentableMass:{liquidAdjunctNoDensity.UsageId}",
+            selectedForecast.Diagnostics
+        );
+        var selectedVolA = Assert.Single(
+            selectedForecast.Assumptions,
+            a => a.Key == "PreBoilVolumeMl"
+        );
+        Assert.Equal("SelectedMeasurement", selectedVolA.Source);
+        Assert.Contains($"MeasurementId={volMeasId:D}", selectedVolA.Notes ?? string.Empty);
+        Assert.Contains($"RevisionId={volRevId:D}", selectedVolA.Notes ?? string.Empty);
+        Assert.Contains(
+            "Not applied",
+            selectedVolA.Notes ?? string.Empty,
+            StringComparison.Ordinal
+        );
+
+        // 3. Control restoring density (1.2 g/ml * 500 ml = 600 g) -> passed once, removes Not applied & MissingFermentableMass.
+        var liquidWithDensity = liquidAdjunctNoDensity with
+        {
+            DensityGPerMl = 1.2m,
+        };
+        var controlSpy = new BrewSessionForecastCalculatorSpy();
+        var controlRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource([malt, hop, liquidWithDensity], yeastAttenuation: 76m)
+                ),
+                controlSpy,
+                corrService
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m)
+            );
+        Assert.True(controlRes.IsSuccess);
+        var controlForecast = controlRes.Value!;
+        Assert.Equal(1, controlSpy.SummaryCallCount);
+        Assert.Equal(25000m, controlSpy.LastSummaryRequest!.PreBoilVolumeMl);
+        var resolvedAdj = Assert.Single(
+            controlSpy.LastSummaryRequest.Fermentables,
+            f => f.Id == liquidWithDensity.UsageId.ToString("D")
+        );
+        Assert.Equal(600m, resolvedAdj.MassG);
+        Assert.Empty(controlForecast.ExcludedUsageIds);
+        Assert.DoesNotContain(
+            $"MissingFermentableMass:{liquidWithDensity.UsageId}",
+            controlForecast.Diagnostics
+        );
+        var controlVolA = Assert.Single(
+            controlForecast.Assumptions,
+            a => a.Key == "PreBoilVolumeMl"
+        );
+        Assert.DoesNotContain(
+            "Not applied",
+            controlVolA.Notes ?? string.Empty,
+            StringComparison.Ordinal
+        );
+        Assert.True(controlForecast.PredictedIbu is > 0m);
+        Assert.False(controlForecast.IsBitternessIncomplete);
+    }
+
+    [Fact]
+    public async Task Forecast_public_query_preserves_out_of_range_whirlpool_and_missing_gravity_or_volume_diagnostics()
+    {
+        var malt = CreateMaltUsage(4500m);
+        var invalidWp = new BrewSessionForecastUsageInput(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            "Citra Whirlpool",
+            Guid.NewGuid(),
+            Amount: 20m,
+            Unit: "g",
+            IngredientKind: "Hop",
+            Form: "Pellet",
+            AlphaAcidPercent: 10m,
+            ColorEbc: null,
+            ExtractPercent: null,
+            ExtractBasis: null,
+            MoisturePercent: null,
+            DensityGPerMl: null,
+            ReferenceExtractPercent: null,
+            ReferenceExtractBasis: null,
+            ReferenceColorEbc: null,
+            PlanStage: "Whirlpool",
+            PlannedDurationSeconds: 1200,
+            PlannedRelativeOffsetSeconds: null,
+            PlannedWhirlpoolTemperatureC: 101m,
+            PlannedTotalBoilDurationSeconds: 3600
+        );
+
+        var spyMixed = new BrewSessionForecastCalculatorSpy();
+        var mixedRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(CreateSource([malt, invalidWp], yeastAttenuation: 76m)),
+                spyMixed
+            )
+            .ForecastActualCompositionAsync(new BrewSessionActualForecastQuery(sessionId));
+        Assert.True(mixedRes.IsSuccess);
+        var mixed = mixedRes.Value!;
+        Assert.Equal(1, spyMixed.SummaryCallCount);
+        Assert.Empty(spyMixed.LastSummaryRequest!.HopAdditions);
+        Assert.Null(mixed.PredictedIbu);
+        Assert.True(mixed.IsBitternessIncomplete);
+        Assert.Equal([invalidWp.UsageId], mixed.ExcludedUsageIds);
+        Assert.Contains(DiagnosticCodes.OutOfRangeTemperature, mixed.Diagnostics);
+        Assert.Contains(DiagnosticCodes.MissingBoilGravity, mixed.Diagnostics);
+        Assert.NotNull(mixed.PredictedColorEbc);
+        Assert.NotNull(mixed.PredictedFgSg);
+        Assert.NotNull(mixed.PredictedAbvPercent);
+
+        // Same hop alone with null TargetVolumeMl -> TargetVolumeMissing + SummaryVolumeUnavailable, 0 calculator calls.
+        var spyAlone = new BrewSessionForecastCalculatorSpy();
+        var aloneRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource([invalidWp], yeastAttenuation: 76m) with
+                    {
+                        TargetVolumeMl = null,
+                    }
+                ),
+                spyAlone
+            )
+            .ForecastActualCompositionAsync(new BrewSessionActualForecastQuery(sessionId));
+        Assert.True(aloneRes.IsSuccess);
+        var alone = aloneRes.Value!;
+        Assert.Equal(0, spyAlone.BatchCallCount);
+        Assert.Equal(0, spyAlone.SummaryCallCount);
+        Assert.Equal(0, spyAlone.BitternessCallCount);
+        Assert.Null(alone.PredictedIbu);
+        Assert.True(alone.IsBitternessIncomplete);
+        Assert.Equal([invalidWp.UsageId], alone.ExcludedUsageIds);
+        Assert.Contains("TargetVolumeMissing", alone.Diagnostics);
+        Assert.Contains("SummaryVolumeUnavailable", alone.Diagnostics);
+        Assert.Contains(DiagnosticCodes.OutOfRangeTemperature, alone.Diagnostics);
+
+        // C1: Invalid 101 C whirlpool + valid explicit 0 s boil flameout (no gravity) must keep BOTH
+        // MissingBoilGravity AND FlameoutHopNotModeledWarning (without grain AND with malt), excluding ONLY whirlpool.
+        var flameoutZero = CreateHopUsage() with
+        {
+            OriginalName = "Citra Flameout",
+            Amount = 30m,
+            AlphaAcidPercent = 12m,
+            PlannedDurationSeconds = 0,
+        };
+
+        var hopsOnlyMixedRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource([invalidWp, flameoutZero], yeastAttenuation: 76m)
+                ),
+                new BrewRecipeAndBatchCalculator()
+            )
+            .ForecastActualCompositionAsync(new BrewSessionActualForecastQuery(sessionId));
+        Assert.True(hopsOnlyMixedRes.IsSuccess);
+        var hopsOnlyMixed = hopsOnlyMixedRes.Value!;
+        Assert.Null(hopsOnlyMixed.PredictedIbu);
+        Assert.True(hopsOnlyMixed.IsBitternessIncomplete);
+        Assert.Equal([invalidWp.UsageId], hopsOnlyMixed.ExcludedUsageIds);
+        Assert.Contains(DiagnosticCodes.OutOfRangeTemperature, hopsOnlyMixed.Diagnostics);
+        Assert.Contains(DiagnosticCodes.MissingBoilGravity, hopsOnlyMixed.Diagnostics);
+        Assert.Contains(DiagnosticCodes.FlameoutHopNotModeledWarning, hopsOnlyMixed.Diagnostics);
+
+        var maltMixedRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource([malt, invalidWp, flameoutZero], yeastAttenuation: 76m)
+                ),
+                new BrewRecipeAndBatchCalculator()
+            )
+            .ForecastActualCompositionAsync(new BrewSessionActualForecastQuery(sessionId));
+        Assert.True(maltMixedRes.IsSuccess);
+        var maltMixed = maltMixedRes.Value!;
+        Assert.Null(maltMixed.PredictedIbu);
+        Assert.True(maltMixed.IsBitternessIncomplete);
+        Assert.Equal([invalidWp.UsageId], maltMixed.ExcludedUsageIds);
+        Assert.Contains(DiagnosticCodes.OutOfRangeTemperature, maltMixed.Diagnostics);
+        Assert.Contains(DiagnosticCodes.MissingBoilGravity, maltMixed.Diagnostics);
+        Assert.Contains(DiagnosticCodes.FlameoutHopNotModeledWarning, maltMixed.Diagnostics);
+        Assert.NotNull(maltMixed.PredictedColorEbc);
+        Assert.NotNull(maltMixed.PredictedFgSg);
+        Assert.NotNull(maltMixed.PredictedAbvPercent);
+
+        // Direct SG and derivable pre-boil volume controls: no false MissingBoilGravity.
+        var directControlRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource([malt, invalidWp, flameoutZero], yeastAttenuation: 76m)
+                ),
+                new BrewRecipeAndBatchCalculator()
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.050m)
+            );
+        Assert.True(directControlRes.IsSuccess);
+        Assert.DoesNotContain(
+            DiagnosticCodes.MissingBoilGravity,
+            directControlRes.Value!.Diagnostics
+        );
+        Assert.Contains(
+            DiagnosticCodes.FlameoutHopNotModeledWarning,
+            directControlRes.Value.Diagnostics
+        );
+
+        var derivableControlRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource([malt, invalidWp, flameoutZero], yeastAttenuation: 76m)
+                ),
+                new BrewRecipeAndBatchCalculator()
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m)
+            );
+        Assert.True(derivableControlRes.IsSuccess);
+        Assert.DoesNotContain(
+            DiagnosticCodes.MissingBoilGravity,
+            derivableControlRes.Value!.Diagnostics
+        );
+        Assert.Contains(
+            DiagnosticCodes.FlameoutHopNotModeledWarning,
+            derivableControlRes.Value.Diagnostics
+        );
+
+        // C1: Only invalid hot hop (no fermentable or usable hop) with explicit pre-boil volume and attenuation
+        //     must NOT emit unused applied volume/attenuation assumptions while preserving independent diagnostics.
+        var spyEmptyCalc = new BrewSessionForecastCalculatorSpy();
+        var emptyCalcRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(CreateSource([invalidWp], yeastAttenuation: 76m)),
+                spyEmptyCalc
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(
+                    sessionId,
+                    PreBoilVolumeMl: 25000m,
+                    YeastApparentAttenuationPercent: 75m
+                )
+            );
+        Assert.True(emptyCalcRes.IsSuccess);
+        var emptyCalc = emptyCalcRes.Value!;
+        Assert.Equal(0, spyEmptyCalc.BatchCallCount);
+        Assert.Equal(0, spyEmptyCalc.SummaryCallCount);
+        Assert.Equal(0, spyEmptyCalc.BitternessCallCount);
+        Assert.Contains(DiagnosticCodes.OutOfRangeTemperature, emptyCalc.Diagnostics);
+        Assert.Contains(DiagnosticCodes.MissingBoilGravity, emptyCalc.Diagnostics);
+        Assert.DoesNotContain(emptyCalc.Assumptions, a => a.Key == "PreBoilVolumeMl");
+        Assert.DoesNotContain(
+            emptyCalc.Assumptions,
+            a => a.Key == "YeastApparentAttenuationPercent"
+        );
     }
 
     private sealed class SummaryErrorStubCalculator(params CalculationDiagnostic[] summaryErrors)

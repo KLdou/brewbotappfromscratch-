@@ -2061,5 +2061,107 @@ public sealed class BrewSessionActualForecastCalculatorTests
         Assert.Contains($"UnknownIngredientKind:{unknownBoil.UsageId}", withUnknown.Diagnostics);
         Assert.Equal(baseline.OgAtOriginalVolumeSg, withUnknown.OgAtOriginalVolumeSg);
         Assert.Equal(baseline.PredictedColorEbc, withUnknown.PredictedColorEbc);
+        Assert.DoesNotContain(DiagnosticCodes.MissingBoilGravity, withUnknown.Diagnostics);
+    }
+
+    [Fact]
+    public void Invalid_only_whirlpool_hop_preserves_missing_gravity_and_summary_volume_diagnostics_without_false_positives()
+    {
+        var malt = CreateMaltUsage();
+        var invalidWp = new BrewSessionForecastUsageInput(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            "Citra Whirlpool",
+            Guid.NewGuid(),
+            Amount: 20m,
+            Unit: "g",
+            IngredientKind: "Hop",
+            Form: "Pellet",
+            AlphaAcidPercent: 10m,
+            ColorEbc: null,
+            ExtractPercent: null,
+            ExtractBasis: null,
+            MoisturePercent: null,
+            DensityGPerMl: null,
+            ReferenceExtractPercent: null,
+            ReferenceExtractBasis: null,
+            ReferenceColorEbc: null,
+            PlanStage: "Whirlpool",
+            PlannedDurationSeconds: 1200,
+            PlannedRelativeOffsetSeconds: null,
+            PlannedWhirlpoolTemperatureC: 101m,
+            PlannedTotalBoilDurationSeconds: 3600
+        );
+
+        // 1. Invalid whirlpool + valid malt, no boil SG/Brix or pre-boil volume:
+        //    both OutOfRangeTemperature and MissingBoilGravity, invalid hop excluded from formulas.
+        var spyMixed = new BrewSessionForecastCalculatorSpy();
+        var mixed = BrewSessionActualForecastCalculator.Compute(
+            CreateSource([malt, invalidWp]),
+            new BrewSessionActualForecastQuery(sessionId),
+            spyMixed
+        );
+        Assert.Equal(1, spyMixed.SummaryCallCount);
+        Assert.Empty(spyMixed.LastSummaryRequest!.HopAdditions);
+        Assert.Null(mixed.PredictedIbu);
+        Assert.True(mixed.IsBitternessIncomplete);
+        Assert.Equal([invalidWp.UsageId], mixed.ExcludedUsageIds);
+        Assert.Contains(DiagnosticCodes.OutOfRangeTemperature, mixed.Diagnostics);
+        Assert.Contains(DiagnosticCodes.MissingBoilGravity, mixed.Diagnostics);
+        Assert.NotNull(mixed.PredictedColorEbc);
+        Assert.NotNull(mixed.PredictedFgSg);
+        Assert.NotNull(mixed.PredictedAbvPercent);
+
+        // 2. Same invalid whirlpool alone with null target IntoFermenter:
+        //    TargetVolumeMissing + SummaryVolumeUnavailable + OutOfRangeTemperature, 0 calculator calls.
+        var spyAloneNullVol = new BrewSessionForecastCalculatorSpy();
+        var aloneNullVol = BrewSessionActualForecastCalculator.Compute(
+            CreateSource([invalidWp]) with
+            {
+                TargetVolumeMl = null,
+            },
+            new BrewSessionActualForecastQuery(sessionId),
+            spyAloneNullVol
+        );
+        Assert.Equal(0, spyAloneNullVol.BatchCallCount);
+        Assert.Equal(0, spyAloneNullVol.SummaryCallCount);
+        Assert.Equal(0, spyAloneNullVol.BitternessCallCount);
+        Assert.Null(aloneNullVol.PredictedIbu);
+        Assert.True(aloneNullVol.IsBitternessIncomplete);
+        Assert.Equal([invalidWp.UsageId], aloneNullVol.ExcludedUsageIds);
+        Assert.Contains("TargetVolumeMissing", aloneNullVol.Diagnostics);
+        Assert.Contains("SummaryVolumeUnavailable", aloneNullVol.Diagnostics);
+        Assert.Contains(DiagnosticCodes.OutOfRangeTemperature, aloneNullVol.Diagnostics);
+
+        // 3. No false MissingBoilGravity when explicit SG or derivable pre-boil volume is supplied,
+        //    or for cold-side only / explicit flameout / unknown kind alone.
+        var withExplicitSg = BrewSessionActualForecastCalculator.Compute(
+            CreateSource([malt, invalidWp]),
+            new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.050m),
+            this.calculator
+        );
+        Assert.DoesNotContain(DiagnosticCodes.MissingBoilGravity, withExplicitSg.Diagnostics);
+
+        var withDerivableVol = BrewSessionActualForecastCalculator.Compute(
+            CreateSource([malt, invalidWp]),
+            new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m),
+            this.calculator
+        );
+        Assert.DoesNotContain(DiagnosticCodes.MissingBoilGravity, withDerivableVol.Diagnostics);
+
+        var coldSideOnly = BrewSessionActualForecastCalculator.Compute(
+            CreateSource([CreateHopUsage("Fermentation", alphaAcid: 7m, durationSeconds: null)]),
+            new BrewSessionActualForecastQuery(sessionId),
+            this.calculator
+        );
+        Assert.DoesNotContain(DiagnosticCodes.MissingBoilGravity, coldSideOnly.Diagnostics);
+
+        var explicitFlameout = BrewSessionActualForecastCalculator.Compute(
+            CreateSource([CreateHopUsage("Boil", alphaAcid: 7m, durationSeconds: 0)]),
+            new BrewSessionActualForecastQuery(sessionId),
+            this.calculator
+        );
+        Assert.DoesNotContain(DiagnosticCodes.MissingBoilGravity, explicitFlameout.Diagnostics);
     }
 }

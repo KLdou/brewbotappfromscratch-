@@ -7,6 +7,11 @@ namespace BrewBotApp.Application.Tests.BrewSessions;
 internal sealed class BrewSessionForecastCalculatorSpy : IBrewRecipeAndBatchCalculator
 {
     private readonly BrewRecipeAndBatchCalculator inner = new();
+    private readonly Func<
+        RecipeSummaryRequest,
+        int,
+        CalculationResult<RecipeSummaryData>?
+    >? summaryOverride;
     private readonly List<BatchRecalculationRequest> batchRequests = [];
     private readonly List<RecipeSummaryRequest> summaryRequests = [];
     private readonly List<BitternessRequest> bitternessRequests = [];
@@ -14,8 +19,12 @@ internal sealed class BrewSessionForecastCalculatorSpy : IBrewRecipeAndBatchCalc
     private readonly ReadOnlyCollection<RecipeSummaryRequest> summaryRequestsView;
     private readonly ReadOnlyCollection<BitternessRequest> bitternessRequestsView;
 
-    public BrewSessionForecastCalculatorSpy()
+    public BrewSessionForecastCalculatorSpy(
+        Func<RecipeSummaryRequest, int, CalculationResult<RecipeSummaryData>?>? summaryOverride =
+            null
+    )
     {
+        this.summaryOverride = summaryOverride;
         this.batchRequestsView = this.batchRequests.AsReadOnly();
         this.summaryRequestsView = this.summaryRequests.AsReadOnly();
         this.bitternessRequestsView = this.bitternessRequests.AsReadOnly();
@@ -79,6 +88,15 @@ internal sealed class BrewSessionForecastCalculatorSpy : IBrewRecipeAndBatchCalc
     public CalculationResult<RecipeSummaryData> CalculateRecipeSummary(RecipeSummaryRequest request)
     {
         this.summaryRequests.Add(request);
+        if (this.summaryOverride is not null)
+        {
+            var injected = this.summaryOverride(request, this.summaryRequests.Count);
+            if (injected is not null)
+            {
+                return injected;
+            }
+        }
+
         return this.inner.CalculateRecipeSummary(request);
     }
 }
