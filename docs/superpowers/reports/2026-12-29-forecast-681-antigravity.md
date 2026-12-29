@@ -48,3 +48,7 @@ All three selected scenarios now covered. No shared settings changes or DB mutat
 This GET covers known historical Malt; null-kind behavior verified offline.
 The design oracle used two decimal places for Brix; actual API uses three as tested.
 Gate evidence retained; no temporary source or generated fixtures to remove.
+
+Cleanup follow-up: automatic command policy rejected removal of reviewed gate
+artifacts under .artifacts/forecast681 and .artifacts/pack19. Retained locally;
+remove only those step-owned logs when permitted. No DB resources were created.
