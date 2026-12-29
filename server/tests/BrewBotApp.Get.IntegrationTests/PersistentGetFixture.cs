@@ -16,6 +16,7 @@ using BrewBotApp.Application.Inventory.Matching;
 using BrewBotApp.Application.Inventory.Packages;
 using BrewBotApp.Application.Inventory.Queries;
 using BrewBotApp.Application.Inventory.Reservations;
+using BrewBotApp.Application.Notifications;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Application.Recipes;
 using BrewBotApp.Application.Recipes.Queries;
@@ -146,6 +147,7 @@ public sealed class PersistentGetFixture : IAsyncLifetime
             IBrewSessionBoilStepWriteRepository,
             BrewSessionBoilStepWriteRepository
         >();
+        services.AddScoped<ISessionReminderReadRepository, ReminderReadRepository>();
         services.AddScoped<IBrewSessionUsageWriteRepository, BrewSessionUsageWriteRepository>();
         services.AddScoped<IBrewSessionAnalysisReadRepository, BrewSessionAnalysisReadRepository>();
         services.AddScoped<

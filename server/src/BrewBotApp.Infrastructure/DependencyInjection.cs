@@ -97,6 +97,7 @@ public static class DependencyInjection
         services.AddScoped<IBrewSessionBoilStepCommands, BrewSessionBoilStepCommands>();
         services.AddScoped<ISessionReminderCommands, SessionReminderCommands>();
         services.AddScoped<IReminderAcknowledgementCommands, ReminderAcknowledgementCommands>();
+        services.AddScoped<ISessionReminderReadQueries, SessionReminderReadQueries>();
         services.TryAddScoped<
             IBrewSessionBoilStepConfirmationContext,
             UnavailableBrewSessionBoilStepConfirmationContext
@@ -231,6 +232,7 @@ public static class DependencyInjection
             ReminderAcknowledgementWriteRepository
         >();
         services.AddScoped<IReminderReconciliationRepository, ReminderReconciliationRepository>();
+        services.AddScoped<ISessionReminderReadRepository, ReminderReadRepository>();
         services.TryAddScoped<
             IBrewSessionUsageConfirmationContext,
             UnavailableBrewSessionUsageConfirmationContext

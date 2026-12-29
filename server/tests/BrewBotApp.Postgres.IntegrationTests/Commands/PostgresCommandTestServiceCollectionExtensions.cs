@@ -97,6 +97,7 @@ internal static class PostgresCommandTestServiceCollectionExtensions
             IReminderAcknowledgementWriteRepository,
             ReminderAcknowledgementWriteRepository
         >();
+        services.AddScoped<ISessionReminderReadRepository, ReminderReadRepository>();
         services.AddScoped<IBrewSessionUsageWriteRepository, BrewSessionUsageWriteRepository>();
         services.AddScoped<IBrewSessionAnalysisReadRepository, BrewSessionAnalysisReadRepository>();
         services.AddScoped<
