@@ -22,8 +22,11 @@ file-mode launch command for this session establishes pair mode. If the mode is 
 
 ## Pair mode: orchestrator only — keep task content out of context
 
-1. Wait for a Codex assignment. In file mode (explicit user opt-in for this IDE session),
-   use the [shared PowerShell monitor](docs/agent-file-protocol.md#scripted-wait) as Gemini.
+In file mode (explicit user opt-in for this IDE session), run this continuous loop:
+
+1. Run [scripts/wait-agent-mailbox.ps1](scripts/wait-agent-mailbox.ps1) as Gemini.
+   Its event is your **only** mailbox input. Never read mailbox files directly.
+   On `TIMEOUT`, restart the monitor. On `STOP`, `PAUSED`, `BLOCKED` or `DONE`, stop the loop.
    Track only routing metadata (session, worktree, task ID, sequence, state) and the active
    worker handle. Never load the assignment body, task files, diffs, logs or reports.
 2. For each fresh `READY`, launch **one new native Antigravity subagent with fresh context**.
@@ -37,13 +40,17 @@ file-mode launch command for this session establishes pair mode. If the mode is 
 3. Wait for termination by lifecycle status only. Do not request, inspect, summarize or
    forward worker replies. If a return value is mandatory, the worker returns only `STOPPED`.
    Never claim work, plan, implement, verify, review, write results or relay status yourself.
-4. Release the finished worker. In file mode resume the monitor during `RESULT`/`REVIEWING`;
-   repeat on `TIMEOUT`. In manual mode wait for the next forwarded assignment. Even a
-   correction gets a new worker. Never overlap workers, reuse context or retry the same claim.
+4. Release the finished worker and **immediately return to step 1**. Use the dispatched
+   `READY` event's task ID and sequence as `-PreviousTaskId` and `-AfterSequence` so an
+   already queued assignment is not skipped. Do not check for `RESULT` or `REVIEWING`,
+   wait for Codex or user confirmation, or end the turn between tasks.
+
+In manual mode wait for the next forwarded assignment instead of running the monitor.
+Even a correction gets a new worker. Never overlap workers, reuse context or retry the same claim.
 
 Honor user stops and `.agent-exchange/STOP`: stop dispatch, signal any active worker to
-stop safely and wait for shutdown. If native delegation is unavailable, the worker exits
-without the required handoff, or waiting fails, flag only the transport blocker. Never
+stop safely and wait for shutdown. If native delegation is unavailable, the worker crashes,
+or the monitor fails, flag only the transport blocker. Never
 take over the task, fabricate completion or clear locks. No CLI/API/UI automation.
 
 ## Pair mode: worker only — one assignment
