@@ -27,6 +27,7 @@ using BrewBotApp.Application.Inventory.Queries;
 using BrewBotApp.Application.Inventory.Receipts;
 using BrewBotApp.Application.Inventory.Reservations;
 using BrewBotApp.Application.Inventory.Waste;
+using BrewBotApp.Application.Notifications;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Application.Recipes;
 using BrewBotApp.Application.Recipes.Commands;
@@ -94,6 +95,7 @@ public static class DependencyInjection
         services.AddScoped<IBrewSessionLifecycleCommands, BrewSessionLifecycleCommands>();
         services.AddScoped<IBrewSessionStepCommands, BrewSessionStepCommands>();
         services.AddScoped<IBrewSessionBoilStepCommands, BrewSessionBoilStepCommands>();
+        services.AddScoped<ISessionReminderCommands, SessionReminderCommands>();
         services.TryAddScoped<
             IBrewSessionBoilStepConfirmationContext,
             UnavailableBrewSessionBoilStepConfirmationContext
@@ -222,6 +224,7 @@ public static class DependencyInjection
             IBrewSessionBoilStepWriteRepository,
             BrewSessionBoilStepWriteRepository
         >();
+        services.AddScoped<ISessionReminderWriteRepository, SessionReminderWriteRepository>();
         services.TryAddScoped<
             IBrewSessionUsageConfirmationContext,
             UnavailableBrewSessionUsageConfirmationContext

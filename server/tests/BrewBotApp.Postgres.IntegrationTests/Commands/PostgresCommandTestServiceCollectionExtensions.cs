@@ -6,6 +6,7 @@ using BrewBotApp.Application.Canonical;
 using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Equipment;
 using BrewBotApp.Application.Inventory;
+using BrewBotApp.Application.Notifications;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Application.Recipes;
 using BrewBotApp.Application.WaterChemistry;
@@ -91,6 +92,7 @@ internal static class PostgresCommandTestServiceCollectionExtensions
             IBrewSessionBoilStepWriteRepository,
             BrewSessionBoilStepWriteRepository
         >();
+        services.AddScoped<ISessionReminderWriteRepository, SessionReminderWriteRepository>();
         services.AddScoped<IBrewSessionUsageWriteRepository, BrewSessionUsageWriteRepository>();
         services.AddScoped<IBrewSessionAnalysisReadRepository, BrewSessionAnalysisReadRepository>();
         services.AddScoped<
