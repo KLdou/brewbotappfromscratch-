@@ -1,4 +1,4 @@
-# Synthetic isolated-mirror tests for scripts/run-task-gates.ps1:
+﻿# Synthetic isolated-mirror tests for scripts/run-task-gates.ps1:
 # Verifies STOP detection, finite timeouts, owned-process-tree teardown,
 # staged+unstaged git diff --check, argument fidelity, and valid/invalid TRX evidence.
 # Runs strictly inside an isolated mirror under .artifacts/gates112/ — never touches live STOP or live Git index.
@@ -177,13 +177,29 @@ public static class Program
 
     private static void WriteTrx(string path, string outcome, int total, int executed, int passed, int failed)
     {
-        string xml = string.Format(
-            "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
-            "<TestRun id=\"11111111-1111-1111-1111-111111111111\" name=\"synthetic\" xmlns=\"http://microsoft.com/schemas/VisualStudio/TeamTest/2010\">" +
-            "<ResultSummary outcome=\"{0}\"><Counters total=\"{1}\" executed=\"{2}\" passed=\"{3}\" failed=\"{4}\" error=\"0\" timeout=\"0\" aborted=\"0\" inconclusive=\"0\" passedButRunAborted=\"0\" notRunnable=\"0\" notExecuted=\"0\" disconnected=\"0\" warning=\"0\" completed=\"0\" inProgress=\"0\" pending=\"0\" /></ResultSummary>" +
-            "</TestRun>",
-            outcome, total, executed, passed, failed);
-        File.WriteAllText(path, xml, Encoding.UTF8);
+        var sb = new StringBuilder();
+        sb.Append("<?xml version=\"1.0\" encoding=\"utf-8\"?>");
+        sb.Append("<TestRun id=\"11111111-1111-1111-1111-111111111111\" name=\"synthetic\" xmlns=\"http://microsoft.com/schemas/VisualStudio/TeamTest/2010\">");
+        sb.Append("<Results>");
+        for (int i = 1; i <= passed; i++)
+        {
+            sb.AppendFormat("<UnitTestResult testName=\"Synthetic.Pass{0}\" outcome=\"Passed\" />", i);
+        }
+        for (int i = 1; i <= failed; i++)
+        {
+            sb.AppendFormat("<UnitTestResult testName=\"Synthetic.Fail{0}\" outcome=\"Failed\" />", i);
+        }
+        int skipped = Math.Max(0, total - executed);
+        for (int i = 1; i <= skipped; i++)
+        {
+            sb.AppendFormat("<UnitTestResult testName=\"Synthetic.Skip{0}\" outcome=\"NotExecuted\" />", i);
+        }
+        sb.Append("</Results>");
+        sb.AppendFormat(
+            "<ResultSummary outcome=\"{0}\"><Counters total=\"{1}\" executed=\"{2}\" passed=\"{3}\" failed=\"{4}\" error=\"0\" timeout=\"0\" aborted=\"0\" inconclusive=\"0\" passedButRunAborted=\"0\" notRunnable=\"0\" notExecuted=\"{5}\" disconnected=\"0\" warning=\"0\" completed=\"0\" inProgress=\"0\" pending=\"0\" /></ResultSummary>",
+            outcome, total, executed, passed, failed, skipped);
+        sb.Append("</TestRun>");
+        File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
     }
 }
 '@

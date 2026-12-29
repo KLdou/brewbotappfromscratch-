@@ -9,7 +9,12 @@ Dot-source this file and call:
 
 Fails closed on missing/duplicate/unexpected children, missing/null/nonzero exit codes,
 missing expected named TRX (no sibling substitution), malformed XML, missing/invalid
-counters, executed <= 0, failed > 0, or non-passing run outcomes.
+counters, executed <= 0, failed > 0, non-passing run outcomes, or flat UnitTestResult
+row-to-counter reconciliation mismatches (including missing/extra/nested rows).
+Note on skipped rows: flat dotnet/VSTest TRX emits skipped tests as top-level
+UnitTestResult rows with outcome="NotExecuted" (or "Skipped"); these reconcile against
+Counters skipped = (total - executed), allowing runs with executed passes plus skips
+while rejecting skipped-only runs (executed == 0) and counter/row mismatches.
 #>
 
 function ConvertTo-NonNegativeInt {
@@ -172,11 +177,6 @@ function Read-TestRunTrxEvidence {
         }
     }
 
-    $passedNames = @()
-    if ($null -ne $testRun.Results -and $null -ne $testRun.Results.UnitTestResult) {
-        $passedNames = @($testRun.Results.UnitTestResult | Where-Object { $_.outcome -eq 'Passed' } | ForEach-Object { [string]$_.testName })
-    }
-
     $workerMatch = [regex]::Match($xmlDoc.OuterXml, 'DOTNET_WORKER_PROCESSOR_COUNT=(\d+)')
     if ($workerMatch.Success) {
         $baseResult.WorkerProcessorCount = $workerMatch.Groups[1].Value
@@ -194,8 +194,69 @@ function Read-TestRunTrxEvidence {
     $baseResult.Passed = $passed
     $baseResult.Failed = $failed
     $baseResult.Skipped = $skipped
-    $baseResult.PassedTestNames = $passedNames
 
+    # Single-pass O(n) reconciliation of flat top-level Results/UnitTestResult rows against Counters.
+    $passedNamesList = New-Object System.Collections.Generic.List[string]
+    $resultsElements = New-Object System.Collections.Generic.List[object]
+    foreach ($childNode in $testRun.ChildNodes) {
+        if ($childNode.NodeType -eq [System.Xml.XmlNodeType]::Element -and [string]::Equals($childNode.LocalName, 'Results', [System.StringComparison]::Ordinal)) {
+            $resultsElements.Add($childNode) | Out-Null
+        }
+    }
+
+    $rowPassed = 0
+    $rowFailed = 0
+    $rowSkipped = 0
+    $rowOther = 0
+    $missingOutcomeRows = 0
+    $hasUnsupportedChildElement = $false
+    $hasNestedResults = $false
+
+    if ($resultsElements.Count -eq 1) {
+        foreach ($resChild in $resultsElements[0].ChildNodes) {
+            if ($resChild.NodeType -ne [System.Xml.XmlNodeType]::Element) {
+                continue
+            }
+            if (-not [string]::Equals($resChild.LocalName, 'UnitTestResult', [System.StringComparison]::Ordinal)) {
+                $hasUnsupportedChildElement = $true
+                continue
+            }
+
+            foreach ($grandChild in $resChild.ChildNodes) {
+                if ($grandChild.NodeType -eq [System.Xml.XmlNodeType]::Element -and (
+                        [string]::Equals($grandChild.LocalName, 'InnerResults', [System.StringComparison]::Ordinal) -or
+                        [string]::Equals($grandChild.LocalName, 'UnitTestResult', [System.StringComparison]::Ordinal))) {
+                    $hasNestedResults = $true
+                    break
+                }
+            }
+
+            $rowOutcomeAttr = $resChild.Attributes['outcome']
+            $rowOutcome = if ($null -ne $rowOutcomeAttr) { ([string]$rowOutcomeAttr.Value).Trim() } else { '' }
+            if ([string]::IsNullOrEmpty($rowOutcome)) {
+                $missingOutcomeRows++
+                continue
+            }
+
+            if ([string]::Equals($rowOutcome, 'Passed', [System.StringComparison]::Ordinal)) {
+                $rowPassed++
+                $nameAttr = $resChild.Attributes['testName']
+                $passedNamesList.Add($(if ($null -ne $nameAttr) { [string]$nameAttr.Value } else { '' })) | Out-Null
+            }
+            elseif ([string]::Equals($rowOutcome, 'Failed', [System.StringComparison]::Ordinal)) {
+                $rowFailed++
+            }
+            elseif ([string]::Equals($rowOutcome, 'NotExecuted', [System.StringComparison]::Ordinal) -or
+                    [string]::Equals($rowOutcome, 'Skipped', [System.StringComparison]::Ordinal)) {
+                $rowSkipped++
+            }
+            else {
+                $rowOther++
+            }
+        }
+    }
+
+    $isDocumentConsistent = $true
     $failureReasons = @()
     if (-not $isKnownPassingOutcome) {
         if ($normalizedOutcome -eq 'Missing') {
@@ -209,14 +270,69 @@ function Read-TestRunTrxEvidence {
         }
     }
     if ($executedLong -gt $totalLong) {
+        $isDocumentConsistent = $false
         $failureReasons += "TRX counters are inconsistent: executed ($executed) exceeds total ($total)."
     }
     if (($passedLong + $failedLong) -gt $executedLong) {
+        $isDocumentConsistent = $false
         $failureReasons += "TRX counters are inconsistent: passed ($passed) + failed ($failed) exceeds executed ($executed)."
     }
     if ($hasNotExecuted -and $remainderLong -ge 0L -and ([long]$notExecuted -gt $remainderLong)) {
+        $isDocumentConsistent = $false
         $failureReasons += "TRX counters are inconsistent: notExecuted ($notExecuted) exceeds total - executed ($remainderLong)."
     }
+
+    if ($resultsElements.Count -gt 1) {
+        $isDocumentConsistent = $false
+        $failureReasons += 'TRX file contains multiple Results elements (ambiguous shape).'
+    }
+    elseif ($resultsElements.Count -eq 0) {
+        if ($total -gt 0 -or $executed -gt 0) {
+            $isDocumentConsistent = $false
+            $failureReasons += "TRX file is missing Results/UnitTestResult rows (expected total=$total)."
+        }
+    }
+    else {
+        if ($hasUnsupportedChildElement) {
+            $isDocumentConsistent = $false
+            $failureReasons += 'TRX Results contains unsupported element type (flat UnitTestResult only).'
+        }
+        if ($hasNestedResults) {
+            $isDocumentConsistent = $false
+            $failureReasons += 'TRX contains unsupported nested UnitTestResult/InnerResults shape.'
+        }
+        if ($missingOutcomeRows -gt 0) {
+            $isDocumentConsistent = $false
+            $failureReasons += "TRX contains $missingOutcomeRows UnitTestResult row(s) missing outcome attribute."
+        }
+
+        $rowTotal = $rowPassed + $rowFailed + $rowSkipped + $rowOther
+        $rowExecuted = $rowPassed + $rowFailed + $rowOther
+        if ($rowTotal -ne $total) {
+            $isDocumentConsistent = $false
+            $failureReasons += "TRX UnitTestResult row count ($rowTotal) does not match Counters total ($total)."
+        }
+        if ($rowExecuted -ne $executed) {
+            $isDocumentConsistent = $false
+            $failureReasons += "TRX executed UnitTestResult rows ($rowExecuted) do not match Counters executed ($executed)."
+        }
+        if ($rowPassed -ne $passed) {
+            $isDocumentConsistent = $false
+            $failureReasons += "TRX passed UnitTestResult rows ($rowPassed) do not match Counters passed ($passed)."
+        }
+        if ($rowFailed -ne $failed) {
+            $isDocumentConsistent = $false
+            $failureReasons += "TRX failed UnitTestResult rows ($rowFailed) do not match Counters failed ($failed)."
+        }
+        if ($rowSkipped -ne $skipped) {
+            $isDocumentConsistent = $false
+            $failureReasons += "TRX skipped/NotExecuted UnitTestResult rows ($rowSkipped) do not match Counters skipped ($skipped)."
+        }
+        if ($rowOther -gt 0) {
+            $failureReasons += "TRX contains $rowOther UnitTestResult row(s) with non-passing/unexpected outcome."
+        }
+    }
+
     if ($executed -le 0) {
         $failureReasons += "Zero tests were executed (total=$total, executed=$executed, skipped=$skipped)."
     }
@@ -229,6 +345,9 @@ function Read-TestRunTrxEvidence {
     if ($problemCounters.Count -gt 0) {
         $failureReasons += "TRX reported non-zero error/abort counters ($($problemCounters -join ', '))."
     }
+
+    # Coherent failed runs still fail but retain passing test names; inconsistent documents never certify names.
+    if ($isDocumentConsistent) { $baseResult.PassedTestNames = $passedNamesList.ToArray() }
 
     if ($failureReasons.Count -eq 0) {
         $baseResult.Valid = $true
