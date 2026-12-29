@@ -6,50 +6,43 @@
 
 ## Текущий этап
 
-Подготовлены требования, решения и архитектура persistence. Все 74 таблицы миграции
-`20261007192548_InitialFullSchema` реально применены и сверены с PostgreSQL 18.6: 1096 колонок,
-234 FK, 132 дополнительных UNIQUE, 163 дополнительных индекса и 655 CHECK; расхождений с
-каноническим SQL-каталогом и EF-моделью нет. Это подтверждает схему хранения, транзакционные
-границы и typed round trips. Продуктовые команды, вход/авторизация, парсеры и расчёты остаются
-отдельным этапом.
+В `BrewBotApp.Application` реализованы команды и запросы для склада, рецептов, планов, варки, замеров и напоминаний. Расчёты находятся в `BrewBotApp.BrewingCalculations`, работа с PostgreSQL — в `BrewBotApp.Infrastructure`. [Свидетельство от 7 октября](docs/architecture/schema/verification-full-persistence-2026-10-07.md) относится к 74 таблицам исходной миграции, а не ко всем последующим изменениям.
 
-Итоговые команды, версии, время и ограничения записаны в
-[свидетельстве приёмки PostgreSQL](docs/architecture/schema/verification-full-persistence-2026-10-07.md).
+Пользовательские интерфейсы (Telegram-бот, HTTP/Web API, Telegram Mini App) и интеграционные внешние каналы остаются следующими этапами разработки.
 
-## Интеграционные проверки и персистентная GET-база
+## Интеграционные проверки и персистентные GET-базы
 
 В репозитории действует [политика точечных интеграционных проверок](docs/decisions/2026-10-11-targeted-integration-tests.md).
-При рутинной разработке запускаются только затронутые GET-сценарии на персистентной тестовой БД.
+При рутинной разработке запускаются только затронутые GET-сценарии на персистентной тестовой БД под SELECT-only ролью.
 Мутирующие интеграционные тесты (INSERT, UPDATE, DELETE, миграции, round-trip) выполняются исключительно
 по прямому запросу пользователя (`-Reason UserRequested`) или при изменении схемы БД (`-Reason SchemaChanged`).
 
-### 1. Подготовка персистентной GET-базы
-Персистентная база (`bbget_<gen>`) с ролью для чтения (`bbgetr_<gen>`) готовится отдельно и сохраняется между запусками:
+### 1. Профили персистентных GET-баз и обслуживание
 
-```powershell
-# Первичное создание или явная генерация новой базы (старые Ready-базы сохраняются)
-powershell -File artifacts/reusable/prepare-get-database.ps1 -AdminEnvFile .env -Refresh
+Профили `actual-results-v1` (A), `session-analysis-v1` (B) и `equipment-resources-v1` (C) используют только первые две миграции сборки, без `SessionReminderSteps` (`20261007192548_InitialFullSchema`, `20261215090725_ActualResultInputs`) и **не** обслуживаются через `prepare-get-database.ps1` / `-Refresh` (этот скрипт относится только к устаревшему профилю `baseline-v1` с 16 таблицами и остановкой на `InitialFullSchema`).
 
-# Проверка и повторное использование уже подготовленной базы
-powershell -File artifacts/reusable/prepare-get-database.ps1 -AdminEnvFile .env
-```
+- **Профиль A (`actual-results-v1`, 33 таблицы, активный `.env.get-tests.local`):** [ActualResultGetMaintenance.md](server/tests/BrewBotApp.TestSupport/Postgres/Reads/ActualResultGetMaintenance.md)
+- **Профиль B (`session-analysis-v1`, 36 таблиц, `.artifacts/persistent-get-databases/session-analysis-v1/.env.get-tests.local`):** [SessionAnalysisGetMaintenance.md](server/tests/BrewBotApp.TestSupport/Postgres/Reads/SessionAnalysisGetMaintenance.md)
+- **Профиль C (`equipment-resources-v1`, 39 таблиц, `.artifacts/persistent-get-databases/equipment-resources-v1/.env.get-tests.local`):** [EquipmentResourcesGetMaintenance.md](server/tests/BrewBotApp.TestSupport/Postgres/Reads/EquipmentResourcesGetMaintenance.md)
 
 ### 2. Точечные проверки GET-сценариев
-Тесты выполняются под ролью без прав на запись (SELECT-only):
+
+Тесты выполняются под ролью без прав на запись (SELECT-only). Канонический каталог всех 48 сценариев находится в [artifacts/reusable/get-test-scenarios.json](artifacts/reusable/get-test-scenarios.json), а подробное описание — в [документации инструментов](artifacts/reusable/README.md).
 
 ```powershell
-# Проверка конкретного сценария
+# Профиль A (активный .env.get-tests.local): проверка одного или нескольких сценариев
 powershell -File artifacts/reusable/verify-get-queries.ps1 -Scenarios @('inventory.packages')
-
-# Проверка нескольких сценариев
 powershell -File artifacts/reusable/verify-get-queries.ps1 -Scenarios 'inventory.summary,inventory.detailed'
+
+# Профиль B (явный файл чтения в дочернем процессе, без переключения A)
+powershell -File artifacts/reusable/verify-get-queries.ps1 -ReadEnvFile .artifacts/persistent-get-databases/session-analysis-v1/.env.get-tests.local -Scenarios 'sessions.timeline,sessions.forecast.analysis' -NoBuild
+
+# Профиль C (требуется явный файл чтения C только в дочернем процессе, без переключения A)
+powershell -File artifacts/reusable/verify-get-queries.ps1 -ReadEnvFile .artifacts/persistent-get-databases/equipment-resources-v1/.env.get-tests.local -Scenarios 'account.profile,equipment.occupancy,equipment.matching,plans.reservation_events' -NoBuild
 
 # Запуск без сценариев (выходит с кодом 0 без открытия подключений к БД)
 powershell -File artifacts/reusable/verify-get-queries.ps1
 ```
-
-Доступные сценарии: `inventory.summary`, `inventory.detailed`, `inventory.packages`, `inventory.reservations`, `canonical.search`.
-Подробнее см. [документацию инструментов](artifacts/reusable/README.md).
 
 ### 3. Полные мутирующие проверки (по запросу)
 Требуют явного указания причины:
@@ -86,7 +79,7 @@ powershell -File artifacts/reusable/verify-get-queries.ps1
 - Основной рабочий интерфейс — Telegram. Первый Web UI — Telegram Mini App только для
   просмотра: рецепты, планы/фактические варки, склад ингредиентов и оборудование.
   Переиспользуем подходящие экраны BrewBotApp; доступ — владельцу и выбранным тестировщикам.
-- Первый тестовый выпуск поддерживает полный базовый цикл через Telegram: запасы, рецепт,
+- Цель первого тестового выпуска — поддержать полный базовый цикл через Telegram: запасы, рецепт,
   план, фактическую варку с расходом и замерами, завершение/отмену и просмотр данных в Mini App.
 - Потребности таблиц, карточек, графиков и отчётов учитываются при проектировании БД сейчас.
   API-модели чтения связывают новую модель с переиспользуемыми компонентами.

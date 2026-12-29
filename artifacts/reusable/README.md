@@ -18,18 +18,23 @@ During routine development, integration tests run selectively:
 
 ---
 
-## 1. Persistent GET test database: `prepare-get-database.ps1`
+## 1. Persistent GET test database: `prepare-get-database.ps1` (`baseline-v1` only)
 
-Provisions or refreshes an owned, persistent read-only PostgreSQL database for the legacy `baseline-v1` fixtures only. New generations stop at `InitialFullSchema`. Do not use this command or `-Refresh` to prepare `actual-results-v1` or `session-analysis-v1`: those profiles require the full migration chain and their own provisioning commands.
+Provisions or refreshes an owned, persistent read-only PostgreSQL database for the legacy `baseline-v1` fixtures **only** (16 fixture tables; new generations stop at `20261007192548_InitialFullSchema`).
+
+> **Do not** use `prepare-get-database.ps1` or `-Refresh` to prepare or maintain profiles **A** (`actual-results-v1`), **B** (`session-analysis-v1`), or **C** (`equipment-resources-v1`). Those profiles require the first two migrations only, excluding `SessionReminderSteps` (`20261007192548_InitialFullSchema`, `20261215090725_ActualResultInputs`) and their own per-profile maintenance commands:
+> - **A (`actual-results-v1`, 33 tables, active `.env.get-tests.local`):** [ActualResultGetMaintenance.md](../../server/tests/BrewBotApp.TestSupport/Postgres/Reads/ActualResultGetMaintenance.md)
+> - **B (`session-analysis-v1`, 36 tables, `.artifacts/persistent-get-databases/session-analysis-v1/.env.get-tests.local`):** [SessionAnalysisGetMaintenance.md](../../server/tests/BrewBotApp.TestSupport/Postgres/Reads/SessionAnalysisGetMaintenance.md)
+> - **C (`equipment-resources-v1`, 39 tables, `.artifacts/persistent-get-databases/equipment-resources-v1/.env.get-tests.local`):** [EquipmentResourcesGetMaintenance.md](../../server/tests/BrewBotApp.TestSupport/Postgres/Reads/EquipmentResourcesGetMaintenance.md)
 
 ```powershell
-# Idempotent provision/check (no-op if active generation matches manifest and passes preflight)
+# Legacy baseline-v1 only: idempotent provision/check
 powershell -File artifacts/reusable/prepare-get-database.ps1 -EnvFile .env
 
-# Explicit refresh (creates a new generation, applies migrations, seeds fixtures, and publishes .env.get-tests.local)
+# Legacy baseline-v1 only: explicit refresh (creates a new baseline-v1 generation)
 powershell -File artifacts/reusable/prepare-get-database.ps1 -EnvFile .env -Refresh
 
-# Reuse existing build
+# Reuse existing build (baseline-v1 only)
 powershell -File artifacts/reusable/prepare-get-database.ps1 -EnvFile .env -NoBuild
 ```
 
@@ -43,7 +48,7 @@ powershell -File artifacts/reusable/prepare-get-database.ps1 -EnvFile .env -NoBu
 - **Inviolable Ready stores**: Once a database generation reaches `Stage = "Ready"`, it is NEVER deleted by cleanup or subsequent test runs.
 - **Cross-process lifecycle lock**: Protects registry operations, recovery, and provisioning from race conditions.
 - **Dedicated non-owner reader role**: Role `bbgetr_<gen>` is created with `NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS LOGIN` and `default_transaction_read_only = on`. The database is owned by the admin user, NOT the reader role.
-- **Explicit table-by-table grants**: Grants `SELECT` only on the 13 fixture tables in `brew` and `__EFMigrationsHistory` in `public`. Zero privileges on sequences, zero write privileges, and no default wide grants. Prohibited `INSERT` probes have been completely removed.
+- **Explicit table-by-table grants**: Grants `SELECT` only on the profile's fixture tables in `brew` (16 tables for `baseline-v1`; 33 for `actual-results-v1`, 36 for `session-analysis-v1`, 39 for `equipment-resources-v1`) and `__EFMigrationsHistory` in `public`. Zero privileges on sequences, zero write privileges, and no default wide grants. Prohibited `INSERT` probes have been completely removed.
 - **Origin marker**: Comment `BrewBotAppRead:v1:<gen>:<nonce>` stamped on the database.
 - **Atomic configuration publication**: Settings file is validated for repo root containment and written via temporary file with atomic replacement.
 
@@ -54,11 +59,17 @@ powershell -File artifacts/reusable/prepare-get-database.ps1 -EnvFile .env -NoBu
 Runs targeted GET-only integration tests against the persistent database with non-owner credentials.
 
 ```powershell
-# Run a single affected scenario
+# Profile A (active .env.get-tests.local): run a single affected scenario
 powershell -File artifacts/reusable/verify-get-queries.ps1 -Scenarios @('inventory.packages')
 
 # When calling PowerShell 5.1 with -File, pass multiple IDs as one comma-separated argument
 powershell -File artifacts/reusable/verify-get-queries.ps1 -Scenarios 'inventory.summary,inventory.detailed'
+
+# Profile B (session-analysis-v1): child-only explicit reader file without switching A
+powershell -File artifacts/reusable/verify-get-queries.ps1 -ReadEnvFile .artifacts/persistent-get-databases/session-analysis-v1/.env.get-tests.local -Scenarios 'sessions.timeline,sessions.forecast.analysis' -NoBuild
+
+# Profile C (equipment-resources-v1): requires child-only explicit C reader file without switching A
+powershell -File artifacts/reusable/verify-get-queries.ps1 -ReadEnvFile .artifacts/persistent-get-databases/equipment-resources-v1/.env.get-tests.local -Scenarios 'account.profile,equipment.occupancy,equipment.matching,plans.reservation_events' -NoBuild
 
 # Run using aliases
 powershell -File artifacts/reusable/verify-get-queries.ps1 -GetScenarios 'canonical.search' -EnvFile .env.get-tests.local -NoBuild
@@ -74,11 +85,12 @@ powershell -File artifacts/reusable/verify-get-queries.ps1
 - `-NoBuild`: Skips building before executing tests.
 - `-CatalogPath`: Optional override path to a scenario catalog JSON file (defaults to `artifacts/reusable/get-test-scenarios.json`; used by offline guards with scratch copies).
 
-### Supported scenario IDs (`artifacts/reusable/get-test-scenarios.json`)
-All 44 scenario IDs use letter-led dot-separated segments allowing internal underscores (for example, `beer_style.search`, `water_calculation.mash_ph`, `sessions.forecast.analysis`).
+### Supported scenario IDs ([`artifacts/reusable/get-test-scenarios.json`](get-test-scenarios.json))
+All 48 scenario IDs use letter-led dot-separated segments allowing internal underscores (for example, `beer_style.search`, `water_calculation.mash_ph`, `sessions.forecast.analysis`, `plans.reservation_events`).
 
 | Scenario ID | Trait value | Description |
 | --- | --- | --- |
+| `account.profile` | `account.profile` | Owned account profile, user settings, default density device summary, and missing actor handling |
 | `actualresults.current` | `actualresults.current` | Owned current actual brew result pointer resolution, boil snapshot, inputs, visibility, and SELECT-only guards |
 | `actualresults.details` | `actualresults.details` | Owned actual brew result details by ID, historical boil bounds, raw vs corrected measurement inputs, legacy nulls, and scope isolation |
 | `actualresults.history` | `actualresults.history` | Owned actual brew result history ordering, tie-splitting pagination, scope filtering, and visibility |
@@ -89,6 +101,8 @@ All 44 scenario IDs use letter-led dot-separated segments allowing internal unde
 | `canonical.search` | `canonical.search` | Canonical exact name/alias lookup and resolved-ID inventory flow |
 | `equipment.detail` | `equipment.detail` | Owner equipment details, physical power rows and optional measurement device |
 | `equipment.list` | `equipment.list` | Owner equipment list, pagination, filters, status and capacity projections |
+| `equipment.matching` | `equipment.matching` | Owned equipment matching with occupied vs free status, capacity/power criteria, and no foreign or archived leaks |
+| `equipment.occupancy` | `equipment.occupancy` | Owned active equipment occupancy, ended-use exclusion, filters, ordered paging, and owner isolation |
 | `fixture.profile` | `fixture.profile` | SELECT-only refusal of unselected fixture profiles on the current persistent store |
 | `inventory.detailed` | `inventory.detailed` | Detailed stock, selections, ordering and paging |
 | `inventory.freshness` | `inventory.freshness` | Owned inventory freshness alerts for expired, expiring-soon, open, and milled packages with owner isolation and paging |
@@ -105,6 +119,7 @@ All 44 scenario IDs use letter-led dot-separated segments allowing internal unde
 | `plans.coverage` | `plans.coverage` | Owned read-only brew plan stock coverage for Draft and Planned revisions |
 | `plans.detail` | `plans.detail` | Owned current or explicitly selected historical BrewPlan revision snapshots and session reference |
 | `plans.list` | `plans.list` | Owned BrewPlan list, current revision summaries, literal search, statuses and paging |
+| `plans.reservation_events` | `plans.reservation_events` | Owned brew plan reservation event history including fulfilled reservations, IncludeEvents toggle, and owner isolation |
 | `plans.reservations` | `plans.reservations` | Owned read-only brew plan reservations and ownership enforcement |
 | `plans.resources` | `plans.resources` | Owned plan revision equipment and water snapshots, linked treatment ingredients, and SELECT-only access guards |
 | `plans.substitution` | `plans.substitution` | Owned read-only brew plan ingredient substitution calculation and replacement package availability |
@@ -134,11 +149,11 @@ Before executing tests, `PersistentGetFixture` validates the persistent store vi
 6. Ownership comment marker match.
 7. Database privileges: `CONNECT` only, zero `CREATE` or `TEMP`.
 8. Schema privileges: `brew` `USAGE` only.
-9. Table privileges: `SELECT` only on the 13 fixture tables.
+9. Table privileges: `SELECT` only on the profile's fixture tables (16 for `baseline-v1`; 33 for `actual-results-v1`, 36 for `session-analysis-v1`, 39 for `equipment-resources-v1`).
 10. Zero write privileges on any table in `brew`.
 11. Zero privileges on sequences in `brew`.
 12. Zero executable `SECURITY DEFINER` routines in `brew`.
-13. Applied migrations in `public.__EFMigrationsHistory`.
+13. Applied migrations in `public.__EFMigrationsHistory` (profile-specific target vs current assembly: `baseline-v1` stops at `20261007192548_InitialFullSchema`; profiles A/B/C require `20261007192548_InitialFullSchema` and `20261215090725_ActualResultInputs`).
 14. Structural schema SHA and independently computed live fixture digest verification.
 
 ---
@@ -227,9 +242,10 @@ and use `--recover` only after independently reviewed recovery and target identi
 Do not clear or overwrite marker/evidence to bypass a failure. Persistent Ready generations survive
 all test runs and are excluded from disposable-database cleanup. Never print settings/secrets.
 
-## Separate `actual-results-v1` persistent GET generation
+## Separate persistent GET generations (A / B / C)
 
-For provisioning a separate two-migration `actual-results-v1` persistent GET generation alongside
-`inventory-history-v1` with reversible local reader switching (`prepare-actual-results-get`,
-`select-actual-results-get activate`, `select-actual-results-get rollback`), see
-[ActualResultGetMaintenance.md](../../server/tests/BrewBotApp.TestSupport/Postgres/Reads/ActualResultGetMaintenance.md).
+Do not use `prepare-get-database.ps1 -Refresh` for profiles A, B, or C. Each profile has its own dedicated maintenance path and pinned manifest:
+
+- **Profile A (`actual-results-v1`, 33 tables, active `.env.get-tests.local`):** provisioning and reversible local reader switching (`prepare-actual-results-get`, `select-actual-results-get activate`, `select-actual-results-get rollback`) in [ActualResultGetMaintenance.md](../../server/tests/BrewBotApp.TestSupport/Postgres/Reads/ActualResultGetMaintenance.md).
+- **Profile B (`session-analysis-v1`, 36 tables, `.artifacts/persistent-get-databases/session-analysis-v1/.env.get-tests.local`):** separate preparation without switching A (`prepare-session-analysis-get`) in [SessionAnalysisGetMaintenance.md](../../server/tests/BrewBotApp.TestSupport/Postgres/Reads/SessionAnalysisGetMaintenance.md).
+- **Profile C (`equipment-resources-v1`, 39 tables, `.artifacts/persistent-get-databases/equipment-resources-v1/.env.get-tests.local`):** separate preparation without switching A (`prepare-equipment-resources-get`) and child-only explicit C reader verification in [EquipmentResourcesGetMaintenance.md](../../server/tests/BrewBotApp.TestSupport/Postgres/Reads/EquipmentResourcesGetMaintenance.md).

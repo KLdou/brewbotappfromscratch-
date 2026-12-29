@@ -428,6 +428,34 @@
                                                  "methods":  [
                                                                  "BrewBotApp.Get.IntegrationTests.Queries.WaterProfileReadTests.Owner_list_filters_archived_enforces_isolation_wildcards_and_paging"
                                                              ]
-                                             }
+                                             },
+                      "account.profile":  {
+                                              "traitValue":  "account.profile",
+                                              "description":  "Owned account profile, user settings, default density device summary, and missing actor handling",
+                                              "methods":  [
+                                                              "BrewBotApp.Get.IntegrationTests.Queries.EquipmentResourcesReadTests.GetProfileAsync_reads_both_actors_with_settings_default_devices_and_handles_missing_actor"
+                                                          ]
+                                          },
+                      "equipment.occupancy":  {
+                                                  "traitValue":  "equipment.occupancy",
+                                                  "description":  "Owned active equipment occupancy, ended-use exclusion, filters, ordered paging, and owner isolation",
+                                                  "methods":  [
+                                                                  "BrewBotApp.Get.IntegrationTests.Queries.EquipmentResourcesReadTests.ListOccupancyAsync_returns_active_uses_excludes_ended_supports_filters_paging_and_isolation"
+                                                              ]
+                                              },
+                      "equipment.matching":  {
+                                                 "traitValue":  "equipment.matching",
+                                                 "description":  "Owned equipment matching with occupied vs free status, capacity/power criteria, and no foreign or archived leaks",
+                                                 "methods":  [
+                                                                 "BrewBotApp.Get.IntegrationTests.Queries.EquipmentResourcesReadTests.MatchEquipmentAsync_distinguishes_occupied_and_free_validates_criteria_and_prevents_foreign_or_archived_leaks"
+                                                             ]
+                                             },
+                      "plans.reservation_events":  {
+                                                       "traitValue":  "plans.reservation_events",
+                                                       "description":  "Owned brew plan reservation event history including fulfilled reservations, IncludeEvents toggle, and owner isolation",
+                                                       "methods":  [
+                                                                       "BrewBotApp.Get.IntegrationTests.Queries.EquipmentResourcesReadTests.GetPlanReservationsAsync_includes_exact_events_with_fulfilled_compares_false_and_enforces_owner_isolation"
+                                                                   ]
+                                                   }
                   }
 }
