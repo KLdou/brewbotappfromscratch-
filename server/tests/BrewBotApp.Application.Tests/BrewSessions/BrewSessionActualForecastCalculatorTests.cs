@@ -2009,4 +2009,57 @@ public sealed class BrewSessionActualForecastCalculatorTests
             a => a.Key == $"Color:{recoveredAdjId}" && a.Source == "CanonicalReference"
         );
     }
+
+    [Fact]
+    public void Unknown_kind_on_non_cold_stage_withholds_zero_or_partial_ibu_without_affecting_malt_or_known_non_hops()
+    {
+        var malt = CreateMaltUsage();
+        var unknownBoil = new BrewSessionForecastUsageInput(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            null,
+            "Cascade",
+            null,
+            25m,
+            "g",
+            IngredientKind: null,
+            Form: null,
+            AlphaAcidPercent: 7m,
+            ColorEbc: null,
+            ExtractPercent: null,
+            ExtractBasis: null,
+            MoisturePercent: null,
+            DensityGPerMl: null,
+            ReferenceExtractPercent: null,
+            ReferenceExtractBasis: null,
+            ReferenceColorEbc: null,
+            PlanStage: "Boil",
+            PlannedDurationSeconds: 3600,
+            PlannedRelativeOffsetSeconds: null,
+            PlannedWhirlpoolTemperatureC: null,
+            PlannedTotalBoilDurationSeconds: 3600
+        );
+
+        var baseline = BrewSessionActualForecastCalculator.Compute(
+            CreateSource([malt]),
+            new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.050m),
+            this.calculator
+        );
+        var withUnknown = BrewSessionActualForecastCalculator.Compute(
+            CreateSource([malt, unknownBoil]),
+            new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.050m),
+            this.calculator
+        );
+
+        Assert.Equal(0m, baseline.PredictedIbu);
+        Assert.False(baseline.IsBitternessIncomplete);
+
+        Assert.Null(withUnknown.PredictedIbu);
+        Assert.True(withUnknown.IsBitternessIncomplete);
+        Assert.Equal(0, withUnknown.HopUsageCount);
+        Assert.Equal([unknownBoil.UsageId], withUnknown.ExcludedUsageIds);
+        Assert.Contains($"UnknownIngredientKind:{unknownBoil.UsageId}", withUnknown.Diagnostics);
+        Assert.Equal(baseline.OgAtOriginalVolumeSg, withUnknown.OgAtOriginalVolumeSg);
+        Assert.Equal(baseline.PredictedColorEbc, withUnknown.PredictedColorEbc);
+    }
 }

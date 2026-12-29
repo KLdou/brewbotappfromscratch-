@@ -439,6 +439,17 @@ public static class BrewSessionActualForecastCalculator
             else
             {
                 allUsagesAreColdSideHops = false;
+                var isKnownNonHop =
+                    effectiveKind is not null && knownNonHopIngredientKinds.Contains(effectiveKind);
+                var isExplicitColdSide =
+                    string.Equals(usage.PlanStage, "Fermentation", StringComparison.Ordinal)
+                    || string.Equals(usage.PlanStage, "Packaging", StringComparison.Ordinal);
+                if (!isKnownNonHop && !isExplicitColdSide)
+                {
+                    isBitternessIncomplete = true;
+                    diagnostics.Add($"UnknownIngredientKind:{usage.UsageId}");
+                    AddUniqueId(excludedIds, excludedIdSet, usage.UsageId);
+                }
             }
         }
 
@@ -867,6 +878,16 @@ public static class BrewSessionActualForecastCalculator
     private const decimal maxPreBoilVolumeMl = 999_999_999_999.999999m;
     private const decimal minWhirlpoolTemperatureC = 0m;
     private const decimal maxWhirlpoolTemperatureC = 100m;
+
+    private static readonly HashSet<string> knownNonHopIngredientKinds = new(StringComparer.Ordinal)
+    {
+        "Malt",
+        "Yeast",
+        "WaterAddition",
+        "Adjunct",
+        "FiningOrProcessingAid",
+        "Other",
+    };
 
     private sealed record ResolvedPreBoilInputs(
         decimal? BoilGravitySg,

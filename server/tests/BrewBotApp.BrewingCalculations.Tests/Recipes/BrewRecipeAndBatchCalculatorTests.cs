@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using BrewBotApp.BrewingCalculations.Common;
 using BrewBotApp.BrewingCalculations.Recipes;
 using Xunit;
@@ -1701,6 +1701,158 @@ public sealed class BrewRecipeAndBatchCalculatorTests
             "measured OG",
             directPredBasis.ValueDescription,
             StringComparison.OrdinalIgnoreCase
+        );
+    }
+
+    [Theory]
+    [InlineData(IbuMethod.Tinseth)]
+    [InlineData(IbuMethod.Rager)]
+    public void CalculateBitterness_WithoutBoilGravity_PreservesFlameoutAndZeroMassWhileExcludingOnlyGravityDependentHops(
+        IbuMethod ibuMethod
+    )
+    {
+        HopAdditionInput flameoutA = new(
+            "hop-a",
+            "Citra",
+            50m,
+            13.0m,
+            TimeSpan.Zero,
+            HopForm.Pellet
+        );
+        HopAdditionInput boilB = new(
+            "hop-b",
+            "Magnum",
+            30m,
+            12.0m,
+            TimeSpan.FromSeconds(3600),
+            HopForm.Pellet
+        );
+        HopAdditionInput boilBMissingAa = boilB with { AlphaAcidPercent = null };
+        HopAdditionInput zeroMassC = new(
+            "hop-c",
+            "Zero",
+            0m,
+            10.0m,
+            TimeSpan.FromSeconds(3600),
+            HopForm.Pellet
+        );
+        HopAdditionInput whirlpoolD = new(
+            "hop-d",
+            "Mosaic",
+            40m,
+            11.0m,
+            TimeSpan.Zero,
+            HopForm.Pellet,
+            WhirlpoolTime: TimeSpan.FromSeconds(600),
+            WhirlpoolTemperatureC: 85m
+        );
+
+        // 1. A alone: calculated 0 with FlameoutHopNotModeledWarning targeted to A.
+        CalculationResult<BitternessData> aAlone = this.calculator.CalculateBitterness(
+            new BitternessRequest(20000m, [flameoutA], BoilGravitySg: null, IbuMethod: ibuMethod)
+        );
+        Assert.Equal(CalculationStatus.Success, aAlone.Status);
+        Assert.Equal(0.00m, aAlone.Data!.TotalIbu.Value);
+        Assert.Empty(aAlone.Data.ExcludedHopIds);
+        CalculationDiagnostic aAloneWarn = Assert.Single(
+            aAlone.Warnings,
+            w => w.Code == DiagnosticCodes.FlameoutHopNotModeledWarning
+        );
+        Assert.Equal("hop-a", aAloneWarn.TargetId);
+
+        // 2. B alone: unavailable, excludes B.
+        CalculationResult<BitternessData> bAlone = this.calculator.CalculateBitterness(
+            new BitternessRequest(20000m, [boilB], BoilGravitySg: null, IbuMethod: ibuMethod)
+        );
+        Assert.Equal(CalculationStatus.Unavailable, bAlone.Status);
+        Assert.Equal(MetricStatus.Unavailable, bAlone.Data!.TotalIbu.Status);
+        Assert.Equal(["hop-b"], bAlone.Data.ExcludedHopIds);
+        Assert.DoesNotContain(
+            bAlone.Warnings,
+            w => w.Code == DiagnosticCodes.FlameoutHopNotModeledWarning
+        );
+
+        // 3. A + B and B + A: unavailable total, exclude ONLY B, A keeps 0 IBU/utilization and single targeted warning, order preserved.
+        foreach (
+            var (hops, expectedOrder) in new (HopAdditionInput[], string[])[]
+            {
+                ([flameoutA, boilBMissingAa], ["hop-a", "hop-b"]),
+                ([boilBMissingAa, flameoutA], ["hop-b", "hop-a"]),
+            }
+        )
+        {
+            CalculationResult<BitternessData> mixed = this.calculator.CalculateBitterness(
+                new BitternessRequest(20000m, hops, BoilGravitySg: null, IbuMethod: ibuMethod)
+            );
+            Assert.Equal(CalculationStatus.Unavailable, mixed.Status);
+            Assert.Equal(MetricStatus.Unavailable, mixed.Data!.TotalIbu.Status);
+            Assert.Equal(["hop-b"], mixed.Data.ExcludedHopIds);
+            Assert.Equal(expectedOrder, mixed.Data.Additions.Select(c => c.HopId).ToArray());
+
+            HopBitternessContribution aContrib = Assert.Single(
+                mixed.Data.Additions,
+                c => c.HopId == "hop-a"
+            );
+            Assert.Equal(MetricStatus.Calculated, aContrib.Ibu.Status);
+            Assert.Equal(0.00m, aContrib.Ibu.Value);
+            Assert.Equal(MetricStatus.Calculated, aContrib.Utilization.Status);
+            Assert.Equal(0.00000m, aContrib.Utilization.Value);
+
+            HopBitternessContribution bContrib = Assert.Single(
+                mixed.Data.Additions,
+                c => c.HopId == "hop-b"
+            );
+            Assert.Equal(MetricStatus.Unavailable, bContrib.Ibu.Status);
+            Assert.Contains(
+                mixed.MissingInputs,
+                m => m.Code == DiagnosticCodes.MissingHopAlphaAcid && m.TargetId == "hop-b"
+            );
+            Assert.Contains(mixed.MissingInputs, m => m.Code == DiagnosticCodes.MissingBoilGravity);
+
+            CalculationDiagnostic warn = Assert.Single(
+                mixed.Warnings,
+                w => w.Code == DiagnosticCodes.FlameoutHopNotModeledWarning
+            );
+            Assert.Equal("hop-a", warn.TargetId);
+        }
+
+        // 4. Zero-mass hop alongside B is not excluded and gets no flameout warning; positive whirlpool IS excluded and NOT flameout.
+        CalculationResult<BitternessData> zeroAndWp = this.calculator.CalculateBitterness(
+            new BitternessRequest(
+                20000m,
+                [zeroMassC, whirlpoolD, boilB],
+                BoilGravitySg: null,
+                IbuMethod: ibuMethod
+            )
+        );
+        Assert.Equal(CalculationStatus.Unavailable, zeroAndWp.Status);
+        Assert.Equal(["hop-d", "hop-b"], zeroAndWp.Data!.ExcludedHopIds);
+        Assert.DoesNotContain(
+            zeroAndWp.Warnings,
+            w => w.Code == DiagnosticCodes.FlameoutHopNotModeledWarning
+        );
+        HopBitternessContribution cContrib = Assert.Single(
+            zeroAndWp.Data.Additions,
+            c => c.HopId == "hop-c"
+        );
+        Assert.Equal(MetricStatus.Calculated, cContrib.Ibu.Status);
+        Assert.Equal(0.00m, cContrib.Ibu.Value);
+
+        // 5. Known gravity behavior preserved: A + B succeeds with positive total IBU, no exclusions, single warning on A.
+        CalculationResult<BitternessData> knownGrav = this.calculator.CalculateBitterness(
+            new BitternessRequest(
+                20000m,
+                [flameoutA, boilB],
+                BoilGravitySg: 1.050m,
+                IbuMethod: ibuMethod
+            )
+        );
+        Assert.Equal(CalculationStatus.Success, knownGrav.Status);
+        Assert.True(knownGrav.Data!.TotalIbu.Value > 0m);
+        Assert.Empty(knownGrav.Data.ExcludedHopIds);
+        Assert.Single(
+            knownGrav.Warnings,
+            w => w.Code == DiagnosticCodes.FlameoutHopNotModeledWarning && w.TargetId == "hop-a"
         );
     }
 }

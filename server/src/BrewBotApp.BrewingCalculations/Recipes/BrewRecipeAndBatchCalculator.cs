@@ -974,6 +974,21 @@ public sealed class BrewRecipeAndBatchCalculator : IBrewRecipeAndBatchCalculator
                     : hop.Id;
                 string prefix = string.Create(CultureInfo.InvariantCulture, $"HopAdditions[{i}]");
 
+                if (
+                    TryAddKnownZeroHopContribution(
+                        hop,
+                        targetId,
+                        prefix,
+                        request.IbuMethod,
+                        baseIbuFormula,
+                        warnings,
+                        contributions
+                    )
+                )
+                {
+                    continue;
+                }
+
                 bool hasWhirlpool =
                     hop.WhirlpoolTime.HasValue && hop.WhirlpoolTime.Value > TimeSpan.Zero;
                 if (hop.MassG > 0m && (hop.BoilTime > TimeSpan.Zero || hasWhirlpool))
@@ -1081,51 +1096,24 @@ public sealed class BrewRecipeAndBatchCalculator : IBrewRecipeAndBatchCalculator
                 : hop.Id;
             string prefix = string.Create(CultureInfo.InvariantCulture, $"HopAdditions[{i}]");
 
-            if (hop.MassG == 0m)
+            if (
+                TryAddKnownZeroHopContribution(
+                    hop,
+                    targetId,
+                    prefix,
+                    request.IbuMethod,
+                    baseIbuFormula,
+                    warnings,
+                    contributions
+                )
+            )
             {
                 includedCount++;
-                contributions.Add(
-                    new HopBitternessContribution(
-                        targetId,
-                        hop.Name,
-                        CalculatedMetricFactory.Calculated(0.00m, "IBU", baseIbuFormula),
-                        CalculatedMetricFactory.Calculated(0.00000m, "ratio", baseIbuFormula),
-                        null
-                    )
-                );
                 continue;
             }
 
             bool hasWhirlpool =
                 hop.WhirlpoolTime.HasValue && hop.WhirlpoolTime.Value > TimeSpan.Zero;
-
-            if (hop.BoilTime == TimeSpan.Zero && !hasWhirlpool)
-            {
-                includedCount++;
-                warnings.Add(
-                    new CalculationDiagnostic(
-                        DiagnosticCodes.FlameoutHopNotModeledWarning,
-                        DiagnosticSeverity.Warning,
-                        $"{prefix}.{nameof(HopAdditionInput.BoilTime)}",
-                        string.Create(
-                            CultureInfo.InvariantCulture,
-                            $"Hop '{hop.Name}' has BoilTime = 0 s and no WhirlpoolTime; standard {request.IbuMethod} assigns 0 IBU."
-                        ),
-                        TargetId: targetId
-                    )
-                );
-
-                contributions.Add(
-                    new HopBitternessContribution(
-                        targetId,
-                        hop.Name,
-                        CalculatedMetricFactory.Calculated(0.00m, "IBU", baseIbuFormula),
-                        CalculatedMetricFactory.Calculated(0.00000m, "ratio", baseIbuFormula),
-                        null
-                    )
-                );
-                continue;
-            }
 
             bool missingHopData = false;
             if (!hop.AlphaAcidPercent.HasValue)
@@ -1396,6 +1384,61 @@ public sealed class BrewRecipeAndBatchCalculator : IBrewRecipeAndBatchCalculator
             missingInputs,
             warnings
         );
+    }
+
+    private static bool TryAddKnownZeroHopContribution(
+        HopAdditionInput hop,
+        string targetId,
+        string prefix,
+        IbuMethod ibuMethod,
+        FormulaMetadata baseIbuFormula,
+        List<CalculationDiagnostic> warnings,
+        List<HopBitternessContribution> contributions
+    )
+    {
+        if (hop.MassG == 0m)
+        {
+            contributions.Add(
+                new HopBitternessContribution(
+                    targetId,
+                    hop.Name,
+                    CalculatedMetricFactory.Calculated(0.00m, "IBU", baseIbuFormula),
+                    CalculatedMetricFactory.Calculated(0.00000m, "ratio", baseIbuFormula),
+                    null
+                )
+            );
+            return true;
+        }
+
+        bool hasWhirlpool = hop.WhirlpoolTime.HasValue && hop.WhirlpoolTime.Value > TimeSpan.Zero;
+        if (hop.BoilTime == TimeSpan.Zero && !hasWhirlpool)
+        {
+            warnings.Add(
+                new CalculationDiagnostic(
+                    DiagnosticCodes.FlameoutHopNotModeledWarning,
+                    DiagnosticSeverity.Warning,
+                    $"{prefix}.{nameof(HopAdditionInput.BoilTime)}",
+                    string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"Hop '{hop.Name}' has BoilTime = 0 s and no WhirlpoolTime; standard {ibuMethod} assigns 0 IBU."
+                    ),
+                    TargetId: targetId
+                )
+            );
+
+            contributions.Add(
+                new HopBitternessContribution(
+                    targetId,
+                    hop.Name,
+                    CalculatedMetricFactory.Calculated(0.00m, "IBU", baseIbuFormula),
+                    CalculatedMetricFactory.Calculated(0.00000m, "ratio", baseIbuFormula),
+                    null
+                )
+            );
+            return true;
+        }
+
+        return false;
     }
 
     public CalculationResult<ColorData> CalculateColor(ColorRequest request)

@@ -2003,11 +2003,244 @@ public sealed class BrewSessionForecastInputsTests
         var forecast = res.Value!;
         Assert.Null(forecast.PredictedIbu);
         Assert.True(forecast.IsBitternessIncomplete);
-        Assert.Single(forecast.ExcludedUsageIds, id => id == missingAaHop.UsageId);
+        Assert.Equal([missingAaHop.UsageId], forecast.ExcludedUsageIds);
         Assert.Contains($"UnknownHopAlphaAcid:{missingAaHop.UsageId}", forecast.Diagnostics);
         Assert.DoesNotContain(DiagnosticCodes.EmptyCollection, forecast.Diagnostics);
         Assert.Equal(0, spy.SummaryCallCount);
         Assert.Equal(1, spy.BitternessCallCount);
+    }
+
+    [Fact]
+    public async Task Forecast_with_unknown_or_unrecognized_ingredient_kind_marks_bitterness_incomplete_and_preserves_independent_metrics()
+    {
+        var realCalc = new BrewRecipeAndBatchCalculator();
+        var boilHop = CreateHopUsage() with { Amount = 30m, AlphaAcidPercent = 6.5m };
+        var malt = CreateMaltUsage(4500m);
+
+        BrewSessionForecastUsageInput CreateUsageWithKind(
+            string? kind,
+            string? stage,
+            string name = "Cascade",
+            Guid? currentCanonicalId = null,
+            string? currentCanonicalKind = null
+        ) =>
+            new(
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                null,
+                name,
+                null,
+                25m,
+                "g",
+                kind,
+                null,
+                6.5m,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                stage,
+                3600,
+                null,
+                null,
+                3600,
+                CurrentCanonicalIngredientId: currentCanonicalId,
+                CurrentCanonicalIngredientKind: currentCanonicalKind
+            );
+
+        // 1. Valid boil hop A + unknown/unrecognized B at Boil, Whirlpool, or unknown (null) stage:
+        //    must NOT present partial IBU as complete; exclude ONLY B; do not infer Hop by name.
+        foreach (
+            var unknownB in new[]
+            {
+                CreateUsageWithKind(null, "Boil", name: "Cascade"),
+                CreateUsageWithKind(null, "Whirlpool", name: "Citra"),
+                CreateUsageWithKind("UnrecognizedSpice", "Boil", name: "Mystery"),
+                CreateUsageWithKind(null, null, name: "UnknownStageItem"),
+            }
+        )
+        {
+            var res = await CreateSut(
+                    ownerId,
+                    new SpyAnalysisReadRepo(
+                        CreateSource([boilHop, unknownB], yeastAttenuation: 76m) with
+                        {
+                            TargetVolumeMl = 20000m,
+                        }
+                    ),
+                    realCalc
+                )
+                .ForecastActualCompositionAsync(
+                    new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.050m)
+                );
+
+            Assert.True(res.IsSuccess);
+            var f = res.Value!;
+            Assert.Null(f.PredictedIbu);
+            Assert.True(f.IsBitternessIncomplete);
+            Assert.Equal(1, f.HopUsageCount);
+            Assert.Equal([unknownB.UsageId], f.ExcludedUsageIds);
+            Assert.Contains(
+                f.Diagnostics,
+                d => d.Contains(unknownB.UsageId.ToString("D"), StringComparison.Ordinal)
+            );
+        }
+
+        // 2. Unknown-kind B alone: null IBU, incomplete, 0 hops, excludes B.
+        var unknownAlone = CreateUsageWithKind(null, "Boil", name: "Cascade");
+        var aloneRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource([unknownAlone], yeastAttenuation: 76m) with
+                    {
+                        TargetVolumeMl = 20000m,
+                    }
+                ),
+                realCalc
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.050m)
+            );
+        Assert.True(aloneRes.IsSuccess);
+        Assert.Null(aloneRes.Value!.PredictedIbu);
+        Assert.True(aloneRes.Value.IsBitternessIncomplete);
+        Assert.Equal(0, aloneRes.Value.HopUsageCount);
+        Assert.Equal([unknownAlone.UsageId], aloneRes.Value.ExcludedUsageIds);
+        Assert.Contains(
+            aloneRes.Value.Diagnostics,
+            d => d.Contains(unknownAlone.UsageId.ToString("D"), StringComparison.Ordinal)
+        );
+
+        // 3. Summary path: valid malt + valid boil hop + unknown B preserves independent metrics (OG, FG, ABV, Color, Volume)
+        //    while withholding IBU and excluding ONLY B.
+        var baselineMaltRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource([malt, boilHop], yeastAttenuation: 76m) with
+                    {
+                        TargetVolumeMl = 20000m,
+                    }
+                ),
+                realCalc
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.050m)
+            );
+        var unknownWithMalt = CreateUsageWithKind(null, "Boil", name: "Cascade");
+        var summaryRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource([malt, boilHop, unknownWithMalt], yeastAttenuation: 76m) with
+                    {
+                        TargetVolumeMl = 20000m,
+                    }
+                ),
+                realCalc
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.050m)
+            );
+        Assert.True(baselineMaltRes.IsSuccess && summaryRes.IsSuccess);
+        Assert.True(baselineMaltRes.Value!.PredictedIbu is > 0m);
+        Assert.Equal(
+            baselineMaltRes.Value.PredictedIntoFermenterMl,
+            summaryRes.Value!.PredictedIntoFermenterMl
+        );
+        Assert.Equal(
+            baselineMaltRes.Value.OgAtOriginalVolumeSg,
+            summaryRes.Value.OgAtOriginalVolumeSg
+        );
+        Assert.Equal(baselineMaltRes.Value.PredictedFgSg, summaryRes.Value.PredictedFgSg);
+        Assert.Equal(
+            baselineMaltRes.Value.PredictedAbvPercent,
+            summaryRes.Value.PredictedAbvPercent
+        );
+        Assert.Equal(baselineMaltRes.Value.PredictedColorEbc, summaryRes.Value.PredictedColorEbc);
+        Assert.Null(summaryRes.Value.PredictedIbu);
+        Assert.True(summaryRes.Value.IsBitternessIncomplete);
+        Assert.Equal([unknownWithMalt.UsageId], summaryRes.Value.ExcludedUsageIds);
+
+        // 4. Known non-hops (Yeast, WaterAddition, Adjunct, FiningOrProcessingAid, Other, and #68.1 recovered Malt/Adjunct)
+        //    and explicit cold-side (Fermentation/Packaging) do NOT cause incomplete IBU.
+        var recoveredCanonicalId = Guid.NewGuid();
+        var knownNonHopsAndColdSide = new[]
+        {
+            CreateUsageWithKind("Yeast", "Fermentation", "US-05"),
+            CreateUsageWithKind("WaterAddition", "Mash", "Gypsum"),
+            CreateUsageWithKind("Adjunct", "Boil", "Irish Moss"),
+            CreateUsageWithKind("FiningOrProcessingAid", "Boil", "Whirlfloc"),
+            CreateUsageWithKind("Other", "Boil", "Coriander"),
+            CreateUsageWithKind(
+                null,
+                "Boil",
+                "Recovered Neutral Adjunct",
+                currentCanonicalId: recoveredCanonicalId,
+                currentCanonicalKind: "Adjunct"
+            ),
+            CreateUsageWithKind(null, "Fermentation", "Cold-Side Unknown"),
+            CreateUsageWithKind("Unrecognized", "Packaging", "Packaging Unknown"),
+        };
+        var okRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource([boilHop, .. knownNonHopsAndColdSide], yeastAttenuation: 76m) with
+                    {
+                        TargetVolumeMl = 20000m,
+                    }
+                ),
+                realCalc
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.050m)
+            );
+        Assert.True(okRes.IsSuccess);
+        Assert.True(okRes.Value!.PredictedIbu is > 0m);
+        Assert.False(okRes.Value.IsBitternessIncomplete);
+        Assert.Empty(okRes.Value.ExcludedUsageIds);
+    }
+
+    [Fact]
+    public async Task Forecast_hops_only_without_gravity_with_flameout_and_boil_excludes_only_boil_hop_and_keeps_flameout_warning()
+    {
+        var realCalc = new BrewRecipeAndBatchCalculator();
+        var flameoutA = CreateHopUsage() with
+        {
+            OriginalName = "Citra Flameout",
+            Amount = 50m,
+            AlphaAcidPercent = 13m,
+            PlannedDurationSeconds = 0,
+        };
+        var boilB = CreateHopUsage() with
+        {
+            OriginalName = "Magnum Boil",
+            Amount = 30m,
+            AlphaAcidPercent = 12m,
+            PlannedDurationSeconds = 3600,
+        };
+
+        var res = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource([flameoutA, boilB], yeastAttenuation: 76m) with
+                    {
+                        TargetVolumeMl = 20000m,
+                    }
+                ),
+                realCalc
+            )
+            .ForecastActualCompositionAsync(new BrewSessionActualForecastQuery(sessionId));
+
+        Assert.True(res.IsSuccess);
+        var forecast = res.Value!;
+        Assert.Null(forecast.PredictedIbu);
+        Assert.True(forecast.IsBitternessIncomplete);
+        Assert.Equal([boilB.UsageId], forecast.ExcludedUsageIds);
+        Assert.Contains(DiagnosticCodes.FlameoutHopNotModeledWarning, forecast.Diagnostics);
+        Assert.Contains(DiagnosticCodes.MissingBoilGravity, forecast.Diagnostics);
     }
 
     [Fact]
@@ -2646,6 +2879,40 @@ public sealed class BrewSessionForecastInputsTests
             noMeas.Assumptions,
             explicitForecast.Assumptions.Where(a => a.Key != "PreBoilVolumeMl")
         );
+
+        // #110.1: 3750 ml derived-gravity retry with H1 (3600 s) + H0 (0 s no whirlpool) excludes ONLY H1 with warning for H0.
+        var flameoutH0 = CreateHopUsage() with
+        {
+            OriginalName = "Citra Flameout",
+            Amount = 40m,
+            AlphaAcidPercent = 12.5m,
+            PlannedDurationSeconds = 0,
+        };
+        var spyRetryMixed = new BrewSessionForecastCalculatorSpy();
+        var retryMixedRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource([malt, hop, flameoutH0], yeastAttenuation: 76m)
+                ),
+                spyRetryMixed,
+                corrService
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 3750m)
+            );
+        Assert.True(retryMixedRes.IsSuccess);
+        var retryMixed = retryMixedRes.Value!;
+        Assert.Equal(2, spyRetryMixed.SummaryCallCount);
+        Assert.Equal(3750m, spyRetryMixed.SummaryRequests[0].PreBoilVolumeMl);
+        Assert.Null(spyRetryMixed.SummaryRequests[1].PreBoilVolumeMl);
+        Assert.Equal(noMeas.PredictedFgSg, retryMixed.PredictedFgSg);
+        Assert.Equal(noMeas.PredictedColorEbc, retryMixed.PredictedColorEbc);
+        Assert.Null(retryMixed.PredictedIbu);
+        Assert.True(retryMixed.IsBitternessIncomplete);
+        Assert.Equal([hop.UsageId], retryMixed.ExcludedUsageIds);
+        Assert.Contains(DiagnosticCodes.OutOfRangeGravity, retryMixed.Diagnostics);
+        Assert.Contains(DiagnosticCodes.MissingBoilGravity, retryMixed.Diagnostics);
+        Assert.Contains(DiagnosticCodes.FlameoutHopNotModeledWarning, retryMixed.Diagnostics);
 
         // Positive control: selected 25 L computes IBU in a single call.
         var okVolMeasId = Guid.Parse("77777777-7777-7777-7777-777777777722");
