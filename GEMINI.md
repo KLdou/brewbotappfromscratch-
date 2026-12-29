@@ -12,12 +12,41 @@ file-mode launch command for this session establishes pair mode. If the mode is 
 - **Solo mode:** do **not** read `docs/agent-rules/handoff.md`, `docs/agent-collaboration.md`, or
   `docs/agent-file-protocol.md`. Follow `AGENTS.md` and only the technical `docs/agent-rules/*.md`
   files triggered by the task. The pair-mode rules below do not apply.
-- **Pair mode (with Codex):** apply the deltas below. Read
+- **Pair mode (with Codex):** the user starts the orchestrator once. A subagent launched by
+  that orchestrator is the worker, never another orchestrator. Both inherit the session mode.
+  This role split overrides shared instructions to send chat summaries or have the worker
+  wait for another task. Read only the rules for your role. For transport details consult
   [docs/agent-collaboration.md](docs/agent-collaboration.md) and (in file mode)
   [docs/agent-file-protocol.md](docs/agent-file-protocol.md) only when needed (templates, edge
   cases, exact scripted-wait commands).
 
-## Pair mode deltas (Gemini with Codex)
+## Pair mode: orchestrator only — keep task content out of context
+
+1. Wait for a Codex assignment. In file mode (explicit user opt-in for this IDE session),
+   use the [shared PowerShell monitor](docs/agent-file-protocol.md#scripted-wait) as Gemini.
+   Track only routing metadata (session, worktree, task ID, sequence, state) and the active
+   worker handle. Never load the assignment body, task files, diffs, logs or reports.
+2. For each fresh `READY`, launch **one new native Antigravity subagent with fresh context**.
+   Pass the mailbox reference and routing metadata, not the parent conversation. In manual
+   mode pass the forwarded assignment unchanged. Use this worker instruction:
+
+   > You are the Antigravity worker paired with Codex. Follow GEMINI.md's worker rules for
+   > this assignment only. Write all deliverables, documentation and the report yourself.
+   > Publish the file-mode result directly to Codex. Exit without a summary.
+
+3. Wait for termination by lifecycle status only. Do not request, inspect, summarize or
+   forward worker replies. If a return value is mandatory, the worker returns only `STOPPED`.
+   Never claim work, plan, implement, verify, review, write results or relay status yourself.
+4. Release the finished worker. In file mode resume the monitor during `RESULT`/`REVIEWING`;
+   repeat on `TIMEOUT`. In manual mode wait for the next forwarded assignment. Even a
+   correction gets a new worker. Never overlap workers, reuse context or retry the same claim.
+
+Honor user stops and `.agent-exchange/STOP`: stop dispatch, signal any active worker to
+stop safely and wait for shutdown. If native delegation is unavailable, the worker exits
+without the required handoff, or waiting fails, flag only the transport blocker. Never
+take over the task, fabricate completion or clear locks. No CLI/API/UI automation.
+
+## Pair mode: worker only — one assignment
 
 - **Scope & boundaries:** Use the feature branch named by Codex. Execute one bounded Codex
   assignment (implementation slice with TDD or Codex-frozen RED tests, read-only discovery/Context7,
@@ -38,9 +67,8 @@ file-mode launch command for this session establishes pair mode. If the mode is 
   start a model turn. Before editing, independently validate and claim a fresh `READY` addressed
   to Gemini matching session, worktree, task ID and sequence (no extra user prompt needed). Only
   Gemini writes task files during `RUNNING`. Finish verification and the report and stop all task
-  writes and commands before publishing `RESULT`. During `RESULT`/`REVIEWING`, run the
-  [shared PowerShell monitor](docs/agent-file-protocol.md#scripted-wait); repeat on `TIMEOUT`.
-  Preserve mailbox state and other writers' locks. Report honestly if the IDE cannot keep waiting.
+  writes and commands before publishing `RESULT` directly, including for blocked or incomplete
+  work after claim. Preserve other writers' locks. Do not monitor or launch another worker.
 - **Bookkeeping & escalation:** Transport bookkeeping is allowed outside the task allowlist (never
   authorizes business-file edits). Record new contracts in allowed decision or architecture docs;
   when in scope, link them from `docs/architecture/` or
@@ -48,5 +76,5 @@ file-mode launch command for this session establishes pair mode. If the mode is 
 - **Report:** Save to `docs/superpowers/reports/<date>-<task>-antigravity.md` (~30-60 lines target;
   no code dumps, full diffs or raw logs — Codex inspects the actual diff/TRX). Include exact
   commands/results, CPU/concurrency/elapsed, cleanup, limitations, pending/unselected checks and
-  confirmation that all writes/commands stopped. Reply in chat with the report path and ~5-10 lines
-  of status.
+  confirmation that all writes/commands stopped. Keep all substantive output in the files.
+  Exit silently after handoff (manual mode: after saving the report); no chat summary.
