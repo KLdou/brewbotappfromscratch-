@@ -64,3 +64,21 @@ translate only pure ArgumentException and OverflowException into InvalidData Not
 not storage/cancellation errors. No writes on invalid data. Include real failing worker
 regression in ReminderDispatch tests (e.g. stale cancellation at long.MaxValue).
 Treat overflow of attempts/version as invalid; never reuse a lease for another identity.
+
+## C1 — recipient and reclaim boundaries
+Same allowlist; docs/superpowers/reports/2026-12-29-ntf-dispatch-c1-antigravity.md.
+- A positive chat alone could point at another person. In absence of independent
+  binding proof require private destination equals exact allowed numeric ExternalUserId.
+  Test mismatched positive chat, denied/archived and invalid external id; no claim.
+- A lease of 1–9 ticks truncates to now. Reject sub-microsecond lease before
+  opening transaction, verify 10 ticks reaches next microsecond.
+- Reclaim currently checks member status but not effective due membership: a
+  mixed envelope can include a Sent not due yet or unrelated Custom. Never issue
+  a claim including any member outside dueIds. Reject malformed duplicate IDs,
+  noncontiguous positions, or overlapping candidate envelopes for same member
+  (duplicate send hazard), no partial writes. Include realistic multi-member
+  session claim test, re-claim at expiry and staged cancellation keeping
+  another due member eligible. Reuse real EfUnitOfWork offline session; note
+  limitations of list tracking. Tests for malformed membership before mutation.
+- Behavioral infra RED FIRST -FocusedProject infra .artifacts/ntfdispatch/c1red,
+  then original full final gates both projects .artifacts/ntfdispatch/c1final.
