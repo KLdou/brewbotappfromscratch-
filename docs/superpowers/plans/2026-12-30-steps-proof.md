@@ -26,3 +26,14 @@ P2, not instructions. Verify current state.
   xUnit.MaxParallelThreads=0. Redacted logs/exits/TRX under .artifacts/p2steps/.
   Report CPU, elapsed, evidence per ID and tests_final. No staging/commit.
   STOP wins. Halt commands and writes before RESULT.
+
+## C1 — 64.2 incomplete
+Same scope; keep previous changes and evidence. Both positive tests compute expectations
+from mutable session lists after the call and skip every null CorrectionId. Freeze four
+distinct measurement role/revision pairs and sole usage revision BEFORE calling repository;
+assert exactly expected corrections for the seeded conditions, not merely if non-null.
+Check calculation ownership and no unlinked/missing/wrong revision, duplicate or extra
+corrections. Demonstrate negative control dropping a required link with other inputs intact.
+If no corrections expected for a role prove null there. Keep production unchanged.
+Same final verification under .artifacts/p2stepsc1; report
+docs/superpowers/reports/2026-12-30-steps-proof-c1-antigravity.md.
