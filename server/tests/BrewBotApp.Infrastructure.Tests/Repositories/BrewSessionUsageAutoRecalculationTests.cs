@@ -507,6 +507,9 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
             UsageAutoRecalcTestSession session,
             SpyWriter spy,
             UsageDurableSnapshot baseline,
+            int commitsBefore,
+            int rollbacksBefore,
+            Guid priorCalculationId,
             CommandResult<BrewBotApp.Application.BrewSessions.Models.Results.BrewIngredientUsageOperationResult> result,
             CommandError expectedError
         )
@@ -515,8 +518,8 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
             Assert.Equal(expectedError, result.Error);
             Assert.Equal(1, spy.CallCount);
             Assert.Equal(spy.FlushCountAtEntry.Single(), session.FlushCount);
-            Assert.Equal(0, session.CommitCount);
-            Assert.Equal(1, session.RollbackCount);
+            Assert.Equal(commitsBefore, session.CommitCount);
+            Assert.Equal(rollbacksBefore + 1, session.RollbackCount);
             Assert.Null(session.TentativeSnapshot);
 
             var tentative = spy.TentativeAtEntry.Single();
@@ -527,14 +530,98 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
             Assert.True(tentative.Operations.Length > baseline.Operations.Length);
             Assert.True(tentative.Audits.Length > baseline.Audits.Length);
             Assert.True(tentative.Events.Length > baseline.Events.Length);
-            AssertSnapshotsEqual(baseline, session.ReadDurableSnapshot());
+
+            var durableAfter = session.ReadDurableSnapshot();
+            AssertSnapshotsEqual(baseline, durableAfter);
+            Assert.Equal(
+                priorCalculationId,
+                durableAfter.Sessions.Single(s => s.Id == sessionId).CurrentCalculationId
+            );
+            Assert.Contains(durableAfter.Calculations, c => c.Id == priorCalculationId);
+            Assert.Contains(
+                durableAfter.CalculationUsageInputs,
+                i => i.CalculationId == priorCalculationId
+            );
+            Assert.NotEmpty(durableAfter.CalculationMeasurementInputs);
+            Assert.Contains(
+                durableAfter.CalculationMeasurementInputs,
+                i => i.CalculationId == priorCalculationId
+            );
+            Assert.NotEmpty(durableAfter.MeasurementCorrections);
         }
 
-        // 1. Record failure (with active reservation & package balance check)
+        static async Task<(
+            Guid UsageId,
+            Guid RevisionId,
+            Guid TransactionId,
+            Guid CalculationId,
+            UsageDurableSnapshot Baseline
+        )> SeedConsistentBaselineWithPriorCalculationAsync(
+            UsageAutoRecalcTestSession session,
+            string key,
+            Guid targetPackageId,
+            decimal amount
+        )
+        {
+            using var dbSeed = CreateDummyDbContext(baseNow);
+            var seedRepo = CreateRealRepo(session, dbOverride: dbSeed);
+            var seedRes = await seedRepo.RecordIngredientUsageAsync(
+                ownerId,
+                CreateRecordCmd(
+                    key,
+                    1L,
+                    "Tracked",
+                    targetPackageId,
+                    amount: amount,
+                    occurredAt: boilStart
+                )
+            );
+            Assert.True(seedRes.IsSuccess, $"Baseline record failed: {seedRes.Error}");
+            var baseline = session.ReadDurableSnapshot();
+            var calcId = Assert.NotNull(
+                baseline.Sessions.Single(s => s.Id == sessionId).CurrentCalculationId
+            );
+            Assert.Contains(baseline.Calculations, c => c.Id == calcId);
+            Assert.Contains(
+                baseline.CalculationUsageInputs,
+                i =>
+                    i.CalculationId == calcId
+                    && i.UsageRevisionId == seedRes.Value!.Usage!.RevisionId
+            );
+            Assert.Contains(baseline.CalculationMeasurementInputs, i => i.CalculationId == calcId);
+            Assert.NotEmpty(baseline.MeasurementCorrections);
+            var tx = Assert.Single(
+                baseline.Transactions,
+                t =>
+                    t.OperationId == seedRes.Value!.OperationId
+                    && t.InventoryItemId == targetPackageId
+            );
+            return (
+                seedRes.Value!.Usage!.UsageId,
+                seedRes.Value.Usage.RevisionId,
+                tx.Id,
+                calcId,
+                baseline
+            );
+        }
+
+        // 1. Record failure (with prior calculation, active reservation & package balance check)
         {
             var sRec = CreateStandardSession("Brewing", 1L);
             SeedActiveReservation(sRec);
-            var baseline = sRec.ReadDurableSnapshot();
+            var (_, _, _, priorCalcId, baseline) =
+                await SeedConsistentBaselineWithPriorCalculationAsync(
+                    sRec,
+                    "seed-prior-rec",
+                    package2Id,
+                    amount: 10m
+                );
+            var baselineUsageIds = baseline.Usages.Select(u => u.Id).ToHashSet();
+            var baselineRevIds = baseline.UsageRevisions.Select(r => r.Id).ToHashSet();
+            var baselineOpIds = baseline.Operations.Select(o => o.Id).ToHashSet();
+            var commitsBefore = sRec.CommitCount;
+            var rollbacksBefore = sRec.RollbackCount;
+
             using var db = CreateDummyDbContext(baseNow);
             var spy = new SpyWriter(inner: null, failWith: failure, session: sRec);
             var res = await CreateRepoWithSpyWriter(sRec, db, spy)
@@ -542,116 +629,222 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                     ownerId,
                     CreateRecordCmd(
                         "fail-rec",
-                        1L,
+                        2L,
                         "Tracked",
                         package1Id,
                         amount: 30m,
                         occurredAt: boilStart
                     )
                 );
-            AssertRolledBackDurably(sRec, spy, baseline, res, failure);
+            AssertRolledBackDurably(
+                sRec,
+                spy,
+                baseline,
+                commitsBefore,
+                rollbacksBefore,
+                priorCalcId,
+                res,
+                failure
+            );
             var tentative = spy.TentativeAtEntry.Single();
+            var newOp = Assert.Single(tentative.Operations, o => !baselineOpIds.Contains(o.Id));
+            var newUsage = Assert.Single(tentative.Usages, u => !baselineUsageIds.Contains(u.Id));
+            var newRev = Assert.Single(
+                tentative.UsageRevisions,
+                r => !baselineRevIds.Contains(r.Id)
+            );
+            Assert.Equal(newRev.Id, newUsage.CurrentRevisionId);
+            Assert.Equal(newUsage.Id, newRev.UsageId);
+            Assert.False(newRev.IsVoid);
+            Assert.Equal(newOp.Id, newRev.OperationId);
             Assert.Equal(170m, tentative.Packages.Single(p => p.Id == package1Id).CurrentAmount);
             Assert.Equal(0m, tentative.Reservations.Single().ReservedAmount);
             Assert.Equal(30m, tentative.Reservations.Single().FulfilledAmount);
-            Assert.Single(tentative.Usages);
-            Assert.Single(tentative.UsageRevisions);
-            Assert.Single(tentative.Allocations);
-            Assert.Single(tentative.Transactions);
-            Assert.Single(tentative.ReservationEvents);
+            Assert.Equal(baseline.Allocations.Length + 1, tentative.Allocations.Length);
+            Assert.Equal(baseline.Transactions.Length + 1, tentative.Transactions.Length);
+            Assert.Equal(baseline.ReservationEvents.Length + 1, tentative.ReservationEvents.Length);
         }
 
-        // 2. Standard Revision failure
+        // 2. Standard Revision failure (30 g -> 40 g from 200 g initial => 170 g baseline => 160 g tentative)
         {
             var sStd = CreateStandardSession("Brewing", 1L);
-            SeedActiveReservation(
-                sStd,
-                reservedAmount: 0m,
-                fulfilledAmount: 30m,
-                status: "Fulfilled"
-            );
-            var existingUsageId = SeedExistingHopUsage(sStd);
-            var baseline = sStd.ReadDurableSnapshot();
+            SeedActiveReservation(sStd);
+            var (existingUsageId, origRevId, origTxId, priorCalcId, baseline) =
+                await SeedConsistentBaselineWithPriorCalculationAsync(
+                    sStd,
+                    "seed-std",
+                    package1Id,
+                    amount: 30m
+                );
+            Assert.Equal(170m, baseline.Packages.Single(p => p.Id == package1Id).CurrentAmount);
+            var baselineOpIds = baseline.Operations.Select(o => o.Id).ToHashSet();
+            var baselineRevIds = baseline.UsageRevisions.Select(r => r.Id).ToHashSet();
+            var baselineTxIds = baseline.Transactions.Select(t => t.Id).ToHashSet();
+            var commitsBefore = sStd.CommitCount;
+            var rollbacksBefore = sStd.RollbackCount;
+
             using var db = CreateDummyDbContext(baseNow);
             var spy = new SpyWriter(inner: null, failWith: failure, session: sStd);
             var res = await CreateRepoWithSpyWriter(sStd, db, spy)
                 .CorrectIngredientUsageAsync(
                     ownerId,
-                    CreateCorrectCmd("fail-std", existingUsageId, 1L, newAmount: 40m)
+                    CreateCorrectCmd("fail-std", existingUsageId, 2L, newAmount: 40m)
                 );
-            AssertRolledBackDurably(sStd, spy, baseline, res, failure);
-            var tentative = spy.TentativeAtEntry.Single();
-            Assert.Equal(190m, tentative.Packages.Single(p => p.Id == package1Id).CurrentAmount);
-            Assert.Equal(2, tentative.UsageRevisions.Length);
-            Assert.NotEqual(
-                baseline.Usages.Single().CurrentRevisionId,
-                tentative.Usages.Single().CurrentRevisionId
+            AssertRolledBackDurably(
+                sStd,
+                spy,
+                baseline,
+                commitsBefore,
+                rollbacksBefore,
+                priorCalcId,
+                res,
+                failure
             );
+            var tentative = spy.TentativeAtEntry.Single();
+            var newOp = Assert.Single(tentative.Operations, o => !baselineOpIds.Contains(o.Id));
+            var updatedUsage = tentative.Usages.Single(u => u.Id == existingUsageId);
+            var newRev = Assert.Single(
+                tentative.UsageRevisions,
+                r => !baselineRevIds.Contains(r.Id)
+            );
+            Assert.Equal(newRev.Id, updatedUsage.CurrentRevisionId);
+            Assert.NotEqual(origRevId, newRev.Id);
+            Assert.Equal(existingUsageId, newRev.UsageId);
+            Assert.False(newRev.IsVoid);
+            Assert.Equal(newOp.Id, newRev.OperationId);
+            Assert.Equal(160m, tentative.Packages.Single(p => p.Id == package1Id).CurrentAmount);
+            var corrTx = Assert.Single(tentative.Transactions, t => !baselineTxIds.Contains(t.Id));
+            Assert.Equal(-10m, corrTx.AmountDelta);
+            Assert.Equal(origTxId, corrTx.CorrectionOfId);
         }
 
-        // 3. Void failure
+        // 3. Void failure (30 g -> void from 170 g baseline => 200 g tentative)
         {
             var sVoid = CreateStandardSession("Brewing", 1L);
-            SeedActiveReservation(
-                sVoid,
-                reservedAmount: 0m,
-                fulfilledAmount: 30m,
-                status: "Fulfilled"
-            );
-            var voidUsageId = SeedExistingHopUsage(sVoid);
-            var baseline = sVoid.ReadDurableSnapshot();
+            SeedActiveReservation(sVoid);
+            var (voidUsageId, origRevId, origTxId, priorCalcId, baseline) =
+                await SeedConsistentBaselineWithPriorCalculationAsync(
+                    sVoid,
+                    "seed-void",
+                    package1Id,
+                    amount: 30m
+                );
+            Assert.Equal(170m, baseline.Packages.Single(p => p.Id == package1Id).CurrentAmount);
+            var baselineOpIds = baseline.Operations.Select(o => o.Id).ToHashSet();
+            var baselineRevIds = baseline.UsageRevisions.Select(r => r.Id).ToHashSet();
+            var baselineTxIds = baseline.Transactions.Select(t => t.Id).ToHashSet();
+            var commitsBefore = sVoid.CommitCount;
+            var rollbacksBefore = sVoid.RollbackCount;
+
             using var db = CreateDummyDbContext(baseNow);
             var spy = new SpyWriter(inner: null, failWith: failure, session: sVoid);
             var res = await CreateRepoWithSpyWriter(sVoid, db, spy)
                 .CorrectIngredientUsageAsync(
                     ownerId,
-                    CreateCorrectCmd("fail-void", voidUsageId, 1L, voidUsage: true)
+                    CreateCorrectCmd("fail-void", voidUsageId, 2L, voidUsage: true)
                 );
-            AssertRolledBackDurably(sVoid, spy, baseline, res, failure);
-            var tentative = spy.TentativeAtEntry.Single();
-            Assert.Equal(230m, tentative.Packages.Single(p => p.Id == package1Id).CurrentAmount);
-            var voidRev = tentative.UsageRevisions.Single(r =>
-                r.Id == tentative.Usages.Single().CurrentRevisionId
+            AssertRolledBackDurably(
+                sVoid,
+                spy,
+                baseline,
+                commitsBefore,
+                rollbacksBefore,
+                priorCalcId,
+                res,
+                failure
             );
+            var tentative = spy.TentativeAtEntry.Single();
+            var newOp = Assert.Single(tentative.Operations, o => !baselineOpIds.Contains(o.Id));
+            var updatedUsage = tentative.Usages.Single(u => u.Id == voidUsageId);
+            var voidRev = Assert.Single(
+                tentative.UsageRevisions,
+                r => !baselineRevIds.Contains(r.Id)
+            );
+            Assert.Equal(voidRev.Id, updatedUsage.CurrentRevisionId);
+            Assert.NotEqual(origRevId, voidRev.Id);
+            Assert.Equal(voidUsageId, voidRev.UsageId);
             Assert.True(voidRev.IsVoid);
+            Assert.Equal(newOp.Id, voidRev.OperationId);
+            Assert.Equal(200m, tentative.Packages.Single(p => p.Id == package1Id).CurrentAmount);
+            var corrTx = Assert.Single(tentative.Transactions, t => !baselineTxIds.Contains(t.Id));
+            Assert.Equal(30m, corrTx.AmountDelta);
+            Assert.Equal(origTxId, corrTx.CorrectionOfId);
         }
 
-        // 4. Package Swap failure (checks both packages' balances & old/new usage pointers in tentative state)
+        // 4. Package Swap failure (30 g pkg1 -> 30 g pkg2 from 170/200 baseline => 200/170 tentative)
         {
             var sSwap = CreateStandardSession("Brewing", 1L);
-            SeedActiveReservation(
-                sSwap,
-                reservedAmount: 0m,
-                fulfilledAmount: 30m,
-                status: "Fulfilled"
-            );
-            var swapUsageId = SeedExistingHopUsage(sSwap);
-            var baseline = sSwap.ReadDurableSnapshot();
+            SeedActiveReservation(sSwap);
+            var (swapUsageId, origRevId, origTxId, priorCalcId, baseline) =
+                await SeedConsistentBaselineWithPriorCalculationAsync(
+                    sSwap,
+                    "seed-swap",
+                    package1Id,
+                    amount: 30m
+                );
+            Assert.Equal(170m, baseline.Packages.Single(p => p.Id == package1Id).CurrentAmount);
+            Assert.Equal(200m, baseline.Packages.Single(p => p.Id == package2Id).CurrentAmount);
+            var baselineOpIds = baseline.Operations.Select(o => o.Id).ToHashSet();
+            var baselineUsageIds = baseline.Usages.Select(u => u.Id).ToHashSet();
+            var baselineRevIds = baseline.UsageRevisions.Select(r => r.Id).ToHashSet();
+            var baselineTxIds = baseline.Transactions.Select(t => t.Id).ToHashSet();
+            var commitsBefore = sSwap.CommitCount;
+            var rollbacksBefore = sSwap.RollbackCount;
+
             using var db = CreateDummyDbContext(baseNow);
             var spy = new SpyWriter(inner: null, failWith: failure, session: sSwap);
             var res = await CreateRepoWithSpyWriter(sSwap, db, spy)
                 .CorrectIngredientUsageAsync(
                     ownerId,
-                    CreateCorrectCmd("fail-swap", swapUsageId, 1L, replacementPackageId: package2Id)
+                    CreateCorrectCmd("fail-swap", swapUsageId, 2L, replacementPackageId: package2Id)
                 );
-            AssertRolledBackDurably(sSwap, spy, baseline, res, failure);
+            AssertRolledBackDurably(
+                sSwap,
+                spy,
+                baseline,
+                commitsBefore,
+                rollbacksBefore,
+                priorCalcId,
+                res,
+                failure
+            );
             var tentative = spy.TentativeAtEntry.Single();
-            Assert.Equal(230m, tentative.Packages.Single(p => p.Id == package1Id).CurrentAmount);
+            var newOp = Assert.Single(tentative.Operations, o => !baselineOpIds.Contains(o.Id));
+            Assert.Equal(200m, tentative.Packages.Single(p => p.Id == package1Id).CurrentAmount);
             Assert.Equal(170m, tentative.Packages.Single(p => p.Id == package2Id).CurrentAmount);
             Assert.Equal(2, tentative.Usages.Length);
-            Assert.True(
-                tentative
-                    .UsageRevisions.Single(r =>
-                        r.Id == tentative.Usages.Single(u => u.Id == swapUsageId).CurrentRevisionId
-                    )
-                    .IsVoid
-            );
+
+            var oldUsage = tentative.Usages.Single(u => u.Id == swapUsageId);
+            var newUsage = Assert.Single(tentative.Usages, u => !baselineUsageIds.Contains(u.Id));
+            var voidRev = tentative.UsageRevisions.Single(r => r.Id == oldUsage.CurrentRevisionId);
+            var newRev = tentative.UsageRevisions.Single(r => r.Id == newUsage.CurrentRevisionId);
+            Assert.NotEqual(origRevId, voidRev.Id);
+            Assert.Equal(swapUsageId, voidRev.UsageId);
+            Assert.True(voidRev.IsVoid);
+            Assert.Equal(newOp.Id, voidRev.OperationId);
+            Assert.DoesNotContain(newRev.Id, baselineRevIds);
+            Assert.Equal(newUsage.Id, newRev.UsageId);
+            Assert.False(newRev.IsVoid);
+            Assert.Equal(newOp.Id, newRev.OperationId);
+
+            var newTxs = tentative.Transactions.Where(t => !baselineTxIds.Contains(t.Id)).ToArray();
+            var reversalTx = Assert.Single(newTxs, t => t.InventoryItemId == package1Id);
+            var issueTx = Assert.Single(newTxs, t => t.InventoryItemId == package2Id);
+            Assert.Equal(30m, reversalTx.AmountDelta);
+            Assert.Equal(origTxId, reversalTx.CorrectionOfId);
+            Assert.Equal(-30m, issueTx.AmountDelta);
         }
 
-        // 5. Standalone Associate failure
+        // 5. Standalone Associate failure (with prior calculation & persisted current revision at writer entry)
         {
             var sAssoc = CreateStandardSession("Brewing", 1L);
             SeedActiveReservation(sAssoc);
+            var (_, _, _, priorCalcId, _) = await SeedConsistentBaselineWithPriorCalculationAsync(
+                sAssoc,
+                "seed-prior-assoc",
+                package2Id,
+                amount: 10m
+            );
             var txId = Guid.NewGuid();
             sAssoc.Transactions.Add(
                 new InventoryTransactionRow
@@ -667,7 +860,17 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                     CreatedAt = boilStart,
                 }
             );
+            // Persist the standalone transaction into durable baseline before the failing association.
+            await sAssoc.BeginAsync(CancellationToken.None);
+            await sAssoc.FlushAsync(CancellationToken.None);
+            await sAssoc.CommitAsync(CancellationToken.None);
             var baseline = sAssoc.ReadDurableSnapshot();
+            var baselineUsageIds = baseline.Usages.Select(u => u.Id).ToHashSet();
+            var baselineRevIds = baseline.UsageRevisions.Select(r => r.Id).ToHashSet();
+            var baselineOpIds = baseline.Operations.Select(o => o.Id).ToHashSet();
+            var commitsBefore = sAssoc.CommitCount;
+            var rollbacksBefore = sAssoc.RollbackCount;
+
             using var db = CreateDummyDbContext(baseNow);
             var spy = new SpyWriter(inner: null, failWith: failure, session: sAssoc);
             var res = await CreateRepoWithSpyWriter(sAssoc, db, spy)
@@ -677,7 +880,7 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                         "fail-assoc",
                         validHash,
                         sessionId,
-                        1L,
+                        2L,
                         txId,
                         20m,
                         planIngId,
@@ -686,10 +889,28 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                         ConfirmTerminalSessionMutation: false
                     )
                 );
-            AssertRolledBackDurably(sAssoc, spy, baseline, res, failure);
+            AssertRolledBackDurably(
+                sAssoc,
+                spy,
+                baseline,
+                commitsBefore,
+                rollbacksBefore,
+                priorCalcId,
+                res,
+                failure
+            );
             var tentative = spy.TentativeAtEntry.Single();
-            Assert.Single(tentative.Usages);
-            Assert.Single(tentative.Allocations);
+            var newOp = Assert.Single(tentative.Operations, o => !baselineOpIds.Contains(o.Id));
+            var newUsage = Assert.Single(tentative.Usages, u => !baselineUsageIds.Contains(u.Id));
+            var newRev = Assert.Single(
+                tentative.UsageRevisions,
+                r => !baselineRevIds.Contains(r.Id)
+            );
+            Assert.Equal(newRev.Id, newUsage.CurrentRevisionId);
+            Assert.Equal(newUsage.Id, newRev.UsageId);
+            Assert.False(newRev.IsVoid);
+            Assert.Equal(newOp.Id, newRev.OperationId);
+            Assert.Equal(baseline.Allocations.Length + 1, tentative.Allocations.Length);
         }
 
         // 6. Durable success control (same shared UoW/DbContext/AutoRecalculator with real writer)
@@ -955,6 +1176,8 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         Assert.Equal(expected.Events, actual.Events);
         Assert.Equal(expected.Calculations, actual.Calculations);
         Assert.Equal(expected.CalculationUsageInputs, actual.CalculationUsageInputs);
+        Assert.Equal(expected.CalculationMeasurementInputs, actual.CalculationMeasurementInputs);
+        Assert.Equal(expected.MeasurementCorrections, actual.MeasurementCorrections);
     }
 
     private static PreparedRecordBrewIngredientUsage CreateRecordCmd(
@@ -1339,7 +1562,10 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
     private sealed class UsageAutoRecalcTestSession : IUnitOfWorkSession
     {
         private readonly Dictionary<Guid, string> capturedAuditJson = [];
-        private readonly Dictionary<Guid, string?> capturedEventMetadataJson = [];
+        private readonly Dictionary<
+            Guid,
+            (JsonDocument Document, string Json)
+        > capturedEventMetadataById = [];
 
         public List<DomainOperationRow> Operations { get; } = [];
         public List<DomainAuditRow> Audits { get; } = [];
@@ -1384,6 +1610,26 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         public UsageDurableSnapshot ReadDurableSnapshot() =>
             this.DurableSnapshot ?? this.CaptureSnapshot();
 
+        private string? CaptureEventMetadataJson(BrewEventRow ev)
+        {
+            if (ev.Metadata is null)
+            {
+                return null;
+            }
+
+            if (
+                this.capturedEventMetadataById.TryGetValue(ev.Id, out var cached)
+                && ReferenceEquals(cached.Document, ev.Metadata)
+            )
+            {
+                return cached.Json;
+            }
+
+            var json = ev.Metadata.RootElement.GetRawText();
+            this.capturedEventMetadataById[ev.Id] = (ev.Metadata, json);
+            return json;
+        }
+
         public UsageDurableSnapshot CaptureSnapshot() =>
             new(
                 this.Sessions.Select(s => new SessionSnap(
@@ -1396,6 +1642,7 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                     .ToArray(),
                 this.Usages.Select(u => new UsageSnap(
                         u.Id,
+                        u.UserId,
                         u.CurrentRevisionId,
                         u.InventoryItemId,
                         u.PlanIngredientId,
@@ -1440,7 +1687,8 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                         t.OperationId,
                         t.LineNumber,
                         t.Kind,
-                        t.AmountDelta
+                        t.AmountDelta,
+                        t.CorrectionOfId
                     ))
                     .OrderBy(t => t.Id)
                     .ToArray(),
@@ -1473,13 +1721,12 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                     .ToArray(),
                 this.Events.Select(e => new EventSnap(
                         e.Id,
+                        e.UserId,
                         e.OperationId,
                         e.Kind,
                         e.StepId,
                         e.UsageId,
-                        this.capturedEventMetadataJson.TryGetValue(e.Id, out var metadataJson)
-                            ? metadataJson
-                            : null
+                        this.CaptureEventMetadataJson(e)
                     ))
                     .OrderBy(e => e.Id)
                     .ToArray(),
@@ -1498,6 +1745,25 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                     ))
                     .OrderBy(i => i.CalculationId)
                     .ThenBy(i => i.UsageRevisionId)
+                    .ToArray(),
+                this.CalculationMeasurementInputs.Select(i => new CalcMeasurementInputSnap(
+                        i.Id,
+                        i.CalculationId,
+                        i.MeasurementRevisionId,
+                        i.CorrectionId,
+                        i.Role
+                    ))
+                    .OrderBy(i => i.Id)
+                    .ToArray(),
+                this.MeasurementCorrections.Select(c => new MeasurementCorrectionSnap(
+                        c.Id,
+                        c.MeasurementRevisionId,
+                        c.OriginalExtractRevisionId,
+                        c.FormulaKey,
+                        c.CorrectedValue,
+                        c.State
+                    ))
+                    .OrderBy(c => c.Id)
                     .ToArray()
             );
 
@@ -1760,14 +2026,6 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                 }
             }
 
-            foreach (var ev in this.Events)
-            {
-                if (!this.capturedEventMetadataJson.ContainsKey(ev.Id))
-                {
-                    this.capturedEventMetadataJson[ev.Id] = ev.Metadata?.RootElement.GetRawText();
-                }
-            }
-
             this.TentativeSnapshot = this.CaptureSnapshot();
             return Task.CompletedTask;
         }
@@ -1844,6 +2102,7 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
 
     private sealed record UsageSnap(
         Guid Id,
+        Guid UserId,
         Guid? CurrentRevisionId,
         Guid? InventoryItemId,
         Guid? PlanIngredientId,
@@ -1884,7 +2143,8 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         Guid OperationId,
         int LineNumber,
         string Kind,
-        decimal AmountDelta
+        decimal AmountDelta,
+        Guid? CorrectionOfId
     );
 
     private sealed record ResSnap(
@@ -1912,6 +2172,7 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
 
     private sealed record EventSnap(
         Guid Id,
+        Guid UserId,
         Guid OperationId,
         string Kind,
         Guid? StepId,
@@ -1929,6 +2190,23 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
 
     private sealed record CalcUsageInputSnap(Guid CalculationId, Guid UsageRevisionId);
 
+    private sealed record CalcMeasurementInputSnap(
+        Guid Id,
+        Guid CalculationId,
+        Guid MeasurementRevisionId,
+        Guid? CorrectionId,
+        string? Role
+    );
+
+    private sealed record MeasurementCorrectionSnap(
+        Guid Id,
+        Guid MeasurementRevisionId,
+        Guid? OriginalExtractRevisionId,
+        string FormulaKey,
+        decimal? CorrectedValue,
+        string State
+    );
+
     // Snapshot arrays hold fresh scalar record copies (not immutable collections).
     private sealed record UsageDurableSnapshot(
         SessionSnap[] Sessions,
@@ -1943,7 +2221,9 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         AuditSnap[] Audits,
         EventSnap[] Events,
         CalcSnap[] Calculations,
-        CalcUsageInputSnap[] CalculationUsageInputs
+        CalcUsageInputSnap[] CalculationUsageInputs,
+        CalcMeasurementInputSnap[] CalculationMeasurementInputs,
+        MeasurementCorrectionSnap[] MeasurementCorrections
     );
 
     private sealed class SpyWriter(
