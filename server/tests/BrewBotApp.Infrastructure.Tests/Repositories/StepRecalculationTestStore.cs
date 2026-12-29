@@ -42,8 +42,11 @@ internal sealed record StepRecalcCalcSnap(
 internal sealed record StepRecalcMeasurementInputSnap(
     Guid CalculationId,
     Guid MeasurementRevisionId,
-    string? Role
+    string? Role,
+    Guid? CorrectionId
 );
+
+internal sealed record StepRecalcMeasurementCorrectionSnap(Guid Id, Guid MeasurementRevisionId);
 
 internal sealed record StepRecalcUsageInputSnap(Guid CalculationId, Guid UsageRevisionId);
 
@@ -58,6 +61,17 @@ internal sealed record StepRecalcEquipmentUseSnap(
 
 // Snapshot arrays hold fresh scalar record copies (not immutable collections)
 // with no references to mutable tracked rows or disposable JsonDocuments.
+internal sealed record StepRecalcFrozenMeasurementExpectation(
+    string Role,
+    Guid MeasurementRevisionId,
+    bool ExpectCorrection
+);
+
+internal sealed record StepRecalcFrozenExpectations(
+    StepRecalcFrozenMeasurementExpectation[] MeasurementInputs,
+    Guid UsageRevisionId
+);
+
 internal sealed record StepRecalcSnapshot(
     StepRecalcSessionSnap[] Sessions,
     StepRecalcStepSnap[] Steps,
@@ -66,6 +80,7 @@ internal sealed record StepRecalcSnapshot(
     StepRecalcEventSnap[] Events,
     StepRecalcCalcSnap[] Calculations,
     StepRecalcMeasurementInputSnap[] CalculationMeasurementInputs,
+    StepRecalcMeasurementCorrectionSnap[] MeasurementCorrections,
     StepRecalcUsageInputSnap[] CalculationUsageInputs,
     StepRecalcEquipmentUseSnap[] EquipmentUses
 );
@@ -107,7 +122,8 @@ internal sealed class StepRecalculationTestStore
         IReadOnlyList<BrewCalculationRow> calculations,
         IReadOnlyList<CalculationMeasurementInputRow> measurementInputs,
         IReadOnlyList<CalculationUsageInputRow> usageInputs,
-        IReadOnlyList<BrewEquipmentUseRow>? equipmentUses = null
+        IReadOnlyList<BrewEquipmentUseRow>? equipmentUses = null,
+        IReadOnlyList<MeasurementCorrectionRow>? measurementCorrections = null
     ) =>
         new(
             sessions
@@ -158,10 +174,15 @@ internal sealed class StepRecalculationTestStore
                 .Select(i => new StepRecalcMeasurementInputSnap(
                     i.CalculationId,
                     i.MeasurementRevisionId,
-                    i.Role
+                    i.Role,
+                    i.CorrectionId
                 ))
                 .OrderBy(i => i.CalculationId)
                 .ThenBy(i => i.MeasurementRevisionId)
+                .ToArray(),
+            (measurementCorrections ?? [])
+                .Select(c => new StepRecalcMeasurementCorrectionSnap(c.Id, c.MeasurementRevisionId))
+                .OrderBy(c => c.Id)
                 .ToArray(),
             usageInputs
                 .Select(i => new StepRecalcUsageInputSnap(i.CalculationId, i.UsageRevisionId))
@@ -190,8 +211,106 @@ internal sealed class StepRecalculationTestStore
         Assert.Equal(expected.Events, actual.Events);
         Assert.Equal(expected.Calculations, actual.Calculations);
         Assert.Equal(expected.CalculationMeasurementInputs, actual.CalculationMeasurementInputs);
+        Assert.Equal(expected.MeasurementCorrections, actual.MeasurementCorrections);
         Assert.Equal(expected.CalculationUsageInputs, actual.CalculationUsageInputs);
         Assert.Equal(expected.EquipmentUses, actual.EquipmentUses);
+    }
+
+    public static StepRecalcFrozenExpectations FreezeSeededExpectations(
+        IReadOnlyList<BrewMeasurementSelectionRow> selections,
+        IReadOnlyList<BrewMeasurementRow> measurements,
+        IReadOnlyList<BrewUsageRevisionRow> usageRevisions,
+        Func<string, bool> expectCorrectionForRole
+    )
+    {
+        var measurementInputs = selections
+            .Join(
+                measurements,
+                sel => sel.MeasurementId,
+                m => m.Id,
+                (sel, m) =>
+                    new StepRecalcFrozenMeasurementExpectation(
+                        sel.Role,
+                        m.CurrentRevisionId!.Value,
+                        expectCorrectionForRole(sel.Role)
+                    )
+            )
+            .OrderBy(x => x.Role, StringComparer.Ordinal)
+            .ThenBy(x => x.MeasurementRevisionId)
+            .ToArray();
+
+        Assert.Equal(4, measurementInputs.Length);
+        Assert.Equal(
+            4,
+            measurementInputs.Select(x => x.Role).Distinct(StringComparer.Ordinal).Count()
+        );
+        Assert.Equal(4, measurementInputs.Select(x => x.MeasurementRevisionId).Distinct().Count());
+
+        var soleUsageRevisionId = Assert.Single(usageRevisions).Id;
+        Assert.NotEqual(Guid.Empty, soleUsageRevisionId);
+
+        return new StepRecalcFrozenExpectations(measurementInputs, soleUsageRevisionId);
+    }
+
+    public static void AssertDurableCalculationInputs(
+        StepRecalcSnapshot durable,
+        Guid expectedCalculationId,
+        StepRecalcFrozenExpectations expected
+    )
+    {
+        Assert.Equal(
+            expected.MeasurementInputs.Length,
+            durable.CalculationMeasurementInputs.Length
+        );
+        Assert.All(
+            durable.CalculationMeasurementInputs,
+            i => Assert.Equal(expectedCalculationId, i.CalculationId)
+        );
+        Assert.Equal(
+            expected.MeasurementInputs.Select(x => (x.Role, x.MeasurementRevisionId)).ToArray(),
+            durable
+                .CalculationMeasurementInputs.Select(i => (i.Role!, i.MeasurementRevisionId))
+                .OrderBy(x => x.Item1, StringComparer.Ordinal)
+                .ThenBy(x => x.MeasurementRevisionId)
+                .ToArray()
+        );
+
+        var matchedCorrectionIds = new HashSet<Guid>();
+        foreach (var exp in expected.MeasurementInputs)
+        {
+            var input = Assert.Single(
+                durable.CalculationMeasurementInputs,
+                i => i.Role == exp.Role && i.MeasurementRevisionId == exp.MeasurementRevisionId
+            );
+            if (exp.ExpectCorrection)
+            {
+                Assert.True(
+                    input.CorrectionId.HasValue && input.CorrectionId.Value != Guid.Empty,
+                    $"Expected non-empty CorrectionId for role '{exp.Role}'."
+                );
+                var corrId = input.CorrectionId!.Value;
+                Assert.True(
+                    matchedCorrectionIds.Add(corrId),
+                    $"Duplicate CorrectionId '{corrId}' linked across measurement inputs."
+                );
+                var corr = Assert.Single(durable.MeasurementCorrections, c => c.Id == corrId);
+                Assert.Equal(exp.MeasurementRevisionId, corr.MeasurementRevisionId);
+            }
+            else
+            {
+                Assert.Null(input.CorrectionId);
+            }
+        }
+
+        Assert.Equal(matchedCorrectionIds.Count, durable.MeasurementCorrections.Length);
+        Assert.Equal(
+            matchedCorrectionIds.OrderBy(id => id).ToArray(),
+            durable.MeasurementCorrections.Select(c => c.Id).OrderBy(id => id).ToArray()
+        );
+
+        var dUsageInput = Assert.Single(durable.CalculationUsageInputs);
+        Assert.Equal(expectedCalculationId, dUsageInput.CalculationId);
+        Assert.Equal(expected.UsageRevisionId, dUsageInput.UsageRevisionId);
     }
 }
 

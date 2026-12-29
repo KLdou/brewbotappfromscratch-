@@ -399,6 +399,13 @@ public sealed class BrewSessionPostBrewAutoRecalculationTests
             var recalc = new BrewActualResultAutoRecalculator(uow, db, spy);
             var repo = new BrewSessionPostBrewWriteRepository(uow, db, recalc, clock);
 
+            var frozenExpectations = StepRecalculationTestStore.FreezeSeededExpectations(
+                session.Selections,
+                session.Measurements,
+                session.UsageRevisions,
+                _ => true
+            );
+
             var ok = await repo.TransitionStageAsync(
                 ownerId,
                 new PreparedTransitionBrewSessionStage(
@@ -443,12 +450,29 @@ public sealed class BrewSessionPostBrewAutoRecalculationTests
             Assert.Equal(dSession.CurrentCalculationId.Value, dCalc.Id);
             Assert.Equal("ActualResult", dCalc.Scope);
             Assert.Equal(5L, dCalc.SessionVersion);
-            Assert.NotEmpty(durable.CalculationMeasurementInputs);
-            Assert.All(
-                durable.CalculationMeasurementInputs,
-                i => Assert.Equal(dCalc.Id, i.CalculationId)
+            StepRecalculationTestStore.AssertDurableCalculationInputs(
+                durable,
+                dCalc.Id,
+                frozenExpectations
             );
-            Assert.Single(durable.CalculationUsageInputs, i => i.CalculationId == dCalc.Id);
+
+            // Negative control: dropping a required CorrectionId link with all other inputs intact must fail.
+            var droppedLinkInputs = durable
+                .CalculationMeasurementInputs.Select(
+                    (input, index) => index == 0 ? input with { CorrectionId = null } : input
+                )
+                .ToArray();
+            var droppedLinkSnapshot = durable with
+            {
+                CalculationMeasurementInputs = droppedLinkInputs,
+            };
+            Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+                StepRecalculationTestStore.AssertDurableCalculationInputs(
+                    droppedLinkSnapshot,
+                    dCalc.Id,
+                    frozenExpectations
+                )
+            );
             Assert.Empty(durable.EquipmentUses);
         }
     }
@@ -1841,7 +1865,8 @@ public sealed class BrewSessionPostBrewAutoRecalculationTests
                 this.Calculations,
                 this.CalculationMeasurementInputs,
                 this.CalculationUsageInputs,
-                this.EquipmentUses
+                this.EquipmentUses,
+                this.MeasurementCorrections
             );
 
         public StepRecalcSnapshot ReadDurableSnapshot() =>
