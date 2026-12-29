@@ -20,7 +20,7 @@ public sealed class ActualResultReadFixtureProfileTests
     private const string expectedAggregateDataSha =
         "7d4e8badfb5d3c5b3c045c8ee4709c8efc5d6660975c9a7d21685da463a2a8f7";
     private const string expectedFixtureSourceSha256 =
-        "b178bf4259f34463047dbfbe1a3e037439675e450c7266914de2c06059d3cc89";
+        "d4849c9dd4eb131f7e68edea1e3bfe1f417d775faf19262a6eb8dca98b727922";
 
     private static readonly string[] expectedMigrations =
     [

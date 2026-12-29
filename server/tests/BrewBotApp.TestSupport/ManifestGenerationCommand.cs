@@ -26,6 +26,7 @@ internal static class ManifestGenerationCommand
         "inventory-history-fixtures.manifest.json",
         "actual-results-fixtures.manifest.json",
         "session-analysis-fixtures.manifest.json",
+        "equipment-resources-fixtures.manifest.json",
     ];
 
     internal static bool IsGenerateManifestInvocation(string[] args) =>
@@ -140,6 +141,11 @@ internal static class ManifestGenerationCommand
             || string.Equals(
                 profile.Id,
                 ReadFixtureProfiles.SessionAnalysisId,
+                StringComparison.Ordinal
+            )
+            || string.Equals(
+                profile.Id,
+                ReadFixtureProfiles.EquipmentResourcesId,
                 StringComparison.Ordinal
             )
         )

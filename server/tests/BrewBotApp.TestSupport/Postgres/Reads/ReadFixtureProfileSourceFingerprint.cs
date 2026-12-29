@@ -83,6 +83,17 @@ public static class ReadFixtureProfileSourceFingerprint
         "Postgres/Reads/SessionAnalysisReadFixtureProfile.cs",
     ];
 
+    private static readonly string[] equipmentResourcesSourcePaths =
+    [
+        .. sessionAnalysisSourcePaths,
+        "Fixtures/Reads/EquipmentResourcesFixtureIds.cs",
+        "Fixtures/Reads/EquipmentResourcesFixtureData.cs",
+        "Fixtures/Reads/EquipmentResourcesFixtureEncoder.cs",
+        "Fixtures/Reads/EquipmentResourcesFixtureProfileData.cs",
+        "Postgres/Reads/EquipmentResourcesFixtureQueries.cs",
+        "Postgres/Reads/EquipmentResourcesReadFixtureProfile.cs",
+    ];
+
     public static string Compute(
         string profileId,
         string baselineSourceSha256,
@@ -138,6 +149,7 @@ public static class ReadFixtureProfileSourceFingerprint
             InventoryHistoryReadFixtureProfile => inventoryHistorySourcePaths,
             ActualResultReadFixtureProfile => actualResultsSourcePaths,
             SessionAnalysisReadFixtureProfile => sessionAnalysisSourcePaths,
+            EquipmentResourcesReadFixtureProfile => equipmentResourcesSourcePaths,
             _ => throw new InvalidOperationException(
                 "The requested read fixture profile has no candidate source fingerprint."
             ),
