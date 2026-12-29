@@ -139,6 +139,11 @@ internal static class ReadProvisioningMigrationTarget
                 ReadFixtureProfiles.SessionAnalysisId,
                 StringComparison.Ordinal
             )
+            && !string.Equals(
+                profile.Id,
+                ReadFixtureProfiles.EquipmentResourcesId,
+                StringComparison.Ordinal
+            )
         )
         {
             throw new InvalidOperationException(
