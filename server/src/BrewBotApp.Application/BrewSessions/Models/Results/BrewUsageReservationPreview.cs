@@ -41,13 +41,28 @@ public sealed record BrewUsageReservationPreview(
     IReadOnlyList<BrewSessionUsageProjection.ScopedPlanChoice> ResolvedChoices,
     IReadOnlyList<BrewUsageAffectedPackagePreview> Packages,
     IReadOnlyList<BrewUsageReservationPreviewLine> Changes,
-    bool RequiresOwnReservationConfirmation = false
-);
+    bool RequiresOwnReservationConfirmation = false,
+    IReadOnlyList<BrewSessionUsageProjection.ScopedSiblingLineChoice>? ResolvedSiblingChoices = null
+)
+{
+    public IReadOnlyList<BrewSessionUsageProjection.ScopedSiblingLineChoice> ResolvedSiblingChoices { get; init; } =
+        ResolvedSiblingChoices ?? [];
+}
 
 public sealed record BrewUsageTargetPlanClarification(
     BrewSessionUsageProjection.ReservationPoolKey PoolKey,
     decimal RemainingShortageAmount,
     IReadOnlyList<Guid> CandidatePlanIds,
     IReadOnlyList<BrewSessionUsageProjection.ScopedPlanChoice> ResolvedChoicePrefix,
-    bool IsSiblingPool
-);
+    bool IsSiblingPool,
+    IReadOnlyList<BrewSessionUsageProjection.SiblingDonorCandidate>? CandidateSiblingLines = null,
+    IReadOnlyList<BrewSessionUsageProjection.ScopedSiblingLineChoice>? ResolvedSiblingChoicePrefix =
+        null
+)
+{
+    public IReadOnlyList<BrewSessionUsageProjection.SiblingDonorCandidate> CandidateSiblingLines { get; init; } =
+        CandidateSiblingLines ?? [];
+
+    public IReadOnlyList<BrewSessionUsageProjection.ScopedSiblingLineChoice> ResolvedSiblingChoicePrefix { get; init; } =
+        ResolvedSiblingChoicePrefix ?? [];
+}

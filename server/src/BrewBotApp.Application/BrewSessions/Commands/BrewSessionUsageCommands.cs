@@ -138,6 +138,16 @@ public sealed class BrewSessionUsageCommands : IBrewSessionUsageCommands
         }
 
         if (
+            !TryNormalizeExplicitSiblingLineChoices(
+                command.ExplicitSiblingLineChoices,
+                out var normalizedSiblingChoices
+            )
+        )
+        {
+            return Fail("ExplicitSiblingLineChoices");
+        }
+
+        if (
             !TryNormalizeConfirmedPreviewHash(
                 command.ConfirmedPreviewHash,
                 out var normalizedPreviewHash
@@ -262,7 +272,8 @@ public sealed class BrewSessionUsageCommands : IBrewSessionUsageCommands
             command.OutsidePlan,
             command.ConfirmSiblingReservationImpact,
             normalizedChoices,
-            command.ConfirmOwnReservationImpact
+            command.ConfirmOwnReservationImpact,
+            normalizedSiblingChoices
         );
 
         var prepared = new PreparedRecordBrewIngredientUsage(
@@ -301,7 +312,8 @@ public sealed class BrewSessionUsageCommands : IBrewSessionUsageCommands
             command.ConfirmSiblingReservationImpact,
             normalizedChoices,
             normalizedPreviewHash,
-            command.ConfirmOwnReservationImpact
+            command.ConfirmOwnReservationImpact,
+            normalizedSiblingChoices
         );
 
         return this.writeRepository.RecordIngredientUsageAsync(
@@ -390,6 +402,16 @@ public sealed class BrewSessionUsageCommands : IBrewSessionUsageCommands
         )
         {
             return Fail("ExplicitAffectedPlanChoices");
+        }
+
+        if (
+            !TryNormalizeExplicitSiblingLineChoices(
+                command.ExplicitSiblingLineChoices,
+                out var normalizedSiblingChoices
+            )
+        )
+        {
+            return Fail("ExplicitSiblingLineChoices");
         }
 
         if (
@@ -585,7 +607,8 @@ public sealed class BrewSessionUsageCommands : IBrewSessionUsageCommands
             command.ConfirmSiblingReservationImpact,
             normalizedChoices,
             normalizedPreviewHash,
-            command.ConfirmOwnReservationImpact
+            command.ConfirmOwnReservationImpact,
+            normalizedSiblingChoices
         );
 
         prepared = prepared with
@@ -795,6 +818,78 @@ public sealed class BrewSessionUsageCommands : IBrewSessionUsageCommands
                     choiceUnit
                 ),
                 choice.BrewPlanId
+            );
+        }
+
+        normalizedChoices = Array.AsReadOnly(copy);
+        return true;
+    }
+
+    private static bool TryNormalizeExplicitSiblingLineChoices(
+        IReadOnlyList<BrewSessionUsageProjection.ScopedSiblingLineChoice>? rawChoices,
+        out IReadOnlyList<BrewSessionUsageProjection.ScopedSiblingLineChoice>? normalizedChoices
+    )
+    {
+        normalizedChoices = null;
+        if (rawChoices is null)
+        {
+            return true;
+        }
+
+        var copy = new BrewSessionUsageProjection.ScopedSiblingLineChoice[rawChoices.Count];
+        var seenChoices =
+            new HashSet<(
+                BrewSessionUsageProjection.UsageReservationPoolScope Scope,
+                Guid TargetId,
+                string Unit,
+                Guid PlanIngredientId
+            )>();
+        for (var i = 0; i < rawChoices.Count; i++)
+        {
+            var choice = rawChoices[i];
+            if (
+                choice is null
+                || choice.PoolKey is null
+                || !Enum.IsDefined(choice.PoolKey.Scope)
+                || choice.PoolKey.TargetId == Guid.Empty
+                || choice.PlanIngredientId == Guid.Empty
+            )
+            {
+                return false;
+            }
+
+            if (
+                !BrewSessionUsageValidation.TryValidateUnit(
+                    choice.PoolKey.Unit,
+                    out var choiceUnit,
+                    out _
+                )
+            )
+            {
+                return false;
+            }
+
+            if (
+                !seenChoices.Add(
+                    (
+                        choice.PoolKey.Scope,
+                        choice.PoolKey.TargetId,
+                        choiceUnit,
+                        choice.PlanIngredientId
+                    )
+                )
+            )
+            {
+                return false;
+            }
+
+            copy[i] = new BrewSessionUsageProjection.ScopedSiblingLineChoice(
+                new BrewSessionUsageProjection.ReservationPoolKey(
+                    choice.PoolKey.Scope,
+                    choice.PoolKey.TargetId,
+                    choiceUnit
+                ),
+                choice.PlanIngredientId
             );
         }
 

@@ -24,7 +24,9 @@ public sealed partial class BrewSessionUsageWriteRepository
         Guid? TargetAffectedPlanId,
         IReadOnlyList<BrewSessionUsageProjection.ScopedPlanChoice>? ExplicitAffectedPlanChoices,
         string? ConfirmedPreviewHash,
-        bool ConfirmOwnReservationImpact = false
+        bool ConfirmOwnReservationImpact = false,
+        IReadOnlyList<BrewSessionUsageProjection.ScopedSiblingLineChoice>? ExplicitSiblingLineChoices =
+            null
     );
 
     private sealed record UsageImpactGateOutcome(
@@ -47,7 +49,12 @@ public sealed partial class BrewSessionUsageWriteRepository
     )
     {
         var effectiveChoices = gate.ExplicitAffectedPlanChoices ?? [];
-        var projRequest = projectionRequest with { ExplicitAffectedPlanChoices = effectiveChoices };
+        var effectiveSiblingChoices = gate.ExplicitSiblingLineChoices ?? [];
+        var projRequest = projectionRequest with
+        {
+            ExplicitAffectedPlanChoices = effectiveChoices,
+            ExplicitSiblingLineChoices = effectiveSiblingChoices,
+        };
 
         var projResult = await this.BuildUsageProjectionAsync(
             projRequest,
@@ -69,40 +76,75 @@ public sealed partial class BrewSessionUsageWriteRepository
             )
             {
                 var clar = evidence.Result.Clarification!;
-                if (!clar.CandidatePlanIds.Contains(legacyTarget))
+                if (clar.IsSiblingPool)
                 {
-                    return new UsageImpactGateOutcome(
-                        null,
-                        new CommandError(CommandFailureKind.InvalidRequest, "TargetAffectedPlanId"),
-                        null,
-                        [],
-                        null,
-                        null
-                    );
-                }
-
-                effectiveChoices = [.. clar.ResolvedChoicePrefix, new(clar.PoolKey, legacyTarget)];
-                projResult = await this.BuildUsageProjectionAsync(
-                    projRequest with
+                    // Never feed a legacy plan ID into sibling line selection.
+                    // Allow it only if it matches the single already-resolved other plan in prefix,
+                    // while preserving the sibling clarification response.
+                    var resolvedOtherIds = clar
+                        .ResolvedChoicePrefix.Select(c => c.BrewPlanId)
+                        .Distinct()
+                        .ToList();
+                    if (resolvedOtherIds.Count != 1 || resolvedOtherIds[0] != legacyTarget)
                     {
-                        ExplicitAffectedPlanChoices = effectiveChoices,
-                    },
-                    cancellationToken,
-                    preloadedHistory
-                );
-                if (!projResult.IsSuccess)
-                {
-                    return new UsageImpactGateOutcome(
-                        null,
-                        projResult.Error!,
-                        null,
-                        [],
-                        null,
-                        null
-                    );
+                        return new UsageImpactGateOutcome(
+                            null,
+                            new CommandError(
+                                CommandFailureKind.InvalidRequest,
+                                "TargetAffectedPlanId"
+                            ),
+                            null,
+                            [],
+                            null,
+                            null
+                        );
+                    }
                 }
+                else
+                {
+                    if (!clar.CandidatePlanIds.Contains(legacyTarget))
+                    {
+                        return new UsageImpactGateOutcome(
+                            null,
+                            new CommandError(
+                                CommandFailureKind.InvalidRequest,
+                                "TargetAffectedPlanId"
+                            ),
+                            null,
+                            [],
+                            null,
+                            null
+                        );
+                    }
 
-                evidence = projResult.Value!;
+                    effectiveChoices =
+                    [
+                        .. clar.ResolvedChoicePrefix,
+                        new(clar.PoolKey, legacyTarget),
+                    ];
+                    projResult = await this.BuildUsageProjectionAsync(
+                        projRequest with
+                        {
+                            ExplicitAffectedPlanChoices = effectiveChoices,
+                            ExplicitSiblingLineChoices = effectiveSiblingChoices,
+                        },
+                        cancellationToken,
+                        preloadedHistory
+                    );
+                    if (!projResult.IsSuccess)
+                    {
+                        return new UsageImpactGateOutcome(
+                            null,
+                            projResult.Error!,
+                            null,
+                            [],
+                            null,
+                            null
+                        );
+                    }
+
+                    evidence = projResult.Value!;
+                }
             }
             else if (
                 evidence.Result.Status == BrewSessionUsageProjection.UsageProjectionStatus.Valid
@@ -158,6 +200,27 @@ public sealed partial class BrewSessionUsageWriteRepository
 
         if (evidence.Result.Status != BrewSessionUsageProjection.UsageProjectionStatus.Valid)
         {
+            if (
+                string.Equals(
+                    evidence.Result.ErrorField,
+                    nameof(BrewSessionUsageProjection.ProjectionInput.ExplicitSiblingLineChoices),
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                return new UsageImpactGateOutcome(
+                    null,
+                    new CommandError(
+                        CommandFailureKind.InvalidRequest,
+                        "ExplicitSiblingLineChoices"
+                    ),
+                    null,
+                    [],
+                    null,
+                    null
+                );
+            }
+
             return new UsageImpactGateOutcome(
                 null,
                 new CommandError(CommandFailureKind.InvalidData, "ProjectionResult"),
@@ -217,6 +280,7 @@ public sealed partial class BrewSessionUsageWriteRepository
                 gate,
                 evidence,
                 effectiveChoices,
+                effectiveSiblingChoices,
                 previewNow,
                 previewNow + impactConfirmationLifetime
             );
@@ -249,6 +313,7 @@ public sealed partial class BrewSessionUsageWriteRepository
                 gate,
                 evidence,
                 effectiveChoices,
+                effectiveSiblingChoices,
                 cancellationToken
             );
         if (confirmationError is not null)
@@ -296,6 +361,7 @@ public sealed partial class BrewSessionUsageWriteRepository
         UsageImpactGateRequest gate,
         BrewUsageProjectionEvidence evidence,
         IReadOnlyList<BrewSessionUsageProjection.ScopedPlanChoice> resolvedChoices,
+        IReadOnlyList<BrewSessionUsageProjection.ScopedSiblingLineChoice> resolvedSiblingChoices,
         DateTimeOffset issuedAtUtc,
         DateTimeOffset expiresAtUtc
     )
@@ -378,7 +444,8 @@ public sealed partial class BrewSessionUsageWriteRepository
             changes,
             issuedAtUtc,
             expiresAtUtc,
-            evidence.Result.RequiresOwnReservationConfirmation
+            evidence.Result.RequiresOwnReservationConfirmation,
+            resolvedSiblingChoices
         );
 
         return new BrewUsageReservationPreview(
@@ -391,7 +458,8 @@ public sealed partial class BrewSessionUsageWriteRepository
             resolvedChoices.ToArray(),
             packages,
             changes,
-            evidence.Result.RequiresOwnReservationConfirmation
+            evidence.Result.RequiresOwnReservationConfirmation,
+            resolvedSiblingChoices.ToArray()
         );
     }
 
@@ -439,7 +507,9 @@ public sealed partial class BrewSessionUsageWriteRepository
             clarification.RemainingShortageAmount,
             clarification.CandidatePlanIds.ToArray(),
             clarification.ResolvedChoicePrefix.ToArray(),
-            clarification.IsSiblingPool
+            clarification.IsSiblingPool,
+            clarification.CandidateSiblingLines.ToArray(),
+            clarification.ResolvedSiblingChoicePrefix.ToArray()
         );
 
     private static Guid? ResolveSingleProposedOtherPlanId(

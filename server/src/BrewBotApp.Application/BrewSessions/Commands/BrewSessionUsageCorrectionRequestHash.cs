@@ -41,11 +41,17 @@ public static class BrewSessionUsageCorrectionRequestHash
         ArgumentNullException.ThrowIfNull(command);
 
         var hasChoices = command.ExplicitAffectedPlanChoices is { Count: > 0 };
-        var useV3 = command.ConfirmOwnReservationImpact;
-        var useV2 = !useV3 && (command.ConfirmSiblingReservationImpact || hasChoices);
-        var versionTag = useV3
-            ? "CorrectBrewIngredientUsage:v3"
-            : (useV2 ? "CorrectBrewIngredientUsage:v2" : "CorrectBrewIngredientUsage:v1");
+        var hasSiblingChoices = command.ExplicitSiblingLineChoices is { Count: > 0 };
+        var useV4 = hasSiblingChoices;
+        var useV3 = !useV4 && command.ConfirmOwnReservationImpact;
+        var useV2 = !useV4 && !useV3 && (command.ConfirmSiblingReservationImpact || hasChoices);
+        var versionTag = useV4
+            ? "CorrectBrewIngredientUsage:v4"
+            : (
+                useV3
+                    ? "CorrectBrewIngredientUsage:v3"
+                    : (useV2 ? "CorrectBrewIngredientUsage:v2" : "CorrectBrewIngredientUsage:v1")
+            );
 
         var writer = new BrewSessionRequestHashWriter();
         writer.WriteString(versionTag);
@@ -80,7 +86,20 @@ public static class BrewSessionUsageCorrectionRequestHash
         writer.WriteBool(command.ConfirmCrossPlanReservationImpact);
         writer.WriteNullableString(command.TargetAffectedPlanId?.ToString("D"));
         writer.WriteBool(command.ConfirmTerminalSessionMutation);
-        if (useV3)
+        if (useV4)
+        {
+            writer.WriteBool(command.ConfirmSiblingReservationImpact);
+            BrewSessionUsageRecordRequestHash.WriteScopedChoices(
+                writer,
+                command.ExplicitAffectedPlanChoices
+            );
+            writer.WriteBool(command.ConfirmOwnReservationImpact);
+            BrewSessionUsageRecordRequestHash.WriteScopedSiblingChoices(
+                writer,
+                command.ExplicitSiblingLineChoices
+            );
+        }
+        else if (useV3)
         {
             writer.WriteBool(command.ConfirmSiblingReservationImpact);
             BrewSessionUsageRecordRequestHash.WriteScopedChoices(
@@ -109,8 +128,13 @@ public static class BrewSessionUsageCorrectionRequestHash
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(binding);
 
+        var hasSiblingChoices = command.ExplicitSiblingLineChoices is { Count: > 0 };
         var writer = new BrewSessionRequestHashWriter();
-        writer.WriteString("CorrectBrewIngredientUsageIntent:v1");
+        writer.WriteString(
+            hasSiblingChoices
+                ? "CorrectBrewIngredientUsageIntent:v2"
+                : "CorrectBrewIngredientUsageIntent:v1"
+        );
         writer.WriteGuid(command.BrewSessionId);
         writer.WriteGuid(command.UsageId);
         writer.WriteInt64(command.ExpectedSessionConcurrencyVersion);
@@ -147,6 +171,13 @@ public static class BrewSessionUsageCorrectionRequestHash
             writer,
             command.ExplicitAffectedPlanChoices
         );
+        if (hasSiblingChoices)
+        {
+            BrewSessionUsageRecordRequestHash.WriteScopedSiblingChoices(
+                writer,
+                command.ExplicitSiblingLineChoices
+            );
+        }
 
         writer.WriteString(binding.CorrectionKind);
         writer.WriteGuid(binding.OldUsageId);

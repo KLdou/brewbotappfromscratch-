@@ -622,7 +622,8 @@ public sealed partial class BrewSessionUsageWriteRepository
                     ProposedPlanIngredientId: mergedPlanIngredientId,
                     ProposedAmount: targetAmount,
                     PackageDeltas: deltaPlan.PackageDeltas,
-                    ExplicitAffectedPlanChoices: command.ExplicitAffectedPlanChoices ?? []
+                    ExplicitAffectedPlanChoices: command.ExplicitAffectedPlanChoices ?? [],
+                    ExplicitSiblingLineChoices: command.ExplicitSiblingLineChoices ?? []
                 );
             }
             else
@@ -646,7 +647,8 @@ public sealed partial class BrewSessionUsageWriteRepository
                     ProposedPlanIngredientId: mergedPlanIngredientId,
                     ProposedAmount: command.VoidUsage ? 0m : targetAmount,
                     PackageDeltas: deltaPlan.PackageDeltas,
-                    ExplicitAffectedPlanChoices: command.ExplicitAffectedPlanChoices ?? []
+                    ExplicitAffectedPlanChoices: command.ExplicitAffectedPlanChoices ?? [],
+                    ExplicitSiblingLineChoices: command.ExplicitSiblingLineChoices ?? []
                 );
             }
 
@@ -681,7 +683,8 @@ public sealed partial class BrewSessionUsageWriteRepository
                 command.TargetAffectedPlanId,
                 command.ExplicitAffectedPlanChoices,
                 command.ConfirmedPreviewHash,
-                command.ConfirmOwnReservationImpact
+                command.ConfirmOwnReservationImpact,
+                command.ExplicitSiblingLineChoices
             );
 
             var gateOutcome = await this.EvaluateProjectionGateAsync(
@@ -746,6 +749,18 @@ public sealed partial class BrewSessionUsageWriteRepository
                     new CommandError(
                         CommandFailureKind.InvalidRequest,
                         "ExplicitAffectedPlanChoices"
+                    ),
+                    cancellationToken
+                );
+            }
+
+            if (command.ExplicitSiblingLineChoices is { Count: > 0 })
+            {
+                return await RollbackCleanAndFailAsync(
+                    transaction,
+                    new CommandError(
+                        CommandFailureKind.InvalidRequest,
+                        "ExplicitSiblingLineChoices"
                     ),
                     cancellationToken
                 );

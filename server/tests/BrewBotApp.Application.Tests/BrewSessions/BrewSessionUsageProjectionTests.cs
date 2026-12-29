@@ -1746,7 +1746,8 @@ public sealed class BrewSessionUsageProjectionTests
         // 1. Mixed other-plan + own + true sibling in canonical pool:
         //    Own line C (required 20, fulfilled 10, reserved 10) + true sibling S (required 15, fulfilled 0, reserved 15)
         //    + future plan F (required 5, fulfilled 0, reserved 5).
-        //    Stock drops 30 -> 5 (cutNeeded = 25): cuts F (-5), then deterministic PlanIngredientId order for C (-10) and S (-10).
+        //    Stock drops 30 -> 5 (cutNeeded = 25): cuts F (-5), then requires explicit donor choice
+        //    for remaining 20g across C (10) and S (15); choosing C first yields C (-10) and S (-10).
         var resC = Guid.NewGuid();
         var resS = Guid.NewGuid();
         var resF = Guid.NewGuid();
@@ -1754,33 +1755,41 @@ public sealed class BrewSessionUsageProjectionTests
         var lineS = Guid.Parse("20000000-0000-0000-0000-000000000002");
         var lineF = Guid.NewGuid();
         var pkg = Guid.NewGuid();
-
-        var mixed = Project(
-            new ProjectionInput(
-                sessionPlanId,
-                SessionIsActive: true,
-                Packages: [new(pkg, canonicalC, "g", 30m, 5m)],
-                Reservations:
-                [
-                    Res(resC, sessionPlanId, lineC, canonicalC, null, "g", 20m, 10m, 10m, "Active"),
-                    Res(resS, sessionPlanId, lineS, canonicalC, null, "g", 15m, 0m, 15m, "Active"),
-                    Res(
-                        resF,
-                        plan2Id,
-                        lineF,
-                        canonicalC,
-                        null,
-                        "g",
-                        5m,
-                        0m,
-                        5m,
-                        "Active",
-                        at: new DateTimeOffset(2026, 12, 30, 12, 0, 0, TimeSpan.Zero)
-                    ),
-                ],
-                AffectedOwnLines: [new(lineC, EffectiveUsageBefore: 10m, EffectiveUsageAfter: 10m)]
-            )
+        var poolC = new ReservationPoolKey(
+            UsageReservationPoolScope.CanonicalPool,
+            canonicalC,
+            "g"
         );
+
+        var mixedInput = new ProjectionInput(
+            sessionPlanId,
+            SessionIsActive: true,
+            Packages: [new(pkg, canonicalC, "g", 30m, 5m)],
+            Reservations:
+            [
+                Res(resC, sessionPlanId, lineC, canonicalC, null, "g", 20m, 10m, 10m, "Active"),
+                Res(resS, sessionPlanId, lineS, canonicalC, null, "g", 15m, 0m, 15m, "Active"),
+                Res(
+                    resF,
+                    plan2Id,
+                    lineF,
+                    canonicalC,
+                    null,
+                    "g",
+                    5m,
+                    0m,
+                    5m,
+                    "Active",
+                    at: new DateTimeOffset(2026, 12, 30, 12, 0, 0, TimeSpan.Zero)
+                ),
+            ],
+            AffectedOwnLines: [new(lineC, EffectiveUsageBefore: 10m, EffectiveUsageAfter: 10m)]
+        );
+        var mixedAmbiguous = Project(mixedInput);
+        Assert.Equal(UsageProjectionStatus.NeedsTargetPlanClarification, mixedAmbiguous.Status);
+        Assert.True(mixedAmbiguous.Clarification!.IsSiblingPool);
+
+        var mixed = Project(mixedInput with { ExplicitSiblingLineChoices = [new(poolC, lineC)] });
 
         Assert.Equal(UsageProjectionStatus.Valid, mixed.Status);
         Assert.Empty(mixed.OwnChanges);
@@ -1868,6 +1877,517 @@ public sealed class BrewSessionUsageProjectionTests
         Assert.Empty(reversal.SiblingChanges);
         Assert.False(reversal.RequiresOwnReservationConfirmation);
         Assert.False(reversal.RequiresSiblingConfirmation);
+    }
+
+    [Fact]
+    public void Sibling_donor_ambiguity_100g_25_15_requires_choice_and_produces_15_15_or_25_5()
+    {
+        var sessionPlanId = Guid.NewGuid();
+        var futurePlanId = Guid.NewGuid();
+        var canonical = Guid.NewGuid();
+        var pkg = Guid.NewGuid();
+        var selectedLine = Guid.NewGuid();
+        var siblingA = Guid.Parse("10000000-0000-0000-0000-000000000001");
+        var siblingB = Guid.Parse("20000000-0000-0000-0000-000000000002");
+        var futureLine = Guid.NewGuid();
+        var resSelected = Guid.NewGuid();
+        var resSibA = Guid.NewGuid();
+        var resSibB = Guid.NewGuid();
+        var resFuture = Guid.NewGuid();
+        var pool = new ReservationPoolKey(UsageReservationPoolScope.CanonicalPool, canonical, "g");
+
+        ReservationSnapshot[] reservations =
+        [
+            Res(
+                resSelected,
+                sessionPlanId,
+                selectedLine,
+                canonical,
+                null,
+                "g",
+                20m,
+                0m,
+                20m,
+                "Active"
+            ),
+            Res(resSibA, sessionPlanId, siblingA, canonical, null, "g", 25m, 0m, 25m, "Active"),
+            Res(resSibB, sessionPlanId, siblingB, canonical, null, "g", 15m, 0m, 15m, "Active"),
+            Res(
+                resFuture,
+                futurePlanId,
+                futureLine,
+                canonical,
+                null,
+                "g",
+                40m,
+                0m,
+                40m,
+                "Active",
+                on: new DateOnly(2027, 1, 10)
+            ),
+        ];
+
+        // 1. 30g consumed -> future -10g only, no sibling ambiguity
+        var at30 = Project(
+            new ProjectionInput(
+                sessionPlanId,
+                SessionIsActive: true,
+                Packages: [new(pkg, canonical, "g", 100m, 70m)],
+                Reservations: reservations,
+                AffectedOwnLines: [new(selectedLine, 0m, 30m)]
+            )
+        );
+        Assert.Equal(UsageProjectionStatus.Valid, at30.Status);
+        Assert.True(at30.RequiresOtherPlanConfirmation);
+        Assert.False(at30.RequiresSiblingConfirmation);
+        Assert.Equal(-10m, Assert.Single(at30.OtherPlanChanges).ReservedDelta);
+
+        // 2. 70g consumed without sibling donor choice -> NeedsTargetPlanClarification (IsSiblingPool=true)
+        var at70Ambiguous = Project(
+            new ProjectionInput(
+                sessionPlanId,
+                SessionIsActive: true,
+                Packages: [new(pkg, canonical, "g", 100m, 30m)],
+                Reservations: reservations,
+                AffectedOwnLines: [new(selectedLine, 0m, 70m)]
+            )
+        );
+        Assert.Equal(UsageProjectionStatus.NeedsTargetPlanClarification, at70Ambiguous.Status);
+        var clar = at70Ambiguous.Clarification!;
+        Assert.True(clar.IsSiblingPool);
+        Assert.Equal(pool, clar.PoolKey);
+        Assert.Equal(10m, clar.RemainingShortageAmount);
+        Assert.Empty(clar.CandidatePlanIds);
+        Assert.Single(clar.ResolvedChoicePrefix, c => c.BrewPlanId == futurePlanId);
+        Assert.Equal(
+            [
+                new SiblingDonorCandidate(siblingA, resSibA, 25m, false),
+                new SiblingDonorCandidate(siblingB, resSibB, 15m, false),
+            ],
+            clar.CandidateSiblingLines
+        );
+
+        // 3. Choosing siblingA (25g) -> 15g / 15g remaining
+        var chooseA = Project(
+            new ProjectionInput(
+                sessionPlanId,
+                SessionIsActive: true,
+                Packages: [new(pkg, canonical, "g", 100m, 30m)],
+                Reservations: reservations,
+                AffectedOwnLines: [new(selectedLine, 0m, 70m)],
+                ExplicitSiblingLineChoices: [new(pool, siblingA)]
+            )
+        );
+        Assert.Equal(UsageProjectionStatus.Valid, chooseA.Status);
+        Assert.True(chooseA.RequiresOtherPlanConfirmation);
+        Assert.True(chooseA.RequiresSiblingConfirmation);
+        var cutA = Assert.Single(chooseA.SiblingChanges);
+        Assert.Equal(siblingA, cutA.PlanIngredientId);
+        Assert.Equal(-10m, cutA.ReservedDelta);
+        Assert.Equal(15m, cutA.NewReservedAmount);
+
+        // 4. Choosing siblingB (15g) -> 25g / 5g remaining
+        var chooseB = Project(
+            new ProjectionInput(
+                sessionPlanId,
+                SessionIsActive: true,
+                Packages: [new(pkg, canonical, "g", 100m, 30m)],
+                Reservations: reservations,
+                AffectedOwnLines: [new(selectedLine, 0m, 70m)],
+                ExplicitSiblingLineChoices: [new(pool, siblingB)]
+            )
+        );
+        Assert.Equal(UsageProjectionStatus.Valid, chooseB.Status);
+        var cutB = Assert.Single(chooseB.SiblingChanges);
+        Assert.Equal(siblingB, cutB.PlanIngredientId);
+        Assert.Equal(-10m, cutB.ReservedDelta);
+        Assert.Equal(5m, cutB.NewReservedAmount);
+
+        // 5. 90g consumed (30g sibling shortage across 25/15): selecting 15 first takes 15 then 15 from 25
+        var chooseB30 = Project(
+            new ProjectionInput(
+                sessionPlanId,
+                SessionIsActive: true,
+                Packages: [new(pkg, canonical, "g", 100m, 10m)],
+                Reservations: reservations,
+                AffectedOwnLines: [new(selectedLine, 0m, 90m)],
+                ExplicitSiblingLineChoices: [new(pool, siblingB)]
+            )
+        );
+        Assert.Equal(UsageProjectionStatus.Valid, chooseB30.Status);
+        Assert.Equal(2, chooseB30.SiblingChanges.Count);
+        Assert.Contains(
+            chooseB30.SiblingChanges,
+            c =>
+                c.PlanIngredientId == siblingB
+                && c.ReservedDelta == -15m
+                && c.NewReservedAmount == 0m
+        );
+        Assert.Contains(
+            chooseB30.SiblingChanges,
+            c =>
+                c.PlanIngredientId == siblingA
+                && c.ReservedDelta == -15m
+                && c.NewReservedAmount == 10m
+        );
+
+        // 6. 100g consumed (40g sibling shortage == 25+15): all donors exhausted -> unambiguous without choice
+        var allExhausted = Project(
+            new ProjectionInput(
+                sessionPlanId,
+                SessionIsActive: true,
+                Packages: [new(pkg, canonical, "g", 100m, 0m)],
+                Reservations: reservations,
+                AffectedOwnLines: [new(selectedLine, 0m, 100m)]
+            )
+        );
+        Assert.Equal(UsageProjectionStatus.Valid, allExhausted.Status);
+        Assert.Equal(2, allExhausted.SiblingChanges.Count);
+        Assert.All(allExhausted.SiblingChanges, c => Assert.Equal(0m, c.NewReservedAmount));
+    }
+
+    [Fact]
+    public void Sibling_donor_includes_own_residual_and_rejects_invalid_excess_duplicate_and_out_of_order_choices()
+    {
+        var sessionPlanId = Guid.NewGuid();
+        var canonical = Guid.NewGuid();
+        var pkg = Guid.NewGuid();
+        var ownLine = Guid.Parse("10000000-0000-0000-0000-000000000010");
+        var sibLine = Guid.Parse("20000000-0000-0000-0000-000000000020");
+        var resOwn = Guid.NewGuid();
+        var resSib = Guid.NewGuid();
+        var pool = new ReservationPoolKey(UsageReservationPoolScope.CanonicalPool, canonical, "g");
+
+        ReservationSnapshot[] reservations =
+        [
+            Res(resOwn, sessionPlanId, ownLine, canonical, null, "g", 20m, 10m, 10m, "Active"),
+            Res(resSib, sessionPlanId, sibLine, canonical, null, "g", 15m, 0m, 15m, "Active"),
+        ];
+
+        // 10g shortage across own(10) and sib(15) -> ambiguous, own labeled IsOwnLine=true
+        var clarRes = Project(
+            new ProjectionInput(
+                sessionPlanId,
+                SessionIsActive: true,
+                Packages: [new(pkg, canonical, "g", 25m, 15m)],
+                Reservations: reservations,
+                AffectedOwnLines: [new(ownLine, 10m, 10m)]
+            )
+        );
+        Assert.Equal(UsageProjectionStatus.NeedsTargetPlanClarification, clarRes.Status);
+        Assert.True(clarRes.Clarification!.IsSiblingPool);
+        Assert.Contains(
+            clarRes.Clarification.CandidateSiblingLines,
+            c => c.PlanIngredientId == ownLine && c.AvailableReservedAmount == 10m && c.IsOwnLine
+        );
+        Assert.Contains(
+            clarRes.Clarification.CandidateSiblingLines,
+            c => c.PlanIngredientId == sibLine && c.AvailableReservedAmount == 15m && !c.IsOwnLine
+        );
+
+        // Selecting own line -> RequiresOwnReservationConfirmation=true, RequiresSiblingConfirmation=false
+        var pickOwn = Project(
+            new ProjectionInput(
+                sessionPlanId,
+                SessionIsActive: true,
+                Packages: [new(pkg, canonical, "g", 25m, 15m)],
+                Reservations: reservations,
+                AffectedOwnLines: [new(ownLine, 10m, 10m)],
+                ExplicitSiblingLineChoices: [new(pool, ownLine)]
+            )
+        );
+        Assert.Equal(UsageProjectionStatus.Valid, pickOwn.Status);
+        Assert.True(pickOwn.RequiresOwnReservationConfirmation);
+        Assert.False(pickOwn.RequiresSiblingConfirmation);
+
+        // Reject foreign/unknown line, duplicate, wrong pool, excess
+        var foreign = Project(
+            new ProjectionInput(
+                sessionPlanId,
+                SessionIsActive: true,
+                Packages: [new(pkg, canonical, "g", 25m, 15m)],
+                Reservations: reservations,
+                AffectedOwnLines: [new(ownLine, 10m, 10m)],
+                ExplicitSiblingLineChoices: [new(pool, Guid.NewGuid())]
+            )
+        );
+        Assert.Equal(UsageProjectionStatus.Invalid, foreign.Status);
+        Assert.Equal(nameof(ProjectionInput.ExplicitSiblingLineChoices), foreign.ErrorField);
+
+        var dup = Project(
+            new ProjectionInput(
+                sessionPlanId,
+                SessionIsActive: true,
+                Packages: [new(pkg, canonical, "g", 25m, 15m)],
+                Reservations: reservations,
+                AffectedOwnLines: [new(ownLine, 10m, 10m)],
+                ExplicitSiblingLineChoices: [new(pool, sibLine), new(pool, sibLine)]
+            )
+        );
+        Assert.Equal(UsageProjectionStatus.Invalid, dup.Status);
+        Assert.Equal(nameof(ProjectionInput.ExplicitSiblingLineChoices), dup.ErrorField);
+
+        var excess = Project(
+            new ProjectionInput(
+                sessionPlanId,
+                SessionIsActive: true,
+                Packages: [new(pkg, canonical, "g", 25m, 15m)],
+                Reservations: reservations,
+                AffectedOwnLines: [new(ownLine, 10m, 10m)],
+                ExplicitSiblingLineChoices: [new(pool, sibLine), new(pool, ownLine)]
+            )
+        );
+        Assert.Equal(UsageProjectionStatus.Invalid, excess.Status);
+        Assert.Equal(nameof(ProjectionInput.ExplicitSiblingLineChoices), excess.ErrorField);
+
+        var wrongPool = new ReservationPoolKey(UsageReservationPoolScope.Package, pkg, "g");
+        var outOfOrder = Project(
+            new ProjectionInput(
+                sessionPlanId,
+                SessionIsActive: true,
+                Packages: [new(pkg, canonical, "g", 25m, 15m)],
+                Reservations: reservations,
+                AffectedOwnLines: [new(ownLine, 10m, 10m)],
+                ExplicitSiblingLineChoices: [new(wrongPool, sibLine)]
+            )
+        );
+        Assert.Equal(UsageProjectionStatus.Invalid, outOfOrder.Status);
+        Assert.Equal(nameof(ProjectionInput.ExplicitSiblingLineChoices), outOfOrder.ErrorField);
+    }
+
+    [Fact]
+    public void Two_ambiguous_sibling_canonical_pools_preserve_prefix_reject_reversed_order_and_apply_exact_cuts()
+    {
+        var sessionPlanId = Guid.NewGuid();
+        var canonical1 = Guid.Parse("10000000-0000-0000-0000-000000000101");
+        var canonical2 = Guid.Parse("20000000-0000-0000-0000-000000000202");
+        var pkg1 = Guid.NewGuid();
+        var pkg2 = Guid.NewGuid();
+        var pool1 = new ReservationPoolKey(
+            UsageReservationPoolScope.CanonicalPool,
+            canonical1,
+            "g"
+        );
+        var pool2 = new ReservationPoolKey(
+            UsageReservationPoolScope.CanonicalPool,
+            canonical2,
+            "g"
+        );
+
+        var sib1A = Guid.Parse("10000000-0000-0000-0000-000000000001");
+        var sib1B = Guid.Parse("10000000-0000-0000-0000-000000000002");
+        var sib2A = Guid.Parse("20000000-0000-0000-0000-000000000001");
+        var sib2B = Guid.Parse("20000000-0000-0000-0000-000000000002");
+        var res1A = Guid.NewGuid();
+        var res1B = Guid.NewGuid();
+        var res2A = Guid.NewGuid();
+        var res2B = Guid.NewGuid();
+
+        PackageBalanceSnapshot[] packages =
+        [
+            new(pkg1, canonical1, "g", 40m, 30m), // shortage 10g across sib1A(25) and sib1B(15)
+            new(pkg2, canonical2, "g", 50m, 38m), // shortage 12g across sib2A(30) and sib2B(20)
+        ];
+        ReservationSnapshot[] reservations =
+        [
+            Res(res1A, sessionPlanId, sib1A, canonical1, null, "g", 25m, 0m, 25m, "Active"),
+            Res(res1B, sessionPlanId, sib1B, canonical1, null, "g", 15m, 0m, 15m, "Active"),
+            Res(res2A, sessionPlanId, sib2A, canonical2, null, "g", 30m, 0m, 30m, "Active"),
+            Res(res2B, sessionPlanId, sib2B, canonical2, null, "g", 20m, 0m, 20m, "Active"),
+        ];
+
+        // 1. First clarification asks for pool1
+        var step1 = Project(
+            new ProjectionInput(
+                sessionPlanId,
+                SessionIsActive: true,
+                Packages: packages,
+                Reservations: reservations,
+                AffectedOwnLines: []
+            )
+        );
+        Assert.Equal(UsageProjectionStatus.NeedsTargetPlanClarification, step1.Status);
+        var clar1 = step1.Clarification!;
+        Assert.True(clar1.IsSiblingPool);
+        Assert.Equal(pool1, clar1.PoolKey);
+        Assert.Equal(10m, clar1.RemainingShortageAmount);
+        Assert.Empty(clar1.CandidatePlanIds);
+        Assert.Empty(clar1.ResolvedSiblingChoicePrefix);
+        Assert.Equal(
+            [
+                new SiblingDonorCandidate(sib1A, res1A, 25m, false),
+                new SiblingDonorCandidate(sib1B, res1B, 15m, false),
+            ],
+            clar1.CandidateSiblingLines
+        );
+
+        // 2. Resume with pool1 choice (sib1B) -> second clarification asks for pool2 with exact pool1 prefix
+        var firstChoice = new ScopedSiblingLineChoice(pool1, sib1B);
+        var step2 = Project(
+            new ProjectionInput(
+                sessionPlanId,
+                SessionIsActive: true,
+                Packages: packages,
+                Reservations: reservations,
+                AffectedOwnLines: [],
+                ExplicitSiblingLineChoices: [firstChoice]
+            )
+        );
+        Assert.Equal(UsageProjectionStatus.NeedsTargetPlanClarification, step2.Status);
+        var clar2 = step2.Clarification!;
+        Assert.True(clar2.IsSiblingPool);
+        Assert.Equal(pool2, clar2.PoolKey);
+        Assert.Equal(12m, clar2.RemainingShortageAmount);
+        Assert.Empty(clar2.CandidatePlanIds);
+        Assert.Equal([firstChoice], clar2.ResolvedSiblingChoicePrefix);
+        Assert.Equal(
+            [
+                new SiblingDonorCandidate(sib2A, res2A, 30m, false),
+                new SiblingDonorCandidate(sib2B, res2B, 20m, false),
+            ],
+            clar2.CandidateSiblingLines
+        );
+
+        // 3. Submit prefix + pool2 choice (sib2A) -> exact cuts by line
+        var secondChoice = new ScopedSiblingLineChoice(pool2, sib2A);
+        var step3 = Project(
+            new ProjectionInput(
+                sessionPlanId,
+                SessionIsActive: true,
+                Packages: packages,
+                Reservations: reservations,
+                AffectedOwnLines: [],
+                ExplicitSiblingLineChoices: [.. clar2.ResolvedSiblingChoicePrefix, secondChoice]
+            )
+        );
+        Assert.Equal(UsageProjectionStatus.Valid, step3.Status);
+        Assert.True(step3.RequiresSiblingConfirmation);
+        Assert.False(step3.RequiresOtherPlanConfirmation);
+        Assert.False(step3.RequiresOwnReservationConfirmation);
+        Assert.Equal(2, step3.SiblingChanges.Count);
+        Assert.Contains(
+            step3.SiblingChanges,
+            c =>
+                c.PlanIngredientId == sib1B
+                && c.ReservationId == res1B
+                && c.ReservedDelta == -10m
+                && c.NewReservedAmount == 5m
+        );
+        Assert.Contains(
+            step3.SiblingChanges,
+            c =>
+                c.PlanIngredientId == sib2A
+                && c.ReservationId == res2A
+                && c.ReservedDelta == -12m
+                && c.NewReservedAmount == 18m
+        );
+
+        // 4. Reversed order [pool2, pool1] must fail with OutOfOrderExplicitSiblingChoice
+        var reversed = Project(
+            new ProjectionInput(
+                sessionPlanId,
+                SessionIsActive: true,
+                Packages: packages,
+                Reservations: reservations,
+                AffectedOwnLines: [],
+                ExplicitSiblingLineChoices: [secondChoice, firstChoice]
+            )
+        );
+        Assert.Equal(UsageProjectionStatus.Invalid, reversed.Status);
+        Assert.Equal("OutOfOrderExplicitSiblingChoice", reversed.ErrorCode);
+        Assert.Equal(nameof(ProjectionInput.ExplicitSiblingLineChoices), reversed.ErrorField);
+    }
+
+    [Fact]
+    public void Three_donor_sibling_pool_asks_again_excluding_exhausted_first_donor_and_commits_with_prefix()
+    {
+        var sessionPlanId = Guid.NewGuid();
+        var canonical = Guid.NewGuid();
+        var pkg = Guid.NewGuid();
+        var pool = new ReservationPoolKey(UsageReservationPoolScope.CanonicalPool, canonical, "g");
+
+        var donor1 = Guid.Parse("10000000-0000-0000-0000-000000000001");
+        var donor2 = Guid.Parse("20000000-0000-0000-0000-000000000002");
+        var donor3 = Guid.Parse("30000000-0000-0000-0000-000000000003");
+        var res1 = Guid.NewGuid();
+        var res2 = Guid.NewGuid();
+        var res3 = Guid.NewGuid();
+
+        // Total reserved = 45g (10 + 20 + 15), shortage = 25g
+        ReservationSnapshot[] reservations =
+        [
+            Res(res1, sessionPlanId, donor1, canonical, null, "g", 10m, 0m, 10m, "Active"),
+            Res(res2, sessionPlanId, donor2, canonical, null, "g", 20m, 0m, 20m, "Active"),
+            Res(res3, sessionPlanId, donor3, canonical, null, "g", 15m, 0m, 15m, "Active"),
+        ];
+        PackageBalanceSnapshot[] packages = [new(pkg, canonical, "g", 45m, 20m)];
+
+        // 1. Initial clarification offers all 3 donors for 25g shortage
+        var step1 = Project(
+            new ProjectionInput(
+                sessionPlanId,
+                SessionIsActive: true,
+                Packages: packages,
+                Reservations: reservations,
+                AffectedOwnLines: []
+            )
+        );
+        Assert.Equal(UsageProjectionStatus.NeedsTargetPlanClarification, step1.Status);
+        var clar1 = step1.Clarification!;
+        Assert.True(clar1.IsSiblingPool);
+        Assert.Equal(25m, clar1.RemainingShortageAmount);
+        Assert.Equal(3, clar1.CandidateSiblingLines.Count);
+
+        // 2. Selecting donor1 (10g) exhausts it, leaving 15g across donor2 (20g) and donor3 (15g) -> asks again excluding donor1
+        var pick1 = new ScopedSiblingLineChoice(pool, donor1);
+        var step2 = Project(
+            new ProjectionInput(
+                sessionPlanId,
+                SessionIsActive: true,
+                Packages: packages,
+                Reservations: reservations,
+                AffectedOwnLines: [],
+                ExplicitSiblingLineChoices: [pick1]
+            )
+        );
+        Assert.Equal(UsageProjectionStatus.NeedsTargetPlanClarification, step2.Status);
+        var clar2 = step2.Clarification!;
+        Assert.True(clar2.IsSiblingPool);
+        Assert.Equal(15m, clar2.RemainingShortageAmount);
+        Assert.Equal([pick1], clar2.ResolvedSiblingChoicePrefix);
+        Assert.Equal(
+            [
+                new SiblingDonorCandidate(donor2, res2, 20m, false),
+                new SiblingDonorCandidate(donor3, res3, 15m, false),
+            ],
+            clar2.CandidateSiblingLines
+        );
+        Assert.DoesNotContain(clar2.CandidateSiblingLines, c => c.PlanIngredientId == donor1);
+
+        // 3. Submit prefix + donor3 -> donor1 (-10 -> 0), donor3 (-15 -> 0), donor2 untouched
+        var pick3 = new ScopedSiblingLineChoice(pool, donor3);
+        var step3 = Project(
+            new ProjectionInput(
+                sessionPlanId,
+                SessionIsActive: true,
+                Packages: packages,
+                Reservations: reservations,
+                AffectedOwnLines: [],
+                ExplicitSiblingLineChoices: [.. clar2.ResolvedSiblingChoicePrefix, pick3]
+            )
+        );
+        Assert.Equal(UsageProjectionStatus.Valid, step3.Status);
+        Assert.Equal(2, step3.SiblingChanges.Count);
+        Assert.Contains(
+            step3.SiblingChanges,
+            c =>
+                c.PlanIngredientId == donor1 && c.ReservedDelta == -10m && c.NewReservedAmount == 0m
+        );
+        Assert.Contains(
+            step3.SiblingChanges,
+            c =>
+                c.PlanIngredientId == donor3 && c.ReservedDelta == -15m && c.NewReservedAmount == 0m
+        );
     }
 
     private static ReservationSnapshot Res(

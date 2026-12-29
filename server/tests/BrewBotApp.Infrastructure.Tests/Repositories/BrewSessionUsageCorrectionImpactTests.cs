@@ -2620,14 +2620,30 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         Assert.Equal(20m, ownRes.FulfilledAmount);
         Assert.Equal(10m, ownRes.ReservedAmount);
         // Post-association: own(10) + sib(10) + fut(5) = 25g reserved on pkgB(25g).
-        // Swap 20g to pkgB (25 -> 5g) => cutNeeded = 20g: fut(-5), own(-10), sib(-5).
-
-        var cmd = CreateCorrectCmd(
+        // Swap 20g to pkgB (25 -> 5g) => cutNeeded = 20g: fut(-5), then ambiguous 15g across own(10) and sib(10).
+        var baseCmd = CreateCorrectCmd(
             "own53-mix-swap",
             assocUsageId,
             2L,
             replacementPackageId: package2Id
         );
+        var clarRes = await repo.CorrectIngredientUsageAsync(ownerId, baseCmd);
+        Assert.True(clarRes.IsSuccess, $"mix clarification failed: {clarRes.Error}");
+        Assert.Equal(
+            BrewIngredientUsageOperationStatus.ConfirmationRequired,
+            clarRes.Value!.Status
+        );
+        Assert.True(clarRes.Value.RequiresTargetPlanClarification);
+        Assert.True(clarRes.Value.TargetPlanClarification!.IsSiblingPool);
+        Assert.Equal(15m, clarRes.Value.TargetPlanClarification.RemainingShortageAmount);
+
+        var cmd = baseCmd with
+        {
+            ExplicitSiblingLineChoices =
+            [
+                new(clarRes.Value.TargetPlanClarification.PoolKey, planIngId),
+            ],
+        };
         var prevRes = await repo.CorrectIngredientUsageAsync(ownerId, cmd);
         Assert.True(prevRes.IsSuccess, $"mix preview failed: {prevRes.Error}");
         Assert.Equal(
@@ -2831,5 +2847,135 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         ]);
 
         return (session, futurePlanId, futureRevId, futureLineId);
+    }
+
+    [Fact]
+    public async Task Correction_sibling_donor_100g_25_15_requires_choice_and_commits_25_5_after_exact_confirmation()
+    {
+        var sibALineId = Guid.Parse("31111111-1111-1111-1111-111111111111");
+        var sibBLineId = Guid.Parse("42222222-2222-2222-2222-222222222222");
+        var pool = new BrewSessionUsageProjection.ReservationPoolKey(
+            BrewSessionUsageProjection.UsageReservationPoolScope.CanonicalPool,
+            canonicalHopId,
+            "g"
+        );
+
+        var (session, _, _, line2Id, futureLineId) = Create100gDecisionSession();
+        var sibA = session.Reservations.Single(r => r.PlanIngredientId == line2Id);
+        var fut = session.Reservations.Single(r => r.PlanIngredientId == futureLineId);
+        sibA.PlanIngredientId = sibALineId;
+        sibA.RequiredAmount = 25m;
+        sibA.ReservedAmount = 25m;
+        var sibB = new InventoryReservationRow
+        {
+            Id = Guid.NewGuid(),
+            UserId = ownerId,
+            BrewPlanId = planId,
+            PlanRevisionId = planRevisionId,
+            PlanIngredientId = sibBLineId,
+            CanonicalIngredientId = canonicalHopId,
+            RequiredAmount = 15m,
+            FulfilledAmount = 0m,
+            ReservedAmount = 15m,
+            RequiredUnit = "g",
+            Status = "Active",
+            ConcurrencyVersion = 1L,
+            UpdatedAt = baseNow,
+        };
+        session.Reservations.Add(sibB);
+
+        var ctx = new TestUsageConfirmationContext();
+        var clock = new MutableTimeProvider(baseNow);
+        using var db = CreateDummyDbContext(baseNow);
+        var repo = CreateRecordImpactRepo(session, db, ctx, clock);
+
+        // Record initial 20g (fits own reservation, no cuts)
+        var rec = await repo.RecordIngredientUsageAsync(
+            ownerId,
+            new PreparedRecordBrewIngredientUsage(
+                "cor-sib-init",
+                validHash,
+                sessionId,
+                1L,
+                "Tracked",
+                package1Id,
+                null,
+                null,
+                null,
+                planIngId,
+                20m,
+                "g",
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                false,
+                null,
+                false
+            )
+        );
+        Assert.True(rec.IsSuccess, $"init record failed: {rec.Error}");
+        var usageId = rec.Value!.Usage!.UsageId;
+
+        // Correct 20g -> 70g without sibling choice -> asks for sibling donor
+        var corBase = CreateCorrectCmd("cor-sib-70", usageId, 2L, newAmount: 70m) with
+        {
+            ConfirmCrossPlanReservationImpact = true,
+            ConfirmSiblingReservationImpact = true,
+        };
+        var ask = await repo.CorrectIngredientUsageAsync(ownerId, corBase);
+        Assert.True(ask.IsSuccess, $"cor ask failed: {ask.Error}");
+        Assert.Equal(BrewIngredientUsageOperationStatus.ConfirmationRequired, ask.Value!.Status);
+        Assert.True(ask.Value.RequiresTargetPlanClarification);
+        Assert.True(ask.Value.TargetPlanClarification!.IsSiblingPool);
+        Assert.Equal(10m, ask.Value.TargetPlanClarification.RemainingShortageAmount);
+        Assert.Equal(2, ask.Value.TargetPlanClarification.CandidateSiblingLines.Count);
+
+        // Choose sibB (15g) -> preview -> commit -> sibA=25, sibB=5, fut=0
+        var corB = corBase with
+        {
+            ExplicitSiblingLineChoices = [new(pool, sibBLineId)],
+        };
+        var prevRes = await repo.CorrectIngredientUsageAsync(ownerId, corB);
+        Assert.True(prevRes.IsSuccess, $"cor preview failed: {prevRes.Error}");
+        var preview = prevRes.Value!.ReservationImpactPreview!;
+        Assert.Single(preview.ResolvedSiblingChoices, c => c.PlanIngredientId == sibBLineId);
+
+        ctx.Current = new BrewSessionUsageConfirmation(
+            ownerId,
+            "CorrectBrewIngredientUsage",
+            "cor-sib-70",
+            sessionId,
+            preview.PreviewHash,
+            preview.IssuedAtUtc,
+            preview.ExpiresAtUtc,
+            baseNow,
+            null,
+            Enumerable.Repeat((byte)0x73, 32).ToArray()
+        );
+        var committed = await repo.CorrectIngredientUsageAsync(
+            ownerId,
+            corB with
+            {
+                ConfirmedPreviewHash = preview.PreviewHash,
+            }
+        );
+        Assert.True(committed.IsSuccess, $"cor commit failed: {committed.Error}");
+        Assert.Equal(BrewIngredientUsageOperationStatus.Committed, committed.Value!.Status);
+        Assert.Equal(25m, sibA.ReservedAmount);
+        Assert.Equal(5m, sibB.ReservedAmount);
+        Assert.Equal(0m, fut.ReservedAmount);
     }
 }

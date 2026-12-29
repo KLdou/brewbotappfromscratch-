@@ -28,6 +28,7 @@ public sealed partial class BrewSessionUsageWriteRepository
         UsageImpactGateRequest gate,
         BrewUsageProjectionEvidence evidence,
         IReadOnlyList<BrewSessionUsageProjection.ScopedPlanChoice> resolvedChoices,
+        IReadOnlyList<BrewSessionUsageProjection.ScopedSiblingLineChoice> resolvedSiblingChoices,
         CancellationToken cancellationToken
     )
     {
@@ -163,6 +164,7 @@ public sealed partial class BrewSessionUsageWriteRepository
             gate,
             evidence,
             resolvedChoices,
+            resolvedSiblingChoices,
             issuedAtUtc,
             expiresAtUtc
         );
@@ -174,6 +176,7 @@ public sealed partial class BrewSessionUsageWriteRepository
                 gate,
                 evidence,
                 resolvedChoices,
+                resolvedSiblingChoices,
                 nowUtc,
                 nowUtc + impactConfirmationLifetime
             );

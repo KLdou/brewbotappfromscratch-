@@ -874,6 +874,351 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         Assert.Equal(0, session.CommitCount);
     }
 
+    [Fact]
+    public async Task Record_sibling_donor_100g_25_15_requires_choice_commits_15_15_or_25_5_and_guards_replay_and_legacy()
+    {
+        var sibALineId = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        var sibBLineId = Guid.Parse("22222222-2222-2222-2222-222222222222");
+        var pool = new BrewSessionUsageProjection.ReservationPoolKey(
+            BrewSessionUsageProjection.UsageReservationPoolScope.CanonicalPool,
+            canonicalHopId,
+            "g"
+        );
+
+        (
+            UsageAutoRecalcTestSession Session,
+            InventoryReservationRow SibA,
+            InventoryReservationRow SibB,
+            InventoryReservationRow Fut
+        ) CreateTwoSiblingSession()
+        {
+            var (s, _, _, line2Id, futureLineId) = Create100gDecisionSession();
+            // Replace single 40g sibling with two siblings: 25g (sibALineId) and 15g (sibBLineId)
+            var sib1 = s.Reservations.Single(r => r.PlanIngredientId == line2Id);
+            var fut = s.Reservations.Single(r => r.PlanIngredientId == futureLineId);
+            sib1.PlanIngredientId = sibALineId;
+            sib1.RequiredAmount = 25m;
+            sib1.ReservedAmount = 25m;
+            var sib2 = new InventoryReservationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewPlanId = planId,
+                PlanRevisionId = planRevisionId,
+                PlanIngredientId = sibBLineId,
+                CanonicalIngredientId = canonicalHopId,
+                RequiredAmount = 15m,
+                FulfilledAmount = 0m,
+                ReservedAmount = 15m,
+                RequiredUnit = "g",
+                Status = "Active",
+                ConcurrencyVersion = 1L,
+                UpdatedAt = baseNow,
+            };
+            s.Reservations.Add(sib2);
+            return (s, sib1, sib2, fut);
+        }
+
+        // Branch A: choose sibA (25g) -> 15g / 15g
+        {
+            var (session, sibA, sibB, fut) = CreateTwoSiblingSession();
+            var confirmCtx = new TestUsageConfirmationContext();
+            var clock = new MutableTimeProvider(baseNow);
+            using var db = CreateDummyDbContext(baseNow);
+            var repo = CreateRecordImpactRepo(session, db, confirmCtx, clock);
+
+            // Even with both category flags true, 70g asks for sibling donor choice with zero writes
+            var baseCmd = new PreparedRecordBrewIngredientUsage(
+                "rec-sib-a",
+                validHash,
+                sessionId,
+                1L,
+                "Tracked",
+                package1Id,
+                null,
+                null,
+                null,
+                planIngId,
+                70m,
+                "g",
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                ConfirmCrossPlanReservationImpact: true,
+                TargetAffectedPlanId: null,
+                ConfirmTerminalSessionMutation: false,
+                OutsidePlan: false,
+                ConfirmSiblingReservationImpact: true
+            );
+            var ask = await repo.RecordIngredientUsageAsync(ownerId, baseCmd);
+            Assert.True(ask.IsSuccess, $"ask failed: {ask.Error}");
+            Assert.Equal(
+                BrewIngredientUsageOperationStatus.ConfirmationRequired,
+                ask.Value!.Status
+            );
+            Assert.True(ask.Value.RequiresTargetPlanClarification);
+            Assert.Null(ask.Value.ReservationImpactPreview);
+            var clar = ask.Value.TargetPlanClarification!;
+            Assert.True(clar.IsSiblingPool);
+            Assert.Equal(10m, clar.RemainingShortageAmount);
+            Assert.Empty(clar.CandidatePlanIds);
+            Assert.Equal(2, clar.CandidateSiblingLines.Count);
+            AssertZeroWrites(session, 1L, 100m);
+
+            // Feeding sibling line ID via legacy TargetAffectedPlanId is rejected
+            var badLegacy = await repo.RecordIngredientUsageAsync(
+                ownerId,
+                baseCmd with
+                {
+                    TargetAffectedPlanId = sibALineId,
+                }
+            );
+            Assert.False(badLegacy.IsSuccess);
+            Assert.Equal(CommandFailureKind.InvalidRequest, badLegacy.Error!.Kind);
+            Assert.Equal("TargetAffectedPlanId", badLegacy.Error.Field);
+            AssertZeroWrites(session, 1L, 100m);
+
+            // Provide sibling choice A -> preview with exact lines
+            var cmdA = baseCmd with
+            {
+                ExplicitSiblingLineChoices = [new(pool, sibALineId)],
+            };
+            var prevRes = await repo.RecordIngredientUsageAsync(ownerId, cmdA);
+            Assert.True(prevRes.IsSuccess, $"previewA failed: {prevRes.Error}");
+            Assert.Equal(
+                BrewIngredientUsageOperationStatus.ConfirmationRequired,
+                prevRes.Value!.Status
+            );
+            Assert.False(prevRes.Value.RequiresTargetPlanClarification);
+            var previewA = prevRes.Value.ReservationImpactPreview!;
+            Assert.Single(previewA.ResolvedSiblingChoices, c => c.PlanIngredientId == sibALineId);
+            Assert.Contains(
+                previewA.Changes,
+                c =>
+                    c.PlanIngredientId == sibALineId
+                    && c.Kind
+                        == BrewSessionUsageProjection.UsageReservationChangeKind.SiblingReduction
+                    && c.ProposedReductionAmount == 10m
+                    && c.NewReservedAmount == 15m
+            );
+            AssertZeroWrites(session, 1L, 100m);
+
+            // Confirm and commit -> sibA=15, sibB=15, fut=0
+            confirmCtx.Current = new BrewSessionUsageConfirmation(
+                ownerId,
+                "RecordBrewIngredientUsage",
+                "rec-sib-a",
+                sessionId,
+                previewA.PreviewHash,
+                previewA.IssuedAtUtc,
+                previewA.ExpiresAtUtc,
+                baseNow,
+                null,
+                Enumerable.Repeat((byte)0x71, 32).ToArray()
+            );
+            var committed = await repo.RecordIngredientUsageAsync(
+                ownerId,
+                cmdA with
+                {
+                    ConfirmedPreviewHash = previewA.PreviewHash,
+                }
+            );
+            Assert.True(committed.IsSuccess, $"commitA failed: {committed.Error}");
+            Assert.Equal(BrewIngredientUsageOperationStatus.Committed, committed.Value!.Status);
+            Assert.Equal(15m, sibA.ReservedAmount);
+            Assert.Equal(15m, sibB.ReservedAmount);
+            Assert.Equal(0m, fut.ReservedAmount);
+
+            // Replay with identical key and identical donor succeeds (even without confirmation context)
+            confirmCtx.Current = null;
+            var replaySame = await repo.RecordIngredientUsageAsync(ownerId, cmdA);
+            Assert.True(replaySame.IsSuccess, $"replaySame failed: {replaySame.Error}");
+            Assert.True(replaySame.Value!.WasReplayed);
+            Assert.Equal(committed.Value.OperationId, replaySame.Value.OperationId);
+
+            // Replay with identical key but changed donor (different request hash) fails with Conflict("IdempotencyKey")
+            var replayChangedDonor = await repo.RecordIngredientUsageAsync(
+                ownerId,
+                cmdA with
+                {
+                    RequestHash = new string('c', 64),
+                    ExplicitSiblingLineChoices = [new(pool, sibBLineId)],
+                }
+            );
+            Assert.False(replayChangedDonor.IsSuccess);
+            Assert.Equal(CommandFailureKind.Conflict, replayChangedDonor.Error!.Kind);
+            Assert.Equal("IdempotencyKey", replayChangedDonor.Error.Field);
+        }
+
+        // Branch B: choose sibB (15g) -> 25g / 5g; also verify stale proposal refreshes without mutation
+        {
+            var (session, sibA, sibB, fut) = CreateTwoSiblingSession();
+            var confirmCtx = new TestUsageConfirmationContext();
+            var clock = new MutableTimeProvider(baseNow);
+            using var db = CreateDummyDbContext(baseNow);
+            var repo = CreateRecordImpactRepo(session, db, confirmCtx, clock);
+
+            var cmdB = new PreparedRecordBrewIngredientUsage(
+                "rec-sib-b",
+                validHash,
+                sessionId,
+                1L,
+                "Tracked",
+                package1Id,
+                null,
+                null,
+                null,
+                planIngId,
+                70m,
+                "g",
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                ConfirmCrossPlanReservationImpact: true,
+                TargetAffectedPlanId: null,
+                ConfirmTerminalSessionMutation: false,
+                OutsidePlan: false,
+                ConfirmSiblingReservationImpact: true,
+                ExplicitSiblingLineChoices: [new(pool, sibBLineId)]
+            );
+            var previewB = (await repo.RecordIngredientUsageAsync(ownerId, cmdB))
+                .Value!
+                .ReservationImpactPreview!;
+
+            // Mutate sibling reservation after preview -> stale hash returns refreshed preview, zero writes
+            sibB.ConcurrencyVersion = 2L;
+            confirmCtx.Current = new BrewSessionUsageConfirmation(
+                ownerId,
+                "RecordBrewIngredientUsage",
+                "rec-sib-b",
+                sessionId,
+                previewB.PreviewHash,
+                previewB.IssuedAtUtc,
+                previewB.ExpiresAtUtc,
+                baseNow,
+                null,
+                Enumerable.Repeat((byte)0x72, 32).ToArray()
+            );
+            var staleRes = await repo.RecordIngredientUsageAsync(
+                ownerId,
+                cmdB with
+                {
+                    ConfirmedPreviewHash = previewB.PreviewHash,
+                }
+            );
+            Assert.True(staleRes.IsSuccess, $"staleRes failed: {staleRes.Error}");
+            Assert.Equal(
+                BrewIngredientUsageOperationStatus.ConfirmationRequired,
+                staleRes.Value!.Status
+            );
+            var refreshedB = staleRes.Value.ReservationImpactPreview!;
+            Assert.NotEqual(previewB.PreviewHash, refreshedB.PreviewHash);
+            AssertZeroWrites(session, 1L, 100m);
+
+            // Confirm refreshed preview -> commits 25g / 5g
+            confirmCtx.Current = new BrewSessionUsageConfirmation(
+                ownerId,
+                "RecordBrewIngredientUsage",
+                "rec-sib-b",
+                sessionId,
+                refreshedB.PreviewHash,
+                refreshedB.IssuedAtUtc,
+                refreshedB.ExpiresAtUtc,
+                baseNow,
+                null,
+                Enumerable.Repeat((byte)0x72, 32).ToArray()
+            );
+            var committed = await repo.RecordIngredientUsageAsync(
+                ownerId,
+                cmdB with
+                {
+                    ConfirmedPreviewHash = refreshedB.PreviewHash,
+                }
+            );
+            Assert.True(committed.IsSuccess, $"commitB failed: {committed.Error}");
+            Assert.Equal(25m, sibA.ReservedAmount);
+            Assert.Equal(5m, sibB.ReservedAmount);
+            Assert.Equal(0m, fut.ReservedAmount);
+
+            // AssumedAvailable rejects ExplicitSiblingLineChoices
+            session.StockPolicies.Add(
+                new IngredientStockPolicyRow
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = ownerId,
+                    CanonicalIngredientId = canonicalHopId,
+                    Mode = "AssumedAvailable",
+                }
+            );
+            var assumedBad = await repo.RecordIngredientUsageAsync(
+                ownerId,
+                new PreparedRecordBrewIngredientUsage(
+                    "rec-sib-assumed",
+                    validHash,
+                    sessionId,
+                    2L,
+                    "AssumedAvailable",
+                    null,
+                    null,
+                    canonicalHopId,
+                    "Water",
+                    null,
+                    10m,
+                    "ml",
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    false,
+                    null,
+                    false,
+                    ExplicitSiblingLineChoices: [new(pool, sibALineId)]
+                )
+            );
+            Assert.False(assumedBad.IsSuccess);
+            Assert.Equal(CommandFailureKind.InvalidRequest, assumedBad.Error!.Kind);
+            Assert.Equal("ExplicitSiblingLineChoices", assumedBad.Error.Field);
+        }
+    }
+
     private sealed class TestUsageConfirmationContext : IBrewSessionUsageConfirmationContext
     {
         public BrewSessionUsageConfirmation? Current { get; set; }

@@ -1118,6 +1118,193 @@ public sealed class BrewSessionUsageCommandsTests
         WriteStr(ms, value);
     }
 
+    [Fact]
+    public async Task ExplicitSiblingLineChoices_validates_copies_and_versions_request_hash_for_record_and_correct()
+    {
+        var repo = new FakeUsageWriteRepo();
+        var sut = CreateSut(ownerId, repo);
+        var sessionId = Guid.NewGuid();
+        var usageId = Guid.NewGuid();
+        var pkgId = Guid.NewGuid();
+        var canonicalId = Guid.NewGuid();
+        var lineA = Guid.NewGuid();
+        var lineB = Guid.NewGuid();
+        var pool = new BrewSessionUsageProjection.ReservationPoolKey(
+            BrewSessionUsageProjection.UsageReservationPoolScope.CanonicalPool,
+            canonicalId,
+            "g"
+        );
+
+        // Invalid choices rejected for both Record and Correct
+        BrewSessionUsageProjection.ScopedSiblingLineChoice[][] badSets =
+        [
+            [null!],
+            [new(null!, lineA)],
+            [
+                new(
+                    new(
+                        BrewSessionUsageProjection.UsageReservationPoolScope.Package,
+                        Guid.Empty,
+                        "g"
+                    ),
+                    lineA
+                ),
+            ],
+            [new(pool, Guid.Empty)],
+            [
+                new(
+                    new(
+                        BrewSessionUsageProjection.UsageReservationPoolScope.CanonicalPool,
+                        canonicalId,
+                        "kg"
+                    ),
+                    lineA
+                ),
+            ],
+            [new(pool, lineA), new(pool, lineA)],
+        ];
+
+        foreach (var bad in badSets)
+        {
+            var recBad = await sut.RecordIngredientUsageAsync(
+                new RecordBrewIngredientUsageCommand(
+                    "sib-bad-rec",
+                    sessionId,
+                    1L,
+                    "Tracked",
+                    pkgId,
+                    10m,
+                    "g",
+                    ExplicitSiblingLineChoices: bad
+                )
+            );
+            Assert.False(recBad.IsSuccess);
+            Assert.Equal(CommandFailureKind.InvalidRequest, recBad.Error!.Kind);
+            Assert.Equal("ExplicitSiblingLineChoices", recBad.Error.Field);
+
+            var corBad = await sut.CorrectIngredientUsageAsync(
+                new CorrectBrewIngredientUsageCommand(
+                    "sib-bad-cor",
+                    sessionId,
+                    usageId,
+                    1L,
+                    NewAmount: 10m,
+                    ExplicitSiblingLineChoices: bad
+                )
+            );
+            Assert.False(corBad.IsSuccess);
+            Assert.Equal(CommandFailureKind.InvalidRequest, corBad.Error!.Kind);
+            Assert.Equal("ExplicitSiblingLineChoices", corBad.Error.Field);
+        }
+
+        // Empty vs null preserves historical request hash; non-empty changes hash and copies defensively
+        var recNull = await sut.RecordIngredientUsageAsync(
+            new RecordBrewIngredientUsageCommand(
+                "sib-rec-1",
+                sessionId,
+                1L,
+                "Tracked",
+                pkgId,
+                10m,
+                "g"
+            )
+        );
+        Assert.True(recNull.IsSuccess);
+        var hashRecNull = repo.LastRecord!.RequestHash;
+
+        var recEmpty = await sut.RecordIngredientUsageAsync(
+            new RecordBrewIngredientUsageCommand(
+                "sib-rec-1",
+                sessionId,
+                1L,
+                "Tracked",
+                pkgId,
+                10m,
+                "g",
+                ExplicitSiblingLineChoices: []
+            )
+        );
+        Assert.True(recEmpty.IsSuccess);
+        Assert.Equal(hashRecNull, repo.LastRecord!.RequestHash);
+
+        var mutableList = new List<BrewSessionUsageProjection.ScopedSiblingLineChoice>
+        {
+            new(pool, lineA),
+        };
+        var recA = await sut.RecordIngredientUsageAsync(
+            new RecordBrewIngredientUsageCommand(
+                "sib-rec-2",
+                sessionId,
+                1L,
+                "Tracked",
+                pkgId,
+                10m,
+                "g",
+                ExplicitSiblingLineChoices: mutableList
+            )
+        );
+        Assert.True(recA.IsSuccess);
+        var hashRecA = repo.LastRecord!.RequestHash;
+        mutableList.Add(new(pool, lineB));
+        Assert.Single(repo.LastRecord.ExplicitSiblingLineChoices!);
+        Assert.NotEqual(hashRecNull, hashRecA);
+
+        var recB = await sut.RecordIngredientUsageAsync(
+            new RecordBrewIngredientUsageCommand(
+                "sib-rec-2",
+                sessionId,
+                1L,
+                "Tracked",
+                pkgId,
+                10m,
+                "g",
+                ExplicitSiblingLineChoices: [new(pool, lineB)]
+            )
+        );
+        Assert.True(recB.IsSuccess);
+        Assert.NotEqual(hashRecA, repo.LastRecord!.RequestHash);
+
+        // Correct hash parity and differentiation
+        var corNull = await sut.CorrectIngredientUsageAsync(
+            new CorrectBrewIngredientUsageCommand(
+                "sib-cor-1",
+                sessionId,
+                usageId,
+                1L,
+                NewAmount: 10m
+            )
+        );
+        Assert.True(corNull.IsSuccess);
+        var hashCorNull = repo.LastCorrect!.RequestHash;
+
+        var corA = await sut.CorrectIngredientUsageAsync(
+            new CorrectBrewIngredientUsageCommand(
+                "sib-cor-2",
+                sessionId,
+                usageId,
+                1L,
+                NewAmount: 10m,
+                ExplicitSiblingLineChoices: [new(pool, lineA)]
+            )
+        );
+        Assert.True(corA.IsSuccess);
+        var hashCorA = repo.LastCorrect!.RequestHash;
+        Assert.NotEqual(hashCorNull, hashCorA);
+
+        var corB = await sut.CorrectIngredientUsageAsync(
+            new CorrectBrewIngredientUsageCommand(
+                "sib-cor-2",
+                sessionId,
+                usageId,
+                1L,
+                NewAmount: 10m,
+                ExplicitSiblingLineChoices: [new(pool, lineB)]
+            )
+        );
+        Assert.True(corB.IsSuccess);
+        Assert.NotEqual(hashCorA, repo.LastCorrect!.RequestHash);
+    }
+
     private static void WriteI64(MemoryStream ms, long value)
     {
         Span<byte> buf = stackalloc byte[8];

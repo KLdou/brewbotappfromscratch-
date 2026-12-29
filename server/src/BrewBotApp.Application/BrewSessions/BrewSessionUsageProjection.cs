@@ -44,6 +44,15 @@ public static class BrewSessionUsageProjection
 
     public sealed record ScopedPlanChoice(ReservationPoolKey PoolKey, Guid BrewPlanId);
 
+    public sealed record ScopedSiblingLineChoice(ReservationPoolKey PoolKey, Guid PlanIngredientId);
+
+    public sealed record SiblingDonorCandidate(
+        Guid PlanIngredientId,
+        Guid ReservationId,
+        decimal AvailableReservedAmount,
+        bool IsOwnLine
+    );
+
     public sealed record PackageBalanceSnapshot(
         Guid PackageId,
         Guid? CanonicalIngredientId,
@@ -80,7 +89,8 @@ public static class BrewSessionUsageProjection
         IReadOnlyList<PackageBalanceSnapshot> Packages,
         IReadOnlyList<ReservationSnapshot> Reservations,
         IReadOnlyList<AffectedOwnLineInput> AffectedOwnLines,
-        IReadOnlyList<ScopedPlanChoice>? ExplicitAffectedPlanChoices = null
+        IReadOnlyList<ScopedPlanChoice>? ExplicitAffectedPlanChoices = null,
+        IReadOnlyList<ScopedSiblingLineChoice>? ExplicitSiblingLineChoices = null
     );
 
     public sealed record ReservationChange(
@@ -109,8 +119,17 @@ public static class BrewSessionUsageProjection
         decimal RemainingShortageAmount,
         IReadOnlyList<Guid> CandidatePlanIds,
         IReadOnlyList<ScopedPlanChoice> ResolvedChoicePrefix,
-        bool IsSiblingPool
-    );
+        bool IsSiblingPool,
+        IReadOnlyList<SiblingDonorCandidate>? CandidateSiblingLines = null,
+        IReadOnlyList<ScopedSiblingLineChoice>? ResolvedSiblingChoicePrefix = null
+    )
+    {
+        public IReadOnlyList<SiblingDonorCandidate> CandidateSiblingLines { get; init; } =
+            CandidateSiblingLines ?? [];
+
+        public IReadOnlyList<ScopedSiblingLineChoice> ResolvedSiblingChoicePrefix { get; init; } =
+            ResolvedSiblingChoicePrefix ?? [];
+    }
 
     public sealed record UsageProjectionResult(
         UsageProjectionStatus Status,
@@ -201,6 +220,17 @@ public static class BrewSessionUsageProjection
             return choiceError!;
         }
 
+        if (
+            !ValidateExplicitSiblingChoices(
+                input.ExplicitSiblingLineChoices,
+                out var explicitSiblingChoices,
+                out var siblingChoiceError
+            )
+        )
+        {
+            return siblingChoiceError!;
+        }
+
         // Step 1: Working state & provisional active own-line adjustments
         var workingFulfilled = new Dictionary<Guid, decimal>(reservationsById.Count);
         var workingReserved = new Dictionary<Guid, decimal>(reservationsById.Count);
@@ -278,6 +308,8 @@ public static class BrewSessionUsageProjection
             new Dictionary<Guid, (decimal Cut, UsageReservationPoolScope Scope)>();
         var resolvedPrefix = new List<ScopedPlanChoice>();
         var choiceCursor = 0;
+        var resolvedSiblingPrefix = new List<ScopedSiblingLineChoice>();
+        var siblingChoiceCursor = 0;
 
         foreach (var pkg in orderedPackages)
         {
@@ -309,12 +341,16 @@ public static class BrewSessionUsageProjection
                 poolKey,
                 cutNeeded,
                 eligible,
+                affectedByReservationId,
                 planSchedules,
                 workingFulfilled,
                 workingReserved,
                 explicitChoices,
                 resolvedPrefix,
                 ref choiceCursor,
+                explicitSiblingChoices,
+                resolvedSiblingPrefix,
+                ref siblingChoiceCursor,
                 otherCuts,
                 siblingCutByResId
             );
@@ -416,12 +452,16 @@ public static class BrewSessionUsageProjection
                 poolKey,
                 cutNeeded,
                 eligible,
+                affectedByReservationId,
                 planSchedules,
                 workingFulfilled,
                 workingReserved,
                 explicitChoices,
                 resolvedPrefix,
                 ref choiceCursor,
+                explicitSiblingChoices,
+                resolvedSiblingPrefix,
+                ref siblingChoiceCursor,
                 otherCuts,
                 siblingCutByResId
             );
@@ -436,6 +476,14 @@ public static class BrewSessionUsageProjection
             return Invalid(
                 "UnusedExplicitChoice",
                 nameof(ProjectionInput.ExplicitAffectedPlanChoices)
+            );
+        }
+
+        if (siblingChoiceCursor < explicitSiblingChoices.Count)
+        {
+            return Invalid(
+                "UnusedExplicitSiblingChoice",
+                nameof(ProjectionInput.ExplicitSiblingLineChoices)
             );
         }
 
@@ -661,12 +709,16 @@ public static class BrewSessionUsageProjection
         ReservationPoolKey poolKey,
         decimal cutNeeded,
         List<ReservationSnapshot> eligible,
+        Dictionary<Guid, AffectedOwnLineInput> affectedByReservationId,
         Dictionary<Guid, BrewSessionUsageProjectionOrdering.PlanSchedule> planSchedules,
         Dictionary<Guid, decimal> workingFulfilled,
         Dictionary<Guid, decimal> workingReserved,
         IReadOnlyList<ScopedPlanChoice> explicitChoices,
         List<ScopedPlanChoice> resolvedPrefix,
         ref int choiceCursor,
+        IReadOnlyList<ScopedSiblingLineChoice> explicitSiblingChoices,
+        List<ScopedSiblingLineChoice> resolvedSiblingPrefix,
+        ref int siblingChoiceCursor,
         List<ReservationChange> otherCuts,
         Dictionary<Guid, (decimal Cut, UsageReservationPoolScope Scope)> siblingCutByResId
     )
@@ -743,7 +795,9 @@ public static class BrewSessionUsageProjection
                             remainingShortage,
                             candidates,
                             resolvedPrefix.ToArray(),
-                            IsSiblingPool: false
+                            IsSiblingPool: false,
+                            CandidateSiblingLines: [],
+                            ResolvedSiblingChoicePrefix: resolvedSiblingPrefix.ToArray()
                         ),
                         RequiresOtherPlanConfirmation: false,
                         RequiresSiblingConfirmation: false,
@@ -802,40 +856,161 @@ public static class BrewSessionUsageProjection
 
         if (remainingShortage > 0m)
         {
-            var siblings = eligible
-                .Where(r => r.BrewPlanId == sessionPlanId)
-                .OrderBy(r => r.PlanIngredientId)
-                .ThenBy(r => r.ReservationId);
+            var currentPlanByLine = eligible
+                .Where(r => r.BrewPlanId == sessionPlanId && workingReserved[r.ReservationId] > 0m)
+                .ToDictionary(r => r.PlanIngredientId);
 
-            foreach (var r in siblings)
+            while (remainingShortage > 0m && currentPlanByLine.Count > 0)
             {
-                if (remainingShortage <= 0m)
+                var totalAvailable = 0m;
+                foreach (var candidate in currentPlanByLine.Values)
                 {
-                    break;
+                    totalAvailable = checked(
+                        totalAvailable + workingReserved[candidate.ReservationId]
+                    );
                 }
 
-                var curRes = workingReserved[r.ReservationId];
-                if (curRes <= 0m)
+                var hasExplicitForPool =
+                    siblingChoiceCursor < explicitSiblingChoices.Count
+                    && explicitSiblingChoices[siblingChoiceCursor].PoolKey == poolKey;
+
+                if (hasExplicitForPool)
                 {
-                    continue;
+                    var explicitLineId = explicitSiblingChoices[
+                        siblingChoiceCursor
+                    ].PlanIngredientId;
+                    if (
+                        !currentPlanByLine.TryGetValue(explicitLineId, out var chosen)
+                        || workingReserved[chosen.ReservationId] <= 0m
+                    )
+                    {
+                        return Invalid(
+                            "InvalidExplicitSiblingChoice",
+                            nameof(ProjectionInput.ExplicitSiblingLineChoices)
+                        );
+                    }
+
+                    siblingChoiceCursor++;
+                    ApplyCurrentPlanDonorCut(
+                        chosen,
+                        poolKey,
+                        workingReserved,
+                        siblingCutByResId,
+                        resolvedSiblingPrefix,
+                        ref remainingShortage
+                    );
+                    currentPlanByLine.Remove(explicitLineId);
                 }
-
-                var reduceBy = Math.Min(curRes, remainingShortage);
-                workingReserved[r.ReservationId] = curRes - reduceBy;
-                remainingShortage -= reduceBy;
-
-                if (siblingCutByResId.TryGetValue(r.ReservationId, out var existing))
+                else if (currentPlanByLine.Count == 1)
                 {
-                    siblingCutByResId[r.ReservationId] = (existing.Cut + reduceBy, poolKey.Scope);
+                    var only = currentPlanByLine.Values.First();
+                    ApplyCurrentPlanDonorCut(
+                        only,
+                        poolKey,
+                        workingReserved,
+                        siblingCutByResId,
+                        resolvedSiblingPrefix,
+                        ref remainingShortage
+                    );
+                    currentPlanByLine.Remove(only.PlanIngredientId);
+                }
+                else if (remainingShortage >= totalAvailable)
+                {
+                    foreach (
+                        var donor in currentPlanByLine
+                            .Values.OrderBy(r => r.PlanIngredientId)
+                            .ThenBy(r => r.ReservationId)
+                    )
+                    {
+                        ApplyCurrentPlanDonorCut(
+                            donor,
+                            poolKey,
+                            workingReserved,
+                            siblingCutByResId,
+                            resolvedSiblingPrefix,
+                            ref remainingShortage
+                        );
+                    }
+
+                    currentPlanByLine.Clear();
+                }
+                else if (siblingChoiceCursor < explicitSiblingChoices.Count)
+                {
+                    return Invalid(
+                        "OutOfOrderExplicitSiblingChoice",
+                        nameof(ProjectionInput.ExplicitSiblingLineChoices)
+                    );
                 }
                 else
                 {
-                    siblingCutByResId[r.ReservationId] = (reduceBy, poolKey.Scope);
+                    var candidateLines = currentPlanByLine
+                        .Values.OrderBy(r => r.PlanIngredientId)
+                        .ThenBy(r => r.ReservationId)
+                        .Select(r => new SiblingDonorCandidate(
+                            r.PlanIngredientId,
+                            r.ReservationId,
+                            workingReserved[r.ReservationId],
+                            affectedByReservationId.ContainsKey(r.ReservationId)
+                        ))
+                        .ToArray();
+
+                    return new UsageProjectionResult(
+                        UsageProjectionStatus.NeedsTargetPlanClarification,
+                        ErrorCode: null,
+                        ErrorField: null,
+                        OwnChanges: [],
+                        OtherPlanChanges: [],
+                        SiblingChanges: [],
+                        AllChanges: [],
+                        Clarification: new TargetPlanClarification(
+                            poolKey,
+                            remainingShortage,
+                            CandidatePlanIds: [],
+                            ResolvedChoicePrefix: resolvedPrefix.ToArray(),
+                            IsSiblingPool: true,
+                            CandidateSiblingLines: candidateLines,
+                            ResolvedSiblingChoicePrefix: resolvedSiblingPrefix.ToArray()
+                        ),
+                        RequiresOtherPlanConfirmation: false,
+                        RequiresSiblingConfirmation: false,
+                        OwnReservationReductions: [],
+                        RequiresOwnReservationConfirmation: false
+                    );
                 }
             }
         }
 
         return null;
+    }
+
+    private static void ApplyCurrentPlanDonorCut(
+        ReservationSnapshot donor,
+        ReservationPoolKey poolKey,
+        Dictionary<Guid, decimal> workingReserved,
+        Dictionary<Guid, (decimal Cut, UsageReservationPoolScope Scope)> siblingCutByResId,
+        List<ScopedSiblingLineChoice> resolvedSiblingPrefix,
+        ref decimal remainingShortage
+    )
+    {
+        var curRes = workingReserved[donor.ReservationId];
+        if (curRes <= 0m || remainingShortage <= 0m)
+        {
+            return;
+        }
+
+        var reduceBy = Math.Min(curRes, remainingShortage);
+        workingReserved[donor.ReservationId] = curRes - reduceBy;
+        remainingShortage -= reduceBy;
+        resolvedSiblingPrefix.Add(new ScopedSiblingLineChoice(poolKey, donor.PlanIngredientId));
+
+        if (siblingCutByResId.TryGetValue(donor.ReservationId, out var existing))
+        {
+            siblingCutByResId[donor.ReservationId] = (existing.Cut + reduceBy, poolKey.Scope);
+        }
+        else
+        {
+            siblingCutByResId[donor.ReservationId] = (reduceBy, poolKey.Scope);
+        }
     }
 
     private static bool ValidateAndIndexPackages(
@@ -1216,6 +1391,59 @@ public static class BrewSessionUsageProjection
                 error = Invalid(
                     "DuplicateExplicitChoice",
                     nameof(ProjectionInput.ExplicitAffectedPlanChoices)
+                );
+                return false;
+            }
+
+            validated.Add(choice);
+        }
+
+        return true;
+    }
+
+    private static bool ValidateExplicitSiblingChoices(
+        IReadOnlyList<ScopedSiblingLineChoice>? choices,
+        out List<ScopedSiblingLineChoice> validated,
+        out UsageProjectionResult? error
+    )
+    {
+        validated = [];
+        error = null;
+        if (choices is null || choices.Count == 0)
+        {
+            return true;
+        }
+
+        var seen = new HashSet<(UsageReservationPoolScope, Guid, string, Guid)>();
+        foreach (var choice in choices)
+        {
+            if (
+                choice is null
+                || choice.PoolKey is null
+                || choice.PoolKey.TargetId == Guid.Empty
+                || !Enum.IsDefined(choice.PoolKey.Scope)
+                || !IsAllowedUnit(choice.PoolKey.Unit)
+                || choice.PlanIngredientId == Guid.Empty
+            )
+            {
+                error = Invalid(
+                    "InvalidExplicitSiblingChoice",
+                    nameof(ProjectionInput.ExplicitSiblingLineChoices)
+                );
+                return false;
+            }
+
+            var dedupKey = (
+                choice.PoolKey.Scope,
+                choice.PoolKey.TargetId,
+                choice.PoolKey.Unit,
+                choice.PlanIngredientId
+            );
+            if (!seen.Add(dedupKey))
+            {
+                error = Invalid(
+                    "DuplicateExplicitSiblingChoice",
+                    nameof(ProjectionInput.ExplicitSiblingLineChoices)
                 );
                 return false;
             }

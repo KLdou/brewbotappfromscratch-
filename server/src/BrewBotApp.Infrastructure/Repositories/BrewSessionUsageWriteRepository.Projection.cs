@@ -47,6 +47,8 @@ public sealed partial class BrewSessionUsageWriteRepository
         decimal ProposedAmount,
         IReadOnlyList<KeyValuePair<Guid, decimal>> PackageDeltas,
         IReadOnlyList<BrewSessionUsageProjection.ScopedPlanChoice>? ExplicitAffectedPlanChoices =
+            null,
+        IReadOnlyList<BrewSessionUsageProjection.ScopedSiblingLineChoice>? ExplicitSiblingLineChoices =
             null
     );
 
@@ -643,7 +645,8 @@ public sealed partial class BrewSessionUsageWriteRepository
                     l.EffectiveUsageAfter
                 ))
                 .ToArray(),
-            request.ExplicitAffectedPlanChoices
+            request.ExplicitAffectedPlanChoices,
+            request.ExplicitSiblingLineChoices
         );
 
         var projected = BrewSessionUsageProjection.Project(projectionInput);

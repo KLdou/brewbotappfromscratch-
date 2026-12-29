@@ -35,5 +35,7 @@ public sealed record RecordBrewIngredientUsageCommand(
     bool ConfirmSiblingReservationImpact = false,
     IReadOnlyList<BrewSessionUsageProjection.ScopedPlanChoice>? ExplicitAffectedPlanChoices = null,
     string? ConfirmedPreviewHash = null,
-    bool ConfirmOwnReservationImpact = false
+    bool ConfirmOwnReservationImpact = false,
+    IReadOnlyList<BrewSessionUsageProjection.ScopedSiblingLineChoice>? ExplicitSiblingLineChoices =
+        null
 );

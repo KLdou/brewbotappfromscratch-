@@ -39,21 +39,29 @@ public static class BrewSessionUsageRecordRequestHash
         bool confirmSiblingReservationImpact = false,
         IReadOnlyList<BrewSessionUsageProjection.ScopedPlanChoice>? explicitAffectedPlanChoices =
             null,
-        bool confirmOwnReservationImpact = false
+        bool confirmOwnReservationImpact = false,
+        IReadOnlyList<BrewSessionUsageProjection.ScopedSiblingLineChoice>? explicitSiblingLineChoices =
+            null
     )
     {
         var hasChoices = explicitAffectedPlanChoices is { Count: > 0 };
-        var useV4 = confirmOwnReservationImpact;
-        var useV3 = !useV4 && (confirmSiblingReservationImpact || hasChoices);
-        var versionTag = useV4
-            ? "RecordBrewIngredientUsage:v4"
+        var hasSiblingChoices = explicitSiblingLineChoices is { Count: > 0 };
+        var useV5 = hasSiblingChoices;
+        var useV4 = !useV5 && confirmOwnReservationImpact;
+        var useV3 = !useV5 && !useV4 && (confirmSiblingReservationImpact || hasChoices);
+        var versionTag = useV5
+            ? "RecordBrewIngredientUsage:v5"
             : (
-                useV3
-                    ? "RecordBrewIngredientUsage:v3"
+                useV4
+                    ? "RecordBrewIngredientUsage:v4"
                     : (
-                        outsidePlan
-                            ? "RecordBrewIngredientUsage:v2"
-                            : "RecordBrewIngredientUsage:v1"
+                        useV3
+                            ? "RecordBrewIngredientUsage:v3"
+                            : (
+                                outsidePlan
+                                    ? "RecordBrewIngredientUsage:v2"
+                                    : "RecordBrewIngredientUsage:v1"
+                            )
                     )
             );
 
@@ -88,7 +96,15 @@ public static class BrewSessionUsageRecordRequestHash
         writer.WriteBool(confirmCrossPlanReservationImpact);
         writer.WriteNullableString(targetAffectedPlanId?.ToString("D"));
         writer.WriteBool(confirmTerminalSessionMutation);
-        if (useV4)
+        if (useV5)
+        {
+            writer.WriteBool(outsidePlan);
+            writer.WriteBool(confirmSiblingReservationImpact);
+            WriteScopedChoices(writer, explicitAffectedPlanChoices);
+            writer.WriteBool(confirmOwnReservationImpact);
+            WriteScopedSiblingChoices(writer, explicitSiblingLineChoices);
+        }
+        else if (useV4)
         {
             writer.WriteBool(outsidePlan);
             writer.WriteBool(confirmSiblingReservationImpact);
@@ -116,8 +132,13 @@ public static class BrewSessionUsageRecordRequestHash
     {
         ArgumentNullException.ThrowIfNull(command);
 
+        var hasSiblingChoices = command.ExplicitSiblingLineChoices is { Count: > 0 };
         var writer = new BrewSessionRequestHashWriter();
-        writer.WriteString("RecordBrewIngredientUsageIntent:v1");
+        writer.WriteString(
+            hasSiblingChoices
+                ? "RecordBrewIngredientUsageIntent:v2"
+                : "RecordBrewIngredientUsageIntent:v1"
+        );
         writer.WriteGuid(command.BrewSessionId);
         writer.WriteInt64(command.ExpectedSessionConcurrencyVersion);
         writer.WriteString(command.StockMode);
@@ -150,6 +171,10 @@ public static class BrewSessionUsageRecordRequestHash
         // are intentionally neutralized.
         writer.WriteNullableString(command.TargetAffectedPlanId?.ToString("D"));
         WriteScopedChoices(writer, command.ExplicitAffectedPlanChoices);
+        if (hasSiblingChoices)
+        {
+            WriteScopedSiblingChoices(writer, command.ExplicitSiblingLineChoices);
+        }
         return writer.ComputeHexHash();
     }
 
@@ -172,18 +197,25 @@ public static class BrewSessionUsageRecordRequestHash
         IReadOnlyList<BrewUsageReservationPreviewLine> changes,
         DateTimeOffset issuedAtUtc,
         DateTimeOffset expiresAtUtc,
-        bool requiresOwnReservationConfirmation = false
+        bool requiresOwnReservationConfirmation = false,
+        IReadOnlyList<BrewSessionUsageProjection.ScopedSiblingLineChoice>? resolvedSiblingChoices =
+            null
     )
     {
         ArgumentNullException.ThrowIfNull(resolvedChoices);
         ArgumentNullException.ThrowIfNull(packages);
         ArgumentNullException.ThrowIfNull(changes);
 
+        var hasSiblingChoices = resolvedSiblingChoices is { Count: > 0 };
         var writer = new BrewSessionRequestHashWriter();
         writer.WriteString(
-            requiresOwnReservationConfirmation
-                ? "brew-session-usage-impact-preview:v2"
-                : "brew-session-usage-impact-preview:v1"
+            hasSiblingChoices
+                ? "brew-session-usage-impact-preview:v3"
+                : (
+                    requiresOwnReservationConfirmation
+                        ? "brew-session-usage-impact-preview:v2"
+                        : "brew-session-usage-impact-preview:v1"
+                )
         );
         writer.WriteGuid(ownerId);
         writer.WriteString(idempotencyKey);
@@ -198,11 +230,20 @@ public static class BrewSessionUsageRecordRequestHash
         writer.WriteBool(outsidePlan);
         writer.WriteBool(requiresOtherPlanConfirmation);
         writer.WriteBool(requiresSiblingConfirmation);
-        if (requiresOwnReservationConfirmation)
+        if (hasSiblingChoices)
         {
-            writer.WriteBool(true);
+            writer.WriteBool(requiresOwnReservationConfirmation);
+            WriteScopedChoices(writer, resolvedChoices);
+            WriteScopedSiblingChoices(writer, resolvedSiblingChoices);
         }
-        WriteScopedChoices(writer, resolvedChoices);
+        else
+        {
+            if (requiresOwnReservationConfirmation)
+            {
+                writer.WriteBool(true);
+            }
+            WriteScopedChoices(writer, resolvedChoices);
+        }
 
         writer.WriteInt32(packages.Count);
         foreach (var pkg in packages)
@@ -272,6 +313,27 @@ public static class BrewSessionUsageRecordRequestHash
             writer.WriteGuid(choice.PoolKey.TargetId);
             writer.WriteString(choice.PoolKey.Unit);
             writer.WriteGuid(choice.BrewPlanId);
+        }
+    }
+
+    internal static void WriteScopedSiblingChoices(
+        BrewSessionRequestHashWriter writer,
+        IReadOnlyList<BrewSessionUsageProjection.ScopedSiblingLineChoice>? choices
+    )
+    {
+        if (choices is null || choices.Count == 0)
+        {
+            writer.WriteInt32(0);
+            return;
+        }
+
+        writer.WriteInt32(choices.Count);
+        foreach (var choice in choices)
+        {
+            writer.WriteInt32((int)choice.PoolKey.Scope);
+            writer.WriteGuid(choice.PoolKey.TargetId);
+            writer.WriteString(choice.PoolKey.Unit);
+            writer.WriteGuid(choice.PlanIngredientId);
         }
     }
 }

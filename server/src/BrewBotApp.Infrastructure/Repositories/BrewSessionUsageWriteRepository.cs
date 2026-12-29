@@ -289,7 +289,8 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
                 ProposedPlanIngredientId: resolvedPlanIngredientId,
                 ProposedAmount: command.Amount,
                 PackageDeltas: [new(pkg.Id, -command.Amount)],
-                ExplicitAffectedPlanChoices: command.ExplicitAffectedPlanChoices ?? []
+                ExplicitAffectedPlanChoices: command.ExplicitAffectedPlanChoices ?? [],
+                ExplicitSiblingLineChoices: command.ExplicitSiblingLineChoices ?? []
             );
 
             var gateRequest = new UsageImpactGateRequest(
@@ -310,7 +311,8 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
                 command.TargetAffectedPlanId,
                 command.ExplicitAffectedPlanChoices,
                 command.ConfirmedPreviewHash,
-                command.ConfirmOwnReservationImpact
+                command.ConfirmOwnReservationImpact,
+                command.ExplicitSiblingLineChoices
             );
 
             var gateOutcome = await this.EvaluateProjectionGateAsync(
@@ -376,6 +378,18 @@ public sealed partial class BrewSessionUsageWriteRepository : IBrewSessionUsageW
                     new CommandError(
                         CommandFailureKind.InvalidRequest,
                         "ExplicitAffectedPlanChoices"
+                    ),
+                    cancellationToken
+                );
+            }
+
+            if (command.ExplicitSiblingLineChoices is { Count: > 0 })
+            {
+                return await RollbackCleanAndFailAsync(
+                    transaction,
+                    new CommandError(
+                        CommandFailureKind.InvalidRequest,
+                        "ExplicitSiblingLineChoices"
                     ),
                     cancellationToken
                 );
