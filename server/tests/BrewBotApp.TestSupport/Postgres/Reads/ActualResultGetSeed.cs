@@ -21,7 +21,12 @@ public sealed class ActualResultGetSeed : IActualResultGetSeed
             .TargetMigrations.OrderBy(value => value, StringComparer.Ordinal)
             .ToArray();
 
-        if (!actual.SequenceEqual(expected, StringComparer.Ordinal))
+        if (
+            !ReadProvisioningMigrationTarget.IsAllowedAssemblyChainForExpectedMigrations(
+                actual,
+                expected
+            )
+        )
         {
             throw new ActualResultGetOperationException(
                 ActualResultGetCommands.PrepareCommand,

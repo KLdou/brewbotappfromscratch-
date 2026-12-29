@@ -802,6 +802,7 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("BrewBotApp.Infrastructure.Persistence.Models.Brewing.BrewSessionRow", b =>
                 {
                     b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("uuid")
                         .HasColumnName("id")
                         .HasColumnOrder(0);
@@ -851,10 +852,25 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
                         .HasColumnName("current_calculation_id")
                         .HasColumnOrder(9);
 
+                    b.Property<Guid?>("GravityCheckStepId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("gravity_check_step_id")
+                        .HasColumnOrder(20);
+
                     b.Property<string>("InternalNotes")
                         .HasColumnType("text")
                         .HasColumnName("internal_notes")
                         .HasColumnOrder(10);
+
+                    b.Property<Guid?>("MashInStepId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("mash_in_step_id")
+                        .HasColumnOrder(18);
+
+                    b.Property<Guid?>("MashOutStepId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("mash_out_step_id")
+                        .HasColumnOrder(19);
 
                     b.Property<string>("Name")
                         .HasColumnType("text")
@@ -2603,6 +2619,8 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
 
                     b.ToTable("notification", "brew", t =>
                         {
+                            t.HasCheckConstraint("ck_notification_checkpoint_target", "(kind <> 'WaterSalts' OR (brew_session_id IS NOT NULL AND step_id IS NULL)) AND (kind NOT IN ('BoilGravity', 'FinalWortGravity', 'IodineTest') OR step_id IS NOT NULL)");
+
                             t.HasCheckConstraint("ck_notification_mash_ph_delay", "kind <> 'MashPh' OR (basis_actual_start_at IS NOT NULL AND step_id IS NOT NULL AND delay_seconds IS NOT NULL AND delay_seconds BETWEEN 600 AND 1200)");
 
                             t.HasCheckConstraint("ck_notification_session_plan", "brew_session_id IS NULL OR brew_plan_id IS NOT NULL");
@@ -2615,7 +2633,7 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("ck_notification_value_delay_seconds", "delay_seconds >= 0");
 
-                            t.HasCheckConstraint("ck_notification_value_kind", "kind IN ('StepDue', 'MashPh', 'PlanOverdue', 'Custom')");
+                            t.HasCheckConstraint("ck_notification_value_kind", "kind IN ('StepDue', 'MashPh', 'PlanOverdue', 'Custom', 'WaterSalts', 'BoilGravity', 'FinalWortGravity', 'IodineTest')");
 
                             t.HasCheckConstraint("ck_notification_value_repeat_seconds", "repeat_seconds >= 1");
 
@@ -9768,12 +9786,33 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_brew_session_user_id_id_current_calculation_id");
 
-                    b.HasOne("BrewBotApp.Infrastructure.Persistence.Models.Brewing.BrewSessionStepRow", "BrewSessionStep")
-                        .WithMany("BrewSessionItems")
+                    b.HasOne("BrewBotApp.Infrastructure.Persistence.Models.Brewing.BrewSessionStepRow", "BrewSessionStepByUserIdIdBoilStepId")
+                        .WithMany("BrewSessionByUserIdIdBoilStepIdItems")
                         .HasForeignKey("UserId", "Id", "BoilStepId")
                         .HasPrincipalKey("UserId", "BrewSessionId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_brew_session_user_id_id_boil_step_id");
+
+                    b.HasOne("BrewBotApp.Infrastructure.Persistence.Models.Brewing.BrewSessionStepRow", "BrewSessionStepByUserIdIdGravityCheckStepId")
+                        .WithMany("BrewSessionByUserIdIdGravityCheckStepIdItems")
+                        .HasForeignKey("UserId", "Id", "GravityCheckStepId")
+                        .HasPrincipalKey("UserId", "BrewSessionId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_brew_session_user_id_id_gravity_check_step_id");
+
+                    b.HasOne("BrewBotApp.Infrastructure.Persistence.Models.Brewing.BrewSessionStepRow", "BrewSessionStepByUserIdIdMashInStepId")
+                        .WithMany("BrewSessionByUserIdIdMashInStepIdItems")
+                        .HasForeignKey("UserId", "Id", "MashInStepId")
+                        .HasPrincipalKey("UserId", "BrewSessionId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_brew_session_user_id_id_mash_in_step_id");
+
+                    b.HasOne("BrewBotApp.Infrastructure.Persistence.Models.Brewing.BrewSessionStepRow", "BrewSessionStepByUserIdIdMashOutStepId")
+                        .WithMany("BrewSessionByUserIdIdMashOutStepIdItems")
+                        .HasForeignKey("UserId", "Id", "MashOutStepId")
+                        .HasPrincipalKey("UserId", "BrewSessionId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_brew_session_user_id_id_mash_out_step_id");
 
                     b.Navigation("AppUser");
 
@@ -9781,7 +9820,13 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
 
                     b.Navigation("BrewPlan");
 
-                    b.Navigation("BrewSessionStep");
+                    b.Navigation("BrewSessionStepByUserIdIdBoilStepId");
+
+                    b.Navigation("BrewSessionStepByUserIdIdGravityCheckStepId");
+
+                    b.Navigation("BrewSessionStepByUserIdIdMashInStepId");
+
+                    b.Navigation("BrewSessionStepByUserIdIdMashOutStepId");
                 });
 
             modelBuilder.Entity("BrewBotApp.Infrastructure.Persistence.Models.Brewing.BrewSessionStepRow", b =>
@@ -11904,7 +11949,13 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
 
                     b.Navigation("BrewEventItems");
 
-                    b.Navigation("BrewSessionItems");
+                    b.Navigation("BrewSessionByUserIdIdBoilStepIdItems");
+
+                    b.Navigation("BrewSessionByUserIdIdGravityCheckStepIdItems");
+
+                    b.Navigation("BrewSessionByUserIdIdMashInStepIdItems");
+
+                    b.Navigation("BrewSessionByUserIdIdMashOutStepIdItems");
 
                     b.Navigation("BrewSessionStepItems");
 

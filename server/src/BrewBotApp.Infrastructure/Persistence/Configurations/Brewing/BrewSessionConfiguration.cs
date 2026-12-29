@@ -141,6 +141,21 @@ public sealed class BrewSessionRowConfiguration : IEntityTypeConfiguration<BrewS
             .HasColumnName("boil_step_id")
             .HasColumnOrder(17)
             .IsRequired(false);
+        builder
+            .Property(x => x.MashInStepId)
+            .HasColumnName("mash_in_step_id")
+            .HasColumnOrder(18)
+            .IsRequired(false);
+        builder
+            .Property(x => x.MashOutStepId)
+            .HasColumnName("mash_out_step_id")
+            .HasColumnOrder(19)
+            .IsRequired(false);
+        builder
+            .Property(x => x.GravityCheckStepId)
+            .HasColumnName("gravity_check_step_id")
+            .HasColumnOrder(20)
+            .IsRequired(false);
         builder.HasAlternateKey(x => new { x.UserId, x.Id }).HasName("uq_brew_session_owner");
         builder
             .HasIndex(x => new { x.UserId, x.BrewPlanId }, "uq_brew_session_one_per_plan")
@@ -193,11 +208,35 @@ public sealed class BrewSessionRowConfiguration : IEntityTypeConfiguration<BrewS
             .IsRequired(false)
             .OnDelete(DeleteBehavior.Restrict);
         builder
-            .HasOne<BrewSessionStepRow>(x => x.BrewSessionStep)
-            .WithMany(x => x.BrewSessionItems)
+            .HasOne<BrewSessionStepRow>(x => x.BrewSessionStepByUserIdIdBoilStepId)
+            .WithMany(x => x.BrewSessionByUserIdIdBoilStepIdItems)
             .HasForeignKey("UserId", "Id", "BoilStepId")
             .HasPrincipalKey("UserId", "BrewSessionId", "Id")
             .HasConstraintName("fk_brew_session_user_id_id_boil_step_id")
+            .IsRequired(false)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder
+            .HasOne<BrewSessionStepRow>(x => x.BrewSessionStepByUserIdIdMashInStepId)
+            .WithMany(x => x.BrewSessionByUserIdIdMashInStepIdItems)
+            .HasForeignKey("UserId", "Id", "MashInStepId")
+            .HasPrincipalKey("UserId", "BrewSessionId", "Id")
+            .HasConstraintName("fk_brew_session_user_id_id_mash_in_step_id")
+            .IsRequired(false)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder
+            .HasOne<BrewSessionStepRow>(x => x.BrewSessionStepByUserIdIdMashOutStepId)
+            .WithMany(x => x.BrewSessionByUserIdIdMashOutStepIdItems)
+            .HasForeignKey("UserId", "Id", "MashOutStepId")
+            .HasPrincipalKey("UserId", "BrewSessionId", "Id")
+            .HasConstraintName("fk_brew_session_user_id_id_mash_out_step_id")
+            .IsRequired(false)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder
+            .HasOne<BrewSessionStepRow>(x => x.BrewSessionStepByUserIdIdGravityCheckStepId)
+            .WithMany(x => x.BrewSessionByUserIdIdGravityCheckStepIdItems)
+            .HasForeignKey("UserId", "Id", "GravityCheckStepId")
+            .HasPrincipalKey("UserId", "BrewSessionId", "Id")
+            .HasConstraintName("fk_brew_session_user_id_id_gravity_check_step_id")
             .IsRequired(false)
             .OnDelete(DeleteBehavior.Restrict);
     }

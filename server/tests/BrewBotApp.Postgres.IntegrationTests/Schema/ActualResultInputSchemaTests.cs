@@ -71,7 +71,9 @@ public sealed class ActualResultInputSchemaTests
             var session = await verify
                 .Set<BrewSessionRow>()
                 .AsNoTracking()
-                .SingleAsync(row => row.Id == ids.SessionId);
+                .Where(row => row.Id == ids.SessionId)
+                .Select(row => new { row.Id, row.BoilStepId })
+                .SingleAsync();
             Assert.Null(session.BoilStepId);
 
             var forecast = await verify
@@ -170,7 +172,9 @@ public sealed class ActualResultInputSchemaTests
         var session = await verify
             .Set<BrewSessionRow>()
             .AsNoTracking()
-            .SingleAsync(row => row.Id == ids.SessionId);
+            .Where(row => row.Id == ids.SessionId)
+            .Select(row => new { row.Id, row.BoilStepId })
+            .SingleAsync();
         Assert.Null(session.BoilStepId);
 
         var legacyActual = await verify
@@ -267,10 +271,13 @@ public sealed class ActualResultInputSchemaTests
                 .SingleAsync(row => row.Id == ids.FirstInputId);
             input.Role = "OG";
 
-            var session = await write
+            var updatedSessionRows = await write
                 .Set<BrewSessionRow>()
-                .SingleAsync(row => row.Id == ids.SessionId);
-            session.BoilStepId = ids.StepId;
+                .Where(row => row.Id == ids.SessionId)
+                .ExecuteUpdateAsync(setters =>
+                    setters.SetProperty(row => row.BoilStepId, ids.StepId)
+                );
+            Assert.Equal(1, updatedSessionRows);
 
             var calc = await write
                 .Set<BrewCalculationRow>()
@@ -308,7 +315,9 @@ public sealed class ActualResultInputSchemaTests
             var storedSession = await verify
                 .Set<BrewSessionRow>()
                 .AsNoTracking()
-                .SingleAsync(row => row.Id == ids.SessionId);
+                .Where(row => row.Id == ids.SessionId)
+                .Select(row => new { row.Id, row.BoilStepId })
+                .SingleAsync();
             Assert.Equal(ids.StepId, storedSession.BoilStepId);
 
             var storedCalc = await verify

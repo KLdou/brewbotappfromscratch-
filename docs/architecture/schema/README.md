@@ -1,6 +1,6 @@
 # Сверка схемы PostgreSQL
 
-Статус: **схема хранения реализована и сверена**. Миграции `20261007192548_InitialFullSchema` и `20261215090725_ActualResultInputs` применены реальным Npgsql к PostgreSQL 18.6. Все 74 физические таблицы, 1103 колонки, 236 FK, 133 дополнительных UNIQUE, 165 дополнительных индексов (372 индекса вместе с PK/UQ) и 659 CHECK совпали с source SQL catalog и EF model без различий. Актуальное свидетельство: [verification-actual-result-inputs-2026-12-15.md](verification-actual-result-inputs-2026-12-15.md); базовое свидетельство первого релиза: [verification-full-persistence-2026-10-07.md](verification-full-persistence-2026-10-07.md).
+Статус: **схема хранения реализована и сверена**. Миграции `20261007192548_InitialFullSchema`, `20261215090725_ActualResultInputs` и `20261229113734_SessionReminderSteps` применены реальным Npgsql к PostgreSQL 18.6. Все 74 физические таблицы, 1106 колонок, 239 FK, 133 дополнительных UNIQUE, 165 дополнительных индексов (372 индекса вместе с PK/UQ) и 660 CHECK совпали с source SQL catalog и EF model без различий. Актуальное свидетельство: [verification-session-reminder-steps-2026-12-29.md](verification-session-reminder-steps-2026-12-29.md); предыдущие свидетельства: [verification-actual-result-inputs-2026-12-15.md](verification-actual-result-inputs-2026-12-15.md), [verification-full-persistence-2026-10-07.md](verification-full-persistence-2026-10-07.md).
 
 ## Документация схемы
 

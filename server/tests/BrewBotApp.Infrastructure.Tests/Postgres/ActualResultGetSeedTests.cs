@@ -26,6 +26,10 @@ public sealed class ActualResultGetSeedTests
         using var context = new BrewBotDbContext(options);
         var assemblyMigrations = context.Database.GetMigrations().ToArray();
 
+        seed.VerifyAssemblyMigrations([
+            "20261007192548_InitialFullSchema",
+            "20261215090725_ActualResultInputs",
+        ]);
         seed.VerifyAssemblyMigrations(assemblyMigrations);
 
         Assert.Throws<ActualResultGetOperationException>(() =>
@@ -34,8 +38,22 @@ public sealed class ActualResultGetSeedTests
         Assert.Throws<ActualResultGetOperationException>(() =>
             seed.VerifyAssemblyMigrations([
                 "20261007192548_InitialFullSchema",
+                "20261229113734_SessionReminderSteps",
+            ])
+        );
+        Assert.Throws<ActualResultGetOperationException>(() =>
+            seed.VerifyAssemblyMigrations([
+                "20261007192548_InitialFullSchema",
                 "20261215090725_ActualResultInputs",
                 "20261216000000_UnexpectedThird",
+            ])
+        );
+        Assert.Throws<ActualResultGetOperationException>(() =>
+            seed.VerifyAssemblyMigrations([
+                "20261007192548_InitialFullSchema",
+                "20261215090725_ActualResultInputs",
+                "20261229113734_SessionReminderSteps",
+                "20261230000000_UnexpectedFourth",
             ])
         );
     }

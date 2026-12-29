@@ -24,7 +24,12 @@ public sealed class SessionAnalysisGetSeed
         ArgumentNullException.ThrowIfNull(assemblyMigrations);
         var actual = assemblyMigrations.OrderBy(value => value, StringComparer.Ordinal).ToArray();
         var expected = targetMigrations.OrderBy(value => value, StringComparer.Ordinal).ToArray();
-        if (!actual.SequenceEqual(expected, StringComparer.Ordinal))
+        if (
+            !ReadProvisioningMigrationTarget.IsAllowedAssemblyChainForExpectedMigrations(
+                actual,
+                expected
+            )
+        )
         {
             throw new InvalidOperationException(
                 "Assembly migrations do not match session-analysis-v1 target migrations."

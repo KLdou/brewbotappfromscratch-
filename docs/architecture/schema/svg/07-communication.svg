@@ -51,7 +51,7 @@
 <rect x="24" y="760" width="1056" height="168" rx="6" fill="#1e293b" stroke="#38bdf8"/>
 <text x="40" y="785" font-size="16" fill="#e2e8f0">notification</text>
 <text x="40" y="809" font-size="12" fill="#cbd5e1">PK: id</text>
-<text x="40" y="827" font-size="12" fill="#cbd5e1">17 columns; 10 CHECK; 6 indexes; owner: user_id</text>
+<text x="40" y="827" font-size="12" fill="#cbd5e1">17 columns; 11 CHECK; 6 indexes; owner: user_id</text>
 <text x="40" y="845" font-size="12" fill="#cbd5e1">user_id, brew_plan_id -&gt; brew_plan(user_id, id)</text>
 <text x="40" y="863" font-size="12" fill="#cbd5e1">user_id, brew_session_id -&gt; brew_session(user_id, id)</text>
 <text x="40" y="881" font-size="12" fill="#cbd5e1">user_id, brew_session_id, step_id -&gt; brew_session_step(user_id, brew_session_id, id)</text>

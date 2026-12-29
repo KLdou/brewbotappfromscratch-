@@ -13,6 +13,7 @@ public sealed class BrewPlanSourceDriftTests(ReadFixtureSourceDriftTests.SourceM
     [InlineData("candidate", "fixture", "brew-plan-v1")]
     [InlineData("migration", "migration", "brew-plan-v1")]
     [InlineData("actual-result-migration", "migration", "brew-plan-v1")]
+    [InlineData("session-reminder-migration", "migration", "brew-plan-v1")]
     [InlineData("model-snapshot", "migration", "brew-plan-v1")]
     public Task Candidate_generation_detects_source_drift_without_changing_fixture_data(
         string source,
@@ -346,6 +347,10 @@ public sealed class ReadFixtureSourceDriftTests
             "actual-result-migration" => Path.Combine(
                 mirror.MigrationsRoot,
                 "20261215090725_ActualResultInputs.cs"
+            ),
+            "session-reminder-migration" => Path.Combine(
+                mirror.MigrationsRoot,
+                "20261229113734_SessionReminderSteps.cs"
             ),
             "model-snapshot" => Path.Combine(
                 mirror.MigrationsRoot,

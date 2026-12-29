@@ -44,7 +44,14 @@ public sealed class BrewSessionStepRow
     public ICollection<BrewEventRow> BrewEventItems { get; set; } = new List<BrewEventRow>();
     public ICollection<NotificationRow> NotificationItems { get; set; } =
         new List<NotificationRow>();
-    public ICollection<BrewSessionRow> BrewSessionItems { get; set; } = new List<BrewSessionRow>();
+    public ICollection<BrewSessionRow> BrewSessionByUserIdIdBoilStepIdItems { get; set; } =
+        new List<BrewSessionRow>();
+    public ICollection<BrewSessionRow> BrewSessionByUserIdIdMashInStepIdItems { get; set; } =
+        new List<BrewSessionRow>();
+    public ICollection<BrewSessionRow> BrewSessionByUserIdIdMashOutStepIdItems { get; set; } =
+        new List<BrewSessionRow>();
+    public ICollection<BrewSessionRow> BrewSessionByUserIdIdGravityCheckStepIdItems { get; set; } =
+        new List<BrewSessionRow>();
     public ICollection<BrewCalculationRow> BrewCalculationItems { get; set; } =
         new List<BrewCalculationRow>();
 }

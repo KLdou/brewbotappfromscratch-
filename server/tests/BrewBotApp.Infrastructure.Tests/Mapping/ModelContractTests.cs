@@ -257,11 +257,11 @@ public sealed class ModelContractTests
             .ToArray();
         Assert.Equal(74, exportedEntities.Length);
         Assert.Equal(
-            1103,
+            1106,
             exportedEntities.Sum(entity => entity.GetProperty("columns").GetArrayLength())
         );
         Assert.Equal(
-            235,
+            238,
             exportedEntities.Sum(entity => entity.GetProperty("relationships").GetArrayLength())
         );
         Assert.Equal(
@@ -279,7 +279,7 @@ public sealed class ModelContractTests
             )
             .ToArray();
         Assert.Equal(74, model.GetEntityTypes().Count(entity => entity.GetSchema() == "brew"));
-        Assert.Equal(235, runtime.Length);
+        Assert.Equal(238, runtime.Length);
         Assert.Equal(
             50,
             model

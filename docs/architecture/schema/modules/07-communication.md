@@ -1,6 +1,6 @@
 # Telegram, диалоги и уведомления
 
-Статус: **Реализована схема хранения**. Миграция: `20261215090725_ActualResultInputs`. Сверка с PostgreSQL 18.6 пройдена; см. [свидетельство](../verification-actual-result-inputs-2026-12-15.md). Этап бизнес-функций остаётся отдельным.
+Статус: **Реализована схема хранения**. Миграция: `20261229113734_SessionReminderSteps`. Сверка с PostgreSQL 18.6 пройдена; см. [свидетельство](../verification-actual-result-inputs-2026-12-15.md). Этап бизнес-функций остаётся отдельным.
 
 Сгенерировано из [catalog.py](../catalog.py); редактируйте исходное описание, затем запускайте render.py.
 
@@ -333,7 +333,7 @@ PK `pk_notification`: `id`.
 
 CHECK (NULL допустим только у nullable-колонок; NOT NULL задан отдельно):
 
-- `ck_notification_value_kind`: `kind IN ('StepDue', 'MashPh', 'PlanOverdue', 'Custom')`.
+- `ck_notification_value_kind`: `kind IN ('StepDue', 'MashPh', 'PlanOverdue', 'Custom', 'WaterSalts', 'BoilGravity', 'FinalWortGravity', 'IodineTest')`.
 - `ck_notification_value_deduplication_key`: `btrim(deduplication_key) <> ''`.
 - `ck_notification_value_delay_seconds`: `delay_seconds >= 0`.
 - `ck_notification_value_schedule_generation`: `schedule_generation >= 1`.
@@ -343,6 +343,7 @@ CHECK (NULL допустим только у nullable-колонок; NOT NULL �
 - `ck_notification_mash_ph_delay`: `kind <> 'MashPh' OR (basis_actual_start_at IS NOT NULL AND step_id IS NOT NULL AND delay_seconds IS NOT NULL AND delay_seconds BETWEEN 600 AND 1200)`.
 - `ck_notification_step_session`: `step_id IS NULL OR brew_session_id IS NOT NULL`.
 - `ck_notification_session_plan`: `brew_session_id IS NULL OR brew_plan_id IS NOT NULL`.
+- `ck_notification_checkpoint_target`: `(kind <> 'WaterSalts' OR (brew_session_id IS NOT NULL AND step_id IS NULL)) AND (kind NOT IN ('BoilGravity', 'FinalWortGravity', 'IodineTest') OR step_id IS NOT NULL)`.
 
 Индексы сверх автоматически создаваемых PK/UNIQUE:
 

@@ -31,12 +31,18 @@ public sealed class BrewSessionRow
     public DateTimeOffset? ArchivedAt { get; set; }
     public Guid PlanRevisionId { get; set; }
     public Guid? BoilStepId { get; set; }
+    public Guid? MashInStepId { get; set; }
+    public Guid? MashOutStepId { get; set; }
+    public Guid? GravityCheckStepId { get; set; }
     public ICollection<DomainOperationRow> DomainOperationItems { get; set; } =
         new List<DomainOperationRow>();
     public AppUserRow AppUser { get; set; } = null!;
     public BrewPlanRow BrewPlan { get; set; } = null!;
     public BrewCalculationRow? BrewCalculation { get; set; }
-    public BrewSessionStepRow? BrewSessionStep { get; set; }
+    public BrewSessionStepRow? BrewSessionStepByUserIdIdBoilStepId { get; set; }
+    public BrewSessionStepRow? BrewSessionStepByUserIdIdMashInStepId { get; set; }
+    public BrewSessionStepRow? BrewSessionStepByUserIdIdMashOutStepId { get; set; }
+    public BrewSessionStepRow? BrewSessionStepByUserIdIdGravityCheckStepId { get; set; }
     public ICollection<BrewSessionStepRow> BrewSessionStepItems { get; set; } =
         new List<BrewSessionStepRow>();
     public ICollection<BrewIngredientUsageRow> BrewIngredientUsageItems { get; set; } =

@@ -18,8 +18,26 @@ public sealed class SessionAnalysisGetSeedTests
         );
 
         seed.VerifyAssemblyMigrations(expected);
+        seed.VerifyAssemblyMigrations([
+            "20261007192548_InitialFullSchema",
+            "20261215090725_ActualResultInputs",
+            "20261229113734_SessionReminderSteps",
+        ]);
         Assert.Throws<InvalidOperationException>(() =>
             seed.VerifyAssemblyMigrations(["20261007192548_InitialFullSchema"])
+        );
+        Assert.Throws<InvalidOperationException>(() =>
+            seed.VerifyAssemblyMigrations([
+                "20261007192548_InitialFullSchema",
+                "20261229113734_SessionReminderSteps",
+            ])
+        );
+        Assert.Throws<InvalidOperationException>(() =>
+            seed.VerifyAssemblyMigrations([
+                "20261007192548_InitialFullSchema",
+                "20261215090725_ActualResultInputs",
+                "20261230000000_UnexpectedThird",
+            ])
         );
     }
 

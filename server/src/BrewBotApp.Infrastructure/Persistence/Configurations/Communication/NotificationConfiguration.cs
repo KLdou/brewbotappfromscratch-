@@ -23,7 +23,7 @@ public sealed class NotificationRowConfiguration : IEntityTypeConfiguration<Noti
             {
                 table.HasCheckConstraint(
                     "ck_notification_value_kind",
-                    "kind IN ('StepDue', 'MashPh', 'PlanOverdue', 'Custom')"
+                    "kind IN ('StepDue', 'MashPh', 'PlanOverdue', 'Custom', 'WaterSalts', 'BoilGravity', 'FinalWortGravity', 'IodineTest')"
                 );
                 table.HasCheckConstraint(
                     "ck_notification_value_deduplication_key",
@@ -60,6 +60,10 @@ public sealed class NotificationRowConfiguration : IEntityTypeConfiguration<Noti
                 table.HasCheckConstraint(
                     "ck_notification_session_plan",
                     "brew_session_id IS NULL OR brew_plan_id IS NOT NULL"
+                );
+                table.HasCheckConstraint(
+                    "ck_notification_checkpoint_target",
+                    "(kind <> 'WaterSalts' OR (brew_session_id IS NOT NULL AND step_id IS NULL)) AND (kind NOT IN ('BoilGravity', 'FinalWortGravity', 'IodineTest') OR step_id IS NOT NULL)"
                 );
             }
         );

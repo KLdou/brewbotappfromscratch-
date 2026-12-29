@@ -76,14 +76,20 @@ public sealed class ActualResultFixtureContractTests
             .GetProperties()
             .OrderBy(property => property.GetColumnOrder() ?? int.MaxValue)
             .ToArray();
-        Assert.Equal(18, properties.Length);
+        Assert.Equal(21, properties.Length);
+        var expectedThirdMigrationProperties = new[]
+        {
+            "MashInStepId",
+            "MashOutStepId",
+            "GravityCheckStepId",
+        };
         Assert.Equal(
-            expectedSessionProperties,
+            expectedSessionProperties.Concat(expectedThirdMigrationProperties).ToArray(),
             properties.Select(property => property.Name).ToArray()
         );
 
         var previousIndex = -1;
-        foreach (var property in properties)
+        foreach (var property in properties.Take(expectedSessionProperties.Length))
         {
             var column = property.GetColumnName()!;
             var match = Regex.Match(
@@ -96,6 +102,15 @@ public sealed class ActualResultFixtureContractTests
                 $"Column {column} is out of schema order in ActualResult session SELECT"
             );
             previousIndex = match.Index;
+        }
+
+        foreach (var property in properties.Skip(expectedSessionProperties.Length))
+        {
+            var column = property.GetColumnName()!;
+            Assert.DoesNotMatch(
+                @"(?<![A-Za-z0-9_])" + Regex.Escape(column) + @"(?![A-Za-z0-9_])",
+                sql
+            );
         }
 
         Assert.Contains("brew_session", sql, StringComparison.Ordinal);

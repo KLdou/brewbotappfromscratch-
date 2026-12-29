@@ -87,6 +87,10 @@ internal static class PostgresCommandTestServiceCollectionExtensions
         services.AddScoped<IBrewSessionRepository, BrewSessionRepository>();
         services.AddScoped<IBrewSessionProgressReadRepository, BrewSessionProgressReadRepository>();
         services.AddScoped<IBrewSessionWriteRepository, BrewSessionWriteRepository>();
+        services.AddScoped<
+            IBrewSessionBoilStepWriteRepository,
+            BrewSessionBoilStepWriteRepository
+        >();
         services.AddScoped<IBrewSessionUsageWriteRepository, BrewSessionUsageWriteRepository>();
         services.AddScoped<IBrewSessionAnalysisReadRepository, BrewSessionAnalysisReadRepository>();
         services.AddScoped<
@@ -107,6 +111,7 @@ internal static class PostgresCommandTestServiceCollectionExtensions
         services.TryAddScoped<IBrewActualResultCalculator, BrewActualResultCalculator>();
         services.AddScoped<IBrewActualResultWriter, BrewActualResultWriter>();
         services.AddScoped<IBrewActualResultAutoRecalculator, BrewActualResultAutoRecalculator>();
+        services.AddScoped<IBrewActualResultWriteRepository, BrewActualResultWriteRepository>();
         services.AddScoped<IWaterProfileReadRepository, WaterProfileReadRepository>();
         services.AddScoped<IWaterProfileWriteRepository, WaterProfileWriteRepository>();
         services.AddScoped<IWaterCalculationReadRepository, WaterCalculationReadRepository>();

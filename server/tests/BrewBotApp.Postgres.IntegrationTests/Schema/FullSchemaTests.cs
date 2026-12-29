@@ -80,7 +80,12 @@ public sealed class FullSchemaTests
 
         var appliedMigrations = await ReadMigrationIdsAsync(lease.MigrationDataSource);
         Assert.Equal(
-            new[] { "20261007192548_InitialFullSchema", "20261215090725_ActualResultInputs" },
+            new[]
+            {
+                "20261007192548_InitialFullSchema",
+                "20261215090725_ActualResultInputs",
+                "20261229113734_SessionReminderSteps",
+            },
             appliedMigrations
         );
         var migrationId = appliedMigrations[^1];
@@ -114,13 +119,13 @@ public sealed class FullSchemaTests
                 System.Globalization.CultureInfo.InvariantCulture
             )
         );
-        Assert.Equal("20261215090725_ActualResultInputs", result.MigrationId);
+        Assert.Equal("20261229113734_SessionReminderSteps", result.MigrationId);
         Assert.Equal(74, result.TableCount);
-        Assert.Equal(1103, result.ColumnCount);
-        Assert.Equal(236, result.ForeignKeyCount);
+        Assert.Equal(1106, result.ColumnCount);
+        Assert.Equal(239, result.ForeignKeyCount);
         Assert.Equal(133, result.UniqueConstraintCount);
         Assert.Equal(372, result.IndexCount);
-        Assert.Equal(659, result.CheckConstraintCount);
+        Assert.Equal(660, result.CheckConstraintCount);
         Assert.Matches("^[0-9a-f]{64}$", result.ReferenceStructuralSha256);
         Assert.Equal(result.ReferenceStructuralSha256, result.LiveStructuralSha256);
         Assert.Matches("^[0-9a-f]{64}$", result.EfExpectedStructuralSha256);

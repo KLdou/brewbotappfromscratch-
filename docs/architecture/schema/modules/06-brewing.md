@@ -1,6 +1,6 @@
 # Фактическая варка, измерения и расчёты
 
-Статус: **Реализована схема хранения**. Миграция: `20261215090725_ActualResultInputs`. Сверка с PostgreSQL 18.6 пройдена; см. [свидетельство](../verification-actual-result-inputs-2026-12-15.md). Этап бизнес-функций остаётся отдельным.
+Статус: **Реализована схема хранения**. Миграция: `20261229113734_SessionReminderSteps`. Сверка с PostgreSQL 18.6 пройдена; см. [свидетельство](../verification-actual-result-inputs-2026-12-15.md). Этап бизнес-функций остаётся отдельным.
 
 Сгенерировано из [catalog.py](../catalog.py); редактируйте исходное описание, затем запускайте render.py.
 
@@ -14,6 +14,9 @@ erDiagram
     brew_plan ||--o| brew_session : plan_revision_id
     brew_calculation o|--o| brew_session : current_calculation_id
     brew_session_step o|--o| brew_session : boil_step_id
+    brew_session_step o|--o| brew_session : mash_in_step_id
+    brew_session_step o|--o| brew_session : mash_out_step_id
+    brew_session_step o|--o| brew_session : gravity_check_step_id
     brew_session ||--o{ brew_session_step : brew_session_id
     brew_plan_step o|--o{ brew_session_step : plan_step_id
     brew_session_step o|--o{ brew_session_step : parent_step_id
@@ -70,6 +73,9 @@ erDiagram
         uuid current_calculation_id FK
         uuid plan_revision_id FK
         uuid boil_step_id FK
+        uuid mash_in_step_id FK
+        uuid mash_out_step_id FK
+        uuid gravity_check_step_id FK
     }
     brew_session_step {
         uuid id PK
@@ -217,6 +223,9 @@ erDiagram
 | `archived_at` | `timestamptz` | да | — | — | UTC; timestamptz |
 | `plan_revision_id` | `uuid` | нет | — | — |  |
 | `boil_step_id` | `uuid` | да | — | — | Явно выбранный фактический шаг кипячения этой варки; может отсутствовать |
+| `mash_in_step_id` | `uuid` | да | — | — | Явно выбранный фактический шаг затирания (mash-in) этой варки; может отсутствовать |
+| `mash_out_step_id` | `uuid` | да | — | — | Явно выбранный фактический шаг мэш-аута (78 °C, йодная проба) этой варки; может отсутствовать |
+| `gravity_check_step_id` | `uuid` | да | — | — | Явно выбранный фактический шаг окончания охлаждения или перелива для контроля плотности; может отсутствовать |
 
 PK `pk_brew_session`: `id`.
 
@@ -234,6 +243,9 @@ PK `pk_brew_session`: `id`.
 - `fk_brew_session_user_id_brew_plan_id_plan_revision_id`: `(user_id, brew_plan_id, plan_revision_id)` → [brew_plan](04-recipes-plans.md#brew_plan) `(user_id, id, frozen_revision_id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
 - `fk_brew_session_user_id_id_current_calculation_id`: `(user_id, id, current_calculation_id)` → [brew_calculation](06-brewing.md#brew_calculation) `(user_id, brew_session_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
 - `fk_brew_session_user_id_id_boil_step_id`: `(user_id, id, boil_step_id)` → [brew_session_step](06-brewing.md#brew_session_step) `(user_id, brew_session_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+- `fk_brew_session_user_id_id_mash_in_step_id`: `(user_id, id, mash_in_step_id)` → [brew_session_step](06-brewing.md#brew_session_step) `(user_id, brew_session_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+- `fk_brew_session_user_id_id_mash_out_step_id`: `(user_id, id, mash_out_step_id)` → [brew_session_step](06-brewing.md#brew_session_step) `(user_id, brew_session_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+- `fk_brew_session_user_id_id_gravity_check_step_id`: `(user_id, id, gravity_check_step_id)` → [brew_session_step](06-brewing.md#brew_session_step) `(user_id, brew_session_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
 
 CHECK (NULL допустим только у nullable-колонок; NOT NULL задан отдельно):
 

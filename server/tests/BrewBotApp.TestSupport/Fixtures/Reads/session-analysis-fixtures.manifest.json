@@ -188,6 +188,6 @@
       "contentSha256": "cb5534c5fa976d16e1113b7d90cefbc7011a2aa85f420a2d88bdd198089149ec"
     }
   ],
-  "migrationSourceSha256": "3a14d07ee2842a5b82fac21a67780c24e4c5314e6b4465ea7e97c6cb352c3e72",
-  "fixtureSourceSha256": "7de7f0a3a0bbfd785205aa23864ab3d92be24a4de1b7f446ff9734df434dd35c"
+  "migrationSourceSha256": "b2197639f7c324bc19df1847f2f9b539518e866e5b54ca4201489f0dad93e967",
+  "fixtureSourceSha256": "ec2ad448e4297cb80a54076f2bb43d7996e8ec30f782dadbe92693489aa9e2a6"
 }

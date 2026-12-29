@@ -1,6 +1,6 @@
 {
-  "physicalForeignKeyCount": 236,
-  "runtimeRelationshipCount": 235,
+  "physicalForeignKeyCount": 239,
+  "runtimeRelationshipCount": 238,
   "physicalOnlyIndexes": [
     {
       "table": "canonical_ingredient",
@@ -8621,8 +8621,8 @@
       "principal": "brew_session_step",
       "dependent_type": "BrewSessionRow",
       "principal_type": "BrewSessionStepRow",
-      "dependent_navigation": "BrewSessionStep",
-      "principal_navigation": "BrewSessionItems",
+      "dependent_navigation": "BrewSessionStepByUserIdIdBoilStepId",
+      "principal_navigation": "BrewSessionByUserIdIdBoilStepIdItems",
       "runtime_fk": [
         "user_id",
         "id",
@@ -8678,6 +8678,129 @@
       "inverse_cardinality": "many",
       "alias_of": "",
       "relationship_id": "rel_brew_calculation_brew_session_step_user_id_brew_session_id_boil_step_id"
+    },
+    {
+      "physical": {
+        "name": "fk_brew_session_user_id_id_mash_in_step_id",
+        "columns": [
+          "user_id",
+          "id",
+          "mash_in_step_id"
+        ],
+        "table": "brew_session_step",
+        "target": [
+          "user_id",
+          "brew_session_id",
+          "id"
+        ],
+        "on_delete": "RESTRICT",
+        "on_update": "NO ACTION",
+        "match": "SIMPLE",
+        "deferrable": false,
+        "cross_owner_exception": false
+      },
+      "dependent": "brew_session",
+      "principal": "brew_session_step",
+      "dependent_type": "BrewSessionRow",
+      "principal_type": "BrewSessionStepRow",
+      "dependent_navigation": "BrewSessionStepByUserIdIdMashInStepId",
+      "principal_navigation": "BrewSessionByUserIdIdMashInStepIdItems",
+      "runtime_fk": [
+        "user_id",
+        "id",
+        "mash_in_step_id"
+      ],
+      "runtime_pk": [
+        "user_id",
+        "brew_session_id",
+        "id"
+      ],
+      "optional": true,
+      "inverse_cardinality": "many",
+      "alias_of": "",
+      "relationship_id": "rel_brew_session_brew_session_step_user_id_id_mash_in_step_id"
+    },
+    {
+      "physical": {
+        "name": "fk_brew_session_user_id_id_mash_out_step_id",
+        "columns": [
+          "user_id",
+          "id",
+          "mash_out_step_id"
+        ],
+        "table": "brew_session_step",
+        "target": [
+          "user_id",
+          "brew_session_id",
+          "id"
+        ],
+        "on_delete": "RESTRICT",
+        "on_update": "NO ACTION",
+        "match": "SIMPLE",
+        "deferrable": false,
+        "cross_owner_exception": false
+      },
+      "dependent": "brew_session",
+      "principal": "brew_session_step",
+      "dependent_type": "BrewSessionRow",
+      "principal_type": "BrewSessionStepRow",
+      "dependent_navigation": "BrewSessionStepByUserIdIdMashOutStepId",
+      "principal_navigation": "BrewSessionByUserIdIdMashOutStepIdItems",
+      "runtime_fk": [
+        "user_id",
+        "id",
+        "mash_out_step_id"
+      ],
+      "runtime_pk": [
+        "user_id",
+        "brew_session_id",
+        "id"
+      ],
+      "optional": true,
+      "inverse_cardinality": "many",
+      "alias_of": "",
+      "relationship_id": "rel_brew_session_brew_session_step_user_id_id_mash_out_step_id"
+    },
+    {
+      "physical": {
+        "name": "fk_brew_session_user_id_id_gravity_check_step_id",
+        "columns": [
+          "user_id",
+          "id",
+          "gravity_check_step_id"
+        ],
+        "table": "brew_session_step",
+        "target": [
+          "user_id",
+          "brew_session_id",
+          "id"
+        ],
+        "on_delete": "RESTRICT",
+        "on_update": "NO ACTION",
+        "match": "SIMPLE",
+        "deferrable": false,
+        "cross_owner_exception": false
+      },
+      "dependent": "brew_session",
+      "principal": "brew_session_step",
+      "dependent_type": "BrewSessionRow",
+      "principal_type": "BrewSessionStepRow",
+      "dependent_navigation": "BrewSessionStepByUserIdIdGravityCheckStepId",
+      "principal_navigation": "BrewSessionByUserIdIdGravityCheckStepIdItems",
+      "runtime_fk": [
+        "user_id",
+        "id",
+        "gravity_check_step_id"
+      ],
+      "runtime_pk": [
+        "user_id",
+        "brew_session_id",
+        "id"
+      ],
+      "optional": true,
+      "inverse_cardinality": "many",
+      "alias_of": "",
+      "relationship_id": "rel_brew_session_brew_session_step_user_id_id_gravity_check_step_id"
     }
   ]
 }

@@ -508,10 +508,10 @@ public sealed class BrewingRoundTripTests
 
         var updatedSession = await read.Set<BrewSessionRow>()
             .AsNoTrackingWithIdentityResolution()
-            .Include(row => row.BrewSessionStep)
+            .Include(row => row.BrewSessionStepByUserIdIdBoilStepId)
             .SingleAsync(row => row.Id == graph.Session.Id);
         Assert.Null(updatedSession.BoilStepId);
-        Assert.Null(updatedSession.BrewSessionStep);
+        Assert.Null(updatedSession.BrewSessionStepByUserIdIdBoilStepId);
 
         var stepWithCalculations = await read.Set<BrewSessionStepRow>()
             .AsNoTrackingWithIdentityResolution()
@@ -612,15 +612,165 @@ public sealed class BrewingRoundTripTests
 
         var session = await read.Set<BrewSessionRow>()
             .AsNoTrackingWithIdentityResolution()
-            .Include(row => row.BrewSessionStep)
+            .Include(row => row.BrewSessionStepByUserIdIdBoilStepId)
             .SingleAsync(row => row.Id == graph.Session.Id);
         Assert.Equal(graph.SessionStep.Id, session.BoilStepId);
-        Assert.Equal(graph.SessionStep.Id, session.BrewSessionStep!.Id);
+        Assert.Equal(graph.SessionStep.Id, session.BrewSessionStepByUserIdIdBoilStepId!.Id);
 
         var step = await read.Set<BrewSessionStepRow>()
             .AsNoTrackingWithIdentityResolution()
-            .Include(row => row.BrewSessionItems)
+            .Include(row => row.BrewSessionByUserIdIdBoilStepIdItems)
             .SingleAsync(row => row.Id == graph.SessionStep.Id);
-        Assert.Equal(graph.Session.Id, Assert.Single(step.BrewSessionItems).Id);
+        Assert.Equal(graph.Session.Id, Assert.Single(step.BrewSessionByUserIdIdBoilStepIdItems).Id);
+    }
+
+    [Fact]
+    public async Task Session_reminder_checkpoint_step_pointers_round_trip_with_distinct_navigations()
+    {
+        await using var database = await OwnedRoundTripDatabase.CreateAsync();
+        var graph = BrewingGraph.Create();
+        var inventory = graph.InventoryGraph;
+        var plan = inventory.PlanGraph;
+        var now = new DateTimeOffset(2026, 12, 29, 10, 0, 0, TimeSpan.Zero);
+
+        var mashInStepId = Guid.NewGuid();
+        var mashOutStepId = Guid.NewGuid();
+        var gravityCheckStepId = Guid.NewGuid();
+
+        await using (var write = database.CreateContext())
+        {
+            await database.AssertRuntimeIdentityAsync(write);
+            await new EfUnitOfWork(write, TimeProvider.System).ExecuteAsync<object?>(
+                async (scope, token) =>
+                {
+                    write.AppUsers.Add(inventory.User);
+                    write.Set<DomainOperationRow>().Add(inventory.Operation);
+                    write.Set<RecipeRow>().Add(plan.Recipe);
+                    write.Set<RecipeVersionRow>().Add(plan.RecipeVersion);
+                    write.BrewPlans.Add(plan.Plan);
+                    await scope.FlushAsync(token);
+
+                    plan.Recipe.CurrentVersionId = plan.RecipeVersion.Id;
+                    plan.Revision.BrewPlan = plan.Plan;
+                    write.Set<BrewPlanRevisionRow>().Add(plan.Revision);
+                    plan.Plan.FrozenRevisionId = plan.Revision.Id;
+                    plan.Plan.FrozenAt = now;
+                    await scope.FlushAsync(token);
+
+                    graph.Session.BoilStepId = null;
+                    graph.SessionStep.PlanStepId = null;
+                    write.Set<BrewSessionRow>().Add(graph.Session);
+                    await scope.FlushAsync(token);
+
+                    write.Set<BrewSessionStepRow>().Add(graph.SessionStep);
+                    write
+                        .Set<BrewSessionStepRow>()
+                        .AddRange(
+                            new BrewSessionStepRow
+                            {
+                                Id = mashInStepId,
+                                UserId = graph.Session.UserId,
+                                BrewSessionId = graph.Session.Id,
+                                BrewPlanId = graph.Session.BrewPlanId,
+                                PlanRevisionId = graph.Session.PlanRevisionId,
+                                Kind = "Timed",
+                                NameSnapshot = "Mash In",
+                                Position = 2,
+                                Status = "Active",
+                                CreatedAt = now,
+                                UpdatedAt = now,
+                                ConcurrencyVersion = 1,
+                            },
+                            new BrewSessionStepRow
+                            {
+                                Id = mashOutStepId,
+                                UserId = graph.Session.UserId,
+                                BrewSessionId = graph.Session.Id,
+                                BrewPlanId = graph.Session.BrewPlanId,
+                                PlanRevisionId = graph.Session.PlanRevisionId,
+                                Kind = "Timed",
+                                NameSnapshot = "Mash Out 78C",
+                                Position = 3,
+                                Status = "Pending",
+                                CreatedAt = now,
+                                UpdatedAt = now,
+                                ConcurrencyVersion = 1,
+                            },
+                            new BrewSessionStepRow
+                            {
+                                Id = gravityCheckStepId,
+                                UserId = graph.Session.UserId,
+                                BrewSessionId = graph.Session.Id,
+                                BrewPlanId = graph.Session.BrewPlanId,
+                                PlanRevisionId = graph.Session.PlanRevisionId,
+                                Kind = "Action",
+                                NameSnapshot = "Chill End",
+                                Position = 4,
+                                Status = "Completed",
+                                ActualStartAt = now,
+                                ActualEndAt = now.AddMinutes(15),
+                                CreatedAt = now,
+                                UpdatedAt = now,
+                                ConcurrencyVersion = 1,
+                            }
+                        );
+                    await scope.FlushAsync(token);
+
+                    graph.Session.BoilStepId = graph.SessionStep.Id;
+                    graph.Session.MashInStepId = mashInStepId;
+                    graph.Session.MashOutStepId = mashOutStepId;
+                    graph.Session.GravityCheckStepId = gravityCheckStepId;
+                    await scope.FlushAsync(token);
+                    return null;
+                }
+            );
+        }
+
+        await using var read = database.CreateContext();
+        await database.AssertRuntimeIdentityAsync(read);
+
+        var session = await read.Set<BrewSessionRow>()
+            .AsNoTrackingWithIdentityResolution()
+            .Include(row => row.BrewSessionStepByUserIdIdBoilStepId)
+            .Include(row => row.BrewSessionStepByUserIdIdMashInStepId)
+            .Include(row => row.BrewSessionStepByUserIdIdMashOutStepId)
+            .Include(row => row.BrewSessionStepByUserIdIdGravityCheckStepId)
+            .SingleAsync(row => row.Id == graph.Session.Id);
+
+        Assert.Equal(graph.SessionStep.Id, session.BoilStepId);
+        Assert.Equal(mashInStepId, session.MashInStepId);
+        Assert.Equal(mashOutStepId, session.MashOutStepId);
+        Assert.Equal(gravityCheckStepId, session.GravityCheckStepId);
+        Assert.Equal(graph.SessionStep.Id, session.BrewSessionStepByUserIdIdBoilStepId!.Id);
+        Assert.Equal(mashInStepId, session.BrewSessionStepByUserIdIdMashInStepId!.Id);
+        Assert.Equal(mashOutStepId, session.BrewSessionStepByUserIdIdMashOutStepId!.Id);
+        Assert.Equal(gravityCheckStepId, session.BrewSessionStepByUserIdIdGravityCheckStepId!.Id);
+
+        var mashInStep = await read.Set<BrewSessionStepRow>()
+            .AsNoTrackingWithIdentityResolution()
+            .Include(row => row.BrewSessionByUserIdIdMashInStepIdItems)
+            .SingleAsync(row => row.Id == mashInStepId);
+        Assert.Equal(
+            graph.Session.Id,
+            Assert.Single(mashInStep.BrewSessionByUserIdIdMashInStepIdItems).Id
+        );
+
+        var mashOutStep = await read.Set<BrewSessionStepRow>()
+            .AsNoTrackingWithIdentityResolution()
+            .Include(row => row.BrewSessionByUserIdIdMashOutStepIdItems)
+            .SingleAsync(row => row.Id == mashOutStepId);
+        Assert.Equal(
+            graph.Session.Id,
+            Assert.Single(mashOutStep.BrewSessionByUserIdIdMashOutStepIdItems).Id
+        );
+
+        var gravityStep = await read.Set<BrewSessionStepRow>()
+            .AsNoTrackingWithIdentityResolution()
+            .Include(row => row.BrewSessionByUserIdIdGravityCheckStepIdItems)
+            .SingleAsync(row => row.Id == gravityCheckStepId);
+        Assert.Equal(
+            graph.Session.Id,
+            Assert.Single(gravityStep.BrewSessionByUserIdIdGravityCheckStepIdItems).Id
+        );
     }
 }

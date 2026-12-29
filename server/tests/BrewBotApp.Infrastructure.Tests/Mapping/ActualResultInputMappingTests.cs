@@ -133,8 +133,8 @@ public sealed class ActualResultInputMappingTests
         Assert.False(foreignKey.IsRequired);
         Assert.False(foreignKey.IsUnique);
         Assert.Equal(DeleteBehavior.Restrict, foreignKey.DeleteBehavior);
-        Assert.Equal("BrewSessionStep", foreignKey.DependentToPrincipal?.Name);
-        Assert.Equal("BrewSessionItems", foreignKey.PrincipalToDependent?.Name);
+        Assert.Equal("BrewSessionStepByUserIdIdBoilStepId", foreignKey.DependentToPrincipal?.Name);
+        Assert.Equal("BrewSessionByUserIdIdBoilStepIdItems", foreignKey.PrincipalToDependent?.Name);
 
         Assert.DoesNotContain(
             session.GetIndexes(),

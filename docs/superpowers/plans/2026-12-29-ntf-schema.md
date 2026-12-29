@@ -85,3 +85,29 @@ checking for data loss, do not delete rows. Render 06 and 07 including SVG.
   in report. Report blockers; stop all commands/writes before RESULT. No stage or commit.
 
 Reconciled with 41706e7 and user answers. For fixture compatibility remember currentMigrationSourceSha256 assertions and full migration source drift (including snapshot); no production or persistent GET database writes.
+
+## Codex C1 after RESULT 1094
+Keep previous scope and changes; new report docs/superpowers/reports/2026-12-29-ntf-schema-c1-antigravity.md.
+- Confirmed final1 infra failures. Authorize Option A: use prescribed ByUserIdId*
+  names for all four navigation pairs, preserving existing relational boil semantics.
+  Do not change EfSourceSchemaContract. Allow Mapping/ActualResultInputMappingTests.cs
+  under BrewBotApp.Infrastructure.Tests to enforce new navigation names.
+- Also allow Postgres/ActualResultFixtureContractTests.cs under same project.
+  Assert all 21 ordered properties, exact original 18 projected and three new
+  columns explicitly excluded from SQL. No weakening historical profile checks.
+- Update generated files/hashes, rerun all final checks in fresh paths including
+  SchemaChanged owned verification as above. Preserve initial report.
+
+## Codex C2 after RESULT 1098
+Preserve both reports. New report docs/superpowers/reports/2026-12-29-ntf-schema-c2-antigravity.md.
+Confirmed 46 PG failures. Allow these files under server/tests/BrewBotApp.Postgres.IntegrationTests:
+- Schema/ActualResultInputSchemaTests.cs use exact second-migration projection
+  (Id + BoilStepId), including storedSession, and a scoped ExecuteUpdateAsync
+  or parameterized update for line 271 write asserting exactly one row. No retarget.
+- Commands/PostgresCommandTestServiceCollectionExtensions.cs: production already
+  registers both repositories at DependencyInjection.cs:222,255. Mirror those scoped
+  registrations in the test harness, keep ValidateOnBuild/Scopes; no production changes.
+- Check fixed Saved seed. Resolve any further test setup issues directly in these
+  files or SessionReminderStepsSchemaTests without weakening assertions. Repeat final
+  offline and owned SchemaChanged verification, record evidence including cleanup.
+- Codex will handle script variable collision separately. No changes to tooling.

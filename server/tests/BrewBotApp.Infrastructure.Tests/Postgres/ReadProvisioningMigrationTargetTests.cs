@@ -11,6 +11,7 @@ public sealed class ReadProvisioningMigrationTargetTests
 {
     private const string initialMigrationId = "20261007192548_InitialFullSchema";
     private const string actualResultInputsMigrationId = "20261215090725_ActualResultInputs";
+    private const string sessionReminderStepsMigrationId = "20261229113734_SessionReminderSteps";
     private const string legacySchemaSha256 =
         "599756cee09a973ee69905254b5ec6e2b746f87d5814d904e6abc23dd57be78b";
     private const string currentSchemaSha256 =
@@ -111,6 +112,101 @@ public sealed class ReadProvisioningMigrationTargetTests
         Assert.Contains("boil_step_id", script, StringComparison.Ordinal);
         Assert.Contains("boil_step_version", script, StringComparison.Ordinal);
         Assert.Contains("PreBoilGravity", script, StringComparison.Ordinal);
+        Assert.DoesNotContain(sessionReminderStepsMigrationId, script, StringComparison.Ordinal);
+        Assert.DoesNotContain("mash_in_step_id", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("mash_out_step_id", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("gravity_check_step_id", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("WaterSalts", script, StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            "ck_notification_checkpoint_target",
+            script,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Theory]
+    [InlineData(ReadFixtureProfiles.ActualResultsId)]
+    [InlineData(ReadFixtureProfiles.SessionAnalysisId)]
+    public void Current_custom_profiles_accept_exact_two_and_known_three_chains_but_reject_arbitrary_extras_or_gaps(
+        string profileId
+    )
+    {
+        var manifest = ReadFixtureProfiles.Resolve(profileId).LoadExpectedManifest();
+
+        var exactTwoPlan = ReadProvisioningMigrationTarget.Resolve(
+            profileId,
+            manifest,
+            [initialMigrationId, actualResultInputsMigrationId],
+            hasCustomSeedAction: true
+        );
+        Assert.Equal(actualResultInputsMigrationId, exactTwoPlan.TargetMigration);
+        Assert.Equal(
+            [initialMigrationId, actualResultInputsMigrationId],
+            exactTwoPlan.ExpectedMigrations
+        );
+
+        var knownThreePlan = ReadProvisioningMigrationTarget.Resolve(
+            profileId,
+            manifest,
+            [initialMigrationId, actualResultInputsMigrationId, sessionReminderStepsMigrationId],
+            hasCustomSeedAction: true
+        );
+        Assert.Equal(actualResultInputsMigrationId, knownThreePlan.TargetMigration);
+        Assert.Equal(
+            [initialMigrationId, actualResultInputsMigrationId],
+            knownThreePlan.ExpectedMigrations
+        );
+
+        // Live database with 3 applied migrations must still be rejected for 2-migration profile
+        var appliedThreeMismatch = Assert.Throws<ActualResultGetOperationException>(() =>
+            ReadProvisioningMigrationTarget.VerifyAppliedMigrations(
+                knownThreePlan,
+                [initialMigrationId, actualResultInputsMigrationId, sessionReminderStepsMigrationId]
+            )
+        );
+        Assert.Equal("AppliedMigrationMismatch", appliedThreeMismatch.FailureKind);
+
+        // Arbitrary third migration rejected
+        var arbitraryThird = Assert.Throws<ActualResultGetOperationException>(() =>
+            ReadProvisioningMigrationTarget.Resolve(
+                profileId,
+                manifest,
+                [
+                    initialMigrationId,
+                    actualResultInputsMigrationId,
+                    "20261230000000_ArbitraryExtra",
+                ],
+                hasCustomSeedAction: true
+            )
+        );
+        Assert.Equal("AssemblyMigrationMismatch", arbitraryThird.FailureKind);
+
+        // Fourth migration after known third rejected
+        var extraFourth = Assert.Throws<ActualResultGetOperationException>(() =>
+            ReadProvisioningMigrationTarget.Resolve(
+                profileId,
+                manifest,
+                [
+                    initialMigrationId,
+                    actualResultInputsMigrationId,
+                    sessionReminderStepsMigrationId,
+                    "20261230000001_ExtraFourth",
+                ],
+                hasCustomSeedAction: true
+            )
+        );
+        Assert.Equal("AssemblyMigrationMismatch", extraFourth.FailureKind);
+
+        // Gap (missing second migration) rejected
+        var missingSecond = Assert.Throws<ActualResultGetOperationException>(() =>
+            ReadProvisioningMigrationTarget.Resolve(
+                profileId,
+                manifest,
+                [initialMigrationId, sessionReminderStepsMigrationId],
+                hasCustomSeedAction: true
+            )
+        );
+        Assert.Equal("AssemblyMigrationMismatch", missingSecond.FailureKind);
     }
 
     [Fact]

@@ -15,8 +15,51 @@ internal sealed record ReadProvisioningMigrationPlan(
 internal static class ReadProvisioningMigrationTarget
 {
     public const string LegacyInitialMigrationId = "20261007192548_InitialFullSchema";
+    public const string ActualResultInputsMigrationId = "20261215090725_ActualResultInputs";
+    public const string SessionReminderStepsMigrationId = "20261229113734_SessionReminderSteps";
     public const string LegacySchemaSha256 =
         "599756cee09a973ee69905254b5ec6e2b746f87d5814d904e6abc23dd57be78b";
+
+    private static readonly string[] exactTwoMigrationChain =
+    [
+        LegacyInitialMigrationId,
+        ActualResultInputsMigrationId,
+    ];
+
+    private static readonly string[] allowedThreeMigrationChain =
+    [
+        LegacyInitialMigrationId,
+        ActualResultInputsMigrationId,
+        SessionReminderStepsMigrationId,
+    ];
+
+    public static bool IsAllowedAssemblyChainForExpectedMigrations(
+        IReadOnlyList<string> normalizedAssemblyMigrations,
+        IReadOnlyList<string> normalizedExpectedMigrations
+    )
+    {
+        ArgumentNullException.ThrowIfNull(normalizedAssemblyMigrations);
+        ArgumentNullException.ThrowIfNull(normalizedExpectedMigrations);
+
+        if (
+            normalizedAssemblyMigrations.SequenceEqual(
+                normalizedExpectedMigrations,
+                StringComparer.Ordinal
+            )
+        )
+        {
+            return true;
+        }
+
+        return normalizedExpectedMigrations.SequenceEqual(
+                exactTwoMigrationChain,
+                StringComparer.Ordinal
+            )
+            && normalizedAssemblyMigrations.SequenceEqual(
+                allowedThreeMigrationChain,
+                StringComparer.Ordinal
+            );
+    }
 
     public static ReadProvisioningMigrationPlan Resolve(
         string fixtureProfileId,
@@ -125,7 +168,7 @@ internal static class ReadProvisioningMigrationTarget
 
         if (
             !expected.SequenceEqual(trustedMigrations, StringComparer.Ordinal)
-            || !assembly.SequenceEqual(expected, StringComparer.Ordinal)
+            || !IsAllowedAssemblyChainForExpectedMigrations(assembly, expected)
         )
         {
             throw new ActualResultGetOperationException(
