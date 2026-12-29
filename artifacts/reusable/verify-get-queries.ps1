@@ -6,7 +6,8 @@ param(
     [Alias('EnvFile')]
     [string]$ReadEnvFile,
     [string]$Configuration = 'Release',
-    [switch]$NoBuild
+    [switch]$NoBuild,
+    [string]$CatalogPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,13 +16,18 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 . (Join-Path $repoRoot 'scripts/VerificationLogRedaction.ps1')
 Set-Location -LiteralPath $repoRoot
 
-$catalogPath = Join-Path $repoRoot 'artifacts/reusable/get-test-scenarios.json'
-if (-not (Test-Path -LiteralPath $catalogPath)) {
-    Write-Error "Scenario catalog not found at $catalogPath."
+$resolvedCatalogPath = if ([string]::IsNullOrWhiteSpace($CatalogPath)) {
+    Join-Path $repoRoot 'artifacts/reusable/get-test-scenarios.json'
+}
+else {
+    $CatalogPath
+}
+if (-not (Test-Path -LiteralPath $resolvedCatalogPath)) {
+    Write-Error "Scenario catalog not found at $resolvedCatalogPath."
     exit 1
 }
 
-$catalog = Get-Content -LiteralPath $catalogPath -Raw | ConvertFrom-Json
+$catalog = Get-Content -LiteralPath $resolvedCatalogPath -Raw | ConvertFrom-Json
 $knownScenarios = @($catalog.scenarios.PSObject.Properties.Name)
 if ($catalog.version -ne 1 -or $knownScenarios.Count -eq 0) {
     Write-Error 'Scenario catalog version is missing or unsupported, or it defines no scenarios.'
@@ -29,7 +35,7 @@ if ($catalog.version -ne 1 -or $knownScenarios.Count -eq 0) {
 }
 foreach ($catalogId in $knownScenarios) {
     $definition = $catalog.scenarios.$catalogId
-    if ($catalogId -notmatch '^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$' -or
+    if ($catalogId -notmatch '^[a-z](?:[a-z0-9]|_[a-z0-9])*(\.[a-z](?:[a-z0-9]|_[a-z0-9])*)+$' -or
         -not [string]::Equals([string]$definition.traitValue, $catalogId, [StringComparison]::OrdinalIgnoreCase) -or
         $null -eq $definition.methods -or @($definition.methods).Count -eq 0 -or
         (@($definition.methods) | Where-Object { $_ -notmatch '^BrewBotApp\.Get\.IntegrationTests\.[A-Za-z0-9_.]+$' }).Count -gt 0 -or
@@ -146,18 +152,49 @@ try {
         Write-RedactedLog $discoveryLog
         exit 1
     }
-    $discoveredNames = @(Get-Content -LiteralPath $discoveryLog | ForEach-Object { $_.Trim() } | Where-Object { $_ -like 'BrewBotApp.Get.IntegrationTests.*' })
+    $discoveredNames = @(Get-Content -LiteralPath $discoveryLog | ForEach-Object { $_.Trim() } | Where-Object { $_ -like 'BrewBotApp.Get.IntegrationTests.*' -and $_ -notlike 'Test run for *' })
     if ($discoveredNames.Count -eq 0) {
         Write-Error 'GET test discovery returned no test methods.'
         exit 1
     }
+    $catalogMethodSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     foreach ($catalogId in $knownScenarios) {
         foreach ($method in @($catalog.scenarios.$catalogId.methods)) {
+            [void]$catalogMethodSet.Add([string]$method)
             if ($discoveredNames -notcontains [string]$method) {
                 Write-Error "Scenario catalog method '$method' is missing from actual test discovery."
                 exit 1
             }
         }
+    }
+    foreach ($discovered in $discoveredNames) {
+        if (-not $catalogMethodSet.Contains([string]$discovered)) {
+            Write-Error "Discovered test method '$discovered' is missing from scenario catalog."
+            exit 1
+        }
+    }
+
+    # 4. Compose OR filter from catalog trait values and verify selected trait discovery in one pass
+    $filterParts = foreach ($s in $Scenarios) {
+        $trait = $catalog.scenarios.$s.traitValue
+        "GetScenario=$trait"
+    }
+    $filter = $filterParts -join '|'
+
+    $filteredDiscoveryLog = Join-Path $artifactDirectory 'discovery-filtered.log'
+    & dotnet test $testProj -c $Configuration --framework net10.0 --no-build --no-restore --list-tests --filter $filter *> $filteredDiscoveryLog
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "Filtered GET test discovery failed with exit code $LASTEXITCODE for filter '$filter'."
+        Write-RedactedLog $filteredDiscoveryLog
+        exit 1
+    }
+    $filteredDiscovered = @(Get-Content -LiteralPath $filteredDiscoveryLog | ForEach-Object { $_.Trim() } | Where-Object { $_ -like 'BrewBotApp.Get.IntegrationTests.*' -and $_ -notlike 'Test run for *' } | Sort-Object -Unique)
+    $expectedSelected = @(foreach ($s in $Scenarios) { @($catalog.scenarios.$s.methods) }) | Sort-Object -Unique
+    $missingFromFilter = @($expectedSelected | Where-Object { $filteredDiscovered -notcontains $_ })
+    $extraInFilter = @($filteredDiscovered | Where-Object { $expectedSelected -notcontains $_ })
+    if ($missingFromFilter.Count -gt 0 -or $extraInFilter.Count -gt 0) {
+        Write-Error "Selected GET trait filter '$filter' mismatch. Missing: [$($missingFromFilter -join ', ')]; Extra: [$($extraInFilter -join ', ')]."
+        exit 1
     }
 
     if (-not [string]::IsNullOrWhiteSpace($ReadEnvFile)) {
@@ -169,13 +206,6 @@ try {
         $env:BREWBOT_TEST_READ_ENV_FILE = $resolvedEnvPath
         $env:BREWBOT_TEST_GET_ENV_FILE = $resolvedEnvPath
     }
-
-    # 4. Compose OR filter from catalog trait values
-    $filterParts = foreach ($s in $Scenarios) {
-        $trait = $catalog.scenarios.$s.traitValue
-        "GetScenario=$trait"
-    }
-    $filter = $filterParts -join '|'
 
     # 5. Execute GET tests
     $testStopwatch = [Diagnostics.Stopwatch]::StartNew()

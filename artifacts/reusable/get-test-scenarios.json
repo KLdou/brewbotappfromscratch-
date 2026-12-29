@@ -1,310 +1,433 @@
 {
-  "version": 1,
-  "scenarios": {
-    "inventory.summary": {
-      "traitValue": "inventory.summary",
-      "description": "Common grouping and summary queries",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryBalanceReadTests.Summary_balances_are_isolated_to_trusted_owner",
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryBalanceReadTests.Summary_balances_include_empty_packages_when_requested"
-      ]
-    },
-    "inventory.detailed": {
-      "traitValue": "inventory.detailed",
-      "description": "Detailed stock, selections, ordering and paging",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryBalanceReadTests.Detailed_balances_are_isolated_to_trusted_owner",
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryBalanceReadTests.Detailed_balances_separate_stored_kind_mismatch",
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryBalanceReadTests.Detailed_balances_return_package_id_for_unmapped_stock",
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryBalanceReadTests.Detailed_balances_support_pagination_and_beyond_end"
-      ]
-    },
-    "inventory.packages": {
-      "traitValue": "inventory.packages",
-      "description": "Package list/card, filters and scoped resolution",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageReadTests.Package_card_is_scoped_to_the_trusted_owner",
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageReadTests.Package_card_returns_correct_details_for_owned_package",
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageReadTests.Package_list_filters_by_canonical_ingredient",
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageReadTests.Package_list_separates_stored_kind_mismatch",
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageReadTests.Package_list_supports_paging",
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageReadTests.Package_list_filters_archived_and_overlapping_selections"
-      ]
-    },
-    "inventory.reservations": {
-      "traitValue": "inventory.reservations",
-      "description": "Reservation list/card and ownership/status filters",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryReservationReadTests.Reservation_list_is_scoped_to_trusted_owner",
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryReservationReadTests.Reservation_list_filters_by_inventory_item",
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryReservationReadTests.Reservation_list_filters_by_canonical_ingredient",
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryReservationReadTests.Reservation_list_uses_planned_kind_when_canonical_identity_is_null",
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryReservationReadTests.Reservation_list_supports_paging"
-      ]
-    },
-    "canonical.search": {
-      "traitValue": "canonical.search",
-      "description": "Canonical exact name/alias lookup and resolved-ID inventory flow",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Search_by_exact_canonical_name_finds_unique_ingredient",
-        "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Search_by_alias_finds_unique_ingredient",
-        "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Search_with_shared_alias_detects_ambiguity",
-        "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Search_with_real_ambiguous_alias_detects_ambiguity",
-        "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Search_filters_inactive_ingredients_unless_explicitly_included",
-        "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Search_handles_punctuation_and_sql_injection_literals",
-        "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Search_supports_pagination",
-        "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Search_preserves_ambiguity_and_parent_context_with_limited_pages",
-        "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Alias_resolution_flows_into_owner_scoped_inventory_selection"
-      ]
-    },
-    "recipes.list": {
-      "traitValue": "recipes.list",
-      "description": "Owner recipe listing, paging, search and target projections",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.RecipeListReadTests.Owner_can_list_bohemian_recipe_with_summary_and_targets",
-        "BrewBotApp.Get.IntegrationTests.Queries.RecipeListReadTests.Unfiltered_list_with_corrupt_recipe_returns_invalid_data",
-        "BrewBotApp.Get.IntegrationTests.Queries.RecipeListReadTests.Archived_inclusion_and_exclusion_filters_correctly",
-        "BrewBotApp.Get.IntegrationTests.Queries.RecipeListReadTests.Tied_time_paging_and_beyond_end_enforce_exact_boundaries",
-        "BrewBotApp.Get.IntegrationTests.Queries.RecipeListReadTests.OwnerB_list_success_and_owner_isolation",
-        "BrewBotApp.Get.IntegrationTests.Queries.RecipeListReadTests.Search_filters_distinguish_case_insensitive_and_sql_like_literals"
-      ]
-    },
-    "recipes.detail": {
-      "traitValue": "recipes.detail",
-      "description": "Owner recipe version details, ingredients, steps, and candidate/corrupt pointer handling",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Owner_can_read_current_accepted_version_detail_with_ingredients_and_steps",
-        "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Owner_can_read_explicit_older_accepted_version",
-        "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Explicit_current_version_selector_matches_default_current",
-        "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Candidate_only_version_returns_not_found",
-        "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Missing_nonempty_version_id_on_existing_recipe_returns_not_found",
-        "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Accepted_version_of_another_ownera_recipe_returns_not_found",
-        "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Wrong_recipe_version_id_returns_not_found",
-        "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Foreign_owner_returns_not_found",
-        "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Missing_recipe_id_returns_not_found",
-        "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Proposed_recipe_returns_not_found",
-        "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Archived_recipe_requires_include_archived_flag",
-        "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Corrupted_current_pointer_returns_invalid_data_even_with_explicit_version",
-        "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Nullable_unknown_targets_and_style_are_preserved",
-        "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.OwnerB_magnum_null_recipe_alpha_acid_is_not_filled_from_stock"
-      ]
-    },
-    "equipment.list": {
-      "traitValue": "equipment.list",
-      "description": "Owner equipment list/detail, archive, exact saved values and SELECT budgets",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentListReadTests.Owner_list_has_exact_visibility_and_stable_order",
-        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentListReadTests.Other_owner_same_name_is_isolated_and_empty_owner_has_empty_page",
-        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentListReadTests.Kind_filters_use_canonical_spelling_and_exact_groups",
-        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentListReadTests.Technical_status_is_independent_of_archive",
-        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentListReadTests.Name_search_is_case_insensitive_literal_and_does_not_search_notes",
-        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentListReadTests.Filters_combine_with_and_and_archive_inclusion",
-        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentListReadTests.Paging_preserves_count_tie_order_and_overflow_safe_has_more",
-        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentListReadTests.Summary_preserves_saved_precise_capacities_and_unknowns"
-      ]
-    },
-    "equipment.detail": {
-      "traitValue": "equipment.detail",
-      "description": "Owner equipment list/detail, archive, exact saved values and SELECT budgets",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Kettle_detail_preserves_fields_and_orders_visible_power_rows",
-        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Unknown_kettle_has_null_optionals_and_empty_children",
-        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Stored_zero_and_fault_note_are_not_replaced_by_defaults",
-        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Active_refractometer_preserves_raw_saved_calibration",
-        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Archived_device_is_optional_without_hiding_active_root",
-        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Other_owner_device_retains_zero_offset_and_unknown_unit",
-        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Archived_root_is_available_only_when_included_with_its_children",
-        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Foreign_and_missing_roots_have_identical_not_found_errors",
-        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Empty_owner_repository_guard_and_cancellation_execute_no_sql",
-        "BrewBotApp.Get.IntegrationTests.Queries.EquipmentProjectionReadTests.Default_detail_filters_all_three_archive_levels_before_materialization"
-      ]
-    },
-    "fixture.profile": {
-      "traitValue": "fixture.profile",
-      "description": "SELECT-only refusal of unselected fixture profiles on the current persistent store",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.ReadFixtureProfileReadTests.Unselected_profile_refuses_the_active_generation_using_only_reader_preflight",
-        "BrewBotApp.Get.IntegrationTests.Queries.ReadFixtureProfileReadTests.Resource_profile_and_predecessor_are_not_interchangeable_on_the_active_store",
-        "BrewBotApp.Get.IntegrationTests.Queries.ReadFixtureProfileReadTests.Session_detail_and_resource_profiles_are_not_interchangeable_on_the_active_store",
-        "BrewBotApp.Get.IntegrationTests.Queries.ReadFixtureProfileReadTests.Measurement_and_session_detail_profiles_are_not_interchangeable_on_the_active_store",
-        "BrewBotApp.Get.IntegrationTests.Queries.ReadFixtureProfileReadTests.Inventory_history_and_measurement_profiles_are_not_interchangeable_on_the_active_store",
-        "BrewBotApp.Get.IntegrationTests.Queries.ReadFixtureProfileReadTests.Actual_results_and_inventory_history_profiles_are_not_interchangeable_on_the_active_store"
-      ]
-    },
-    "plans.list": {
-      "traitValue": "plans.list",
-      "description": "Owned BrewPlan list, current revision summaries, literal search, statuses and paging",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanListReadTests.Owner_order_current_revision_and_archive_visibility_are_exact",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanListReadTests.Other_owner_and_empty_owner_remain_isolated",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanListReadTests.Name_search_is_literal_case_insensitive_and_root_only",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanListReadTests.Status_or_and_text_archive_filters_compose",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanListReadTests.Tied_time_paging_count_and_overflow_boundaries_are_exact",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanListReadTests.Invalid_auth_and_cancelled_inputs_execute_no_sql"
-      ]
-    },
-    "plans.resources": {
-      "traitValue": "plans.resources",
-      "description": "Owned plan revision equipment and water snapshots, linked treatment ingredients, and SELECT-only access guards",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Current_and_explicit_old_revision_have_exact_context_and_equipment_snapshots",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Sources_targets_and_predictions_preserve_saved_ions_partial_ranges_and_nulls",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Additions_preserve_the_exact_linked_ingredient_for_each_group_and_revision",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Frozen_current_and_unfrozen_old_resources_keep_archived_source_snapshots_and_known_zero",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Revision_with_no_resources_returns_known_empty_collections",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Archived_plan_visibility_and_other_owner_follow_the_trusted_context",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Missing_foreign_hidden_and_wrong_revision_selectors_are_the_same_not_found",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Invalid_auth_and_cancelled_calls_execute_no_sql"
-      ]
-    },
-    "plans.coverage": {
-      "traitValue": "plans.coverage",
-      "description": "Owned read-only brew plan stock coverage for Draft and Planned revisions",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanReservationReadTests.GetPlanCoverageAsync_reads_planned_and_draft_coverage_from_live_postgresql"
-      ]
-    },
-    "plans.adaptation": {
-      "traitValue": "plans.adaptation",
-      "description": "Owned read-only brew plan adaptation preview, scaling, stock pool check and cross-owner isolation",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanAdaptationReadTests.PreviewAdaptationAsync_scales_recipe_and_checks_stock_with_zero_mutations",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanAdaptationReadTests.PreviewAdaptationAsync_rejects_cross_owner_recipe_and_equipment_without_leaking_data"
-      ]
-    },
-    "plans.substitution": {
-      "traitValue": "plans.substitution",
-      "description": "Owned read-only brew plan ingredient substitution calculation and replacement package availability",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanAdaptationReadTests.CalculateIngredientSubstitutionAsync_scales_aa_against_owned_package_and_enforces_ownership"
-      ]
-    },
-    "sessions.list": {
-      "traitValue": "sessions.list",
-      "description": "Owned actual brew sessions, archive and status filters, stable pagination, and frozen plan references",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionListReadTests.Default_page_preserves_the_frozen_revision_and_stored_terminal_values",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionListReadTests.Session_archive_filter_is_independent_of_status_and_the_source_plan_archive",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionListReadTests.Multiple_statuses_compose_with_plan_and_archive_filters",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionListReadTests.Other_owner_and_nonmatching_plan_filters_yield_empty_pages",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionListReadTests.Paging_keeps_tied_start_time_order_and_the_filtered_total",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionListReadTests.Invalid_unauthenticated_and_cancelled_calls_execute_no_sql"
-      ]
-    },
-    "sessions.detail": {
-      "traitValue": "sessions.detail",
-      "description": "Owned actual brew session details, frozen plan reference, effective ingredient usage without voided rows, and actual steps",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionDetailReadTests.Session1_returns_frozen_plan_reference_effective_usages_without_void_and_ordered_steps",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionDetailReadTests.Sessions_with_unset_usage_or_no_children_return_empty_collections",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionDetailReadTests.Archived_session_is_hidden_by_default_and_visible_when_included",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionDetailReadTests.Cancelled_session_on_archived_plan_remains_visible_with_effective_usage_and_step",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionDetailReadTests.Unknown_and_foreign_sessions_return_not_found_in_one_select",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionDetailReadTests.Invalid_unauthenticated_owner_guard_and_cancelled_calls_execute_no_sql"
-      ]
-    },
-    "sessions.progress": {
-      "traitValue": "sessions.progress",
-      "description": "Owned read-only brew session progress, elapsed/remaining/overdue timings, active and upcoming step selection, and visibility",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionProgressReadTests.GetSessionProgressAsync_reads_live_postgresql_sessions_and_enforces_ownership_and_archival"
-      ]
-    },
-    "plans.detail": {
-      "traitValue": "plans.detail",
-      "description": "Owned current or explicitly selected historical BrewPlan revision snapshots and session reference",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanDetailReadTests.Current_and_explicit_old_revision_have_exact_separate_snapshots",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanDetailReadTests.Unknown_targets_and_known_zero_targets_are_distinct",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanDetailReadTests.Saved_ingredient_properties_and_declared_kind_are_not_replaced_from_stock",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanDetailReadTests.Ordered_flat_steps_preserve_links_units_and_null_vs_zero_timing",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanDetailReadTests.Old_revision_keeps_root_session_link_anchored_to_exact_frozen_revision",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanDetailReadTests.Session_status_and_archive_are_independent_of_root_status_and_archive",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanDetailReadTests.Schedule_precision_preserves_date_instant_and_saved_zone",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanDetailReadTests.Other_owner_unknown_properties_and_small_positive_amount_remain_unknown",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanDetailReadTests.Missing_foreign_archived_and_wrong_revision_selectors_are_indistinguishable",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanDetailReadTests.Invalid_ids_auth_owner_guard_and_cancellation_execute_no_sql"
-      ]
-    },
-    "measurements.list": {
-      "traitValue": "measurements.list",
-      "description": "Owned brew session measurement list, current revision snapshots, saved corrections, explicit selections, filters and paging",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementListReadTests.S2_default_list_returns_exact_order_precision_snapshots_corrections_and_explicit_roles",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementListReadTests.S2_inclusive_date_bounds_filter_observed_on_and_ignore_audit_timestamps",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementListReadTests.S2_kind_and_stage_filters_trim_normalize_and_omit_unset_headers",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementListReadTests.S2_paging_preserves_total_has_more_and_beyond_end_budget",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementListReadTests.Empty_archived_cancelled_and_foreign_sessions_enforce_visibility_and_zero_value",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementListReadTests.Invalid_unauthenticated_owner_guard_and_cancelled_list_calls_execute_no_sql"
-      ]
-    },
-    "measurements.detail": {
-      "traitValue": "measurements.detail",
-      "description": "Owned brew measurement detail, revision history, saved corrections, explicit selections, and void/unset/archive visibility",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementDetailReadTests.S2_M1_and_M2_details_preserve_revision_history_corrections_snapshots_and_selections",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementDetailReadTests.Cancelled_S5_M10_and_archived_S4_M9_visibility_and_zero_value",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementDetailReadTests.Void_M7_and_unset_M8_return_not_found_in_one_select",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementDetailReadTests.Wrong_actor_missing_ids_and_wrong_session_return_not_found_in_one_select",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementDetailReadTests.Invalid_unauthenticated_owner_guard_and_cancelled_detail_calls_execute_no_sql"
-      ]
-    },
-    "inventory.history": {
-      "traitValue": "inventory.history",
-      "description": "Owned inventory package movement history ordering, signed deltas, correction links, archive opt-in and paging",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageHistoryReadTests.OwnerAEmptyPackage_history_returns_four_signed_rows_in_created_desc_uuid_asc_order",
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageHistoryReadTests.OwnerAEmptyPackage_paging_splits_tied_rows_and_preserves_total_on_beyond_end",
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageHistoryReadTests.OwnerAPilsnerPackage1_without_history_returns_empty_success_page_in_two_selects",
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageHistoryReadTests.Archived_and_other_owner_packages_enforce_scope_and_explicit_opt_in",
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageHistoryReadTests.Pre_cancelled_invalid_and_unauthenticated_requests_execute_no_sql"
-      ]
-    },
-    "inventory.freshness": {
-      "traitValue": "inventory.freshness",
-      "description": "Owned inventory freshness alerts for expired, expiring-soon, open, and milled packages with owner isolation and paging",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryFreshnessReadTests.OwnerA_on_dec_1_returns_expired_open_and_expiring_soon_in_urgency_order_without_empty_archived_or_foreign",
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryFreshnessReadTests.OwnerA_on_nov_15_excludes_packages_beyond_30_day_window_and_marks_nov_30_as_expiring_soon",
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryFreshnessReadTests.Include_empty_include_archived_and_beyond_end_paging_enforce_scope_and_select_budget",
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryFreshnessReadTests.Pre_cancelled_invalid_and_unauthenticated_requests_execute_no_sql"
-      ]
-    },
-    "inventory.matching": {
-      "traitValue": "inventory.matching",
-      "description": "Owned inventory package matching, ranking, expired exclusion, AA recalculation, reservation checks, and hierarchy/tag substitutes",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryMatchingReadTests.Pilsner_matching_ranks_open_first_separates_expired_on_dec_1_and_tracks_active_reservations",
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryMatchingReadTests.Magnum_hop_recalculates_mass_for_recipe_aa_and_handles_missing_reference_aa",
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryMatchingReadTests.OwnerB_isolation_and_no_usable_stock_with_substitutes_disabled_enforce_scope",
-        "BrewBotApp.Get.IntegrationTests.Queries.InventoryMatchingReadTests.Unknown_canonical_returns_not_found_and_invalid_or_unauthenticated_calls_execute_no_sql"
-      ]
-    },
-    "actualresults.current": {
-      "traitValue": "actualresults.current",
-      "description": "Owned current actual brew result pointer resolution, boil snapshot, inputs, visibility, and SELECT-only guards",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewActualResultCurrentReadTests.OwnerC_MainSession_returns_CalcCurrentActualResult_despite_later_forecast_with_exact_metrics_boil_and_inputs",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewActualResultCurrentReadTests.OwnerC_EmptyHistory_Cancelled_and_Archived_sessions_follow_visibility_and_null_pointer_rules",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewActualResultCurrentReadTests.Foreign_owner_missing_session_and_invalid_inputs_execute_no_leaks_or_sql"
-      ]
-    },
-    "actualresults.history": {
-      "traitValue": "actualresults.history",
-      "description": "Owned actual brew result history ordering, tie-splitting pagination, scope filtering, and visibility",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewActualResultHistoryReadTests.OwnerC_MainSession_history_excludes_plan_and_forecast_orders_ties_and_pages_cleanly",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewActualResultHistoryReadTests.OwnerC_EmptyHistory_Cancelled_Archived_and_foreign_owner_history_visibility"
-      ]
-    },
-    "actualresults.details": {
-      "traitValue": "actualresults.details",
-      "description": "Owned actual brew result details by ID, historical boil bounds, raw vs corrected measurement inputs, legacy nulls, and scope isolation",
-      "methods": [
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewActualResultDetailsReadTests.OwnerC_MainSession_current_and_historical_changed_preserve_exact_snapshots_raw_vs_corrected_and_boil_bounds",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewActualResultDetailsReadTests.OwnerC_MainSession_legacy_unlabelled_preserves_null_role_correction_and_boil_with_missing_codes",
-        "BrewBotApp.Get.IntegrationTests.Queries.BrewActualResultDetailsReadTests.OwnerC_Cancelled_Archived_wrong_session_scope_and_foreign_owner_return_exact_results_or_not_found"
-      ]
-    }
-  }
+    "version":  1,
+    "scenarios":  {
+                      "inventory.summary":  {
+                                                "traitValue":  "inventory.summary",
+                                                "description":  "Common grouping and summary queries",
+                                                "methods":  [
+                                                                "BrewBotApp.Get.IntegrationTests.Queries.InventoryBalanceReadTests.Summary_balances_are_isolated_to_trusted_owner",
+                                                                "BrewBotApp.Get.IntegrationTests.Queries.InventoryBalanceReadTests.Summary_balances_include_empty_packages_when_requested"
+                                                            ]
+                                            },
+                      "inventory.detailed":  {
+                                                 "traitValue":  "inventory.detailed",
+                                                 "description":  "Detailed stock, selections, ordering and paging",
+                                                 "methods":  [
+                                                                 "BrewBotApp.Get.IntegrationTests.Queries.InventoryBalanceReadTests.Detailed_balances_are_isolated_to_trusted_owner",
+                                                                 "BrewBotApp.Get.IntegrationTests.Queries.InventoryBalanceReadTests.Detailed_balances_return_package_id_for_unmapped_stock",
+                                                                 "BrewBotApp.Get.IntegrationTests.Queries.InventoryBalanceReadTests.Detailed_balances_separate_stored_kind_mismatch",
+                                                                 "BrewBotApp.Get.IntegrationTests.Queries.InventoryBalanceReadTests.Detailed_balances_support_pagination_and_beyond_end"
+                                                             ]
+                                             },
+                      "inventory.packages":  {
+                                                 "traitValue":  "inventory.packages",
+                                                 "description":  "Package list/card, filters and scoped resolution",
+                                                 "methods":  [
+                                                                 "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Alias_resolution_flows_into_owner_scoped_inventory_selection",
+                                                                 "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageReadTests.Package_card_is_scoped_to_the_trusted_owner",
+                                                                 "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageReadTests.Package_card_returns_correct_details_for_owned_package",
+                                                                 "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageReadTests.Package_list_filters_archived_and_overlapping_selections",
+                                                                 "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageReadTests.Package_list_filters_by_canonical_ingredient",
+                                                                 "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageReadTests.Package_list_separates_stored_kind_mismatch",
+                                                                 "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageReadTests.Package_list_supports_paging"
+                                                             ]
+                                             },
+                      "inventory.reservations":  {
+                                                     "traitValue":  "inventory.reservations",
+                                                     "description":  "Reservation list/card and ownership/status filters",
+                                                     "methods":  [
+                                                                     "BrewBotApp.Get.IntegrationTests.Queries.InventoryReservationReadTests.Reservation_list_filters_by_canonical_ingredient",
+                                                                     "BrewBotApp.Get.IntegrationTests.Queries.InventoryReservationReadTests.Reservation_list_filters_by_inventory_item",
+                                                                     "BrewBotApp.Get.IntegrationTests.Queries.InventoryReservationReadTests.Reservation_list_is_scoped_to_trusted_owner",
+                                                                     "BrewBotApp.Get.IntegrationTests.Queries.InventoryReservationReadTests.Reservation_list_supports_paging",
+                                                                     "BrewBotApp.Get.IntegrationTests.Queries.InventoryReservationReadTests.Reservation_list_uses_planned_kind_when_canonical_identity_is_null"
+                                                                 ]
+                                                 },
+                      "canonical.search":  {
+                                               "traitValue":  "canonical.search",
+                                               "description":  "Canonical exact name/alias lookup and resolved-ID inventory flow",
+                                               "methods":  [
+                                                               "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Alias_resolution_flows_into_owner_scoped_inventory_selection",
+                                                               "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Search_by_alias_finds_unique_ingredient",
+                                                               "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Search_by_exact_canonical_name_finds_unique_ingredient",
+                                                               "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Search_filters_inactive_ingredients_unless_explicitly_included",
+                                                               "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Search_handles_punctuation_and_sql_injection_literals",
+                                                               "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Search_preserves_ambiguity_and_parent_context_with_limited_pages",
+                                                               "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Search_supports_pagination",
+                                                               "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Search_with_real_ambiguous_alias_detects_ambiguity",
+                                                               "BrewBotApp.Get.IntegrationTests.Queries.CanonicalSearchReadTests.Search_with_shared_alias_detects_ambiguity"
+                                                           ]
+                                           },
+                      "recipes.list":  {
+                                           "traitValue":  "recipes.list",
+                                           "description":  "Owner recipe listing, paging, search and target projections",
+                                           "methods":  [
+                                                           "BrewBotApp.Get.IntegrationTests.Queries.RecipeListReadTests.Archived_inclusion_and_exclusion_filters_correctly",
+                                                           "BrewBotApp.Get.IntegrationTests.Queries.RecipeListReadTests.Owner_can_list_bohemian_recipe_with_summary_and_targets",
+                                                           "BrewBotApp.Get.IntegrationTests.Queries.RecipeListReadTests.OwnerB_list_success_and_owner_isolation",
+                                                           "BrewBotApp.Get.IntegrationTests.Queries.RecipeListReadTests.Search_filters_distinguish_case_insensitive_and_sql_like_literals",
+                                                           "BrewBotApp.Get.IntegrationTests.Queries.RecipeListReadTests.Tied_time_paging_and_beyond_end_enforce_exact_boundaries",
+                                                           "BrewBotApp.Get.IntegrationTests.Queries.RecipeListReadTests.Unfiltered_list_with_corrupt_recipe_returns_invalid_data"
+                                                       ]
+                                       },
+                      "recipes.detail":  {
+                                             "traitValue":  "recipes.detail",
+                                             "description":  "Owner recipe version details, ingredients, steps, and candidate/corrupt pointer handling",
+                                             "methods":  [
+                                                             "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Accepted_version_of_another_ownera_recipe_returns_not_found",
+                                                             "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Archived_recipe_requires_include_archived_flag",
+                                                             "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Candidate_only_version_returns_not_found",
+                                                             "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Corrupted_current_pointer_returns_invalid_data_even_with_explicit_version",
+                                                             "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Explicit_current_version_selector_matches_default_current",
+                                                             "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Foreign_owner_returns_not_found",
+                                                             "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Missing_nonempty_version_id_on_existing_recipe_returns_not_found",
+                                                             "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Missing_recipe_id_returns_not_found",
+                                                             "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Nullable_unknown_targets_and_style_are_preserved",
+                                                             "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Owner_can_read_current_accepted_version_detail_with_ingredients_and_steps",
+                                                             "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Owner_can_read_explicit_older_accepted_version",
+                                                             "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.OwnerB_magnum_null_recipe_alpha_acid_is_not_filled_from_stock",
+                                                             "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Proposed_recipe_returns_not_found",
+                                                             "BrewBotApp.Get.IntegrationTests.Queries.RecipeDetailReadTests.Wrong_recipe_version_id_returns_not_found"
+                                                         ]
+                                         },
+                      "equipment.list":  {
+                                             "traitValue":  "equipment.list",
+                                             "description":  "Owner equipment list/detail, archive, exact saved values and SELECT budgets",
+                                             "methods":  [
+                                                             "BrewBotApp.Get.IntegrationTests.Queries.EquipmentListReadTests.Filters_combine_with_and_and_archive_inclusion",
+                                                             "BrewBotApp.Get.IntegrationTests.Queries.EquipmentListReadTests.Kind_filters_use_canonical_spelling_and_exact_groups",
+                                                             "BrewBotApp.Get.IntegrationTests.Queries.EquipmentListReadTests.Name_search_is_case_insensitive_literal_and_does_not_search_notes",
+                                                             "BrewBotApp.Get.IntegrationTests.Queries.EquipmentListReadTests.Other_owner_same_name_is_isolated_and_empty_owner_has_empty_page",
+                                                             "BrewBotApp.Get.IntegrationTests.Queries.EquipmentListReadTests.Owner_list_has_exact_visibility_and_stable_order",
+                                                             "BrewBotApp.Get.IntegrationTests.Queries.EquipmentListReadTests.Paging_preserves_count_tie_order_and_overflow_safe_has_more",
+                                                             "BrewBotApp.Get.IntegrationTests.Queries.EquipmentListReadTests.Summary_preserves_saved_precise_capacities_and_unknowns",
+                                                             "BrewBotApp.Get.IntegrationTests.Queries.EquipmentListReadTests.Technical_status_is_independent_of_archive"
+                                                         ]
+                                         },
+                      "equipment.detail":  {
+                                               "traitValue":  "equipment.detail",
+                                               "description":  "Owner equipment list/detail, archive, exact saved values and SELECT budgets",
+                                               "methods":  [
+                                                               "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Active_refractometer_preserves_raw_saved_calibration",
+                                                               "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Archived_device_is_optional_without_hiding_active_root",
+                                                               "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Archived_root_is_available_only_when_included_with_its_children",
+                                                               "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Empty_owner_repository_guard_and_cancellation_execute_no_sql",
+                                                               "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Foreign_and_missing_roots_have_identical_not_found_errors",
+                                                               "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Kettle_detail_preserves_fields_and_orders_visible_power_rows",
+                                                               "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Other_owner_device_retains_zero_offset_and_unknown_unit",
+                                                               "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Stored_zero_and_fault_note_are_not_replaced_by_defaults",
+                                                               "BrewBotApp.Get.IntegrationTests.Queries.EquipmentDetailReadTests.Unknown_kettle_has_null_optionals_and_empty_children",
+                                                               "BrewBotApp.Get.IntegrationTests.Queries.EquipmentProjectionReadTests.Default_detail_filters_all_three_archive_levels_before_materialization"
+                                                           ]
+                                           },
+                      "fixture.profile":  {
+                                              "traitValue":  "fixture.profile",
+                                              "description":  "SELECT-only refusal of unselected fixture profiles on the current persistent store",
+                                              "methods":  [
+                                                              "BrewBotApp.Get.IntegrationTests.Queries.ReadFixtureProfileReadTests.Actual_results_and_inventory_history_profiles_are_not_interchangeable_on_the_active_store",
+                                                              "BrewBotApp.Get.IntegrationTests.Queries.ReadFixtureProfileReadTests.Inventory_history_and_measurement_profiles_are_not_interchangeable_on_the_active_store",
+                                                              "BrewBotApp.Get.IntegrationTests.Queries.ReadFixtureProfileReadTests.Measurement_and_session_detail_profiles_are_not_interchangeable_on_the_active_store",
+                                                              "BrewBotApp.Get.IntegrationTests.Queries.ReadFixtureProfileReadTests.Resource_profile_and_predecessor_are_not_interchangeable_on_the_active_store",
+                                                              "BrewBotApp.Get.IntegrationTests.Queries.ReadFixtureProfileReadTests.Session_detail_and_resource_profiles_are_not_interchangeable_on_the_active_store",
+                                                              "BrewBotApp.Get.IntegrationTests.Queries.ReadFixtureProfileReadTests.Unselected_profile_refuses_the_active_generation_using_only_reader_preflight"
+                                                          ]
+                                          },
+                      "plans.list":  {
+                                         "traitValue":  "plans.list",
+                                         "description":  "Owned BrewPlan list, current revision summaries, literal search, statuses and paging",
+                                         "methods":  [
+                                                         "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanListReadTests.Invalid_auth_and_cancelled_inputs_execute_no_sql",
+                                                         "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanListReadTests.Name_search_is_literal_case_insensitive_and_root_only",
+                                                         "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanListReadTests.Other_owner_and_empty_owner_remain_isolated",
+                                                         "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanListReadTests.Owner_order_current_revision_and_archive_visibility_are_exact",
+                                                         "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanListReadTests.Status_or_and_text_archive_filters_compose",
+                                                         "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanListReadTests.Tied_time_paging_count_and_overflow_boundaries_are_exact"
+                                                     ]
+                                     },
+                      "plans.resources":  {
+                                              "traitValue":  "plans.resources",
+                                              "description":  "Owned plan revision equipment and water snapshots, linked treatment ingredients, and SELECT-only access guards",
+                                              "methods":  [
+                                                              "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Additions_preserve_the_exact_linked_ingredient_for_each_group_and_revision",
+                                                              "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Archived_plan_visibility_and_other_owner_follow_the_trusted_context",
+                                                              "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Current_and_explicit_old_revision_have_exact_context_and_equipment_snapshots",
+                                                              "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Frozen_current_and_unfrozen_old_resources_keep_archived_source_snapshots_and_known_zero",
+                                                              "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Invalid_auth_and_cancelled_calls_execute_no_sql",
+                                                              "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Missing_foreign_hidden_and_wrong_revision_selectors_are_the_same_not_found",
+                                                              "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Revision_with_no_resources_returns_known_empty_collections",
+                                                              "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanResourcesReadTests.Sources_targets_and_predictions_preserve_saved_ions_partial_ranges_and_nulls"
+                                                          ]
+                                          },
+                      "plans.coverage":  {
+                                             "traitValue":  "plans.coverage",
+                                             "description":  "Owned read-only brew plan stock coverage for Draft and Planned revisions",
+                                             "methods":  [
+                                                             "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanReservationReadTests.GetPlanCoverageAsync_reads_planned_and_draft_coverage_from_live_postgresql"
+                                                         ]
+                                         },
+                      "plans.adaptation":  {
+                                               "traitValue":  "plans.adaptation",
+                                               "description":  "Owned read-only brew plan adaptation preview, scaling, stock pool check and cross-owner isolation",
+                                               "methods":  [
+                                                               "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanAdaptationReadTests.PreviewAdaptationAsync_rejects_cross_owner_recipe_and_equipment_without_leaking_data",
+                                                               "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanAdaptationReadTests.PreviewAdaptationAsync_scales_recipe_and_checks_stock_with_zero_mutations"
+                                                           ]
+                                           },
+                      "plans.substitution":  {
+                                                 "traitValue":  "plans.substitution",
+                                                 "description":  "Owned read-only brew plan ingredient substitution calculation and replacement package availability",
+                                                 "methods":  [
+                                                                 "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanAdaptationReadTests.CalculateIngredientSubstitutionAsync_scales_aa_against_owned_package_and_enforces_ownership"
+                                                             ]
+                                             },
+                      "sessions.list":  {
+                                            "traitValue":  "sessions.list",
+                                            "description":  "Owned actual brew sessions, archive and status filters, stable pagination, and frozen plan references",
+                                            "methods":  [
+                                                            "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionListReadTests.Default_page_preserves_the_frozen_revision_and_stored_terminal_values",
+                                                            "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionListReadTests.Invalid_unauthenticated_and_cancelled_calls_execute_no_sql",
+                                                            "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionListReadTests.Multiple_statuses_compose_with_plan_and_archive_filters",
+                                                            "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionListReadTests.Other_owner_and_nonmatching_plan_filters_yield_empty_pages",
+                                                            "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionListReadTests.Paging_keeps_tied_start_time_order_and_the_filtered_total",
+                                                            "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionListReadTests.Session_archive_filter_is_independent_of_status_and_the_source_plan_archive"
+                                                        ]
+                                        },
+                      "sessions.detail":  {
+                                              "traitValue":  "sessions.detail",
+                                              "description":  "Owned actual brew session details, frozen plan reference, effective ingredient usage without voided rows, and actual steps",
+                                              "methods":  [
+                                                              "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionDetailReadTests.Archived_session_is_hidden_by_default_and_visible_when_included",
+                                                              "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionDetailReadTests.Cancelled_session_on_archived_plan_remains_visible_with_effective_usage_and_step",
+                                                              "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionDetailReadTests.Invalid_unauthenticated_owner_guard_and_cancelled_calls_execute_no_sql",
+                                                              "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionDetailReadTests.Session1_returns_frozen_plan_reference_effective_usages_without_void_and_ordered_steps",
+                                                              "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionDetailReadTests.Sessions_with_unset_usage_or_no_children_return_empty_collections",
+                                                              "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionDetailReadTests.Unknown_and_foreign_sessions_return_not_found_in_one_select"
+                                                          ]
+                                          },
+                      "sessions.progress":  {
+                                                "traitValue":  "sessions.progress",
+                                                "description":  "Owned read-only brew session progress, elapsed/remaining/overdue timings, active and upcoming step selection, and visibility",
+                                                "methods":  [
+                                                                "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionProgressReadTests.GetSessionProgressAsync_reads_live_postgresql_sessions_and_enforces_ownership_and_archival"
+                                                            ]
+                                            },
+                      "plans.detail":  {
+                                           "traitValue":  "plans.detail",
+                                           "description":  "Owned current or explicitly selected historical BrewPlan revision snapshots and session reference",
+                                           "methods":  [
+                                                           "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanDetailReadTests.Current_and_explicit_old_revision_have_exact_separate_snapshots",
+                                                           "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanDetailReadTests.Invalid_ids_auth_owner_guard_and_cancellation_execute_no_sql",
+                                                           "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanDetailReadTests.Missing_foreign_archived_and_wrong_revision_selectors_are_indistinguishable",
+                                                           "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanDetailReadTests.Old_revision_keeps_root_session_link_anchored_to_exact_frozen_revision",
+                                                           "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanDetailReadTests.Ordered_flat_steps_preserve_links_units_and_null_vs_zero_timing",
+                                                           "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanDetailReadTests.Other_owner_unknown_properties_and_small_positive_amount_remain_unknown",
+                                                           "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanDetailReadTests.Saved_ingredient_properties_and_declared_kind_are_not_replaced_from_stock",
+                                                           "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanDetailReadTests.Schedule_precision_preserves_date_instant_and_saved_zone",
+                                                           "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanDetailReadTests.Session_status_and_archive_are_independent_of_root_status_and_archive",
+                                                           "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanDetailReadTests.Unknown_targets_and_known_zero_targets_are_distinct"
+                                                       ]
+                                       },
+                      "measurements.list":  {
+                                                "traitValue":  "measurements.list",
+                                                "description":  "Owned brew session measurement list, current revision snapshots, saved corrections, explicit selections, filters and paging",
+                                                "methods":  [
+                                                                "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementListReadTests.Empty_archived_cancelled_and_foreign_sessions_enforce_visibility_and_zero_value",
+                                                                "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementListReadTests.Invalid_unauthenticated_owner_guard_and_cancelled_list_calls_execute_no_sql",
+                                                                "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementListReadTests.S2_default_list_returns_exact_order_precision_snapshots_corrections_and_explicit_roles",
+                                                                "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementListReadTests.S2_inclusive_date_bounds_filter_observed_on_and_ignore_audit_timestamps",
+                                                                "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementListReadTests.S2_kind_and_stage_filters_trim_normalize_and_omit_unset_headers",
+                                                                "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementListReadTests.S2_paging_preserves_total_has_more_and_beyond_end_budget"
+                                                            ]
+                                            },
+                      "measurements.detail":  {
+                                                  "traitValue":  "measurements.detail",
+                                                  "description":  "Owned brew measurement detail, revision history, saved corrections, explicit selections, and void/unset/archive visibility",
+                                                  "methods":  [
+                                                                  "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementDetailReadTests.Cancelled_S5_M10_and_archived_S4_M9_visibility_and_zero_value",
+                                                                  "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementDetailReadTests.Invalid_unauthenticated_owner_guard_and_cancelled_detail_calls_execute_no_sql",
+                                                                  "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementDetailReadTests.S2_M1_and_M2_details_preserve_revision_history_corrections_snapshots_and_selections",
+                                                                  "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementDetailReadTests.Void_M7_and_unset_M8_return_not_found_in_one_select",
+                                                                  "BrewBotApp.Get.IntegrationTests.Queries.BrewMeasurementDetailReadTests.Wrong_actor_missing_ids_and_wrong_session_return_not_found_in_one_select"
+                                                              ]
+                                              },
+                      "inventory.history":  {
+                                                "traitValue":  "inventory.history",
+                                                "description":  "Owned inventory package movement history ordering, signed deltas, correction links, archive opt-in and paging",
+                                                "methods":  [
+                                                                "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageHistoryReadTests.Archived_and_other_owner_packages_enforce_scope_and_explicit_opt_in",
+                                                                "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageHistoryReadTests.OwnerAEmptyPackage_history_returns_four_signed_rows_in_created_desc_uuid_asc_order",
+                                                                "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageHistoryReadTests.OwnerAEmptyPackage_paging_splits_tied_rows_and_preserves_total_on_beyond_end",
+                                                                "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageHistoryReadTests.OwnerAPilsnerPackage1_without_history_returns_empty_success_page_in_two_selects",
+                                                                "BrewBotApp.Get.IntegrationTests.Queries.InventoryPackageHistoryReadTests.Pre_cancelled_invalid_and_unauthenticated_requests_execute_no_sql"
+                                                            ]
+                                            },
+                      "inventory.freshness":  {
+                                                  "traitValue":  "inventory.freshness",
+                                                  "description":  "Owned inventory freshness alerts for expired, expiring-soon, open, and milled packages with owner isolation and paging",
+                                                  "methods":  [
+                                                                  "BrewBotApp.Get.IntegrationTests.Queries.InventoryFreshnessReadTests.Include_empty_include_archived_and_beyond_end_paging_enforce_scope_and_select_budget",
+                                                                  "BrewBotApp.Get.IntegrationTests.Queries.InventoryFreshnessReadTests.OwnerA_on_dec_1_returns_expired_open_and_expiring_soon_in_urgency_order_without_empty_archived_or_foreign",
+                                                                  "BrewBotApp.Get.IntegrationTests.Queries.InventoryFreshnessReadTests.OwnerA_on_nov_15_excludes_packages_beyond_30_day_window_and_marks_nov_30_as_expiring_soon",
+                                                                  "BrewBotApp.Get.IntegrationTests.Queries.InventoryFreshnessReadTests.Pre_cancelled_invalid_and_unauthenticated_requests_execute_no_sql"
+                                                              ]
+                                              },
+                      "inventory.matching":  {
+                                                 "traitValue":  "inventory.matching",
+                                                 "description":  "Owned inventory package matching, ranking, expired exclusion, AA recalculation, reservation checks, and hierarchy/tag substitutes",
+                                                 "methods":  [
+                                                                 "BrewBotApp.Get.IntegrationTests.Queries.InventoryMatchingReadTests.Magnum_hop_recalculates_mass_for_recipe_aa_and_handles_missing_reference_aa",
+                                                                 "BrewBotApp.Get.IntegrationTests.Queries.InventoryMatchingReadTests.OwnerB_isolation_and_no_usable_stock_with_substitutes_disabled_enforce_scope",
+                                                                 "BrewBotApp.Get.IntegrationTests.Queries.InventoryMatchingReadTests.Pilsner_matching_ranks_open_first_separates_expired_on_dec_1_and_tracks_active_reservations",
+                                                                 "BrewBotApp.Get.IntegrationTests.Queries.InventoryMatchingReadTests.Unknown_canonical_returns_not_found_and_invalid_or_unauthenticated_calls_execute_no_sql"
+                                                             ]
+                                             },
+                      "actualresults.current":  {
+                                                    "traitValue":  "actualresults.current",
+                                                    "description":  "Owned current actual brew result pointer resolution, boil snapshot, inputs, visibility, and SELECT-only guards",
+                                                    "methods":  [
+                                                                    "BrewBotApp.Get.IntegrationTests.Queries.BrewActualResultCurrentReadTests.Foreign_owner_missing_session_and_invalid_inputs_execute_no_leaks_or_sql",
+                                                                    "BrewBotApp.Get.IntegrationTests.Queries.BrewActualResultCurrentReadTests.OwnerC_EmptyHistory_Cancelled_and_Archived_sessions_follow_visibility_and_null_pointer_rules",
+                                                                    "BrewBotApp.Get.IntegrationTests.Queries.BrewActualResultCurrentReadTests.OwnerC_MainSession_returns_CalcCurrentActualResult_despite_later_forecast_with_exact_metrics_boil_and_inputs"
+                                                                ]
+                                                },
+                      "actualresults.history":  {
+                                                    "traitValue":  "actualresults.history",
+                                                    "description":  "Owned actual brew result history ordering, tie-splitting pagination, scope filtering, and visibility",
+                                                    "methods":  [
+                                                                    "BrewBotApp.Get.IntegrationTests.Queries.BrewActualResultHistoryReadTests.OwnerC_EmptyHistory_Cancelled_Archived_and_foreign_owner_history_visibility",
+                                                                    "BrewBotApp.Get.IntegrationTests.Queries.BrewActualResultHistoryReadTests.OwnerC_MainSession_history_excludes_plan_and_forecast_orders_ties_and_pages_cleanly"
+                                                                ]
+                                                },
+                      "actualresults.details":  {
+                                                    "traitValue":  "actualresults.details",
+                                                    "description":  "Owned actual brew result details by ID, historical boil bounds, raw vs corrected measurement inputs, legacy nulls, and scope isolation",
+                                                    "methods":  [
+                                                                    "BrewBotApp.Get.IntegrationTests.Queries.BrewActualResultDetailsReadTests.OwnerC_Cancelled_Archived_wrong_session_scope_and_foreign_owner_return_exact_results_or_not_found",
+                                                                    "BrewBotApp.Get.IntegrationTests.Queries.BrewActualResultDetailsReadTests.OwnerC_MainSession_current_and_historical_changed_preserve_exact_snapshots_raw_vs_corrected_and_boil_bounds",
+                                                                    "BrewBotApp.Get.IntegrationTests.Queries.BrewActualResultDetailsReadTests.OwnerC_MainSession_legacy_unlabelled_preserves_null_role_correction_and_boil_with_missing_codes"
+                                                                ]
+                                                },
+                      "beer_style.detail":  {
+                                                "traitValue":  "beer_style.detail",
+                                                "description":  "Beer style detail lookup, active visibility, and single-SELECT budget",
+                                                "methods":  [
+                                                                "BrewBotApp.Get.IntegrationTests.Queries.BeerStyleReadTests.Detail_enforces_active_visibility_and_single_select_budget"
+                                                            ]
+                                            },
+                      "beer_style.search":  {
+                                                "traitValue":  "beer_style.search",
+                                                "description":  "Beer style search by standard code, text, inactive flag, and escaped wildcards",
+                                                "methods":  [
+                                                                "BrewBotApp.Get.IntegrationTests.Queries.BeerStyleReadTests.Search_filters_by_standard_code_text_inactive_and_escaped_wildcards"
+                                                            ]
+                                            },
+                      "canonical.browse":  {
+                                               "traitValue":  "canonical.browse",
+                                               "description":  "Canonical ingredient catalog browsing by parent, kind, inactive flag, and escaped text",
+                                               "methods":  [
+                                                               "BrewBotApp.Get.IntegrationTests.Queries.CanonicalIngredientCatalogReadTests.Browse_filters_by_parent_kind_inactive_and_escaped_text_within_select_budget"
+                                                           ]
+                                           },
+                      "canonical.detail":  {
+                                               "traitValue":  "canonical.detail",
+                                               "description":  "Canonical ingredient detail with hierarchy, inactive ancestor preservation, and active visibility",
+                                               "methods":  [
+                                                               "BrewBotApp.Get.IntegrationTests.Queries.CanonicalIngredientCatalogReadTests.Detail_returns_hierarchy_preserves_inactive_ancestor_and_enforces_active_visibility"
+                                                           ]
+                                           },
+                      "measurement_device.detail":  {
+                                                        "traitValue":  "measurement_device.detail",
+                                                        "description":  "Owned measurement device detail, archive visibility, and single-SELECT budget",
+                                                        "methods":  [
+                                                                        "BrewBotApp.Get.IntegrationTests.Queries.MeasurementDeviceReadTests.Owner_detail_enforces_ownership_archive_visibility_and_single_select_budget"
+                                                                    ]
+                                                    },
+                      "measurement_device.list":  {
+                                                      "traitValue":  "measurement_device.list",
+                                                      "description":  "Owned measurement device list, archive/text filters, partial offset projection, and paging",
+                                                      "methods":  [
+                                                                      "BrewBotApp.Get.IntegrationTests.Queries.MeasurementDeviceReadTests.OwnerA_list_filters_archived_devices_by_default_and_includes_when_requested",
+                                                                      "BrewBotApp.Get.IntegrationTests.Queries.MeasurementDeviceReadTests.OwnerA_list_filters_by_text_on_name_and_notes_with_escaped_wildcards",
+                                                                      "BrewBotApp.Get.IntegrationTests.Queries.MeasurementDeviceReadTests.OwnerB_list_projects_stored_partial_offset_faithfully_and_handles_filters_and_paging"
+                                                                  ]
+                                                  },
+                      "plans.reservations":  {
+                                                 "traitValue":  "plans.reservations",
+                                                 "description":  "Owned read-only brew plan reservations and ownership enforcement",
+                                                 "methods":  [
+                                                                 "BrewBotApp.Get.IntegrationTests.Queries.BrewPlanReservationReadTests.GetPlanReservationsAsync_reads_plan_reservations_and_enforces_ownership"
+                                                             ]
+                                             },
+                      "recipes.preview":  {
+                                              "traitValue":  "recipes.preview",
+                                              "description":  "Owned read-only recipe preview and calculation against persistent catalog with zero mutations",
+                                              "methods":  [
+                                                              "BrewBotApp.Get.IntegrationTests.Queries.RecipePreviewReadTests.Owner_can_preview_and_calculate_recipe_with_persistent_catalog_and_zero_mutations"
+                                                          ]
+                                          },
+                      "sessions.forecast":  {
+                                                "traitValue":  "sessions.forecast",
+                                                "description":  "Owned read-only brew session actual composition forecast with ownership and archive enforcement",
+                                                "methods":  [
+                                                                "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionAnalysisReadTests.ForecastActualCompositionAsync_reads_live_postgresql_session_and_enforces_ownership_and_archival"
+                                                            ]
+                                            },
+                      "sessions.forecast.analysis":  {
+                                                         "traitValue":  "sessions.forecast.analysis",
+                                                         "description":  "Owned brew session forecast provenance, preboil gravity selection, late mapped usage, and isolation",
+                                                         "methods":  [
+                                                                         "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionAnalysisReadTests.Forecast_source_selects_owner_c_preboil_gravity_and_computes_selected_measurement_provenance",
+                                                                         "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionAnalysisReadTests.Forecast_uses_latest_reference_for_late_mapped_usage_preserves_zero_color_and_enforces_isolation"
+                                                                     ]
+                                                     },
+                      "sessions.timeline":  {
+                                                "traitValue":  "sessions.timeline",
+                                                "description":  "Owned brew session timeline with typed correction and legacy null metadata on session-analysis profile",
+                                                "methods":  [
+                                                                "BrewBotApp.Get.IntegrationTests.Queries.BrewSessionAnalysisReadTests.ListSessionTimelineAsync_reads_typed_correction_and_legacy_null_metadata_on_session_analysis_profile"
+                                                            ]
+                                            },
+                      "water_calculation.mash_ph":  {
+                                                        "traitValue":  "water_calculation.mash_ph",
+                                                        "description":  "Owned read-only mash pH calculation from plan water snapshot with ownership enforcement",
+                                                        "methods":  [
+                                                                        "BrewBotApp.Get.IntegrationTests.Queries.WaterCalculationReadTests.Owner_mash_ph_loads_plan_water_snapshot_and_enforces_ownership"
+                                                                    ]
+                                                    },
+                      "water_calculation.salts":  {
+                                                      "traitValue":  "water_calculation.salts",
+                                                      "description":  "Owned read-only water salt calculation using profile and inventory reads without mutations",
+                                                      "methods":  [
+                                                                      "BrewBotApp.Get.IntegrationTests.Queries.WaterCalculationReadTests.Owner_salt_calculation_executes_with_profile_and_inventory_reads_without_mutations"
+                                                                  ]
+                                                  },
+                      "water_calculation.style_compare":  {
+                                                              "traitValue":  "water_calculation.style_compare",
+                                                              "description":  "Owned read-only water profile vs beer style comparison without mutations",
+                                                              "methods":  [
+                                                                              "BrewBotApp.Get.IntegrationTests.Queries.WaterCalculationReadTests.Owner_style_compare_reads_profile_and_style_without_mutations"
+                                                                          ]
+                                                          },
+                      "water_calculation.volumes":  {
+                                                        "traitValue":  "water_calculation.volumes",
+                                                        "description":  "Owned read-only water volume calculation from plan and equipment snapshots with ownership enforcement",
+                                                        "methods":  [
+                                                                        "BrewBotApp.Get.IntegrationTests.Queries.WaterCalculationReadTests.Owner_volumes_loads_plan_and_equipment_without_mutations_and_enforces_ownership"
+                                                                    ]
+                                                    },
+                      "water_profile.detail":  {
+                                                   "traitValue":  "water_profile.detail",
+                                                   "description":  "Owned water profile detail, archive visibility, and single-SELECT budget",
+                                                   "methods":  [
+                                                                   "BrewBotApp.Get.IntegrationTests.Queries.WaterProfileReadTests.Owner_detail_enforces_ownership_archive_visibility_and_single_select_budget"
+                                                               ]
+                                               },
+                      "water_profile.list":  {
+                                                 "traitValue":  "water_profile.list",
+                                                 "description":  "Owned water profile list, archive/isolation/wildcard filters, and paging",
+                                                 "methods":  [
+                                                                 "BrewBotApp.Get.IntegrationTests.Queries.WaterProfileReadTests.Owner_list_filters_archived_enforces_isolation_wildcards_and_paging"
+                                                             ]
+                                             }
+                  }
 }

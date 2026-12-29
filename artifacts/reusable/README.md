@@ -72,19 +72,57 @@ powershell -File artifacts/reusable/verify-get-queries.ps1
 - `-ReadEnvFile` (alias: `-EnvFile`): Path to read test environment file (defaults to `BREWBOT_TEST_READ_ENV_FILE` / `.env.get-tests.local`).
 - `-Configuration`: Build configuration (`Release` by default).
 - `-NoBuild`: Skips building before executing tests.
+- `-CatalogPath`: Optional override path to a scenario catalog JSON file (defaults to `artifacts/reusable/get-test-scenarios.json`; used by offline guards with scratch copies).
 
 ### Supported scenario IDs (`artifacts/reusable/get-test-scenarios.json`)
+All 44 scenario IDs use letter-led dot-separated segments allowing internal underscores (for example, `beer_style.search`, `water_calculation.mash_ph`, `sessions.forecast.analysis`).
+
 | Scenario ID | Trait value | Description |
 | --- | --- | --- |
-| `inventory.summary` | `inventory.summary` | Common grouping, root balances, and summary queries |
-| `inventory.detailed` | `inventory.detailed` | Detailed stock, selections, ordering, and paging |
-| `inventory.packages` | `inventory.packages` | Package card, package list, filters, and owner scoping |
-| `inventory.reservations` | `inventory.reservations` | Reservation card, reservation list, status filters, and owner scoping |
-| `canonical.search` | `canonical.search` | Canonical exact name, alias lookup, disambiguation, and SQL literal handling |
-| `recipes.list` | `recipes.list` | Owner recipe listing, paging, search and target projections |
-| `recipes.detail` | `recipes.detail` | Owner recipe version details, ingredients, steps, and candidate/corrupt pointer handling |
-| `equipment.list` | `equipment.list` | Owner equipment list, pagination, filters, status and capacity projections |
+| `actualresults.current` | `actualresults.current` | Owned current actual brew result pointer resolution, boil snapshot, inputs, visibility, and SELECT-only guards |
+| `actualresults.details` | `actualresults.details` | Owned actual brew result details by ID, historical boil bounds, raw vs corrected measurement inputs, legacy nulls, and scope isolation |
+| `actualresults.history` | `actualresults.history` | Owned actual brew result history ordering, tie-splitting pagination, scope filtering, and visibility |
+| `beer_style.detail` | `beer_style.detail` | Beer style detail lookup, active visibility, and single-SELECT budget |
+| `beer_style.search` | `beer_style.search` | Beer style search by standard code, text, inactive flag, and escaped wildcards |
+| `canonical.browse` | `canonical.browse` | Canonical ingredient catalog browsing by parent, kind, inactive flag, and escaped text |
+| `canonical.detail` | `canonical.detail` | Canonical ingredient detail with hierarchy, inactive ancestor preservation, and active visibility |
+| `canonical.search` | `canonical.search` | Canonical exact name/alias lookup and resolved-ID inventory flow |
 | `equipment.detail` | `equipment.detail` | Owner equipment details, physical power rows and optional measurement device |
+| `equipment.list` | `equipment.list` | Owner equipment list, pagination, filters, status and capacity projections |
+| `fixture.profile` | `fixture.profile` | SELECT-only refusal of unselected fixture profiles on the current persistent store |
+| `inventory.detailed` | `inventory.detailed` | Detailed stock, selections, ordering and paging |
+| `inventory.freshness` | `inventory.freshness` | Owned inventory freshness alerts for expired, expiring-soon, open, and milled packages with owner isolation and paging |
+| `inventory.history` | `inventory.history` | Owned inventory package movement history ordering, signed deltas, correction links, archive opt-in and paging |
+| `inventory.matching` | `inventory.matching` | Owned inventory package matching, ranking, expired exclusion, AA recalculation, reservation checks, and hierarchy/tag substitutes |
+| `inventory.packages` | `inventory.packages` | Package list/card, filters and scoped resolution |
+| `inventory.reservations` | `inventory.reservations` | Reservation list/card and ownership/status filters |
+| `inventory.summary` | `inventory.summary` | Common grouping and summary queries |
+| `measurement_device.detail` | `measurement_device.detail` | Owned measurement device detail, archive visibility, and single-SELECT budget |
+| `measurement_device.list` | `measurement_device.list` | Owned measurement device list, archive/text filters, partial offset projection, and paging |
+| `measurements.detail` | `measurements.detail` | Owned brew measurement detail, revision history, saved corrections, explicit selections, and void/unset/archive visibility |
+| `measurements.list` | `measurements.list` | Owned brew session measurement list, current revision snapshots, saved corrections, explicit selections, filters and paging |
+| `plans.adaptation` | `plans.adaptation` | Owned read-only brew plan adaptation preview, scaling, stock pool check and cross-owner isolation |
+| `plans.coverage` | `plans.coverage` | Owned read-only brew plan stock coverage for Draft and Planned revisions |
+| `plans.detail` | `plans.detail` | Owned current or explicitly selected historical BrewPlan revision snapshots and session reference |
+| `plans.list` | `plans.list` | Owned BrewPlan list, current revision summaries, literal search, statuses and paging |
+| `plans.reservations` | `plans.reservations` | Owned read-only brew plan reservations and ownership enforcement |
+| `plans.resources` | `plans.resources` | Owned plan revision equipment and water snapshots, linked treatment ingredients, and SELECT-only access guards |
+| `plans.substitution` | `plans.substitution` | Owned read-only brew plan ingredient substitution calculation and replacement package availability |
+| `recipes.detail` | `recipes.detail` | Owner recipe version details, ingredients, steps, and candidate/corrupt pointer handling |
+| `recipes.list` | `recipes.list` | Owner recipe listing, paging, search and target projections |
+| `recipes.preview` | `recipes.preview` | Owned read-only recipe preview and calculation against persistent catalog with zero mutations |
+| `sessions.detail` | `sessions.detail` | Owned actual brew session details, frozen plan reference, effective ingredient usage without voided rows, and actual steps |
+| `sessions.forecast` | `sessions.forecast` | Owned read-only brew session actual composition forecast with ownership and archive enforcement |
+| `sessions.forecast.analysis` | `sessions.forecast.analysis` | Owned brew session forecast provenance, preboil gravity selection, late mapped usage, and isolation |
+| `sessions.list` | `sessions.list` | Owned actual brew sessions, archive and status filters, stable pagination, and frozen plan references |
+| `sessions.progress` | `sessions.progress` | Owned read-only brew session progress, elapsed/remaining/overdue timings, active and upcoming step selection, and visibility |
+| `sessions.timeline` | `sessions.timeline` | Owned brew session timeline with typed correction and legacy null metadata on session-analysis profile |
+| `water_calculation.mash_ph` | `water_calculation.mash_ph` | Owned read-only mash pH calculation from plan water snapshot with ownership enforcement |
+| `water_calculation.salts` | `water_calculation.salts` | Owned read-only water salt calculation using profile and inventory reads without mutations |
+| `water_calculation.style_compare` | `water_calculation.style_compare` | Owned read-only water profile vs beer style comparison without mutations |
+| `water_calculation.volumes` | `water_calculation.volumes` | Owned read-only water volume calculation from plan and equipment snapshots with ownership enforcement |
+| `water_profile.detail` | `water_profile.detail` | Owned water profile detail, archive visibility, and single-SELECT budget |
+| `water_profile.list` | `water_profile.list` | Owned water profile list, archive/isolation/wildcard filters, and paging |
 
 ### Reader preflight validation
 Before executing tests, `PersistentGetFixture` validates the persistent store via a 14-step SELECT-only preflight:
@@ -105,12 +143,16 @@ Before executing tests, `PersistentGetFixture` validates the persistent store vi
 
 ---
 
-## 3. Pure selection guard: `check-get-test-selection.ps1`
+## 3. Offline selection and catalog guard: `check-get-test-selection.ps1`
 
-Validates scenario selection syntax, aliases, array passing across CLI processes, rejection of unknown IDs, empty strings, duplicates, and wildcard injection without opening database connections or building.
+Validates scenario selection syntax, aliases, array passing across CLI processes, positive underscore IDs, rejection of unknown IDs, empty strings, duplicates, wildcard/separator injection, bidirectional exact catalog-to-discovery correspondence, and per-scenario `GetScenario` trait associations without opening database connections or executing tests. Negative catalog cases use isolated scratch copies under `.artifacts/` via `-CatalogPath` and never mutate the tracked catalog.
+
+Prerequisites:
+- A built `Release` `BrewBotApp.Get.IntegrationTests` assembly (run `dotnet build server/BrewBotApp.slnx -c Release -m` once beforehand) so `dotnet test --no-build --no-restore --list-tests` can inspect compiled test discovery and `GetScenario` traits offline.
+- No PostgreSQL server, credentials, or `.env` files are required; positive selection checks pass a nonexistent scratch `-ReadEnvFile` path so test execution is never reached.
 
 ```powershell
-powershell -File artifacts/reusable/check-get-test-selection.ps1
+powershell -NoProfile -NonInteractive -File artifacts/reusable/check-get-test-selection.ps1
 ```
 
 ---
