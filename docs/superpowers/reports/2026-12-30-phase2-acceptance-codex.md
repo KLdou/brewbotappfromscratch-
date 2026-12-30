@@ -88,7 +88,7 @@ functional blocker for the server workflow.
 | Queue | References | Evidence / disposition |
 | --- | ---: | --- |
 | A | 13 | Fill replay, confirmation binding, failed saves and clean replays, locks, reservations, measurement lineage, archive guard and log redaction: 81, 1, 2, 5, 6, 7 register entries. |
-| V | 7 | Guarded Down on populated history (12.1); Slice7B/C including swap and barriers now green (1.3, 3.16, 10.1); B reader positive (15.1, 19.1); migration history DI (5.1). |
+| V | 7 | Guarded Down on populated history (12.1); Slice7B/C including swap and barriers now green (1.3, 3.16, 10.1); actual-results-v1 reader (15.1, 19.1): 131/131 and reciprocal inventory-history-v1 rejection in [Dec 18 acceptance](2026-12-18-brew-actual-results-get-provision-acceptance-codex.md#отдельное-поколение-postgresql). The [Dec 29 run](2026-12-29-get-profile-antigravity.md) covered session-analysis-v1 only (BrewSessionAnalysisReadTests 4/4); migration history DI (5.1). |
 | B | 6 | Lock namespace follows shared unique keys; audit disposal, NUL, fermenter isolation, Whirlpool and reservation pool verified (6.3, 5.6/7/11/14/15). |
 | T | 3 | 5.16/17 and 6.14 above. |
 | D | 10 | DI, bounded cleanup, style exclusions and GET baseline corrected or verified; transaction ownership and measured-vs-possible performance costs distinguished above. |
