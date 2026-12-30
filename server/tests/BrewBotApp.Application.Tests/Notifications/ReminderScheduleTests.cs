@@ -326,4 +326,157 @@ public sealed class ReminderScheduleTests
             c => c.Kind is ReminderSchedule.KindStepDue or ReminderSchedule.KindMashPh
         );
     }
+
+    [Fact]
+    public void RepeatSeconds_validates_inclusive_1_to_86400_when_enabled_and_preserves_disabled_precedence()
+    {
+        var stepId = Guid.Parse("77777777-7777-7777-7777-777777777701");
+        var activeStep = Step(
+            stepId,
+            0,
+            "Active",
+            plannedDurationSeconds: 600,
+            actualStartAt: new DateTimeOffset(2026, 12, 29, 10, 0, 0, TimeSpan.Zero)
+        );
+
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            ReminderSchedule.ForSession(Input([activeStep], repeatSeconds: 0))
+        );
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            ReminderSchedule.ForSession(Input([activeStep], repeatSeconds: 86401))
+        );
+
+        var minRes = ReminderSchedule.ForSession(Input([activeStep], repeatSeconds: 1));
+        Assert.Equal(2, minRes.Count);
+        Assert.All(minRes, c => Assert.Equal(1, c.RepeatSeconds));
+
+        var maxRes = ReminderSchedule.ForSession(Input([activeStep], repeatSeconds: 86400));
+        Assert.Equal(2, maxRes.Count);
+        Assert.All(maxRes, c => Assert.Equal(86400, c.RepeatSeconds));
+
+        Assert.Empty(
+            ReminderSchedule.ForSession(
+                Input([activeStep], globalEnabled: false, sessionEnabled: true, repeatSeconds: 0)
+            )
+        );
+        Assert.Empty(
+            ReminderSchedule.ForSession(
+                Input(
+                    [activeStep],
+                    globalEnabled: false,
+                    sessionEnabled: true,
+                    repeatSeconds: 86401
+                )
+            )
+        );
+        Assert.Empty(
+            ReminderSchedule.ForSession(
+                Input([activeStep], globalEnabled: true, sessionEnabled: false, repeatSeconds: 0)
+            )
+        );
+        Assert.Empty(
+            ReminderSchedule.ForSession(
+                Input(
+                    [activeStep],
+                    globalEnabled: true,
+                    sessionEnabled: false,
+                    repeatSeconds: 86401
+                )
+            )
+        );
+    }
+
+    [Fact]
+    public void EstimatedEndAt_fallback_requires_normalized_end_at_or_after_actual_start_and_preserves_other_kinds_and_duration()
+    {
+        var stepId = Guid.Parse("77777777-7777-7777-7777-777777777702");
+        var actualStart = new DateTimeOffset(2026, 12, 29, 10, 4, 0, TimeSpan.Zero).AddTicks(
+            1_234_567
+        );
+        var normalizedStart = new DateTimeOffset(2026, 12, 29, 10, 4, 0, TimeSpan.Zero).AddTicks(
+            1_234_560
+        );
+
+        // Before actual start -> no StepDue.
+        var beforeStep = Step(
+            stepId,
+            0,
+            "Active",
+            plannedDurationSeconds: null,
+            estimatedEndAt: actualStart.AddMinutes(-5),
+            actualStartAt: actualStart
+        );
+        Assert.DoesNotContain(
+            ReminderSchedule.ForSession(Input([beforeStep])),
+            c => c.Kind == ReminderSchedule.KindStepDue
+        );
+
+        // Previous microsecond (100 ns below normalizedStart) -> no StepDue.
+        var prevMicroStep = beforeStep with
+        {
+            EstimatedEndAt = normalizedStart.AddTicks(-1),
+        };
+        Assert.DoesNotContain(
+            ReminderSchedule.ForSession(Input([prevMicroStep])),
+            c => c.Kind == ReminderSchedule.KindStepDue
+        );
+
+        // Same-microsecond boundary: raw end < raw start by 500 ns, but normalized end == normalized start -> emits StepDue.
+        var sameMicroStep = beforeStep with
+        {
+            EstimatedEndAt = actualStart.AddTicks(-5),
+        };
+        var sameMicroDue = Assert.Single(
+            ReminderSchedule.ForSession(Input([sameMicroStep])),
+            c => c.Kind == ReminderSchedule.KindStepDue
+        );
+        Assert.Equal(normalizedStart, sameMicroDue.PlannedAtUtc);
+        Assert.Equal(normalizedStart, sameMicroDue.BasisActualStartAtUtc);
+        Assert.Null(sameMicroDue.DelaySeconds);
+
+        // Equal -> emits StepDue.
+        var equalDue = Assert.Single(
+            ReminderSchedule.ForSession(Input([beforeStep with { EstimatedEndAt = actualStart }])),
+            c => c.Kind == ReminderSchedule.KindStepDue
+        );
+        Assert.Equal(normalizedStart, equalDue.PlannedAtUtc);
+        Assert.Null(equalDue.DelaySeconds);
+
+        // After -> emits StepDue.
+        var afterEnd = actualStart.AddMinutes(10);
+        var afterDue = Assert.Single(
+            ReminderSchedule.ForSession(Input([beforeStep with { EstimatedEndAt = afterEnd }])),
+            c => c.Kind == ReminderSchedule.KindStepDue
+        );
+        Assert.Equal(normalizedStart.AddMinutes(10), afterDue.PlannedAtUtc);
+        Assert.Null(afterDue.DelaySeconds);
+
+        // Independent candidate kinds on the selected active step still emit when StepDue is suppressed.
+        var independentRes = ReminderSchedule.ForSession(
+            Input([beforeStep], mashInStepId: stepId, boilStepId: stepId)
+        );
+        Assert.DoesNotContain(independentRes, c => c.Kind == ReminderSchedule.KindStepDue);
+        Assert.Single(independentRes, c => c.Kind == ReminderSchedule.KindWaterSalts);
+        var mashPh = Assert.Single(independentRes, c => c.Kind == ReminderSchedule.KindMashPh);
+        Assert.Equal(normalizedStart.AddSeconds(900), mashPh.PlannedAtUtc);
+        var boilGravity = Assert.Single(
+            independentRes,
+            c => c.Kind == ReminderSchedule.KindBoilGravity
+        );
+        Assert.Equal(normalizedStart, boilGravity.PlannedAtUtc);
+        Assert.Equal(normalizedStart, boilGravity.BasisActualStartAtUtc);
+        Assert.Null(boilGravity.DelaySeconds);
+
+        // Explicit planned duration is preserved even when stale EstimatedEndAt precedes actualStart.
+        var explicitDurationStep = beforeStep with
+        {
+            PlannedDurationSeconds = 1200,
+        };
+        var explicitDue = Assert.Single(
+            ReminderSchedule.ForSession(Input([explicitDurationStep])),
+            c => c.Kind == ReminderSchedule.KindStepDue
+        );
+        Assert.Equal(normalizedStart.AddSeconds(1200), explicitDue.PlannedAtUtc);
+        Assert.Equal(1200, explicitDue.DelaySeconds);
+    }
 }

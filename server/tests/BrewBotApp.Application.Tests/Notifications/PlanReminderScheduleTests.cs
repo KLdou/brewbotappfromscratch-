@@ -247,4 +247,38 @@ public sealed class PlanReminderScheduleTests
             fallBackDay.PlannedAtUtc - beforeFallBack.PlannedAtUtc
         );
     }
+
+    [Fact]
+    public void RepeatSeconds_validates_inclusive_1_to_86400_when_enabled_and_preserves_disabled_precedence()
+    {
+        var scheduledOn = new DateOnly(2026, 12, 29);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            PlanReminderSchedule.ForPlan(Plan(repeatSeconds: 0, scheduledOn: scheduledOn))
+        );
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            PlanReminderSchedule.ForPlan(Plan(repeatSeconds: 86401, scheduledOn: scheduledOn))
+        );
+
+        var minRepeat = Assert.Single(
+            PlanReminderSchedule.ForPlan(Plan(repeatSeconds: 1, scheduledOn: scheduledOn))
+        );
+        Assert.Equal(1, minRepeat.RepeatSeconds);
+
+        var maxRepeat = Assert.Single(
+            PlanReminderSchedule.ForPlan(Plan(repeatSeconds: 86400, scheduledOn: scheduledOn))
+        );
+        Assert.Equal(86400, maxRepeat.RepeatSeconds);
+
+        Assert.Empty(
+            PlanReminderSchedule.ForPlan(
+                Plan(globalEnabled: false, repeatSeconds: 0, scheduledOn: scheduledOn)
+            )
+        );
+        Assert.Empty(
+            PlanReminderSchedule.ForPlan(
+                Plan(globalEnabled: false, repeatSeconds: 86401, scheduledOn: scheduledOn)
+            )
+        );
+    }
 }

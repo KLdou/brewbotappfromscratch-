@@ -73,6 +73,11 @@ public sealed class ReminderDispatchMessageBuilderTests
 
         Assert.Equal(ReminderDispatchDeliveryKinds.CatchUp, built.DeliveryKind);
         Assert.Contains(
+            "Измерить плотность в начале кипячения",
+            built.Body,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain(
             "Измерить плотность перед кипячением",
             built.Body,
             StringComparison.Ordinal
@@ -158,5 +163,52 @@ public sealed class ReminderDispatchMessageBuilderTests
         Assert.Contains(planId.ToString("D"), built.Body, StringComparison.Ordinal);
         Assert.Contains("перенос или отмену плана", built.Body, StringComparison.Ordinal);
         Assert.DoesNotContain("фактический прогресс", built.Body, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(ReminderSchedule.KindStepDue, "Проверить шаг варки")]
+    [InlineData(ReminderSchedule.KindMashPh, "Измерить pH затора")]
+    [InlineData(ReminderSchedule.KindWaterSalts, "Проверить внесение солей для воды")]
+    [InlineData(ReminderSchedule.KindBoilGravity, "Измерить плотность в начале кипячения")]
+    [InlineData(ReminderSchedule.KindFinalWortGravity, "Измерить конечную плотность сусла")]
+    [InlineData(ReminderSchedule.KindIodineTest, "Провести йодную пробу")]
+    [InlineData(
+        ReminderSchedule.KindPlanOverdue,
+        "Просрочен запланированный старт варки: перенесите или отмените план"
+    )]
+    public void Build_pins_exact_russian_action_label_for_every_reminder_kind(
+        string kind,
+        string expectedLabel
+    )
+    {
+        var notificationId = Guid.Parse("77777777-7777-7777-7777-777777777777");
+        var scope = new ReminderReconciliationScope(
+            ownerId,
+            planId,
+            kind == ReminderSchedule.KindPlanOverdue ? null : sessionId
+        );
+        var group = new ReminderRecovery.RecoveryGroup(
+            ownerId,
+            planId,
+            scope.BrewSessionId,
+            now,
+            [new ReminderRecovery.RecoveryItem(notificationId, now, TimeSpan.Zero)]
+        );
+        var dueById = new Dictionary<Guid, ResolvedReminderDue>
+        {
+            [notificationId] = new(
+                notificationId,
+                "k1",
+                1,
+                kind,
+                ReminderNotificationStatuses.Pending,
+                now,
+                true
+            ),
+        };
+
+        var built = ReminderDispatchMessageBuilder.Build(scope, group, dueById);
+
+        Assert.Contains($"1. {expectedLabel} (вовремя)", built.Body, StringComparison.Ordinal);
     }
 }

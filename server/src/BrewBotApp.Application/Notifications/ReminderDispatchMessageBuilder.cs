@@ -90,7 +90,7 @@ public static class ReminderDispatchMessageBuilder
             ReminderSchedule.KindStepDue => "Проверить шаг варки",
             ReminderSchedule.KindMashPh => "Измерить pH затора",
             ReminderSchedule.KindWaterSalts => "Проверить внесение солей для воды",
-            ReminderSchedule.KindBoilGravity => "Измерить плотность перед кипячением",
+            ReminderSchedule.KindBoilGravity => "Измерить плотность в начале кипячения",
             ReminderSchedule.KindFinalWortGravity => "Измерить конечную плотность сусла",
             ReminderSchedule.KindIodineTest => "Провести йодную пробу",
             ReminderSchedule.KindPlanOverdue =>

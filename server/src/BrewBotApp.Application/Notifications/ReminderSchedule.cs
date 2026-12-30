@@ -14,6 +14,8 @@ public static class ReminderSchedule
     public const string KindPlanOverdue = "PlanOverdue";
     public const int MashPhDelaySeconds = 900;
     public const int IodineTestLeadSeconds = 600;
+    private const int minRepeatSeconds = 1;
+    private const int maxRepeatSeconds = 86400;
 
     public sealed record SessionInput(
         Guid UserId,
@@ -111,12 +113,15 @@ public static class ReminderSchedule
         }
 
         var remindersEnabled = input.GlobalRemindersEnabled && input.SessionRemindersEnabled;
-        if (remindersEnabled && input.RepeatSeconds < 1)
+        if (
+            remindersEnabled
+            && (input.RepeatSeconds < minRepeatSeconds || input.RepeatSeconds > maxRepeatSeconds)
+        )
         {
             throw new ArgumentOutOfRangeException(
                 nameof(input),
                 input.RepeatSeconds,
-                "RepeatSeconds must be positive when reminders are enabled."
+                "RepeatSeconds must be between 1 and 86400 when reminders are enabled."
             );
         }
 
@@ -301,9 +306,13 @@ public static class ReminderSchedule
                 }
                 else if (step.EstimatedEndAt.HasValue)
                 {
-                    stepDueAtUtc = BrewSessionValidation.NormalizeUtcToMicroseconds(
+                    var estimatedEndUtc = BrewSessionValidation.NormalizeUtcToMicroseconds(
                         step.EstimatedEndAt.Value
                     );
+                    if (estimatedEndUtc >= basisUtc)
+                    {
+                        stepDueAtUtc = estimatedEndUtc;
+                    }
                 }
 
                 if (stepDueAtUtc.HasValue)

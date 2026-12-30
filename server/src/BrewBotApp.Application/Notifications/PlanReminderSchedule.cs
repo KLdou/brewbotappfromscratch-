@@ -5,6 +5,9 @@ namespace BrewBotApp.Application.Notifications;
 
 public static class PlanReminderSchedule
 {
+    private const int minRepeatSeconds = 1;
+    private const int maxRepeatSeconds = 86400;
+
     public sealed record PlanInput(
         Guid UserId,
         Guid BrewPlanId,
@@ -34,12 +37,15 @@ public static class PlanReminderSchedule
             throw new ArgumentException("BrewPlanId must not be empty.", nameof(input));
         }
 
-        if (input.GlobalRemindersEnabled && input.RepeatSeconds < 1)
+        if (
+            input.GlobalRemindersEnabled
+            && (input.RepeatSeconds < minRepeatSeconds || input.RepeatSeconds > maxRepeatSeconds)
+        )
         {
             throw new ArgumentOutOfRangeException(
                 nameof(input),
                 input.RepeatSeconds,
-                "RepeatSeconds must be positive when reminders are enabled."
+                "RepeatSeconds must be between 1 and 86400 when reminders are enabled."
             );
         }
 
