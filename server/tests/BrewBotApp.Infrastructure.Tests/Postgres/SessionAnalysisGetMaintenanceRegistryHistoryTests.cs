@@ -360,6 +360,67 @@ public sealed class SessionAnalysisGetMaintenanceRegistryHistoryTests : IDisposa
     }
 
     [Fact]
+    public async Task Rejects_isolated_creation_when_central_record_contains_duplicate_stage_without_echoing_value()
+    {
+        const string earlierStage = "CleanedUp";
+        const string authoritativeStageMember = "\"stage\": \"Ready\"";
+
+        var registryPath = Path.Combine(this.paths.RegistryDirectory, "registry.json");
+        var rawJson = File.ReadAllText(registryPath);
+        var stageIndex = rawJson.IndexOf(authoritativeStageMember, StringComparison.Ordinal);
+        Assert.True(stageIndex >= 0);
+        Assert.Equal(
+            stageIndex,
+            rawJson.LastIndexOf(authoritativeStageMember, StringComparison.Ordinal)
+        );
+        var duplicateStageJson = rawJson.Insert(
+            stageIndex,
+            $"\"stage\": \"{earlierStage}\",\n    "
+        );
+        File.WriteAllText(registryPath, duplicateStageJson, new UTF8Encoding(false));
+
+        // Ordinary registry loading still accepts the last stage property.
+        var normalLoaded = ReadDatabaseRegistry.LoadEntries(this.paths.RegistryDirectory);
+        var loadedA = Assert.Single(normalLoaded, e => e.Generation == genA);
+        Assert.Equal("Ready", loadedA.Stage);
+
+        var aBefore = File.ReadAllBytes(this.paths.ActiveSettingsPathA);
+        var registryBefore = SnapshotDirectoryFiles(this.paths.RegistryDirectory);
+        var provisioned = false;
+
+        var ex = await Assert.ThrowsAsync<ActualResultGetOperationException>(() =>
+            SessionAnalysisGetMaintenance.PrepareAsync(
+                this.paths,
+                "./.env",
+                new FakeReader(this.liveA),
+                new SessionAnalysisGetSeed(),
+                (_, _) =>
+                {
+                    provisioned = true;
+                    throw new InvalidOperationException(
+                        "Must not provision when central has duplicate stage property."
+                    );
+                },
+                getEnvVar: (_, _) => null,
+                validateGitIgnoredAndUntracked: (_, _) => { },
+                loadEffectiveReader: path => ReadTestDatabaseSettings.FromSources(null, null, path),
+                getAssemblyMigrations: () => SessionAnalysisGetGuard.TargetMigrations
+            )
+        );
+
+        Assert.False(provisioned);
+        Assert.Equal(SessionAnalysisGetCommands.PrepareCommand, ex.Operation);
+        Assert.Equal("preflight-registry", ex.Stage);
+        Assert.Equal("UnreconciledRegistryHistory", ex.FailureKind);
+        Assert.DoesNotContain(earlierStage, ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(earlierStage, ex.ToString(), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(aBefore, File.ReadAllBytes(this.paths.ActiveSettingsPathA));
+        Assert.False(File.Exists(this.paths.TargetSettingsPathB));
+        Assert.False(File.Exists(this.paths.RecoveryStatePath));
+        Assert.Equal(registryBefore, SnapshotDirectoryFiles(this.paths.RegistryDirectory));
+    }
+
+    [Fact]
     public async Task Allows_existing_B_reuse_when_central_record_contains_unknown_field_and_preserves_central_bytes()
     {
         var existingB = NewReadyEntryB(this.manifestB, genBNew, 861, 862, nonceBNew);

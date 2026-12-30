@@ -46,6 +46,7 @@ public static class ReadDatabaseRegistry
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        AllowDuplicateProperties = false,
     };
 
     private static readonly object memoryLock = new();

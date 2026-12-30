@@ -122,6 +122,7 @@ public sealed class ActualResultGetRollbackRecheckTests : IDisposable
     [InlineData("modified")]
     [InlineData("corrupted")]
     [InlineData("deleted")]
+    [InlineData("whitespace")]
     public async Task Interrupted_rollback_A_equals_R_fails_when_marker_drifts_during_async_A_validation_without_clearing_marker(
         string driftMode
     )
@@ -164,6 +165,15 @@ public sealed class ActualResultGetRollbackRecheckTests : IDisposable
                 else if (driftMode == "deleted")
                 {
                     File.Delete(this.paths.RecoveryStatePath);
+                }
+                else if (driftMode == "whitespace")
+                {
+                    driftedMarkerBytes =
+                    [
+                        .. File.ReadAllBytes(this.paths.RecoveryStatePath),
+                        (byte)' ',
+                    ];
+                    File.WriteAllBytes(this.paths.RecoveryStatePath, driftedMarkerBytes);
                 }
             },
         };
