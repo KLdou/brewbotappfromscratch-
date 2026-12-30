@@ -1090,6 +1090,10 @@ public sealed class BrewSessionStepsAutoRecalculationTests
             );
 
             var frozenExpectations = StepRecalculationTestStore.FreezeSeededExpectations(
+                userId: ownerId,
+                brewSessionId: sessionId,
+                brewPlanId: planId,
+                planRevisionId: planRevisionId,
                 session.Selections,
                 session.Measurements,
                 session.UsageRevisions,
@@ -1152,6 +1156,23 @@ public sealed class BrewSessionStepsAutoRecalculationTests
             Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
                 StepRecalculationTestStore.AssertDurableCalculationInputs(
                     droppedLinkSnapshot,
+                    dCalc.Id,
+                    frozenExpectations
+                )
+            );
+
+            var otherOwnerId = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2");
+            var wrongOwnerSnapshot = durable with
+            {
+                CalculationMeasurementInputs = durable
+                    .CalculationMeasurementInputs.Select(
+                        (input, index) => index == 0 ? input with { UserId = otherOwnerId } : input
+                    )
+                    .ToArray(),
+            };
+            Assert.Throws<Xunit.Sdk.EqualException>(() =>
+                StepRecalculationTestStore.AssertDurableCalculationInputs(
+                    wrongOwnerSnapshot,
                     dCalc.Id,
                     frozenExpectations
                 )

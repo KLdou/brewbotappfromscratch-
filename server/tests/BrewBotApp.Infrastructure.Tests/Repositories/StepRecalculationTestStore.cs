@@ -33,6 +33,10 @@ internal sealed record StepRecalcEventSnap(Guid Id, Guid OperationId, string Kin
 
 internal sealed record StepRecalcCalcSnap(
     Guid Id,
+    Guid UserId,
+    Guid? BrewSessionId,
+    Guid BrewPlanId,
+    Guid PlanRevisionId,
     string Scope,
     long? SessionVersion,
     decimal? Ibu,
@@ -40,15 +44,27 @@ internal sealed record StepRecalcCalcSnap(
 );
 
 internal sealed record StepRecalcMeasurementInputSnap(
+    Guid UserId,
+    Guid BrewSessionId,
     Guid CalculationId,
     Guid MeasurementRevisionId,
     string? Role,
     Guid? CorrectionId
 );
 
-internal sealed record StepRecalcMeasurementCorrectionSnap(Guid Id, Guid MeasurementRevisionId);
+internal sealed record StepRecalcMeasurementCorrectionSnap(
+    Guid Id,
+    Guid UserId,
+    Guid BrewSessionId,
+    Guid MeasurementRevisionId
+);
 
-internal sealed record StepRecalcUsageInputSnap(Guid CalculationId, Guid UsageRevisionId);
+internal sealed record StepRecalcUsageInputSnap(
+    Guid UserId,
+    Guid BrewSessionId,
+    Guid CalculationId,
+    Guid UsageRevisionId
+);
 
 internal sealed record StepRecalcEquipmentUseSnap(
     Guid Id,
@@ -68,6 +84,10 @@ internal sealed record StepRecalcFrozenMeasurementExpectation(
 );
 
 internal sealed record StepRecalcFrozenExpectations(
+    Guid UserId,
+    Guid BrewSessionId,
+    Guid BrewPlanId,
+    Guid PlanRevisionId,
     StepRecalcFrozenMeasurementExpectation[] MeasurementInputs,
     Guid UsageRevisionId
 );
@@ -163,6 +183,10 @@ internal sealed class StepRecalculationTestStore
             calculations
                 .Select(c => new StepRecalcCalcSnap(
                     c.Id,
+                    c.UserId,
+                    c.BrewSessionId,
+                    c.BrewPlanId,
+                    c.PlanRevisionId,
                     c.Scope,
                     c.SessionVersion,
                     c.Ibu,
@@ -172,6 +196,8 @@ internal sealed class StepRecalculationTestStore
                 .ToArray(),
             measurementInputs
                 .Select(i => new StepRecalcMeasurementInputSnap(
+                    i.UserId,
+                    i.BrewSessionId,
                     i.CalculationId,
                     i.MeasurementRevisionId,
                     i.Role,
@@ -181,11 +207,21 @@ internal sealed class StepRecalculationTestStore
                 .ThenBy(i => i.MeasurementRevisionId)
                 .ToArray(),
             (measurementCorrections ?? [])
-                .Select(c => new StepRecalcMeasurementCorrectionSnap(c.Id, c.MeasurementRevisionId))
+                .Select(c => new StepRecalcMeasurementCorrectionSnap(
+                    c.Id,
+                    c.UserId,
+                    c.BrewSessionId,
+                    c.MeasurementRevisionId
+                ))
                 .OrderBy(c => c.Id)
                 .ToArray(),
             usageInputs
-                .Select(i => new StepRecalcUsageInputSnap(i.CalculationId, i.UsageRevisionId))
+                .Select(i => new StepRecalcUsageInputSnap(
+                    i.UserId,
+                    i.BrewSessionId,
+                    i.CalculationId,
+                    i.UsageRevisionId
+                ))
                 .OrderBy(i => i.CalculationId)
                 .ThenBy(i => i.UsageRevisionId)
                 .ToArray(),
@@ -217,6 +253,10 @@ internal sealed class StepRecalculationTestStore
     }
 
     public static StepRecalcFrozenExpectations FreezeSeededExpectations(
+        Guid userId,
+        Guid brewSessionId,
+        Guid brewPlanId,
+        Guid planRevisionId,
         IReadOnlyList<BrewMeasurementSelectionRow> selections,
         IReadOnlyList<BrewMeasurementRow> measurements,
         IReadOnlyList<BrewUsageRevisionRow> usageRevisions,
@@ -249,7 +289,14 @@ internal sealed class StepRecalculationTestStore
         var soleUsageRevisionId = Assert.Single(usageRevisions).Id;
         Assert.NotEqual(Guid.Empty, soleUsageRevisionId);
 
-        return new StepRecalcFrozenExpectations(measurementInputs, soleUsageRevisionId);
+        return new StepRecalcFrozenExpectations(
+            userId,
+            brewSessionId,
+            brewPlanId,
+            planRevisionId,
+            measurementInputs,
+            soleUsageRevisionId
+        );
     }
 
     public static void AssertDurableCalculationInputs(
@@ -258,6 +305,12 @@ internal sealed class StepRecalculationTestStore
         StepRecalcFrozenExpectations expected
     )
     {
+        var calculation = Assert.Single(durable.Calculations, c => c.Id == expectedCalculationId);
+        Assert.Equal(expected.UserId, calculation.UserId);
+        Assert.Equal(expected.BrewSessionId, calculation.BrewSessionId);
+        Assert.Equal(expected.BrewPlanId, calculation.BrewPlanId);
+        Assert.Equal(expected.PlanRevisionId, calculation.PlanRevisionId);
+
         Assert.Equal(
             expected.MeasurementInputs.Length,
             durable.CalculationMeasurementInputs.Length
@@ -282,6 +335,8 @@ internal sealed class StepRecalculationTestStore
                 durable.CalculationMeasurementInputs,
                 i => i.Role == exp.Role && i.MeasurementRevisionId == exp.MeasurementRevisionId
             );
+            Assert.Equal(expected.UserId, input.UserId);
+            Assert.Equal(expected.BrewSessionId, input.BrewSessionId);
             if (exp.ExpectCorrection)
             {
                 Assert.True(
@@ -294,6 +349,8 @@ internal sealed class StepRecalculationTestStore
                     $"Duplicate CorrectionId '{corrId}' linked across measurement inputs."
                 );
                 var corr = Assert.Single(durable.MeasurementCorrections, c => c.Id == corrId);
+                Assert.Equal(expected.UserId, corr.UserId);
+                Assert.Equal(expected.BrewSessionId, corr.BrewSessionId);
                 Assert.Equal(exp.MeasurementRevisionId, corr.MeasurementRevisionId);
             }
             else
@@ -309,6 +366,8 @@ internal sealed class StepRecalculationTestStore
         );
 
         var dUsageInput = Assert.Single(durable.CalculationUsageInputs);
+        Assert.Equal(expected.UserId, dUsageInput.UserId);
+        Assert.Equal(expected.BrewSessionId, dUsageInput.BrewSessionId);
         Assert.Equal(expectedCalculationId, dUsageInput.CalculationId);
         Assert.Equal(expected.UsageRevisionId, dUsageInput.UsageRevisionId);
     }

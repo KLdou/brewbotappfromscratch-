@@ -400,6 +400,10 @@ public sealed class BrewSessionPostBrewAutoRecalculationTests
             var repo = new BrewSessionPostBrewWriteRepository(uow, db, recalc, clock);
 
             var frozenExpectations = StepRecalculationTestStore.FreezeSeededExpectations(
+                userId: ownerId,
+                brewSessionId: sessionId,
+                brewPlanId: planId,
+                planRevisionId: planRevisionId,
                 session.Selections,
                 session.Measurements,
                 session.UsageRevisions,
@@ -469,6 +473,29 @@ public sealed class BrewSessionPostBrewAutoRecalculationTests
             Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
                 StepRecalculationTestStore.AssertDurableCalculationInputs(
                     droppedLinkSnapshot,
+                    dCalc.Id,
+                    frozenExpectations
+                )
+            );
+
+            var otherSessionId = Guid.Parse("88888888-8888-8888-8888-888888888899");
+            var wrongSessionSnapshot = durable with
+            {
+                MeasurementCorrections = durable
+                    .MeasurementCorrections.Select(
+                        (correction, index) =>
+                            index == 0
+                                ? correction with
+                                {
+                                    BrewSessionId = otherSessionId,
+                                }
+                                : correction
+                    )
+                    .ToArray(),
+            };
+            Assert.Throws<Xunit.Sdk.EqualException>(() =>
+                StepRecalculationTestStore.AssertDurableCalculationInputs(
+                    wrongSessionSnapshot,
                     dCalc.Id,
                     frozenExpectations
                 )
