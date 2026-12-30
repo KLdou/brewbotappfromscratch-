@@ -8,4 +8,10 @@ internal interface ITelegramConversationAppendRepository
         Guid conversationId,
         CancellationToken cancellationToken = default
     );
+
+    Task<TelegramConversationAppendReceipt?> TryAppendPrivateAsync(
+        string botKey,
+        TelegramInboxBindReceipt receipt,
+        CancellationToken cancellationToken = default
+    );
 }

@@ -1,101 +1,60 @@
-using System.Data.Common;
 using BrewBotApp.Application.Communication.Telegram;
-using BrewBotApp.Application.Persistence;
-using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Communication;
-using BrewBotApp.Infrastructure.Persistence.Models.Identity;
 using BrewBotApp.Infrastructure.Repositories;
 using BrewBotApp.Postgres.IntegrationTests.Persistence;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.Extensions.DependencyInjection;
+using AppendScope = BrewBotApp.Postgres.IntegrationTests.Commands.TelegramConversationPrivateTestSupport.AppendScope;
+using BarrierOnceIdentityResolver = BrewBotApp.Postgres.IntegrationTests.Commands.TelegramConversationPrivateTestSupport.BarrierOnceIdentityResolver;
+using FixedTimeProvider = BrewBotApp.Postgres.IntegrationTests.Commands.TelegramConversationPrivateTestSupport.FixedTimeProvider;
+using InsertCountInterceptor = BrewBotApp.Postgres.IntegrationTests.Commands.TelegramConversationPrivateTestSupport.InsertCountInterceptor;
+using ScriptedTimeProvider = BrewBotApp.Postgres.IntegrationTests.Commands.TelegramConversationPrivateTestSupport.ScriptedTimeProvider;
+using SequenceIdentityResolver = BrewBotApp.Postgres.IntegrationTests.Commands.TelegramConversationPrivateTestSupport.SequenceIdentityResolver;
+using SignalOnInsertInterceptor = BrewBotApp.Postgres.IntegrationTests.Commands.TelegramConversationPrivateTestSupport.SignalOnInsertInterceptor;
+using ThrowingIdentityResolver = BrewBotApp.Postgres.IntegrationTests.Commands.TelegramConversationPrivateTestSupport.ThrowingIdentityResolver;
 
 namespace BrewBotApp.Postgres.IntegrationTests.Commands;
 
 public sealed class TelegramConversationAppendDatabaseTests(OwnedPersistenceFixture fixture)
     : IClassFixture<OwnedPersistenceFixture>
 {
-    private static readonly DateTimeOffset baseTime = new(2026, 12, 30, 17, 0, 0, TimeSpan.Zero);
-    private static readonly TimeSpan syncTimeout = TimeSpan.FromSeconds(10);
+    private static readonly DateTimeOffset baseTime =
+        TelegramConversationPrivateTestSupport.BaseTime;
+    private static readonly TimeSpan syncTimeout =
+        TelegramConversationPrivateTestSupport.SyncTimeout;
 
     private readonly OwnedPersistenceFixture fixture = fixture;
 
-    private AppendScope CreateAppendScope(
+    private TelegramConversationPrivateTestSupport.AppendScope CreateAppendScope(
         TimeProvider? clock = null,
         ITelegramIdentityResolver? resolverOverride = null,
-        DbCommandInterceptor? interceptor = null,
+        Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor? interceptor = null,
         QueryTrackingBehavior trackingBehavior = QueryTrackingBehavior.TrackAll,
         bool autoDetectChanges = true
-    )
-    {
-        var services = new ServiceCollection();
-        services.AddSingleton(
-            clock ?? new FixedTimeProvider(TelegramConversationAppendDatabaseTests.baseTime)
+    ) =>
+        TelegramConversationPrivateTestSupport.CreateAppendScope(
+            this.fixture,
+            clock,
+            resolverOverride,
+            interceptor,
+            trackingBehavior,
+            autoDetectChanges
         );
-        services.AddDbContext<BrewBotDbContext>(options =>
-        {
-            options.UseNpgsql(this.fixture.Lease.RuntimeDataSource);
-            options.UseQueryTrackingBehavior(trackingBehavior);
-            if (interceptor is not null)
-            {
-                options.AddInterceptors(interceptor);
-            }
-        });
-        services.AddScoped<IUnitOfWork, EfUnitOfWork>();
-        services.AddScoped<ITelegramInboxReceiver, TelegramInboxReceiver>();
-        services.AddScoped<ITelegramInboxClaimRepository, TelegramInboxClaimRepository>();
-        if (resolverOverride is not null)
-        {
-            services.AddSingleton(resolverOverride);
-        }
-        else
-        {
-            services.AddScoped<ITelegramIdentityResolver, TelegramIdentityReadRepository>();
-        }
 
-        services.AddScoped<ITelegramInboxBindRepository, TelegramInboxBindRepository>();
-        services.AddScoped<
-            ITelegramConversationAppendRepository,
-            TelegramConversationAppendRepository
-        >();
-
-        var provider = services.BuildServiceProvider(
-            new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true }
-        );
-        var scope = provider.CreateAsyncScope();
-        var dbContext = scope.ServiceProvider.GetRequiredService<BrewBotDbContext>();
-        dbContext.ChangeTracker.AutoDetectChangesEnabled = autoDetectChanges;
-        return new AppendScope(provider, scope);
-    }
-
-    private async Task<Guid> SeedConversationAsync(
+    private Task<Guid> SeedConversationAsync(
         Guid userId,
         Guid identityId,
         DateTimeOffset nowUtc,
         DateTimeOffset? archivedAt = null
-    )
-    {
-        var conversationId = Guid.NewGuid();
-        await using var db = this.fixture.CreateRuntimeContext();
-        db.Set<ConversationRow>()
-            .Add(
-                new ConversationRow
-                {
-                    Id = conversationId,
-                    UserId = userId,
-                    IdentityId = identityId,
-                    Title = "Brew chat",
-                    CreatedAt = nowUtc,
-                    UpdatedAt = nowUtc,
-                    ConcurrencyVersion = 1L,
-                    ArchivedAt = archivedAt,
-                }
-            );
-        await db.SaveChangesAsync();
-        return conversationId;
-    }
+    ) =>
+        TelegramConversationPrivateTestSupport.SeedConversationAsync(
+            this.fixture,
+            userId,
+            identityId,
+            nowUtc,
+            archivedAt
+        );
 
-    private async Task<Guid> SeedMessageAsync(
+    private Task<Guid> SeedMessageAsync(
         Guid userId,
         Guid conversationId,
         Guid? inboxId,
@@ -106,32 +65,22 @@ public sealed class TelegramConversationAppendDatabaseTests(OwnedPersistenceFixt
         long? chatId,
         long? telegramMessageId,
         DateTimeOffset createdAt
-    )
-    {
-        var messageId = Guid.NewGuid();
-        await using var db = this.fixture.CreateRuntimeContext();
-        db.Set<ConversationMessageRow>()
-            .Add(
-                new ConversationMessageRow
-                {
-                    Id = messageId,
-                    UserId = userId,
-                    ConversationId = conversationId,
-                    InboxId = inboxId,
-                    Role = role,
-                    Kind = kind,
-                    Text = text,
-                    BotKey = botKey,
-                    ChatId = chatId,
-                    TelegramMessageId = telegramMessageId,
-                    CreatedAt = createdAt,
-                }
-            );
-        await db.SaveChangesAsync();
-        return messageId;
-    }
+    ) =>
+        TelegramConversationPrivateTestSupport.SeedMessageAsync(
+            this.fixture,
+            userId,
+            conversationId,
+            inboxId,
+            role,
+            kind,
+            text,
+            botKey,
+            chatId,
+            telegramMessageId,
+            createdAt
+        );
 
-    private async Task<(
+    private Task<(
         Guid InboxId,
         long UpdateId,
         TelegramInboxBindReceipt Receipt,
@@ -142,85 +91,33 @@ public sealed class TelegramConversationAppendDatabaseTests(OwnedPersistenceFixt
         long telegramMessageId,
         string text,
         TimeSpan? leaseDuration = null
-    )
-    {
-        var updateId = TelegramInboxTestHarness.NextUpdateId();
-        var receiveAt = TelegramConversationAppendDatabaseTests.baseTime.AddSeconds(1);
-        var claimAt = TelegramConversationAppendDatabaseTests.baseTime.AddSeconds(5);
-        var bindAt = TelegramConversationAppendDatabaseTests.baseTime.AddSeconds(10);
+    ) =>
+        TelegramConversationPrivateTestSupport.ReceiveClaimAndBindAsync(
+            this.fixture,
+            botKey,
+            telegramUserId,
+            telegramMessageId,
+            text,
+            leaseDuration
+        );
 
-        TelegramInboxReceiveReceipt received;
-        await using (var scope = this.CreateAppendScope(new FixedTimeProvider(receiveAt)))
-        {
-            received = await scope.Receiver.ReceiveAsync(
-                new TelegramInboxReceiveRequest(
-                    botKey,
-                    updateId,
-                    telegramUserId,
-                    telegramUserId,
-                    telegramMessageId,
-                    text
-                )
-            );
-        }
+    private Task<List<ConversationMessageRow>> LoadMessagesByBotAsync(string botKey) =>
+        TelegramConversationPrivateTestSupport.LoadMessagesByBotAsync(this.fixture, botKey);
 
-        Assert.True(received.Inserted);
-
-        TelegramInboxLeaseFence? claimFence;
-        await using (var scope = this.CreateAppendScope(new FixedTimeProvider(claimAt)))
-        {
-            claimFence = await scope.ClaimRepository.TryClaimAsync(
-                botKey,
-                received.InboxId,
-                leaseDuration ?? TimeSpan.FromMinutes(2)
-            );
-        }
-
-        Assert.NotNull(claimFence);
-
-        TelegramInboxBindReceipt? bindReceipt;
-        await using (var scope = this.CreateAppendScope(new FixedTimeProvider(bindAt)))
-        {
-            bindReceipt = await scope.BindRepository.TryBindAsync(botKey, claimFence!);
-        }
-
-        Assert.NotNull(bindReceipt);
-        return (received.InboxId, updateId, bindReceipt!, bindAt);
-    }
-
-    private async Task<List<ConversationMessageRow>> LoadMessagesByBotAsync(string botKey)
-    {
-        await using var db = this.fixture.CreateRuntimeContext();
-        return await db.Set<ConversationMessageRow>()
-            .AsNoTracking()
-            .Where(row => row.BotKey == botKey)
-            .OrderBy(row => row.CreatedAt)
-            .ThenBy(row => row.Id)
-            .ToListAsync();
-    }
-
-    private async Task<List<ConversationMessageRow>> LoadMessagesByConversationAsync(
+    private Task<List<ConversationMessageRow>> LoadMessagesByConversationAsync(
         Guid conversationId
-    )
-    {
-        await using var db = this.fixture.CreateRuntimeContext();
-        return await db.Set<ConversationMessageRow>()
-            .AsNoTracking()
-            .Where(row => row.ConversationId == conversationId)
-            .OrderBy(row => row.CreatedAt)
-            .ThenBy(row => row.Id)
-            .ToListAsync();
-    }
+    ) =>
+        TelegramConversationPrivateTestSupport.LoadMessagesByConversationAsync(
+            this.fixture,
+            conversationId
+        );
 
-    private async Task RevokeSenderAccessAsync(Guid accessId, DateTimeOffset nowUtc)
-    {
-        await using var db = this.fixture.CreateRuntimeContext();
-        var access = await db.Set<TelegramAccessRow>().SingleAsync(row => row.Id == accessId);
-        access.Allowed = false;
-        access.UpdatedAt = nowUtc;
-        access.ConcurrencyVersion += 1L;
-        await db.SaveChangesAsync();
-    }
+    private Task RevokeSenderAccessAsync(Guid accessId, DateTimeOffset nowUtc) =>
+        TelegramConversationPrivateTestSupport.RevokeSenderAccessAsync(
+            this.fixture,
+            accessId,
+            nowUtc
+        );
 
     [Fact]
     public async Task Append_persists_exact_user_text_message_and_replays_same_inbox_including_rotated_conversation()
@@ -925,153 +822,5 @@ public sealed class TelegramConversationAppendDatabaseTests(OwnedPersistenceFixt
         );
         Assert.Null(result);
         Assert.Empty(await this.LoadMessagesByBotAsync(botKey));
-    }
-
-    private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => utcNow;
-    }
-
-    private sealed class ScriptedTimeProvider(params DateTimeOffset[] timestamps) : TimeProvider
-    {
-        private int index = -1;
-
-        public override DateTimeOffset GetUtcNow()
-        {
-            var next = Interlocked.Increment(ref this.index);
-            return timestamps[Math.Min(next, timestamps.Length - 1)];
-        }
-    }
-
-    private sealed class ThrowingIdentityResolver(Exception exception) : ITelegramIdentityResolver
-    {
-        public Task<TelegramIdentityLink?> ResolveAsync(
-            long telegramUserId,
-            CancellationToken cancellationToken = default
-        ) => Task.FromException<TelegramIdentityLink?>(exception);
-    }
-
-    private sealed class SequenceIdentityResolver(params TelegramIdentityLink?[] responses)
-        : ITelegramIdentityResolver
-    {
-        private int index = -1;
-
-        public int ResolveCalls => Math.Max(0, Volatile.Read(ref this.index) + 1);
-
-        public Task<TelegramIdentityLink?> ResolveAsync(
-            long telegramUserId,
-            CancellationToken cancellationToken = default
-        )
-        {
-            var next = Interlocked.Increment(ref this.index);
-            return Task.FromResult(responses[Math.Min(next, responses.Length - 1)]);
-        }
-    }
-
-    private sealed class BarrierOnceIdentityResolver(TelegramIdentityLink link, Barrier barrier)
-        : ITelegramIdentityResolver
-    {
-        private int calls;
-
-        public int ResolveCalls => Volatile.Read(ref this.calls);
-
-        public Task<TelegramIdentityLink?> ResolveAsync(
-            long telegramUserId,
-            CancellationToken cancellationToken = default
-        )
-        {
-            var current = Interlocked.Increment(ref this.calls);
-            if (current == 1)
-            {
-                var reached = barrier.SignalAndWait(
-                    TelegramConversationAppendDatabaseTests.syncTimeout,
-                    cancellationToken
-                );
-                if (!reached)
-                {
-                    throw new TimeoutException(
-                        "Timed out waiting for concurrent append workers at identity barrier."
-                    );
-                }
-            }
-
-            return Task.FromResult<TelegramIdentityLink?>(link);
-        }
-    }
-
-    private sealed class InsertCountInterceptor : DbCommandInterceptor
-    {
-        private int insertCount;
-
-        public int InsertCount => Volatile.Read(ref this.insertCount);
-
-        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
-            DbCommand command,
-            CommandEventData eventData,
-            InterceptionResult<int> result,
-            CancellationToken cancellationToken = default
-        )
-        {
-            if (
-                command.CommandText.Contains(
-                    "INSERT INTO brew.conversation_message",
-                    StringComparison.OrdinalIgnoreCase
-                )
-            )
-            {
-                Interlocked.Increment(ref this.insertCount);
-            }
-
-            return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
-        }
-    }
-
-    private sealed class SignalOnInsertInterceptor(TaskCompletionSource signal)
-        : DbCommandInterceptor
-    {
-        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
-            DbCommand command,
-            CommandEventData eventData,
-            InterceptionResult<int> result,
-            CancellationToken cancellationToken = default
-        )
-        {
-            if (
-                command.CommandText.Contains(
-                    "INSERT INTO brew.conversation_message",
-                    StringComparison.OrdinalIgnoreCase
-                )
-            )
-            {
-                signal.TrySetResult();
-            }
-
-            return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
-        }
-    }
-
-    private sealed class AppendScope(ServiceProvider provider, AsyncServiceScope scope)
-        : IAsyncDisposable
-    {
-        public ITelegramInboxReceiver Receiver =>
-            scope.ServiceProvider.GetRequiredService<ITelegramInboxReceiver>();
-
-        public ITelegramInboxClaimRepository ClaimRepository =>
-            scope.ServiceProvider.GetRequiredService<ITelegramInboxClaimRepository>();
-
-        public ITelegramInboxBindRepository BindRepository =>
-            scope.ServiceProvider.GetRequiredService<ITelegramInboxBindRepository>();
-
-        public ITelegramConversationAppendRepository AppendRepository =>
-            scope.ServiceProvider.GetRequiredService<ITelegramConversationAppendRepository>();
-
-        public BrewBotDbContext DbContext =>
-            scope.ServiceProvider.GetRequiredService<BrewBotDbContext>();
-
-        public async ValueTask DisposeAsync()
-        {
-            await scope.DisposeAsync();
-            await provider.DisposeAsync();
-        }
     }
 }

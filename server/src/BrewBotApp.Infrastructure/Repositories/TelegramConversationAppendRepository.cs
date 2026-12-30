@@ -27,7 +27,7 @@ internal sealed class TelegramConversationAppendRepository : ITelegramConversati
             identityResolver ?? throw new ArgumentNullException(nameof(identityResolver));
     }
 
-    public async Task<TelegramConversationAppendReceipt?> TryAppendAsync(
+    public Task<TelegramConversationAppendReceipt?> TryAppendAsync(
         string botKey,
         TelegramInboxBindReceipt receipt,
         Guid conversationId,
@@ -43,6 +43,31 @@ internal sealed class TelegramConversationAppendRepository : ITelegramConversati
             );
         }
 
+        return this.TryAppendCoreAsync(botKey, receipt, conversationId, cancellationToken);
+    }
+
+    public Task<TelegramConversationAppendReceipt?> TryAppendPrivateAsync(
+        string botKey,
+        TelegramInboxBindReceipt receipt,
+        CancellationToken cancellationToken = default
+    )
+    {
+        TelegramInboxLockedRow.ValidateBotKey(botKey, nameof(botKey));
+        return this.TryAppendCoreAsync(
+            botKey,
+            receipt,
+            explicitConversationId: null,
+            cancellationToken
+        );
+    }
+
+    private async Task<TelegramConversationAppendReceipt?> TryAppendCoreAsync(
+        string botKey,
+        TelegramInboxBindReceipt receipt,
+        Guid? explicitConversationId,
+        CancellationToken cancellationToken
+    )
+    {
         cancellationToken.ThrowIfCancellationRequested();
 
         if (!TelegramInboxBoundVerification.IsValidReceipt(receipt))
@@ -83,24 +108,93 @@ internal sealed class TelegramConversationAppendRepository : ITelegramConversati
             return null;
         }
 
-        var insertAtUtc = TelegramInboxLockedRow.TruncateToPostgresMicroseconds(
-            this.timeProvider.GetUtcNow()
-        );
-        if (
-            !TelegramInboxLeaseTransitions.HasLiveMatchingFence(
-                lockedRow.Row,
-                receipt.Fence,
-                insertAtUtc,
-                out _,
-                out _
-            )
-        )
+        var message = verified.BoundMessage.Message;
+        Guid targetConversationId;
+        DateTimeOffset insertAtUtc;
+
+        if (explicitConversationId.HasValue)
         {
-            await transaction.RollbackCleanAsync(cancellationToken);
-            return null;
+            insertAtUtc = TelegramInboxLockedRow.TruncateToPostgresMicroseconds(
+                this.timeProvider.GetUtcNow()
+            );
+            if (
+                !TelegramInboxLeaseTransitions.HasLiveMatchingFence(
+                    lockedRow.Row,
+                    receipt.Fence,
+                    insertAtUtc,
+                    out _,
+                    out _
+                )
+            )
+            {
+                await transaction.RollbackCleanAsync(cancellationToken);
+                return null;
+            }
+
+            targetConversationId = explicitConversationId.Value;
+        }
+        else
+        {
+            var identityLocked = await this.TryLockActiveUserIdentityAsync(
+                verified.IdentityId,
+                verified.VerifiedOwnerUserId,
+                cancellationToken
+            );
+            if (!identityLocked)
+            {
+                await transaction.RollbackCleanAsync(cancellationToken);
+                return null;
+            }
+
+            var candidates = await this.SelectPrivateConversationCandidatesAsync(
+                verified.VerifiedOwnerUserId,
+                verified.IdentityId,
+                botKey,
+                message.PrivateChatId,
+                cancellationToken
+            );
+            var selectionOutcome = TelegramConversationPrivateSelection.Classify(
+                candidates,
+                out var selectedConversationId
+            );
+            if (selectionOutcome == TelegramConversationPrivateSelectionOutcome.Reject)
+            {
+                await transaction.RollbackCleanAsync(cancellationToken);
+                return null;
+            }
+
+            insertAtUtc = TelegramInboxLockedRow.TruncateToPostgresMicroseconds(
+                this.timeProvider.GetUtcNow()
+            );
+            if (
+                !TelegramInboxLeaseTransitions.HasLiveMatchingFence(
+                    lockedRow.Row,
+                    receipt.Fence,
+                    insertAtUtc,
+                    out _,
+                    out _
+                )
+            )
+            {
+                await transaction.RollbackCleanAsync(cancellationToken);
+                return null;
+            }
+
+            if (selectionOutcome == TelegramConversationPrivateSelectionOutcome.CreateNew)
+            {
+                targetConversationId = await this.InsertMinimalConversationAsync(
+                    verified.VerifiedOwnerUserId,
+                    verified.IdentityId,
+                    insertAtUtc,
+                    cancellationToken
+                );
+            }
+            else
+            {
+                targetConversationId = selectedConversationId!.Value;
+            }
         }
 
-        var message = verified.BoundMessage.Message;
         var newMessageId = Guid.NewGuid();
         var affected = await this.dbContext.Database.ExecuteSqlInterpolatedAsync(
             $"""
@@ -132,7 +226,7 @@ internal sealed class TelegramConversationAppendRepository : ITelegramConversati
             FROM (
                 SELECT c.id, c.user_id
                 FROM brew.conversation AS c
-                WHERE c.id = {conversationId}
+                WHERE c.id = {targetConversationId}
                   AND c.user_id = {verified.VerifiedOwnerUserId}
                   AND c.identity_id = {verified.IdentityId}
                   AND c.archived_at IS NULL
@@ -175,7 +269,7 @@ internal sealed class TelegramConversationAppendRepository : ITelegramConversati
 
             return new TelegramConversationAppendReceipt(
                 newMessageId,
-                conversationId,
+                targetConversationId,
                 TelegramConversationAppendDisposition.Inserted
             );
         }
@@ -187,7 +281,7 @@ internal sealed class TelegramConversationAppendRepository : ITelegramConversati
             );
         }
 
-        var candidates = await this.LoadCandidatesAsync(
+        var matchCandidates = await this.LoadCandidatesAsync(
             botKey,
             receipt.Fence.InboxId,
             message.PrivateChatId,
@@ -198,7 +292,7 @@ internal sealed class TelegramConversationAppendRepository : ITelegramConversati
             botKey,
             receipt,
             verified.BoundMessage,
-            candidates
+            matchCandidates
         );
         if (
             outcome != TelegramConversationMatchOutcome.SameInbox
@@ -235,7 +329,7 @@ internal sealed class TelegramConversationAppendRepository : ITelegramConversati
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        var matched = candidates[0];
+        var matched = matchCandidates[0];
         var disposition =
             outcome == TelegramConversationMatchOutcome.SameInbox
                 ? TelegramConversationAppendDisposition.SameInbox
@@ -245,6 +339,130 @@ internal sealed class TelegramConversationAppendRepository : ITelegramConversati
             matched.ConversationId,
             disposition
         );
+    }
+
+    private async Task<bool> TryLockActiveUserIdentityAsync(
+        Guid identityId,
+        Guid ownerUserId,
+        CancellationToken cancellationToken
+    )
+    {
+        var lockedIds = await this
+            .dbContext.Database.SqlQuery<Guid>(
+                $"""
+                SELECT id AS "Value"
+                FROM brew.user_identity
+                WHERE id = {identityId}
+                  AND user_id = {ownerUserId}
+                  AND archived_at IS NULL
+                FOR NO KEY UPDATE
+                """
+            )
+            .ToListAsync(cancellationToken);
+
+        return lockedIds.Count == 1 && lockedIds[0] == identityId;
+    }
+
+    private async Task<
+        List<TelegramConversationPrivateCandidate>
+    > SelectPrivateConversationCandidatesAsync(
+        Guid ownerUserId,
+        Guid identityId,
+        string botKey,
+        long privateChatId,
+        CancellationToken cancellationToken
+    )
+    {
+        var rows = await this
+            .dbContext.Database.SqlQuery<PrivateConversationSelectionRow>(
+                $"""
+                SELECT
+                    c.id AS "ConversationId",
+                    EXISTS (
+                        SELECT 1
+                        FROM brew.conversation_message AS other_msg
+                        WHERE other_msg.user_id = c.user_id
+                          AND other_msg.conversation_id = c.id
+                          AND other_msg.role = 'User'
+                          AND (
+                              other_msg.bot_key IS DISTINCT FROM {botKey}
+                              OR other_msg.chat_id IS DISTINCT FROM {privateChatId}
+                          )
+                    ) AS "HasOtherUserHistory"
+                FROM brew.conversation AS c
+                WHERE c.user_id = {ownerUserId}
+                  AND c.identity_id = {identityId}
+                  AND c.archived_at IS NULL
+                  AND EXISTS (
+                      SELECT 1
+                      FROM brew.conversation_message AS match_msg
+                      WHERE match_msg.user_id = c.user_id
+                        AND match_msg.conversation_id = c.id
+                        AND match_msg.role = 'User'
+                        AND match_msg.bot_key = {botKey}
+                        AND match_msg.chat_id = {privateChatId}
+                  )
+                ORDER BY c.id
+                LIMIT 2
+                """
+            )
+            .ToListAsync(cancellationToken);
+
+        return rows.ConvertAll(row => new TelegramConversationPrivateCandidate(
+            row.ConversationId,
+            row.HasOtherUserHistory
+        ));
+    }
+
+    private async Task<Guid> InsertMinimalConversationAsync(
+        Guid ownerUserId,
+        Guid identityId,
+        DateTimeOffset createdAtUtc,
+        CancellationToken cancellationToken
+    )
+    {
+        var conversationId = Guid.NewGuid();
+        var created = await this.dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            INSERT INTO brew.conversation (
+                id,
+                user_id,
+                identity_id,
+                title,
+                active_plan_id,
+                active_session_id,
+                summary,
+                summary_as_of,
+                created_at,
+                updated_at,
+                concurrency_version,
+                archived_at
+            )
+            VALUES (
+                {conversationId},
+                {ownerUserId},
+                {identityId},
+                NULL,
+                NULL,
+                NULL,
+                NULL,
+                NULL,
+                {createdAtUtc},
+                {createdAtUtc},
+                1,
+                NULL
+            )
+            """,
+            cancellationToken
+        );
+        if (created != 1)
+        {
+            throw new InvalidOperationException(
+                $"Unexpected row count ({created}) returned when creating a Telegram conversation."
+            );
+        }
+
+        return conversationId;
     }
 
     private Task<List<TelegramConversationMatchCandidate>> LoadCandidatesAsync(
@@ -284,4 +502,10 @@ internal sealed class TelegramConversationAppendRepository : ITelegramConversati
                 message.Text
             )
         ).ToListAsync(cancellationToken);
+
+    private sealed class PrivateConversationSelectionRow
+    {
+        public Guid ConversationId { get; init; }
+        public bool HasOtherUserHistory { get; init; }
+    }
 }
