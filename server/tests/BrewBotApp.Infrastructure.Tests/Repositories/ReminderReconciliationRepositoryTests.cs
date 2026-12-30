@@ -554,6 +554,225 @@ public sealed class ReminderReconciliationRepositoryTests
         Assert.Equal(0, session.FlushCount);
     }
 
+    [Fact]
+    public async Task ReconcileScopeAsync_skips_same_owner_custom_outside_scope_and_replay_is_noop()
+    {
+        var (repo, session, dbContext) = CreateHarness(baseNow);
+        SeedPlanScope(session, scheduledAt: baseNow.AddHours(-1));
+        var planOverdueKey = $"{ReminderSchedule.KindPlanOverdue}:{planId:D}";
+
+        var customOutsideScope = new NotificationRow
+        {
+            Id = Guid.NewGuid(),
+            UserId = ownerId,
+            BrewPlanId = null,
+            BrewSessionId = null,
+            StepId = null,
+            Kind = ReminderReconciliation.KindCustom,
+            DeduplicationKey = planOverdueKey,
+            PlannedAt = baseNow.AddHours(-2),
+            ScheduleGeneration = 1,
+            RepeatSeconds = null,
+            Status = ReminderNotificationStatuses.Pending,
+            CreatedAt = baseNow.AddHours(-2),
+            UpdatedAt = baseNow.AddHours(-2),
+            ConcurrencyVersion = 1L,
+        };
+        session.Notifications.Add(customOutsideScope);
+
+        var scope = new ReminderReconciliationScope(ownerId, planId, null);
+        var first = await repo.ReconcileScopeAsync(scope);
+
+        Assert.True(first.IsSuccess);
+        Assert.Equal(1, first.Value!.InsertedCount);
+        Assert.Equal(0, first.Value.ClosedCount);
+        Assert.Equal(1, session.FlushCount);
+        Assert.Equal(1, session.CommitCount);
+
+        var inserted = session.Notifications.Single(n => n.Id != customOutsideScope.Id);
+        Assert.Equal(2, inserted.ScheduleGeneration);
+        Assert.Equal(ReminderSchedule.KindPlanOverdue, inserted.Kind);
+        Assert.Equal(ReminderNotificationStatuses.Pending, customOutsideScope.Status);
+        Assert.Equal(1L, customOutsideScope.ConcurrencyVersion);
+
+        var due = Assert.Single(first.Value.EffectiveDueItems);
+        Assert.Equal(inserted.Id, due.NotificationId);
+        Assert.Equal(2, due.ScheduleGeneration);
+        Assert.False(dbContext.ChangeTracker.HasChanges());
+
+        // Replay must be an idempotent no-op with zero flushes/commits.
+        var replay = await repo.ReconcileScopeAsync(scope);
+        Assert.True(replay.IsSuccess);
+        Assert.Equal(0, replay.Value!.InsertedCount);
+        Assert.Equal(0, replay.Value.ClosedCount);
+        Assert.Equal(0, replay.Value.RepeatUpdatedCount);
+        Assert.Equal(1, session.FlushCount);
+        Assert.Equal(1, session.CommitCount);
+        Assert.Equal(1, session.RollbackCount);
+        var replayDue = Assert.Single(replay.Value.EffectiveDueItems);
+        Assert.Equal(inserted.Id, replayDue.NotificationId);
+        Assert.Equal(2, replayDue.ScheduleGeneration);
+    }
+
+    [Fact]
+    public async Task ReconcileScopeAsync_changed_schedule_skips_occupied_and_racing_unique_violation_remains_conflict()
+    {
+        var (repo, session, dbContext) = CreateHarness(baseNow);
+        SeedPlanScope(session, scheduledAt: baseNow.AddHours(2));
+        var planOverdueKey = $"{ReminderSchedule.KindPlanOverdue}:{planId:D}";
+
+        // Existing active managed gen 1 at old schedule, plus same-owner Custom outside scope at gen 2, plus other-owner at gen 3.
+        session.Notifications.Add(
+            new NotificationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewPlanId = planId,
+                BrewSessionId = null,
+                StepId = null,
+                Kind = ReminderSchedule.KindPlanOverdue,
+                DeduplicationKey = planOverdueKey,
+                PlannedAt = baseNow.AddHours(1),
+                ScheduleGeneration = 1,
+                RepeatSeconds = 300,
+                Status = ReminderNotificationStatuses.Pending,
+                CreatedAt = baseNow,
+                UpdatedAt = baseNow,
+                ConcurrencyVersion = 1L,
+            }
+        );
+        session.Notifications.Add(
+            new NotificationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewPlanId = null,
+                BrewSessionId = null,
+                StepId = null,
+                Kind = ReminderReconciliation.KindCustom,
+                DeduplicationKey = planOverdueKey,
+                PlannedAt = baseNow,
+                ScheduleGeneration = 2,
+                RepeatSeconds = null,
+                Status = ReminderNotificationStatuses.Pending,
+                CreatedAt = baseNow,
+                UpdatedAt = baseNow,
+                ConcurrencyVersion = 1L,
+            }
+        );
+        session.Notifications.Add(
+            new NotificationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = otherOwnerId,
+                BrewPlanId = null,
+                BrewSessionId = null,
+                StepId = null,
+                Kind = ReminderReconciliation.KindCustom,
+                DeduplicationKey = planOverdueKey,
+                PlannedAt = baseNow,
+                ScheduleGeneration = 3,
+                RepeatSeconds = null,
+                Status = ReminderNotificationStatuses.Pending,
+                CreatedAt = baseNow,
+                UpdatedAt = baseNow,
+                ConcurrencyVersion = 1L,
+            }
+        );
+
+        var scope = new ReminderReconciliationScope(ownerId, planId, null);
+
+        // Simulate a concurrent race hitting uq_notification_logical on flush: must still map to Conflict/DeduplicationKey.
+        var pg = new PostgresException(
+            "duplicate logical notification",
+            "ERROR",
+            "ERROR",
+            PostgresErrorCodes.UniqueViolation,
+            constraintName: "uq_notification_logical"
+        );
+        session.FlushFailureAt = 1;
+        session.FlushFailure = new DbUpdateException("Simulated unique race.", pg);
+
+        var conflict = await repo.ReconcileScopeAsync(scope);
+        Assert.False(conflict.IsSuccess);
+        Assert.Equal(ReminderReconciliationFailureKind.Conflict, conflict.Error?.Kind);
+        Assert.Equal("DeduplicationKey", conflict.Error?.Field);
+        Assert.Equal(1, session.RollbackCount);
+        Assert.False(dbContext.ChangeTracker.HasChanges());
+
+        // Without race (fresh UnitOfWork), allocates gen 3 (skipping same-owner gen 2, unaffected by other-owner gen 3).
+        var (repo2, session2, dbContext2) = CreateHarness(baseNow);
+        SeedPlanScope(session2, scheduledAt: baseNow.AddHours(2));
+        session2.Notifications.Add(
+            new NotificationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewPlanId = planId,
+                BrewSessionId = null,
+                StepId = null,
+                Kind = ReminderSchedule.KindPlanOverdue,
+                DeduplicationKey = planOverdueKey,
+                PlannedAt = baseNow.AddHours(1),
+                ScheduleGeneration = 1,
+                RepeatSeconds = 300,
+                Status = ReminderNotificationStatuses.Pending,
+                CreatedAt = baseNow,
+                UpdatedAt = baseNow,
+                ConcurrencyVersion = 1L,
+            }
+        );
+        session2.Notifications.Add(
+            new NotificationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = ownerId,
+                BrewPlanId = null,
+                BrewSessionId = null,
+                StepId = null,
+                Kind = ReminderReconciliation.KindCustom,
+                DeduplicationKey = planOverdueKey,
+                PlannedAt = baseNow,
+                ScheduleGeneration = 2,
+                RepeatSeconds = null,
+                Status = ReminderNotificationStatuses.Pending,
+                CreatedAt = baseNow,
+                UpdatedAt = baseNow,
+                ConcurrencyVersion = 1L,
+            }
+        );
+        session2.Notifications.Add(
+            new NotificationRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = otherOwnerId,
+                BrewPlanId = null,
+                BrewSessionId = null,
+                StepId = null,
+                Kind = ReminderReconciliation.KindCustom,
+                DeduplicationKey = planOverdueKey,
+                PlannedAt = baseNow,
+                ScheduleGeneration = 3,
+                RepeatSeconds = null,
+                Status = ReminderNotificationStatuses.Pending,
+                CreatedAt = baseNow,
+                UpdatedAt = baseNow,
+                ConcurrencyVersion = 1L,
+            }
+        );
+
+        var success = await repo2.ReconcileScopeAsync(scope);
+        Assert.True(success.IsSuccess);
+        Assert.Equal(1, success.Value!.ClosedCount);
+        Assert.Equal(1, success.Value.InsertedCount);
+        var inserted = session2.Notifications.Single(n =>
+            n.UserId == ownerId && n.ScheduleGeneration == 3
+        );
+        Assert.Equal(ReminderSchedule.KindPlanOverdue, inserted.Kind);
+        Assert.Equal(3, Assert.Single(success.Value.EffectiveDueItems).ScheduleGeneration);
+        Assert.False(dbContext2.ChangeTracker.HasChanges());
+    }
+
     private static (
         ReminderReconciliationRepository Repo,
         ReminderReconciliationRepositoryTestSession Session,

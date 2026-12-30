@@ -1101,6 +1101,399 @@ public sealed class ReminderReconciliationTests
         );
     }
 
+    [Fact]
+    public void Reconcile_ExistingCustomOccupyingGenerationOneAndConsecutive_SkipsToFirstFreeGeneration()
+    {
+        var scope = new ReminderReconciliationScope(userId, planId, sessionId);
+        var desired = ReminderSchedule.ForSession(
+            new ReminderSchedule.SessionInput(
+                userId,
+                planId,
+                sessionId,
+                "Brewing",
+                false,
+                true,
+                true,
+                300,
+                baseUtc,
+                MashInStepId: null,
+                Steps: []
+            )
+        );
+        var waterCandidate = Assert.Single(desired);
+        var customGen1 = new ExistingReminderNotification(
+            Guid.NewGuid(),
+            userId,
+            BrewPlanId: null,
+            BrewSessionId: null,
+            StepId: null,
+            Kind: ReminderReconciliation.KindCustom,
+            DeduplicationKey: waterCandidate.DeduplicationKey,
+            PlannedAtUtc: baseUtc.AddMinutes(-5),
+            BasisActualStartAtUtc: null,
+            DelaySeconds: null,
+            ScheduleGeneration: 1,
+            RepeatSeconds: null,
+            Status: ReminderNotificationStatuses.Cancelled,
+            AcknowledgedAtUtc: null,
+            ConcurrencyVersion: 1
+        );
+        var customGen2 = customGen1 with
+        {
+            NotificationId = Guid.NewGuid(),
+            ScheduleGeneration = 2,
+            Status = ReminderNotificationStatuses.Pending,
+        };
+
+        var decision = ReminderReconciliation.Reconcile(
+            new ReminderReconciliationInput(scope, desired, [customGen1, customGen2], Now: baseUtc)
+        );
+
+        Assert.Empty(decision.Closures);
+        Assert.Empty(decision.RepeatUpdates);
+        var insert = Assert.Single(decision.Inserts);
+        Assert.Equal(3, insert.ScheduleGeneration);
+        var due = Assert.Single(decision.EffectiveDueItems);
+        Assert.Null(due.NotificationId);
+        Assert.Equal(3, due.ScheduleGeneration);
+        Assert.Equal(insert.DeduplicationKey, due.DeduplicationKey);
+        Assert.True(due.IsDue);
+    }
+
+    [Fact]
+    public void Reconcile_ChangedScheduleAndAcknowledgedWithCustomOccupancy_SkipsOccupiedAndPreservesAckAndRepeat()
+    {
+        var scope = new ReminderReconciliationScope(userId, planId, sessionId);
+        var waterKey = $"{ReminderSchedule.KindWaterSalts}:{sessionId:D}";
+        var initialCandidate = new ReminderSchedule.Candidate(
+            userId,
+            planId,
+            sessionId,
+            null,
+            ReminderSchedule.KindWaterSalts,
+            waterKey,
+            baseUtc,
+            baseUtc,
+            null,
+            300
+        );
+        var changedCandidate = initialCandidate with { PlannedAtUtc = baseUtc.AddMinutes(10) };
+
+        var activeManaged = FromCandidate(
+            Guid.NewGuid(),
+            initialCandidate,
+            generation: 1,
+            status: ReminderNotificationStatuses.Pending,
+            version: 2
+        );
+        var customGen2 = new ExistingReminderNotification(
+            Guid.NewGuid(),
+            userId,
+            BrewPlanId: null,
+            BrewSessionId: null,
+            StepId: null,
+            Kind: ReminderReconciliation.KindCustom,
+            DeduplicationKey: waterKey,
+            PlannedAtUtc: baseUtc,
+            BasisActualStartAtUtc: null,
+            DelaySeconds: null,
+            ScheduleGeneration: 2,
+            RepeatSeconds: null,
+            Status: ReminderNotificationStatuses.Pending,
+            AcknowledgedAtUtc: null,
+            ConcurrencyVersion: 1
+        );
+
+        // Repeat-only change still updates active in place without allocating a new generation.
+        var repeatOnly = ReminderReconciliation.Reconcile(
+            new ReminderReconciliationInput(
+                scope,
+                [initialCandidate with { RepeatSeconds = 600 }],
+                [activeManaged, customGen2],
+                Now: baseUtc
+            )
+        );
+        Assert.Empty(repeatOnly.Closures);
+        Assert.Empty(repeatOnly.Inserts);
+        var repeatUpdate = Assert.Single(repeatOnly.RepeatUpdates);
+        Assert.Equal(1, repeatUpdate.ScheduleGeneration);
+        Assert.Equal(600, repeatUpdate.RepeatSeconds);
+
+        // Changed schedule supersedes gen 1 and skips occupied Custom gen 2 -> inserts gen 3.
+        var changed = ReminderReconciliation.Reconcile(
+            new ReminderReconciliationInput(
+                scope,
+                [changedCandidate],
+                [activeManaged, customGen2],
+                Now: baseUtc
+            )
+        );
+        var closure = Assert.Single(changed.Closures);
+        Assert.Equal(activeManaged.NotificationId, closure.NotificationId);
+        Assert.Equal(ReminderNotificationStatuses.Superseded, closure.TargetStatus);
+        var insert = Assert.Single(changed.Inserts);
+        Assert.Equal(3, insert.ScheduleGeneration);
+        var due = Assert.Single(changed.EffectiveDueItems);
+        Assert.Equal(3, due.ScheduleGeneration);
+
+        // Acknowledged unchanged stays silent even when gen 2 is occupied; acked changed skips gen 2 -> gen 3.
+        var ackedManaged = FromCandidate(
+            Guid.NewGuid(),
+            initialCandidate,
+            generation: 1,
+            status: ReminderNotificationStatuses.Acknowledged,
+            version: 3,
+            acknowledgedAtUtc: baseUtc.AddMinutes(1)
+        );
+        var ackedUnchanged = ReminderReconciliation.Reconcile(
+            new ReminderReconciliationInput(
+                scope,
+                [initialCandidate],
+                [ackedManaged, customGen2],
+                Now: baseUtc.AddMinutes(2)
+            )
+        );
+        Assert.Empty(ackedUnchanged.Closures);
+        Assert.Empty(ackedUnchanged.Inserts);
+        Assert.Empty(ackedUnchanged.EffectiveDueItems);
+
+        var ackedChanged = ReminderReconciliation.Reconcile(
+            new ReminderReconciliationInput(
+                scope,
+                [changedCandidate],
+                [ackedManaged, customGen2],
+                Now: baseUtc.AddMinutes(2)
+            )
+        );
+        Assert.Empty(ackedChanged.Closures);
+        var ackedInsert = Assert.Single(ackedChanged.Inserts);
+        Assert.Equal(3, ackedInsert.ScheduleGeneration);
+        Assert.Equal(3, Assert.Single(ackedChanged.EffectiveDueItems).ScheduleGeneration);
+    }
+
+    [Fact]
+    public void Reconcile_SparseHighCustomOccupancyAndOverflow_AllocatesHolesAndThrowsOnExhaustion()
+    {
+        var scope = new ReminderReconciliationScope(userId, planId, sessionId);
+        var waterKey = $"{ReminderSchedule.KindWaterSalts}:{sessionId:D}";
+        var desired = new ReminderSchedule.Candidate(
+            userId,
+            planId,
+            sessionId,
+            null,
+            ReminderSchedule.KindWaterSalts,
+            waterKey,
+            baseUtc,
+            baseUtc,
+            null,
+            300
+        );
+        var customMax = new ExistingReminderNotification(
+            Guid.NewGuid(),
+            userId,
+            BrewPlanId: null,
+            BrewSessionId: null,
+            StepId: null,
+            Kind: ReminderReconciliation.KindCustom,
+            DeduplicationKey: waterKey,
+            PlannedAtUtc: baseUtc,
+            BasisActualStartAtUtc: null,
+            DelaySeconds: null,
+            ScheduleGeneration: int.MaxValue,
+            RepeatSeconds: null,
+            Status: ReminderNotificationStatuses.Pending,
+            AcknowledgedAtUtc: null,
+            ConcurrencyVersion: 1
+        );
+        var customGen1 = customMax with { NotificationId = Guid.NewGuid(), ScheduleGeneration = 1 };
+        var customGen3 = customMax with { NotificationId = Guid.NewGuid(), ScheduleGeneration = 3 };
+
+        // Sparse high Custom at int.MaxValue + hole at gen 2 -> allocates gen 2 without overflow.
+        var holeDecision = ReminderReconciliation.Reconcile(
+            new ReminderReconciliationInput(
+                scope,
+                [desired],
+                [customGen1, customGen3, customMax],
+                Now: baseUtc
+            )
+        );
+        Assert.Equal(2, Assert.Single(holeDecision.Inserts).ScheduleGeneration);
+
+        // Latest managed at int.MaxValue - 1 with Custom occupying int.MaxValue -> exhaustion throws OverflowException.
+        var managedNearMax = FromCandidate(
+            Guid.NewGuid(),
+            desired with
+            {
+                PlannedAtUtc = baseUtc.AddMinutes(-10),
+            },
+            generation: int.MaxValue - 1,
+            status: ReminderNotificationStatuses.Pending,
+            version: 1
+        );
+        Assert.Throws<OverflowException>(() =>
+            ReminderReconciliation.Reconcile(
+                new ReminderReconciliationInput(
+                    scope,
+                    [desired],
+                    [managedNearMax, customMax],
+                    Now: baseUtc
+                )
+            )
+        );
+    }
+
+    [Fact]
+    public void Reconcile_OccupiedGenerationsInput_HandlesConsecutiveCollisionsHolesSparseHighCancelledRecreateAndValidation()
+    {
+        var scope = new ReminderReconciliationScope(userId, planId, sessionId);
+        var waterKey = $"{ReminderSchedule.KindWaterSalts}:{sessionId:D}";
+        var desired = new ReminderSchedule.Candidate(
+            userId,
+            planId,
+            sessionId,
+            null,
+            ReminderSchedule.KindWaterSalts,
+            waterKey,
+            baseUtc,
+            baseUtc,
+            null,
+            300
+        );
+
+        // Consecutive collisions {1, 2, 3} plus sparse int.MaxValue -> allocates 4 without overflow.
+        var decisionNew = ReminderReconciliation.Reconcile(
+            new ReminderReconciliationInput(
+                scope,
+                [desired],
+                [],
+                Now: baseUtc,
+                OccupiedGenerations:
+                [
+                    new OccupiedReminderGeneration(userId, waterKey, 1),
+                    new OccupiedReminderGeneration(userId, waterKey, 2),
+                    new OccupiedReminderGeneration(userId, waterKey, 3),
+                    new OccupiedReminderGeneration(userId, waterKey, int.MaxValue),
+                ]
+            )
+        );
+        var insertNew = Assert.Single(decisionNew.Inserts);
+        Assert.Equal(4, insertNew.ScheduleGeneration);
+        Assert.Equal(4, Assert.Single(decisionNew.EffectiveDueItems).ScheduleGeneration);
+
+        // Cancelled identical managed row at gen 2, with gen 3 occupied and duplicate gen 2 in OccupiedGenerations -> inserts gen 4 (never reuses hole at gen 1).
+        var cancelledGen2 = FromCandidate(
+            Guid.NewGuid(),
+            desired,
+            generation: 2,
+            status: ReminderNotificationStatuses.Cancelled,
+            version: 1
+        );
+        var recreated = ReminderReconciliation.Reconcile(
+            new ReminderReconciliationInput(
+                scope,
+                [desired],
+                [cancelledGen2],
+                Now: baseUtc,
+                OccupiedGenerations:
+                [
+                    new OccupiedReminderGeneration(userId, waterKey, 2),
+                    new OccupiedReminderGeneration(userId, waterKey, 3),
+                ]
+            )
+        );
+        Assert.Empty(recreated.Closures);
+        Assert.Equal(4, Assert.Single(recreated.Inserts).ScheduleGeneration);
+        Assert.Equal(4, Assert.Single(recreated.EffectiveDueItems).ScheduleGeneration);
+
+        // Multi-step exhaustion: latest = int.MaxValue - 2 with int.MaxValue - 1 and int.MaxValue occupied -> OverflowException.
+        var managedNearMax = FromCandidate(
+            Guid.NewGuid(),
+            desired with
+            {
+                PlannedAtUtc = baseUtc.AddMinutes(-5),
+            },
+            generation: int.MaxValue - 2,
+            status: ReminderNotificationStatuses.Pending,
+            version: 1
+        );
+        Assert.Throws<OverflowException>(() =>
+            ReminderReconciliation.Reconcile(
+                new ReminderReconciliationInput(
+                    scope,
+                    [desired],
+                    [managedNearMax],
+                    Now: baseUtc,
+                    OccupiedGenerations:
+                    [
+                        new OccupiedReminderGeneration(userId, waterKey, int.MaxValue - 1),
+                        new OccupiedReminderGeneration(userId, waterKey, int.MaxValue),
+                    ]
+                )
+            )
+        );
+
+        // Validation: null entry, empty owner, foreign owner, blank key, non-positive generation.
+        var foreignOwnerId = Guid.Parse("99999999-9999-9999-9999-999999999999");
+        Assert.Throws<ArgumentException>(() =>
+            ReminderReconciliation.Reconcile(
+                new ReminderReconciliationInput(
+                    scope,
+                    [desired],
+                    [],
+                    baseUtc,
+                    OccupiedGenerations: [null!]
+                )
+            )
+        );
+        Assert.Throws<ArgumentException>(() =>
+            ReminderReconciliation.Reconcile(
+                new ReminderReconciliationInput(
+                    scope,
+                    [desired],
+                    [],
+                    baseUtc,
+                    OccupiedGenerations: [new OccupiedReminderGeneration(Guid.Empty, waterKey, 1)]
+                )
+            )
+        );
+        Assert.Throws<ArgumentException>(() =>
+            ReminderReconciliation.Reconcile(
+                new ReminderReconciliationInput(
+                    scope,
+                    [desired],
+                    [],
+                    baseUtc,
+                    OccupiedGenerations:
+                    [
+                        new OccupiedReminderGeneration(foreignOwnerId, waterKey, 1),
+                    ]
+                )
+            )
+        );
+        Assert.Throws<ArgumentException>(() =>
+            ReminderReconciliation.Reconcile(
+                new ReminderReconciliationInput(
+                    scope,
+                    [desired],
+                    [],
+                    baseUtc,
+                    OccupiedGenerations: [new OccupiedReminderGeneration(userId, " ", 1)]
+                )
+            )
+        );
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            ReminderReconciliation.Reconcile(
+                new ReminderReconciliationInput(
+                    scope,
+                    [desired],
+                    [],
+                    baseUtc,
+                    OccupiedGenerations: [new OccupiedReminderGeneration(userId, waterKey, 0)]
+                )
+            )
+        );
+    }
+
     private static BrewSessionStepScheduler.StepScheduleNode MakeStep(
         Guid stepId,
         int sortOrder,

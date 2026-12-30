@@ -499,6 +499,291 @@ public sealed class ReminderStoreTests
         Assert.DoesNotContain("LIMIT", sessionNotifSql, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task LoadReconciliationDecisionAsync_same_owner_custom_outside_scope_blocks_generation_one_while_other_owner_does_not()
+    {
+        var uow = new InMemoryReminderUnitOfWork();
+        uow.Settings.Add(CreateSettings(ownerId, remindersEnabled: true, repeatSeconds: 300));
+        uow.Plans.Add(
+            CreatePlan(
+                ownerId,
+                planId,
+                status: "Planned",
+                schedulePrecision: "Instant",
+                scheduledAt: baseNow.AddHours(1),
+                scheduleTimeZone: "UTC"
+            )
+        );
+
+        var planOverdueKey = $"{ReminderSchedule.KindPlanOverdue}:{planId:D}";
+
+        // Same-owner Custom outside scope (null plan/session) occupies generation 1.
+        uow.Notifications.Add(
+            CreateNotification(
+                ownerId,
+                brewPlanId: null,
+                brewSessionId: null,
+                stepId: null,
+                kind: ReminderReconciliation.KindCustom,
+                dedupKey: planOverdueKey,
+                plannedAt: baseNow.AddMinutes(-10),
+                status: ReminderNotificationStatuses.Cancelled,
+                repeatSeconds: null,
+                scheduleGeneration: 1
+            )
+        );
+
+        // Negative control: another owner occupying generation 2 on the same key must NOT influence ownerId.
+        uow.Notifications.Add(
+            CreateNotification(
+                otherOwnerId,
+                brewPlanId: null,
+                brewSessionId: null,
+                stepId: null,
+                kind: ReminderReconciliation.KindCustom,
+                dedupKey: planOverdueKey,
+                plannedAt: baseNow.AddMinutes(-10),
+                status: ReminderNotificationStatuses.Pending,
+                repeatSeconds: null,
+                scheduleGeneration: 2
+            )
+        );
+
+        var scope = new ReminderReconciliationScope(ownerId, planId, null);
+        var decision = await ReminderStore.LoadReconciliationDecisionAsync(uow, scope, baseNow);
+
+        Assert.Empty(decision.Closures);
+        Assert.Empty(decision.RepeatUpdates);
+        var insert = Assert.Single(decision.Inserts);
+        Assert.Equal(planOverdueKey, insert.DeduplicationKey);
+        Assert.Equal(2, insert.ScheduleGeneration);
+        var due = Assert.Single(decision.EffectiveDueItems);
+        Assert.Equal(2, due.ScheduleGeneration);
+        Assert.Equal(0, uow.MutationCount);
+    }
+
+    [Fact]
+    public async Task LoadReconciliationDecisionAsync_changed_schedule_skips_occupied_generations_across_scopes_and_statuses()
+    {
+        var uow = new InMemoryReminderUnitOfWork();
+        uow.Settings.Add(CreateSettings(ownerId, remindersEnabled: true, repeatSeconds: 300));
+        uow.Plans.Add(
+            CreatePlan(
+                ownerId,
+                planId,
+                status: "Planned",
+                schedulePrecision: "Instant",
+                scheduledAt: baseNow.AddHours(3),
+                scheduleTimeZone: "UTC"
+            )
+        );
+
+        var planOverdueKey = $"{ReminderSchedule.KindPlanOverdue}:{planId:D}";
+
+        // Active managed row at generation 1 with old time.
+        var activeManaged = CreateNotification(
+            ownerId,
+            brewPlanId: planId,
+            brewSessionId: null,
+            stepId: null,
+            kind: ReminderSchedule.KindPlanOverdue,
+            dedupKey: planOverdueKey,
+            plannedAt: baseNow.AddHours(1),
+            status: ReminderNotificationStatuses.Pending,
+            repeatSeconds: 300,
+            scheduleGeneration: 1,
+            concurrencyVersion: 4L
+        );
+        uow.Notifications.Add(activeManaged);
+
+        // Same-owner Custom row in another plan occupies generation 2 (Acknowledged).
+        uow.Notifications.Add(
+            CreateNotification(
+                ownerId,
+                brewPlanId: otherPlanId,
+                brewSessionId: null,
+                stepId: null,
+                kind: ReminderReconciliation.KindCustom,
+                dedupKey: planOverdueKey,
+                plannedAt: baseNow,
+                status: ReminderNotificationStatuses.Acknowledged,
+                repeatSeconds: null,
+                scheduleGeneration: 2
+            )
+        );
+
+        // Same-owner row in another session occupies generation 3 (Failed).
+        uow.Notifications.Add(
+            CreateNotification(
+                ownerId,
+                brewPlanId: otherPlanId,
+                brewSessionId: otherSessionId,
+                stepId: null,
+                kind: ReminderReconciliation.KindCustom,
+                dedupKey: planOverdueKey,
+                plannedAt: baseNow,
+                status: ReminderNotificationStatuses.Failed,
+                repeatSeconds: null,
+                scheduleGeneration: 3
+            )
+        );
+
+        var scope = new ReminderReconciliationScope(ownerId, planId, null);
+        var decision = await ReminderStore.LoadReconciliationDecisionAsync(uow, scope, baseNow);
+
+        var closure = Assert.Single(decision.Closures);
+        Assert.Equal(activeManaged.Id, closure.NotificationId);
+        Assert.Equal(ReminderNotificationStatuses.Superseded, closure.TargetStatus);
+        var insert = Assert.Single(decision.Inserts);
+        Assert.Equal(4, insert.ScheduleGeneration);
+        Assert.Equal(4, Assert.Single(decision.EffectiveDueItems).ScheduleGeneration);
+    }
+
+    [Fact]
+    public void BuildOccupiedGenerationsQueryable_translates_to_postgres_sql_filtering_owner_and_keys_without_scope_or_kind_limits()
+    {
+        var options = new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql(
+                "Host=localhost;Port=5432;Database=brewbot_unit_test;Username=unit_test_user;Password=dummy-non-secret-placeholder"
+            )
+            .Options;
+        using var db = new BrewBotDbContext(options);
+
+        var keys = new[]
+        {
+            $"{ReminderSchedule.KindPlanOverdue}:{planId:D}",
+            $"{ReminderSchedule.KindWaterSalts}:{sessionId:D}",
+        };
+
+        var sql = ReminderStore
+            .BuildOccupiedGenerationsQueryable(db.Set<NotificationRow>(), ownerId, keys)
+            .ToQueryString();
+
+        Assert.Contains("notification", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("user_id", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("deduplication_key", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("schedule_generation", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("brew_plan_id", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("brew_session_id", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Custom", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("LIMIT", sql, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task LoadReconciliationInputAsync_skips_occupancy_query_when_no_desired_keys_and_uses_single_filtered_query_otherwise()
+    {
+        var uow = new InMemoryReminderUnitOfWork();
+        uow.Settings.Add(CreateSettings(ownerId, remindersEnabled: false, repeatSeconds: 300));
+        uow.Plans.Add(
+            CreatePlan(
+                ownerId,
+                planId,
+                status: "Planned",
+                schedulePrecision: "Instant",
+                scheduledAt: baseNow.AddHours(1),
+                scheduleTimeZone: "UTC"
+            )
+        );
+
+        var scope = new ReminderReconciliationScope(ownerId, planId, null);
+        var disabledInput = await ReminderStore.LoadReconciliationInputAsync(uow, scope, baseNow);
+        Assert.Empty(disabledInput.Desired);
+        Assert.NotNull(disabledInput.OccupiedGenerations);
+        Assert.Empty(disabledInput.OccupiedGenerations);
+        // Only existing notifications query ran; occupancy query was skipped.
+        Assert.Equal(1, uow.NotificationTableAccessCount);
+
+        // Now enable reminders on a session with multiple desired keys and verify single bounded occupancy query.
+        uow.Settings[0].RemindersEnabled = true;
+        var mashStepId = Guid.NewGuid();
+        uow.Sessions.Add(
+            CreateSession(
+                ownerId,
+                planId,
+                sessionId,
+                status: "Brewing",
+                startedAt: baseNow,
+                mashInStepId: mashStepId
+            )
+        );
+        uow.SessionSteps.Add(
+            CreateSessionStep(
+                ownerId,
+                planId,
+                sessionId,
+                mashStepId,
+                planStepId: null,
+                position: 1,
+                status: "Active",
+                estimatedStartAt: baseNow,
+                estimatedEndAt: baseNow.AddHours(1),
+                actualStartAt: baseNow
+            )
+        );
+
+        var waterKey = $"{ReminderSchedule.KindWaterSalts}:{sessionId:D}";
+        var unrelatedKey = $"{ReminderSchedule.KindPlanOverdue}:{otherPlanId:D}";
+        uow.Notifications.Add(
+            CreateNotification(
+                ownerId,
+                brewPlanId: null,
+                brewSessionId: null,
+                stepId: null,
+                kind: ReminderReconciliation.KindCustom,
+                dedupKey: waterKey,
+                plannedAt: baseNow,
+                status: ReminderNotificationStatuses.Cancelled,
+                repeatSeconds: null,
+                scheduleGeneration: 1
+            )
+        );
+        uow.Notifications.Add(
+            CreateNotification(
+                ownerId,
+                brewPlanId: otherPlanId,
+                brewSessionId: null,
+                stepId: null,
+                kind: ReminderSchedule.KindPlanOverdue,
+                dedupKey: unrelatedKey,
+                plannedAt: baseNow,
+                status: ReminderNotificationStatuses.Pending,
+                repeatSeconds: 300,
+                scheduleGeneration: 1
+            )
+        );
+        uow.Notifications.Add(
+            CreateNotification(
+                otherOwnerId,
+                brewPlanId: null,
+                brewSessionId: null,
+                stepId: null,
+                kind: ReminderReconciliation.KindCustom,
+                dedupKey: waterKey,
+                plannedAt: baseNow,
+                status: ReminderNotificationStatuses.Pending,
+                repeatSeconds: null,
+                scheduleGeneration: 2
+            )
+        );
+
+        uow.ResetNotificationTableAccessCount();
+        var sessionScope = new ReminderReconciliationScope(ownerId, planId, sessionId);
+        var sessionInput = await ReminderStore.LoadReconciliationInputAsync(
+            uow,
+            sessionScope,
+            baseNow
+        );
+
+        Assert.True(sessionInput.Desired.Count >= 2);
+        // Existing query + 1 bounded occupancy query (no N+1).
+        Assert.Equal(2, uow.NotificationTableAccessCount);
+        Assert.Empty(sessionInput.Existing);
+        var occupied = Assert.Single(sessionInput.OccupiedGenerations!);
+        Assert.Equal(ownerId, occupied.UserId);
+        Assert.Equal(waterKey, occupied.DeduplicationKey);
+        Assert.Equal(1, occupied.ScheduleGeneration);
+    }
+
     private static UserSettingsRow CreateSettings(
         Guid userId,
         bool remindersEnabled,
@@ -641,7 +926,7 @@ public sealed class ReminderStoreTests
 
     private static NotificationRow CreateNotification(
         Guid userId,
-        Guid brewPlanId,
+        Guid? brewPlanId,
         Guid? brewSessionId,
         Guid? stepId,
         string kind,
@@ -727,6 +1012,9 @@ public sealed class ReminderStoreTests
         public List<NotificationDeliveryRow> Deliveries { get; } = [];
         public List<NotificationDeliveryItemRow> DeliveryItems { get; } = [];
         public int MutationCount { get; private set; }
+        public int NotificationTableAccessCount { get; private set; }
+
+        public void ResetNotificationTableAccessCount() => this.NotificationTableAccessCount = 0;
 
         public IRepository<T> GetRepository<T>()
             where T : class => throw new NotSupportedException();
@@ -761,6 +1049,7 @@ public sealed class ReminderStoreTests
 
             if (typeof(T) == typeof(NotificationRow))
             {
+                this.NotificationTableAccessCount++;
                 return new TestAsyncEnumerable<T>(this.Notifications.Cast<T>());
             }
 

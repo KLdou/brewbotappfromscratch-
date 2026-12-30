@@ -37,11 +37,18 @@ public sealed record ExistingReminderNotification(
     DateTimeOffset? LastSuccessfulSentAtUtc = null
 );
 
+public sealed record OccupiedReminderGeneration(
+    Guid UserId,
+    string DeduplicationKey,
+    int ScheduleGeneration
+);
+
 public sealed record ReminderReconciliationInput(
     ReminderReconciliationScope Scope,
     IReadOnlyList<ReminderSchedule.Candidate> Desired,
     IReadOnlyList<ExistingReminderNotification> Existing,
-    DateTimeOffset Now
+    DateTimeOffset Now,
+    IReadOnlyList<OccupiedReminderGeneration>? OccupiedGenerations = null
 );
 
 public sealed record CloseReminderAction(

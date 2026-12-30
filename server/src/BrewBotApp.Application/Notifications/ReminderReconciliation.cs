@@ -53,13 +53,19 @@ public static class ReminderReconciliation
         var existingByKey = new Dictionary<string, List<NormalizedExisting>>(
             StringComparer.Ordinal
         );
+        var occupiedByKey = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
 
         foreach (var existing in input.Existing)
         {
             var normalized = ValidateAndNormalizeExisting(existing, scope, seenNotificationIds);
+            AddOccupiedGeneration(
+                occupiedByKey,
+                existing.DeduplicationKey,
+                existing.ScheduleGeneration
+            );
             if (normalized is null)
             {
-                // Custom notifications are explicitly left untouched.
+                // Custom notifications are explicitly left untouched, but still occupy their logical generation.
                 continue;
             }
 
@@ -70,6 +76,19 @@ public static class ReminderReconciliation
             }
 
             list.Add(normalized);
+        }
+
+        if (input.OccupiedGenerations is not null)
+        {
+            foreach (var occupied in input.OccupiedGenerations)
+            {
+                ValidateOccupiedGeneration(occupied, scope);
+                AddOccupiedGeneration(
+                    occupiedByKey,
+                    occupied.DeduplicationKey,
+                    occupied.ScheduleGeneration
+                );
+            }
         }
 
         // Validate history invariants per key before producing any actions.
@@ -176,7 +195,12 @@ public static class ReminderReconciliation
 
             if (hasDesired && !hasExisting)
             {
-                var insert = CreateInsert(desired!, scheduleGeneration: 1);
+                var nextGen = AllocateNextGeneration(
+                    key,
+                    latestManagedGeneration: null,
+                    occupiedByKey
+                );
+                var insert = CreateInsert(desired!, nextGen);
                 inserts.Add(insert);
                 effectiveDueItems.Add(
                     new EffectiveReminderDue(
@@ -239,8 +263,12 @@ public static class ReminderReconciliation
                 }
                 else
                 {
-                    // Superseded or Cancelled: never reopen closed history in place; insert max+1.
-                    var nextGen = IncrementGenerationChecked(latest.ScheduleGeneration, key);
+                    // Superseded or Cancelled: never reopen closed history in place; insert next free above latest.
+                    var nextGen = AllocateNextGeneration(
+                        key,
+                        latest.ScheduleGeneration,
+                        occupiedByKey
+                    );
                     var insert = CreateInsert(desired!, nextGen);
                     inserts.Add(insert);
                     effectiveDueItems.Add(
@@ -274,7 +302,7 @@ public static class ReminderReconciliation
                     );
                 }
 
-                var nextGen = IncrementGenerationChecked(latest.ScheduleGeneration, key);
+                var nextGen = AllocateNextGeneration(key, latest.ScheduleGeneration, occupiedByKey);
                 var insert = CreateInsert(desired!, nextGen);
                 inserts.Add(insert);
                 effectiveDueItems.Add(
@@ -868,19 +896,101 @@ public static class ReminderReconciliation
         }
     }
 
-    private static int IncrementGenerationChecked(int currentGeneration, string key)
+    private static void ValidateOccupiedGeneration(
+        OccupiedReminderGeneration occupied,
+        ReminderReconciliationScope scope
+    )
     {
-        if (currentGeneration == int.MaxValue)
+        if (occupied is null)
         {
-            throw new OverflowException(
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"ScheduleGeneration overflow for DeduplicationKey '{key}'."
-                )
-            );
+            throw new ArgumentException("OccupiedGenerations must not contain null entries.");
         }
 
-        return currentGeneration + 1;
+        if (occupied.UserId == Guid.Empty)
+        {
+            throw new ArgumentException("Occupied generation UserId must not be empty.");
+        }
+
+        if (occupied.UserId != scope.UserId)
+        {
+            throw new ArgumentException("Occupied generation UserId does not match scope.");
+        }
+
+        if (string.IsNullOrWhiteSpace(occupied.DeduplicationKey))
+        {
+            throw new ArgumentException("Occupied generation DeduplicationKey must not be empty.");
+        }
+
+        if (occupied.ScheduleGeneration < 1)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(occupied),
+                occupied.ScheduleGeneration,
+                "Occupied generation ScheduleGeneration must be at least 1."
+            );
+        }
+    }
+
+    private static void AddOccupiedGeneration(
+        Dictionary<string, HashSet<int>> occupiedByKey,
+        string deduplicationKey,
+        int scheduleGeneration
+    )
+    {
+        if (!occupiedByKey.TryGetValue(deduplicationKey, out var set))
+        {
+            set = [];
+            occupiedByKey[deduplicationKey] = set;
+        }
+
+        set.Add(scheduleGeneration);
+    }
+
+    private static int AllocateNextGeneration(
+        string key,
+        int? latestManagedGeneration,
+        Dictionary<string, HashSet<int>> occupiedByKey
+    )
+    {
+        int candidate;
+        if (latestManagedGeneration.HasValue)
+        {
+            if (latestManagedGeneration.Value == int.MaxValue)
+            {
+                throw new OverflowException(
+                    string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"ScheduleGeneration overflow for DeduplicationKey '{key}'."
+                    )
+                );
+            }
+
+            candidate = latestManagedGeneration.Value + 1;
+        }
+        else
+        {
+            candidate = 1;
+        }
+
+        if (occupiedByKey.TryGetValue(key, out var occupied))
+        {
+            while (occupied.Contains(candidate))
+            {
+                if (candidate == int.MaxValue)
+                {
+                    throw new OverflowException(
+                        string.Create(
+                            CultureInfo.InvariantCulture,
+                            $"ScheduleGeneration overflow for DeduplicationKey '{key}'."
+                        )
+                    );
+                }
+
+                candidate++;
+            }
+        }
+
+        return candidate;
     }
 
     private static void EnsureVersionIncrementable(long currentVersion, Guid notificationId)

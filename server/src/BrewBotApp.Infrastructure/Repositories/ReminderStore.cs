@@ -229,6 +229,36 @@ internal static partial class ReminderStore
             ));
     }
 
+    internal static IQueryable<OccupiedReminderGeneration> BuildOccupiedGenerationsQueryable(
+        IQueryable<NotificationRow> notifications,
+        Guid ownerId,
+        IReadOnlyCollection<string> deduplicationKeys
+    )
+    {
+        ArgumentNullException.ThrowIfNull(notifications);
+        ArgumentNullException.ThrowIfNull(deduplicationKeys);
+        if (ownerId == Guid.Empty)
+        {
+            throw new ArgumentException("OwnerId must not be empty.", nameof(ownerId));
+        }
+
+        var distinctKeys = deduplicationKeys
+            .Where(static k => !string.IsNullOrWhiteSpace(k))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        return notifications
+            .AsNoTracking()
+            .Where(n => n.UserId == ownerId && distinctKeys.Contains(n.DeduplicationKey))
+            .OrderBy(n => n.DeduplicationKey)
+            .ThenBy(n => n.ScheduleGeneration)
+            .Select(n => new OccupiedReminderGeneration(
+                n.UserId,
+                n.DeduplicationKey,
+                n.ScheduleGeneration
+            ));
+    }
+
     internal static async Task<ReminderReconciliationInput> LoadReconciliationInputAsync(
         IUnitOfWork unitOfWork,
         ReminderReconciliationScope scope,
@@ -376,7 +406,33 @@ internal static partial class ReminderStore
             )
             .ToListAsync(cancellationToken);
 
-        return new ReminderReconciliationInput(scope, desired, existing, normalizedNow);
+        IReadOnlyList<OccupiedReminderGeneration> occupiedGenerations;
+        if (desired.Count == 0)
+        {
+            occupiedGenerations = [];
+        }
+        else
+        {
+            var desiredKeys = desired
+                .Select(static c => c.DeduplicationKey)
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+
+            occupiedGenerations = await BuildOccupiedGenerationsQueryable(
+                    unitOfWork.GetTable<NotificationRow>(),
+                    scope.UserId,
+                    desiredKeys
+                )
+                .ToListAsync(cancellationToken);
+        }
+
+        return new ReminderReconciliationInput(
+            scope,
+            desired,
+            existing,
+            normalizedNow,
+            occupiedGenerations
+        );
     }
 
     internal static async Task<ReminderReconciliationDecision> LoadReconciliationDecisionAsync(
