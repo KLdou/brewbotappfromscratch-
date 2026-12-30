@@ -16,3 +16,8 @@ Rows below concern only the specified finding and corresponding proposed change,
 | S2-033.03 | Covered in f29a436 | Appended a single ASCII space to valid marker bytes in the interrupted rollback test; unchanged logic rejects drift and retains exact bytes | Passed before and after the registry fix in the same run. |
 | S2-032.02 | Fixed in 703a11d | Adapted narrow pre-Ready catch; typed aggregate retains both causes in order without echoing inner messages. No Failed rewrite. | [Sync and async failures RED, then 13 focused, 1961 Application, 4034 Infrastructure passed](2026-12-30-phase3-get-cleanup-antigravity.md). Temporary fixtures only; removed reviewed ergetcleanup outputs. |
 | S2-076.03 | Fixed in 6cacf57 | Set document inconsistent on unknown row outcome, retaining sibling names on coherent failed runs | [Synthetic TRX 31/32 RED then 32/32 passed](2026-12-30-phase3-trx-unknown-antigravity.md); reviewed ertrx outputs removed. |
+| S2-040.03 | Covered in 122a0b7 | Pin FG at 2.561 Brix alongside OG and ABV | [39 focused passed across these five test classes](2026-12-30-phase3-app-assert-antigravity.md); reviewed erappassert outputs removed. |
+| S2-042.03 | Covered in 122a0b7 | Check actual usage-specific warning on both hop form paths | Same focused run. |
+| S2-050.02 | Covered in 122a0b7 | Require success and one fresh completion call before comparing hashes | Same focused run. |
+| S2-080.03 | Covered in 122a0b7 | Different sessions under same user and plan, assert notification and plan | Same focused run. |
+| S2-082.05 | Covered in 122a0b7 | Pass real candidate identities and verify distinct simultaneous plan groups | Same focused run. |
