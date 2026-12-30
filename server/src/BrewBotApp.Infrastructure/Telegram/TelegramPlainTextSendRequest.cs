@@ -6,6 +6,9 @@ namespace BrewBotApp.Infrastructure.Telegram;
 /// </summary>
 internal sealed record TelegramPlainTextSendRequest(string BotKey, long ChatId, string PlainText)
 {
+    /// <summary>Internal correlation only; not sent in the Bot API payload or headers.</summary>
+    public required Guid CorrelationId { get; init; }
+
     public string? ParseMode => null;
 
     public bool DisableLinkPreviews => true;

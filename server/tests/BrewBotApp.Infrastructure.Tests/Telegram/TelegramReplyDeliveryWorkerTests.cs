@@ -183,6 +183,7 @@ public sealed class TelegramReplyDeliveryWorkerTests
         var request = Assert.Single(sender.Requests);
         Assert.Equal(TelegramReplyDeliveryWorkerTests.botKey, request.BotKey);
         Assert.Equal(TelegramReplyDeliveryWorkerTests.telegramUserId, request.ChatId);
+        Assert.Equal(TelegramReplyDeliveryWorkerTests.inboxId, request.CorrelationId);
         Assert.Equal(TelegramReplyDeliveryWorkerTests.replyText, request.PlainText);
         Assert.Null(request.ParseMode);
         Assert.True(request.DisableLinkPreviews);
@@ -207,7 +208,10 @@ public sealed class TelegramReplyDeliveryWorkerTests
             TelegramReplyDeliveryWorkerTests.botKey,
             TelegramReplyDeliveryWorkerTests.telegramUserId,
             TelegramReplyDeliveryWorkerTests.replyText
-        );
+        )
+        {
+            CorrelationId = TelegramReplyDeliveryWorkerTests.inboxId,
+        };
 
         var texts = new[] { snapshot.ToString(), readResult.ToString(), sendRequest.ToString() };
         foreach (var text in texts)
@@ -222,6 +226,11 @@ public sealed class TelegramReplyDeliveryWorkerTests
             );
             Assert.DoesNotContain(TelegramReplyDeliveryWorkerTests.replyText, text);
         }
+
+        Assert.DoesNotContain(
+            TelegramReplyDeliveryWorkerTests.inboxId.ToString(),
+            sendRequest.ToString()
+        );
     }
 
     [Fact]
@@ -1106,6 +1115,7 @@ public sealed class TelegramReplyDeliveryWorkerTests
         var clock = new MutableTimeProvider(TelegramReplyDeliveryWorkerTests.baseUtc);
         var state = initialState;
         var nextTokenIndex = 0;
+        var claimedFences = new List<TelegramReplyDeliveryLeaseFence>();
         var tokens = new[]
         {
             TelegramReplyDeliveryWorkerTests.leaseToken1,
@@ -1136,6 +1146,7 @@ public sealed class TelegramReplyDeliveryWorkerTests
                 }
 
                 state = updated;
+                claimedFences.Add(fence);
                 return fence;
             },
             OnReadForSend = (key, fence, _) =>
@@ -1239,6 +1250,18 @@ public sealed class TelegramReplyDeliveryWorkerTests
         );
         Assert.Equal(TelegramReplyDeliveryOutcome.Sent, secondOutcome);
         Assert.Equal(TelegramReplyDeliveryStatus.Sent, state.Status);
+        Assert.Equal(
+            [
+                TelegramReplyDeliveryWorkerTests.leaseToken1,
+                TelegramReplyDeliveryWorkerTests.leaseToken2,
+            ],
+            claimedFences.Select(static fence => fence.LeaseToken)
+        );
+        Assert.Equal(2, sender.Requests.Count);
+        Assert.All(
+            sender.Requests,
+            request => Assert.Equal(TelegramReplyDeliveryWorkerTests.inboxId, request.CorrelationId)
+        );
         Assert.Equal(
             TelegramReplyDeliveryWorkerTests.telegramOutputMessageId,
             state.SentTelegramMessageId

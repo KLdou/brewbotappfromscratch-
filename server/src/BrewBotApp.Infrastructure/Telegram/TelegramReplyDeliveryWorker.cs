@@ -98,7 +98,10 @@ internal sealed class TelegramReplyDeliveryWorker
             snapshot.BotKey,
             snapshot.ChatId,
             snapshot.PlainText
-        );
+        )
+        {
+            CorrelationId = snapshot.InboxId,
+        };
 
         TelegramPlainTextSendResult? sendResult;
         try
