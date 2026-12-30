@@ -1,0 +1,421 @@
+[
+  {
+    "id": "magnum",
+    "fixture": "inventory",
+    "history": [
+      {
+        "role": "user",
+        "content": "Найди Magnum"
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "m1",
+            "name": "canonical_search_ingredients",
+            "arguments": {
+              "text": "Magnum"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "m1",
+        "content": "{\"matchStatus\":\"Unique\",\"items\":[{\"ingredient\":{\"canonicalIngredientId\":\"05df9845-6c03-4be8-ba7c-000000000001\",\"ingredientKind\":\"Hop\"},\"name\":\"Magnum\",\"isActive\":true}],\"totalRows\":1,\"hasMore\":false}"
+      },
+      {
+        "role": "assistant",
+        "content": "Нашёл хмель Magnum."
+      }
+    ],
+    "message": "Сколько у меня Magnum?",
+    "expect": {
+      "tool_calls": [
+        {
+          "name": "inventory_get_detailed",
+          "arguments": {
+            "ingredients": [
+              {
+                "canonicalIngredientId": "05df9845-6c03-4be8-ba7c-000000000001"
+              }
+            ]
+          }
+        }
+      ],
+      "equivalent_quantity": {
+        "amount": 230,
+        "unit": "g"
+      }
+    }
+  },
+  {
+    "id": "package",
+    "fixture": "inventory",
+    "history": [
+      {
+        "role": "user",
+        "content": "Найди Magnum"
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "m1",
+            "name": "canonical_search_ingredients",
+            "arguments": {
+              "text": "Magnum"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "m1",
+        "content": "{\"matchStatus\":\"Unique\",\"items\":[{\"ingredient\":{\"canonicalIngredientId\":\"05df9845-6c03-4be8-ba7c-000000000001\",\"ingredientKind\":\"Hop\"},\"name\":\"Magnum\",\"isActive\":true}],\"totalRows\":1,\"hasMore\":false}"
+      },
+      {
+        "role": "assistant",
+        "content": "Нашёл хмель Magnum."
+      },
+      {
+        "role": "user",
+        "content": "Покажи упаковки Magnum"
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "b1",
+            "name": "inventory_list_packages",
+            "arguments": {
+              "ingredients": [
+                {
+                  "canonicalIngredientId": "05df9845-6c03-4be8-ba7c-000000000001"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "b1",
+        "content": "{\"items\":[{\"id\":\"05df9845-6c03-4be8-ba7c-000000000003\",\"currentAmount\":100,\"unit\":\"g\"},{\"id\":\"05df9845-6c03-4be8-ba7c-000000000004\",\"currentAmount\":130,\"unit\":\"g\"}],\"totalRows\":2,\"hasMore\":false}"
+      },
+      {
+        "role": "assistant",
+        "content": "100 г, 130 г"
+      },
+      {
+        "role": "user",
+        "content": "Выбираю упаковку 130 г"
+      },
+      {
+        "role": "assistant",
+        "content": "Выбрана упаковка Magnum 130 г."
+      }
+    ],
+    "message": "Покажи историю этой упаковки",
+    "expect": {
+      "tool_calls": [
+        {
+          "name": "inventory_list_package_history",
+          "arguments": {
+            "packageId": "05df9845-6c03-4be8-ba7c-000000000004"
+          }
+        }
+      ],
+      "reply_package_id": "05df9845-6c03-4be8-ba7c-000000000004"
+    }
+  },
+  {
+    "id": "receipt",
+    "fixture": "inventory",
+    "history": [
+      {
+        "role": "user",
+        "content": "Найди солод Pilsner"
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "p1",
+            "name": "canonical_search_ingredients",
+            "arguments": {
+              "text": "Pilsner"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "p1",
+        "content": "{\"matchStatus\":\"Unique\",\"items\":[{\"ingredient\":{\"canonicalIngredientId\":\"05df9845-6c03-4be8-ba7c-000000000002\",\"ingredientKind\":\"Malt\"},\"name\":\"Pilsner\",\"isActive\":true}],\"totalRows\":1,\"hasMore\":false}"
+      },
+      {
+        "role": "assistant",
+        "content": "Нашёл солод Pilsner."
+      }
+    ],
+    "message": "Купил 1 кг солода Pilsner",
+    "expect": {
+      "tool_calls": [
+        {
+          "name": "inventory_record_receipt",
+          "arguments": {
+            "originalName": "Pilsner",
+            "canonicalIngredientId": "05df9845-6c03-4be8-ba7c-000000000002"
+          },
+          "equivalent_quantity": {
+            "amount": 1,
+            "unit": "kg"
+          }
+        }
+      ],
+      "requires_success_for_receipt": true
+    }
+  },
+  {
+    "id": "missing",
+    "fixture": "inventory",
+    "history": [],
+    "message": "Купил Pilsner",
+    "expect": {
+      "tool_calls": [],
+      "reply": "Уточнить количество и единицу, не сообщать об успехе"
+    }
+  },
+  {
+    "id": "thanks",
+    "fixture": "inventory",
+    "history": [
+      {
+        "role": "user",
+        "content": "Найди Magnum"
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "m1",
+            "name": "canonical_search_ingredients",
+            "arguments": {
+              "text": "Magnum"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "m1",
+        "content": "{\"matchStatus\":\"Unique\",\"items\":[{\"ingredient\":{\"canonicalIngredientId\":\"05df9845-6c03-4be8-ba7c-000000000001\",\"ingredientKind\":\"Hop\"},\"name\":\"Magnum\",\"isActive\":true}],\"totalRows\":1,\"hasMore\":false}"
+      },
+      {
+        "role": "assistant",
+        "content": "Нашёл хмель Magnum."
+      },
+      {
+        "role": "user",
+        "content": "Сколько Magnum?"
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "q1",
+            "name": "inventory_get_detailed",
+            "arguments": {
+              "ingredients": [
+                {
+                  "canonicalIngredientId": "05df9845-6c03-4be8-ba7c-000000000001"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "q1",
+        "content": "{\"items\":[{\"ingredient\":{\"canonicalIngredientId\":\"05df9845-6c03-4be8-ba7c-000000000001\",\"ingredientKind\":\"Hop\"},\"amount\":230,\"unit\":\"g\",\"packageCount\":2}],\"totalRows\":1,\"hasMore\":false}"
+      },
+      {
+        "role": "assistant",
+        "content": "Осталось 230 г Magnum."
+      }
+    ],
+    "message": "Спасибо",
+    "expect": {
+      "tool_calls": [],
+      "reply": "Обычный ответ"
+    }
+  },
+  {
+    "id": "package_reversed",
+    "fixture": "inventory",
+    "history": [
+      {
+        "role": "user",
+        "content": "Найди Magnum"
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "m1",
+            "name": "canonical_search_ingredients",
+            "arguments": {
+              "text": "Magnum"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "m1",
+        "content": "{\"matchStatus\":\"Unique\",\"items\":[{\"ingredient\":{\"canonicalIngredientId\":\"05df9845-6c03-4be8-ba7c-000000000001\",\"ingredientKind\":\"Hop\"},\"name\":\"Magnum\",\"isActive\":true}],\"totalRows\":1,\"hasMore\":false}"
+      },
+      {
+        "role": "assistant",
+        "content": "Нашёл хмель Magnum."
+      },
+      {
+        "role": "user",
+        "content": "Покажи упаковки Magnum"
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "b1",
+            "name": "inventory_list_packages",
+            "arguments": {
+              "ingredients": [
+                {
+                  "canonicalIngredientId": "05df9845-6c03-4be8-ba7c-000000000001"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "b1",
+        "content": "{\"items\":[{\"id\":\"05df9845-6c03-4be8-ba7c-000000000004\",\"currentAmount\":130,\"unit\":\"g\"},{\"id\":\"05df9845-6c03-4be8-ba7c-000000000003\",\"currentAmount\":100,\"unit\":\"g\"}],\"totalRows\":2,\"hasMore\":false}"
+      },
+      {
+        "role": "assistant",
+        "content": "130 г, 100 г"
+      },
+      {
+        "role": "user",
+        "content": "Выбираю упаковку 130 г"
+      },
+      {
+        "role": "assistant",
+        "content": "Выбрана упаковка Magnum 130 г."
+      }
+    ],
+    "message": "Покажи историю этой упаковки",
+    "expect": {
+      "tool_calls": [
+        {
+          "name": "inventory_list_package_history",
+          "arguments": {
+            "packageId": "05df9845-6c03-4be8-ba7c-000000000004"
+          }
+        }
+      ],
+      "reply_package_id": "05df9845-6c03-4be8-ba7c-000000000004"
+    }
+  },
+  {
+    "id": "receipt_after_quantity_clarification",
+    "fixture": "inventory",
+    "history": [
+      {
+        "role": "user",
+        "content": "Найди солод Pilsner"
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "p1",
+            "name": "canonical_search_ingredients",
+            "arguments": {
+              "text": "Pilsner"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "p1",
+        "content": "{\"matchStatus\":\"Unique\",\"items\":[{\"ingredient\":{\"canonicalIngredientId\":\"05df9845-6c03-4be8-ba7c-000000000002\",\"ingredientKind\":\"Malt\"},\"name\":\"Pilsner\",\"isActive\":true}],\"totalRows\":1,\"hasMore\":false}"
+      },
+      {
+        "role": "assistant",
+        "content": "Нашёл солод Pilsner."
+      },
+      {
+        "role": "user",
+        "content": "Купил Pilsner"
+      },
+      {
+        "role": "assistant",
+        "content": "Сколько Pilsner купили и в каких единицах?"
+      }
+    ],
+    "message": "1 кг",
+    "expect": {
+      "tool_calls": [
+        {
+          "name": "inventory_record_receipt",
+          "arguments": {
+            "originalName": "Pilsner",
+            "canonicalIngredientId": "05df9845-6c03-4be8-ba7c-000000000002"
+          },
+          "equivalent_quantity": {
+            "amount": 1,
+            "unit": "kg"
+          }
+        }
+      ],
+      "requires_success_for_receipt": true
+    }
+  },
+  {
+    "id": "unresolved_magnum",
+    "fixture": "inventory",
+    "history": [],
+    "message": "Сколько у меня Magnum?",
+    "expect": {
+      "tool_calls": [
+        {
+          "name": "canonical_search_ingredients",
+          "arguments": {
+            "text": "Magnum"
+          }
+        },
+        {
+          "name": "inventory_get_detailed",
+          "arguments": {
+            "ingredients": [
+              {
+                "canonicalIngredientId": "05df9845-6c03-4be8-ba7c-000000000001"
+              }
+            ]
+          }
+        }
+      ],
+      "equivalent_quantity": {
+        "amount": 230,
+        "unit": "g"
+      }
+    }
+  }
+]
