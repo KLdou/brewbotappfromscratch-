@@ -1734,27 +1734,7 @@ public sealed class BrewRecipeAndBatchCalculator : IBrewRecipeAndBatchCalculator
         List<FormulaMetadata> formulas = [];
         List<CalculationAssumption> assumptions = [];
 
-        if (
-            request.YeastApparentAttenuationPercent.HasValue
-            && (
-                request.YeastApparentAttenuationPercent.Value < 0m
-                || request.YeastApparentAttenuationPercent.Value > 110m
-            )
-        )
-        {
-            errors.Add(
-                new CalculationDiagnostic(
-                    DiagnosticCodes.OutOfRangePercentage,
-                    DiagnosticSeverity.Error,
-                    nameof(request.YeastApparentAttenuationPercent),
-                    string.Create(
-                        CultureInfo.InvariantCulture,
-                        $"YeastApparentAttenuationPercent ({request.YeastApparentAttenuationPercent.Value:0.##}%) must be between 0% and 110%."
-                    ),
-                    ClarificationHint: "Typical brewing yeast apparent attenuation is 65–85% (up to ~105% for diastaticus or enzyme-assisted dry beers)."
-                )
-            );
-        }
+        ValidateYeastApparentAttenuation(request.YeastApparentAttenuationPercent, errors);
 
         GravityPair? og = ResolveGravityPair(
             request.OriginalGravitySg,
@@ -4024,7 +4004,11 @@ public sealed class BrewRecipeAndBatchCalculator : IBrewRecipeAndBatchCalculator
         );
 
         CalculationResult<FermentationAndAlcoholData>? fermentationResult = null;
-        if (ogResult.Data?.OriginalGravitySg.Value is decimal calculatedOgSg)
+        if (
+            ogResult.Status == CalculationStatus.Success
+            && ogResult.Data?.OriginalGravitySg.Status == MetricStatus.Calculated
+            && ogResult.Data.OriginalGravitySg.Value is decimal calculatedOgSg
+        )
         {
             fermentationResult = this.CalculateFermentationAndAlcoholCore(
                 new FermentationAndAlcoholRequest(
@@ -4034,6 +4018,27 @@ public sealed class BrewRecipeAndBatchCalculator : IBrewRecipeAndBatchCalculator
                     YeastApparentAttenuationPercent: request.YeastApparentAttenuationPercent
                 ),
                 ogIsCalculated: true
+            );
+
+            MergeDiagnosticsAndMetadata(
+                fermentationResult,
+                formulas,
+                assumptions,
+                errors,
+                missingInputs,
+                warnings
+            );
+        }
+        else if (
+            ogResult.Data?.OriginalGravitySg.Status == MetricStatus.Partial
+            || request.YeastApparentAttenuationPercent.HasValue
+            || request.MeasuredFinalGravitySg.HasValue
+            || request.MeasuredFinalGravityBrix.HasValue
+        )
+        {
+            fermentationResult = EvaluateSummaryFermentationWithoutAuthoritativeOg(
+                request,
+                ogResult.Data
             );
 
             MergeDiagnosticsAndMetadata(
@@ -4093,6 +4098,174 @@ public sealed class BrewRecipeAndBatchCalculator : IBrewRecipeAndBatchCalculator
         return BuildResult(
             overallStatus,
             summary,
+            formulas,
+            assumptions,
+            errors,
+            missingInputs,
+            warnings
+        );
+    }
+
+    private static void ValidateYeastApparentAttenuation(
+        decimal? yeastApparentAttenuationPercent,
+        List<CalculationDiagnostic> errors
+    )
+    {
+        if (
+            yeastApparentAttenuationPercent.HasValue
+            && (
+                yeastApparentAttenuationPercent.Value < 0m
+                || yeastApparentAttenuationPercent.Value > 110m
+            )
+        )
+        {
+            errors.Add(
+                new CalculationDiagnostic(
+                    DiagnosticCodes.OutOfRangePercentage,
+                    DiagnosticSeverity.Error,
+                    nameof(FermentationAndAlcoholRequest.YeastApparentAttenuationPercent),
+                    string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"YeastApparentAttenuationPercent ({yeastApparentAttenuationPercent.Value:0.##}%) must be between 0% and 110%."
+                    ),
+                    ClarificationHint: "Typical brewing yeast apparent attenuation is 65–85% (up to ~105% for diastaticus or enzyme-assisted dry beers)."
+                )
+            );
+        }
+    }
+
+    private static CalculationResult<FermentationAndAlcoholData> EvaluateSummaryFermentationWithoutAuthoritativeOg(
+        RecipeSummaryRequest request,
+        OriginalGravityData? ogData
+    )
+    {
+        List<CalculationDiagnostic> errors = [];
+        List<CalculationDiagnostic> missingInputs = [];
+        List<CalculationDiagnostic> warnings = [];
+        List<FormulaMetadata> formulas = [];
+        List<CalculationAssumption> assumptions = [];
+
+        ValidateYeastApparentAttenuation(request.YeastApparentAttenuationPercent, errors);
+
+        GravityPair? measuredFg = null;
+        if (request.MeasuredFinalGravitySg.HasValue || request.MeasuredFinalGravityBrix.HasValue)
+        {
+            measuredFg = ResolveGravityPair(
+                request.MeasuredFinalGravitySg,
+                request.MeasuredFinalGravityBrix,
+                nameof(request.MeasuredFinalGravitySg),
+                nameof(request.MeasuredFinalGravityBrix),
+                requireAboveWater: false,
+                DiagnosticCodes.MissingFinalGravity,
+                string.Empty,
+                string.Empty,
+                errors,
+                missingInputs,
+                formulas
+            );
+        }
+
+        if (errors.Count > 0)
+        {
+            return BuildResult<FermentationAndAlcoholData>(
+                CalculationStatus.InvalidInput,
+                null,
+                formulas,
+                assumptions,
+                errors,
+                missingInputs,
+                warnings
+            );
+        }
+
+        bool isPartialOg = ogData?.OriginalGravitySg.Status == MetricStatus.Partial;
+        if (!measuredFg.HasValue && !isPartialOg)
+        {
+            return BuildResult<FermentationAndAlcoholData>(
+                CalculationStatus.Unavailable,
+                null,
+                formulas,
+                assumptions,
+                errors,
+                missingInputs,
+                warnings
+            );
+        }
+
+        string ogUnavailableReason = isPartialOg
+            ? "Original Gravity is partial because one or more fermentables lack extract inputs; predicted FG and alcohol metrics require a complete OG."
+            : "Original Gravity is unavailable; predicted FG and alcohol metrics require a complete OG.";
+
+        CalculatedMetric<decimal> ogSgMetric =
+            ogData?.OriginalGravitySg
+            ?? CalculatedMetricFactory.Unavailable<decimal>("SG", ogUnavailableReason);
+        CalculatedMetric<decimal> ogBrixMetric =
+            ogData?.OriginalGravityBrix
+            ?? CalculatedMetricFactory.Unavailable<decimal>("°Brix", ogUnavailableReason);
+        CalculatedMetric<decimal> ogPlatoMetric =
+            ogData?.OriginalGravityPlato
+            ?? CalculatedMetricFactory.Unavailable<decimal>("°Plato", ogUnavailableReason);
+
+        FermentationAndAlcoholData data = new(
+            ogSgMetric,
+            ogBrixMetric,
+            ogPlatoMetric,
+            CalculatedMetricFactory.Unavailable<decimal>("SG", ogUnavailableReason),
+            CalculatedMetricFactory.Unavailable<decimal>("°Brix", ogUnavailableReason),
+            CalculatedMetricFactory.Unavailable<decimal>("°Plato", ogUnavailableReason),
+            measuredFg.HasValue
+                ? CalculatedMetricFactory.Calculated(
+                    DecimalMath.Round(measuredFg.Value.Sg, 5),
+                    "SG"
+                )
+                : CalculatedMetricFactory.Unavailable<decimal>(
+                    "SG",
+                    "MeasuredFinalGravity was not provided."
+                ),
+            measuredFg.HasValue
+                ? CalculatedMetricFactory.Calculated(
+                    DecimalMath.Round(measuredFg.Value.Brix, 3),
+                    "°Brix"
+                )
+                : CalculatedMetricFactory.Unavailable<decimal>(
+                    "°Brix",
+                    "MeasuredFinalGravity was not provided."
+                ),
+            measuredFg.HasValue
+                ? CalculatedMetricFactory.Calculated(
+                    DecimalMath.Round(measuredFg.Value.Plato, 3),
+                    "°Plato"
+                )
+                : CalculatedMetricFactory.Unavailable<decimal>(
+                    "°Plato",
+                    "MeasuredFinalGravity was not provided."
+                ),
+            CalculatedMetricFactory.Unavailable<decimal>("%", ogUnavailableReason),
+            CalculatedMetricFactory.Unavailable<decimal>("°Plato", ogUnavailableReason),
+            CalculatedMetricFactory.Unavailable<decimal>("%", ogUnavailableReason),
+            CalculatedMetricFactory.Unavailable<decimal>("%", ogUnavailableReason),
+            CalculatedMetricFactory.Unavailable<decimal>("%", ogUnavailableReason),
+            false,
+            CalculatedMetricFactory.Unavailable<decimal>(
+                "kcal/100ml",
+                ogUnavailableReason,
+                asbcCaloriesFormula
+            ),
+            CalculatedMetricFactory.Unavailable<decimal>(
+                "kcal/500ml",
+                ogUnavailableReason,
+                asbcCaloriesFormula
+            ),
+            CalculatedMetricFactory.Unavailable<decimal>(
+                "g/100ml",
+                ogUnavailableReason,
+                asbcCaloriesFormula
+            )
+        );
+
+        return BuildResult(
+            measuredFg.HasValue ? CalculationStatus.Partial : CalculationStatus.Unavailable,
+            data,
             formulas,
             assumptions,
             errors,

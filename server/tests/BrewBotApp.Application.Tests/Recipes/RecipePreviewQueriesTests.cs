@@ -1394,6 +1394,200 @@ public sealed class RecipePreviewQueriesTests
         Assert.Contains("wp-hop", unavailableHopOnly.Summary.Bitterness.ExcludedHopIds);
     }
 
+    [Fact]
+    public async Task PreviewAndCalculateAsync_partial_og_withholds_predicted_fg_and_abv_while_preserving_independent_color_and_ibu()
+    {
+        var readRepo = new PreviewRepoFake();
+        readRepo.Canonicals[pilsnerMaltId] = new RecipeCanonicalIngredientSummary(
+            pilsnerMaltId,
+            "Malt",
+            "Pilsner Malt",
+            IsActive: true
+        );
+        readRepo.Canonicals[saazHopId] = new RecipeCanonicalIngredientSummary(
+            saazHopId,
+            "Hop",
+            "Saaz",
+            IsActive: true
+        );
+
+        var styleRepo = new StyleRepoFake
+        {
+            Style = new BeerStyleDetails(
+                styleId,
+                "BJCP",
+                "2021",
+                "2021-v1",
+                "3B",
+                "Czech Premium Pale Lager",
+                null,
+                new BeerStyleRange(11.0m, 14.5m),
+                new BeerStyleRange(2.5m, 5.0m),
+                new BeerStyleRange(4.2m, 5.8m),
+                new BeerStyleRange(30m, 45m),
+                new BeerStyleRange(7m, 12m),
+                new BeerStyleWaterTargets(
+                    new BeerStyleRange(null, null),
+                    new BeerStyleRange(null, null),
+                    new BeerStyleRange(null, null),
+                    new BeerStyleRange(null, null),
+                    new BeerStyleRange(null, null),
+                    new BeerStyleRange(null, null),
+                    null
+                ),
+                null,
+                true,
+                DateTimeOffset.UtcNow
+            ),
+        };
+
+        var queries = CreateQueries(readRepo, styleRepo);
+
+        RecipePreviewQuery BuildQuery(decimal? secondExtractPercent) =>
+            new(
+                Name: "Partial Extract Preview",
+                BeerStyleId: styleId,
+                Targets: new RecipeTargetsInput(
+                    TargetVolumeMl: 20000m,
+                    TargetVolumeBasis: "IntoFermenter",
+                    EfficiencyPercent: 75m,
+                    EfficiencyBasis: "IntoFermenter"
+                ),
+                Ingredients:
+                [
+                    new RecipeIngredientInput(
+                        "Pilsner Malt",
+                        4000m,
+                        "g",
+                        0,
+                        "Mash",
+                        ClientKey: "malt-1",
+                        CanonicalIngredientId: pilsnerMaltId,
+                        ColorEbc: 4.0m,
+                        ExtractPercent: 80m,
+                        ExtractBasis: "AsIs"
+                    ),
+                    new RecipeIngredientInput(
+                        "Specialty Malt Missing Extract",
+                        1000m,
+                        "g",
+                        1,
+                        "Mash",
+                        ClientKey: "malt-2",
+                        CanonicalIngredientId: pilsnerMaltId,
+                        ColorEbc: 20.0m,
+                        ExtractPercent: secondExtractPercent,
+                        ExtractBasis: "AsIs"
+                    ),
+                    new RecipeIngredientInput(
+                        "Saaz Bittering",
+                        60m,
+                        "g",
+                        2,
+                        "Boil",
+                        ClientKey: "hop-1",
+                        CanonicalIngredientId: saazHopId,
+                        Form: "Pellet",
+                        AlphaAcidPercent: 3.5m
+                    ),
+                ],
+                Steps:
+                [
+                    new RecipeStepInput(
+                        "Timed",
+                        0,
+                        "Boil 60 min",
+                        ClientKey: "boil-root",
+                        DurationSeconds: 3600
+                    ),
+                    new RecipeStepInput(
+                        "Action",
+                        0,
+                        "Add Saaz 60 min",
+                        ClientKey: "add-hop-1",
+                        ParentStepClientKey: "boil-root",
+                        IngredientClientKey: "hop-1",
+                        RelativeOffsetSeconds: 0
+                    ),
+                ],
+                BoilGravitySg: 1.050m,
+                YeastApparentAttenuationPercent: 78m
+            );
+
+        // 1. Partial OG (second fermentable missing extract) -> partial OG, diagnostic, EBC & IBU preserved; predicted FG & ABV withheld
+        var partialResult = await queries.PreviewAndCalculateAsync(BuildQuery(null));
+        Assert.True(partialResult.IsSuccess);
+        var partial = partialResult.Value!;
+        Assert.Equal(CalculationStatus.Partial, partial.Status);
+        Assert.Contains(
+            partial.MissingInputs,
+            m => m.Code == DiagnosticCodes.MissingFermentableExtract && m.TargetId == "malt-2"
+        );
+        Assert.NotNull(partial.Summary);
+        Assert.Equal(
+            MetricStatus.Partial,
+            partial.Summary!.OriginalGravity!.OriginalGravitySg.Status
+        );
+        Assert.NotNull(partial.Summary.OriginalGravity.OriginalGravitySg.Value);
+        Assert.Equal(MetricStatus.Calculated, partial.Summary.Color!.Ebc.Status);
+        Assert.True(partial.Summary.Color.Ebc.Value > 0m);
+        Assert.Equal(MetricStatus.Calculated, partial.Summary.Bitterness!.TotalIbu.Status);
+        Assert.True(partial.Summary.Bitterness.TotalIbu.Value > 0m);
+
+        Assert.DoesNotContain(partial.Assumptions, a => a.ParameterName == "AbvBasis");
+        Assert.DoesNotContain(
+            partial.Assumptions,
+            a => a.ParameterName == nameof(RecipeSummaryRequest.YeastApparentAttenuationPercent)
+        );
+
+        if (partial.Summary.FermentationAndAlcohol is { } partialFerm)
+        {
+            Assert.NotEqual(MetricStatus.Calculated, partialFerm.OriginalGravitySg.Status);
+            Assert.Equal(MetricStatus.Unavailable, partialFerm.PredictedFinalGravitySg.Status);
+            Assert.Null(partialFerm.PredictedFinalGravitySg.Value);
+            Assert.Equal(MetricStatus.Unavailable, partialFerm.PredictedFinalGravityBrix.Status);
+            Assert.Null(partialFerm.PredictedFinalGravityBrix.Value);
+            Assert.Equal(MetricStatus.Unavailable, partialFerm.AbvPercent.Status);
+            Assert.Null(partialFerm.AbvPercent.Value);
+            Assert.Equal(MetricStatus.Unavailable, partialFerm.CaloriesKcalPer100Ml.Status);
+            Assert.Null(partialFerm.CaloriesKcalPer100Ml.Value);
+            Assert.Equal(MetricStatus.Unavailable, partialFerm.RealExtractPlato.Status);
+            Assert.Null(partialFerm.RealExtractPlato.Value);
+        }
+
+        Assert.NotNull(partial.StyleComparison);
+        Assert.NotNull(partial.StyleComparison!.OgBrix.CalculatedValue);
+        Assert.NotEqual(RecipeStyleMetricStatus.Unknown, partial.StyleComparison.Ibu.Status);
+        Assert.NotEqual(RecipeStyleMetricStatus.Unknown, partial.StyleComparison.ColorEbc.Status);
+        Assert.Equal(RecipeStyleMetricStatus.Unknown, partial.StyleComparison.FgBrix.Status);
+        Assert.Null(partial.StyleComparison.FgBrix.CalculatedValue);
+        Assert.Equal(RecipeStyleMetricStatus.Unknown, partial.StyleComparison.AbvPercent.Status);
+        Assert.Null(partial.StyleComparison.AbvPercent.CalculatedValue);
+
+        // 2. Control with complete extract -> Success with predicted FG, ABV, and populated style comparison
+        var completeResult = await queries.PreviewAndCalculateAsync(BuildQuery(75m));
+        Assert.True(completeResult.IsSuccess);
+        var complete = completeResult.Value!;
+        Assert.Equal(CalculationStatus.Success, complete.Status);
+        Assert.Equal(
+            MetricStatus.Calculated,
+            complete.Summary!.OriginalGravity!.OriginalGravitySg.Status
+        );
+        Assert.Equal(
+            MetricStatus.Calculated,
+            complete.Summary.FermentationAndAlcohol!.PredictedFinalGravitySg.Status
+        );
+        Assert.Equal(
+            MetricStatus.Calculated,
+            complete.Summary.FermentationAndAlcohol.AbvPercent.Status
+        );
+        Assert.NotEqual(RecipeStyleMetricStatus.Unknown, complete.StyleComparison!.FgBrix.Status);
+        Assert.NotEqual(
+            RecipeStyleMetricStatus.Unknown,
+            complete.StyleComparison.AbvPercent.Status
+        );
+    }
+
     private sealed class PreviewRepoFake : IRecipePreviewReadRepository
     {
         public int CanonicalCalls { get; private set; }

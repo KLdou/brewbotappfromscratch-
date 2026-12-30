@@ -1855,4 +1855,306 @@ public sealed class BrewRecipeAndBatchCalculatorTests
             w => w.Code == DiagnosticCodes.FlameoutHopNotModeledWarning && w.TargetId == "hop-a"
         );
     }
+
+    [Fact]
+    public void CalculateRecipeSummary_PartialOg_WithholdsOgDerivedFermentationMetricsPreservesMeasuredFgAndValidation()
+    {
+        static RecipeSummaryRequest BuildPartialOgRequest(
+            decimal? attenuationPercent = null,
+            decimal? measuredFgSg = null,
+            decimal? measuredFgBrix = null
+        ) =>
+            new(
+                TargetVolumeMl: 20000m,
+                Fermentables:
+                [
+                    new FermentableInput(
+                        "pale",
+                        "Pale Malt",
+                        4000m,
+                        80.0m,
+                        ExtractBasis.AsIs,
+                        null,
+                        5.0m,
+                        true
+                    ),
+                    new FermentableInput(
+                        "mystery",
+                        "Unknown Adjunct",
+                        1000m,
+                        null,
+                        ExtractBasis.AsIs,
+                        null,
+                        20.0m,
+                        true
+                    ),
+                ],
+                HopAdditions:
+                [
+                    new HopAdditionInput(
+                        "h1",
+                        "Magnum",
+                        30m,
+                        12.0m,
+                        TimeSpan.FromMinutes(60),
+                        HopForm.WholeLeaf
+                    ),
+                ],
+                EfficiencyPercent: 75.0m,
+                EfficiencyBasis: EfficiencyBasis.IntoFermenter,
+                EfficiencySource: AssumptionSource.ExplicitInput,
+                BoilGravitySg: 1.050m,
+                YeastApparentAttenuationPercent: attenuationPercent,
+                MeasuredFinalGravitySg: measuredFgSg,
+                MeasuredFinalGravityBrix: measuredFgBrix
+            );
+
+        static void AssertNoOgDerivedFermentationMetrics(
+            CalculationResult<RecipeSummaryData> result
+        )
+        {
+            Assert.NotNull(result.Data);
+            Assert.Equal(CalculationStatus.Partial, result.Status);
+            Assert.Empty(result.Errors);
+
+            // Partial OG and diagnostic preserved
+            Assert.NotNull(result.Data.OriginalGravity);
+            Assert.Equal(
+                MetricStatus.Partial,
+                result.Data.OriginalGravity.OriginalGravitySg.Status
+            );
+            Assert.Equal(1.04616m, result.Data.OriginalGravity.OriginalGravitySg.Value);
+            Assert.Equal(
+                MetricStatus.Partial,
+                result.Data.OriginalGravity.OriginalGravityBrix.Status
+            );
+            Assert.Equal(
+                MetricStatus.Partial,
+                result.Data.OriginalGravity.OriginalGravityPlato.Status
+            );
+            Assert.Equal(["mystery"], result.Data.OriginalGravity.ExcludedFermentableIds);
+            Assert.Contains(
+                result.MissingInputs,
+                m => m.Code == DiagnosticCodes.MissingFermentableExtract && m.TargetId == "mystery"
+            );
+
+            // Independent EBC and IBU preserved
+            Assert.NotNull(result.Data.Color);
+            Assert.Equal(MetricStatus.Calculated, result.Data.Color.Ebc.Status);
+            Assert.True(result.Data.Color.Ebc.Value > 0m);
+            Assert.NotNull(result.Data.Bitterness);
+            Assert.Equal(MetricStatus.Calculated, result.Data.Bitterness.TotalIbu.Status);
+            Assert.Equal(41.52m, result.Data.Bitterness.TotalIbu.Value);
+
+            // No misleading fermentation assumptions or formulas
+            Assert.DoesNotContain(result.Assumptions, a => a.ParameterName == "AbvBasis");
+            Assert.DoesNotContain(
+                result.Assumptions,
+                a => a.ParameterName == nameof(RecipeSummaryRequest.YeastApparentAttenuationPercent)
+            );
+            Assert.DoesNotContain(
+                result.FormulasUsed,
+                f => f.FormulaKey == "yeast_attenuation_fg_prediction"
+            );
+            Assert.DoesNotContain(
+                result.FormulasUsed,
+                f => f.FormulaKey == "balling_asbc_beer6_abv"
+            );
+            Assert.DoesNotContain(result.FormulasUsed, f => f.FormulaKey == "asbc_beer33_calories");
+
+            // All OG-derived fermentation metrics withheld
+            FermentationAndAlcoholData? ferm = result.Data.FermentationAndAlcohol;
+            if (ferm is not null)
+            {
+                Assert.NotEqual(MetricStatus.Calculated, ferm.OriginalGravitySg.Status);
+                Assert.NotEqual(MetricStatus.Calculated, ferm.OriginalGravityBrix.Status);
+                Assert.NotEqual(MetricStatus.Calculated, ferm.OriginalGravityPlato.Status);
+                Assert.Equal(MetricStatus.Unavailable, ferm.PredictedFinalGravitySg.Status);
+                Assert.Null(ferm.PredictedFinalGravitySg.Value);
+                Assert.Equal(MetricStatus.Unavailable, ferm.PredictedFinalGravityBrix.Status);
+                Assert.Null(ferm.PredictedFinalGravityBrix.Value);
+                Assert.Equal(MetricStatus.Unavailable, ferm.PredictedFinalGravityPlato.Status);
+                Assert.Null(ferm.PredictedFinalGravityPlato.Value);
+                Assert.Equal(MetricStatus.Unavailable, ferm.ApparentAttenuationPercent.Status);
+                Assert.Null(ferm.ApparentAttenuationPercent.Value);
+                Assert.Equal(MetricStatus.Unavailable, ferm.RealExtractPlato.Status);
+                Assert.Null(ferm.RealExtractPlato.Value);
+                Assert.Equal(MetricStatus.Unavailable, ferm.RealAttenuationPercent.Status);
+                Assert.Null(ferm.RealAttenuationPercent.Value);
+                Assert.Equal(MetricStatus.Unavailable, ferm.AbwPercent.Status);
+                Assert.Null(ferm.AbwPercent.Value);
+                Assert.Equal(MetricStatus.Unavailable, ferm.AbvPercent.Status);
+                Assert.Null(ferm.AbvPercent.Value);
+                Assert.False(ferm.IsAlcoholFromMeasuredFg);
+                Assert.Equal(MetricStatus.Unavailable, ferm.CaloriesKcalPer100Ml.Status);
+                Assert.Null(ferm.CaloriesKcalPer100Ml.Value);
+                Assert.Equal(MetricStatus.Unavailable, ferm.CaloriesKcalPer500Ml.Status);
+                Assert.Null(ferm.CaloriesKcalPer500Ml.Value);
+                Assert.Equal(MetricStatus.Unavailable, ferm.CarbohydratesGPer100Ml.Status);
+                Assert.Null(ferm.CarbohydratesGPer100Ml.Value);
+            }
+        }
+
+        // 1. Partial OG + attenuation only -> no predicted FG, alcohol, calories, real extract or misleading assumptions
+        CalculationResult<RecipeSummaryData> partialWithAttenuation =
+            this.calculator.CalculateRecipeSummary(
+                BuildPartialOgRequest(attenuationPercent: 75.0m)
+            );
+        AssertNoOgDerivedFermentationMetrics(partialWithAttenuation);
+        if (partialWithAttenuation.Data!.FermentationAndAlcohol is { } attFerm)
+        {
+            Assert.Equal(MetricStatus.Unavailable, attFerm.MeasuredFinalGravitySg.Status);
+            Assert.Null(attFerm.MeasuredFinalGravitySg.Value);
+        }
+
+        // 2. Partial OG + measured FG (SG above partial numeric OG 1.04616) + attenuation -> preserves measured FG & conversions without comparing to partial OG
+        const decimal measuredFgAbovePartialOgSg = 1.050m;
+        CalculationResult<RecipeSummaryData> partialWithMeasuredSg =
+            this.calculator.CalculateRecipeSummary(
+                BuildPartialOgRequest(
+                    attenuationPercent: 75.0m,
+                    measuredFgSg: measuredFgAbovePartialOgSg
+                )
+            );
+        AssertNoOgDerivedFermentationMetrics(partialWithMeasuredSg);
+        FermentationAndAlcoholData sgFerm = Assert.IsType<FermentationAndAlcoholData>(
+            partialWithMeasuredSg.Data!.FermentationAndAlcohol
+        );
+        Assert.Equal(MetricStatus.Calculated, sgFerm.MeasuredFinalGravitySg.Status);
+        Assert.Equal(1.05000m, sgFerm.MeasuredFinalGravitySg.Value);
+        Assert.Equal(MetricStatus.Calculated, sgFerm.MeasuredFinalGravityBrix.Status);
+        Assert.True(sgFerm.MeasuredFinalGravityBrix.Value > 12.0m);
+        Assert.Equal(MetricStatus.Calculated, sgFerm.MeasuredFinalGravityPlato.Status);
+        Assert.True(sgFerm.MeasuredFinalGravityPlato.Value > 12.0m);
+
+        // 3. Partial OG + measured FG in °Brix (converts to SG above partial numeric OG 1.04616) -> preserves conversions
+        CalculationResult<RecipeSummaryData> partialWithMeasuredBrix =
+            this.calculator.CalculateRecipeSummary(BuildPartialOgRequest(measuredFgBrix: 13.0m));
+        AssertNoOgDerivedFermentationMetrics(partialWithMeasuredBrix);
+        FermentationAndAlcoholData brixFerm = Assert.IsType<FermentationAndAlcoholData>(
+            partialWithMeasuredBrix.Data!.FermentationAndAlcohol
+        );
+        Assert.Equal(MetricStatus.Calculated, brixFerm.MeasuredFinalGravityBrix.Status);
+        Assert.Equal(13.000m, brixFerm.MeasuredFinalGravityBrix.Value);
+        Assert.Equal(MetricStatus.Calculated, brixFerm.MeasuredFinalGravityPlato.Status);
+        Assert.Equal(13.000m, brixFerm.MeasuredFinalGravityPlato.Value);
+        Assert.Equal(MetricStatus.Calculated, brixFerm.MeasuredFinalGravitySg.Status);
+        Assert.True(brixFerm.MeasuredFinalGravitySg.Value > 1.04616m);
+
+        // 4. Independent attenuation and FG validation still enforced when OG is partial
+        CalculationResult<RecipeSummaryData> badAttenuation =
+            this.calculator.CalculateRecipeSummary(BuildPartialOgRequest(attenuationPercent: 115m));
+        Assert.Equal(CalculationStatus.InvalidInput, badAttenuation.Status);
+        Assert.Contains(
+            badAttenuation.Errors,
+            e =>
+                e.Code == DiagnosticCodes.OutOfRangePercentage
+                && e.Field == nameof(FermentationAndAlcoholRequest.YeastApparentAttenuationPercent)
+        );
+
+        CalculationResult<RecipeSummaryData> badFgSg = this.calculator.CalculateRecipeSummary(
+            BuildPartialOgRequest(measuredFgSg: 0.950m)
+        );
+        Assert.Equal(CalculationStatus.InvalidInput, badFgSg.Status);
+        Assert.Contains(
+            badFgSg.Errors,
+            e =>
+                e.Code == DiagnosticCodes.OutOfRangeGravity
+                && e.Field == nameof(FermentationAndAlcoholRequest.MeasuredFinalGravitySg)
+        );
+
+        CalculationResult<RecipeSummaryData> conflictingFg = this.calculator.CalculateRecipeSummary(
+            BuildPartialOgRequest(measuredFgSg: 1.010m, measuredFgBrix: 10.0m)
+        );
+        Assert.Equal(CalculationStatus.InvalidInput, conflictingFg.Status);
+        Assert.Contains(conflictingFg.Errors, e => e.Code == DiagnosticCodes.ConflictingInputs);
+
+        // 5. Control with complete extract: preserves prediction, measured basis, and rejects FG above complete OG
+        static RecipeSummaryRequest BuildCompleteOgRequest(
+            decimal? attenuationPercent = null,
+            decimal? measuredFgSg = null
+        ) =>
+            new(
+                TargetVolumeMl: 20000m,
+                Fermentables:
+                [
+                    new FermentableInput(
+                        "pale",
+                        "Pale Malt",
+                        4000m,
+                        80.0m,
+                        ExtractBasis.AsIs,
+                        null,
+                        5.0m,
+                        true
+                    ),
+                    new FermentableInput(
+                        "adjunct",
+                        "Known Adjunct",
+                        1000m,
+                        75.0m,
+                        ExtractBasis.AsIs,
+                        null,
+                        20.0m,
+                        true
+                    ),
+                ],
+                HopAdditions:
+                [
+                    new HopAdditionInput(
+                        "h1",
+                        "Magnum",
+                        30m,
+                        12.0m,
+                        TimeSpan.FromMinutes(60),
+                        HopForm.WholeLeaf
+                    ),
+                ],
+                EfficiencyPercent: 75.0m,
+                EfficiencyBasis: EfficiencyBasis.IntoFermenter,
+                EfficiencySource: AssumptionSource.ExplicitInput,
+                BoilGravitySg: 1.050m,
+                YeastApparentAttenuationPercent: attenuationPercent,
+                MeasuredFinalGravitySg: measuredFgSg
+            );
+
+        CalculationResult<RecipeSummaryData> completePredicted =
+            this.calculator.CalculateRecipeSummary(
+                BuildCompleteOgRequest(attenuationPercent: 75.0m)
+            );
+        Assert.Equal(CalculationStatus.Success, completePredicted.Status);
+        Assert.Equal(
+            MetricStatus.Calculated,
+            completePredicted.Data!.FermentationAndAlcohol!.PredictedFinalGravitySg.Status
+        );
+        Assert.Equal(
+            MetricStatus.Calculated,
+            completePredicted.Data.FermentationAndAlcohol.AbvPercent.Status
+        );
+        Assert.False(completePredicted.Data.FermentationAndAlcohol.IsAlcoholFromMeasuredFg);
+        Assert.Contains(completePredicted.Assumptions, a => a.ParameterName == "AbvBasis");
+
+        CalculationResult<RecipeSummaryData> completeMeasured =
+            this.calculator.CalculateRecipeSummary(
+                BuildCompleteOgRequest(attenuationPercent: 75.0m, measuredFgSg: 1.015m)
+            );
+        Assert.Equal(CalculationStatus.Success, completeMeasured.Status);
+        Assert.Equal(
+            MetricStatus.Calculated,
+            completeMeasured.Data!.FermentationAndAlcohol!.MeasuredFinalGravitySg.Status
+        );
+        Assert.Equal(
+            MetricStatus.Calculated,
+            completeMeasured.Data.FermentationAndAlcohol.AbvPercent.Status
+        );
+        Assert.True(completeMeasured.Data.FermentationAndAlcohol.IsAlcoholFromMeasuredFg);
+
+        CalculationResult<RecipeSummaryData> completeFgAboveOg =
+            this.calculator.CalculateRecipeSummary(BuildCompleteOgRequest(measuredFgSg: 1.070m));
+        Assert.Equal(CalculationStatus.InvalidInput, completeFgAboveOg.Status);
+        Assert.Contains(
+            completeFgAboveOg.Errors,
+            e => e.Code == DiagnosticCodes.FinalGravityExceedsOriginalGravity
+        );
+    }
 }
