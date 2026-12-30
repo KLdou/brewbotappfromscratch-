@@ -53,7 +53,10 @@ internal sealed class TelegramSlashExecutor
             var dispatcher =
                 executionScope.ServiceProvider.GetRequiredService<ITelegramSlashDispatcher>();
             routeResult = await dispatcher.DispatchAsync(
-                initialBound.Message,
+                initialBound.Message with
+                {
+                    VerifiedBotKey = botKey,
+                },
                 target,
                 inventoryGroupEnabled,
                 cancellationToken

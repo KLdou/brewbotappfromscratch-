@@ -1,3 +1,4 @@
+using System.Globalization;
 using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Communication.BrewDay;
 using BrewBotApp.Application.Communication.Turns;
@@ -20,6 +21,8 @@ public interface ITelegramSlashDispatcher
 
 public sealed class TelegramSlashDispatcher : ITelegramSlashDispatcher
 {
+    private const string privateMainChannelKey = "main";
+
     private readonly ITelegramIdentityResolver identityResolver;
     private readonly IApplicationActorContext actorContext;
     private readonly IBrewDaySlashRouter slashRouter;
@@ -52,6 +55,7 @@ public sealed class TelegramSlashDispatcher : ITelegramSlashDispatcher
             || message.SenderTelegramUserId <= 0
             || message.PrivateChatId != message.SenderTelegramUserId
             || string.IsNullOrWhiteSpace(message.Text)
+            || (message.VerifiedBotKey is not null && !IsValidBotKey(message.VerifiedBotKey))
         )
         {
             return null;
@@ -82,6 +86,14 @@ public sealed class TelegramSlashDispatcher : ITelegramSlashDispatcher
             return null;
         }
 
+        var conversationScope = message.VerifiedBotKey is null
+            ? null
+            : new InventoryTurnConversationScope(
+                BotKey: message.VerifiedBotKey,
+                ChatKey: message.PrivateChatId.ToString(CultureInfo.InvariantCulture),
+                ChannelOrThreadKey: privateMainChannelKey
+            );
+
         var envelope = new InventoryVerifiedTurnEnvelope(
             CorrelationId: message.CorrelationId,
             ResolvedUserId: initialLink.UserId,
@@ -89,7 +101,7 @@ public sealed class TelegramSlashDispatcher : ITelegramSlashDispatcher
             IsIdentityActive: true,
             UpdateKind: InventoryTurnUpdateKind.TextMessage,
             Text: message.Text,
-            ConversationScope: null,
+            ConversationScope: conversationScope,
             TrustedContext: null
         );
 
@@ -122,4 +134,9 @@ public sealed class TelegramSlashDispatcher : ITelegramSlashDispatcher
 
         return routeResult;
     }
+
+    private static bool IsValidBotKey(string botKey) =>
+        !string.IsNullOrWhiteSpace(botKey)
+        && string.Equals(botKey, botKey.Trim(), StringComparison.Ordinal)
+        && !botKey.Contains('\0', StringComparison.Ordinal);
 }

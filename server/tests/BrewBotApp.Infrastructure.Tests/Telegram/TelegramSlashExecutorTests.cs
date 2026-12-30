@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using BrewBotApp.Application.BrewSessions.Models.Queries;
 using BrewBotApp.Application.BrewSessions.Models.Results;
@@ -247,7 +248,11 @@ public sealed class TelegramSlashExecutorTests
         var progressQueries = new StubBrewSessionProgressQueries(sessionId);
         var reminderQueries = new StubSessionReminderReadQueries(sessionId);
         var toolAdapter = new StubInventoryToolAdapter();
-        var scope = new InventoryTurnConversationScope(botKey, senderUserId.ToString(), "main");
+        var scope = new InventoryTurnConversationScope(
+            botKey,
+            senderUserId.ToString(CultureInfo.InvariantCulture),
+            "main"
+        );
         var target = new BrewDayReadTarget(userA, scope, sessionId, RemindersOffset: 0);
 
         var cases = new[]
@@ -269,6 +274,8 @@ public sealed class TelegramSlashExecutorTests
 
         foreach (var (text, caseTarget, inventoryEnabled, expectedOutcome) in cases)
         {
+            var progressCallsBefore = progressQueries.Calls;
+            var reminderCallsBefore = reminderQueries.Calls;
             var toolCallsBefore = toolAdapter.GetDetailedCalls;
             var bound = CreateBoundMessage(inboxId, senderUserId, userA, text, telegramMessageId);
             var receipt = CreateReceipt(inboxId, userA, identityA);
@@ -316,14 +323,29 @@ public sealed class TelegramSlashExecutorTests
                     BrewDayReadOutcome.SessionSelectionRequired,
                     result.BrewDayReadResult?.Outcome
                 );
+                Assert.Equal(progressCallsBefore, progressQueries.Calls);
+                Assert.Equal(reminderCallsBefore, reminderQueries.Calls);
             }
-            else if ((text == "/status" || text == "/timers") && caseTarget is not null)
+            else if (text == "/status" && caseTarget is not null)
             {
-                // TelegramSlashDispatcher sends ConversationScope: null; BrewDayReadHandler rejects
-                // non-null targets without matching conversation scope instead of querying domain data.
-                Assert.Equal(BrewDayReadOutcome.InvalidRequest, result.BrewDayReadResult?.Outcome);
-                Assert.Equal(0, progressQueries.Calls);
-                Assert.Equal(0, reminderQueries.Calls);
+                Assert.Equal(BrewDayReadOutcome.Status, result.BrewDayReadResult?.Outcome);
+                Assert.NotNull(result.BrewDayReadResult?.Status);
+                Assert.Equal(sessionId, result.BrewDayReadResult.Status.BrewSessionId);
+                Assert.Equal("InProgress", result.BrewDayReadResult.Status.Status);
+                Assert.Equal(1, result.BrewDayReadResult.Status.CompletedStepCount);
+                Assert.Equal(3, result.BrewDayReadResult.Status.TotalStepCount);
+                Assert.Equal(progressCallsBefore + 1, progressQueries.Calls);
+                Assert.Equal(reminderCallsBefore, reminderQueries.Calls);
+            }
+            else if (text == "/timers" && caseTarget is not null)
+            {
+                Assert.Equal(BrewDayReadOutcome.Timers, result.BrewDayReadResult?.Outcome);
+                Assert.NotNull(result.BrewDayReadResult?.Timers);
+                Assert.Equal(sessionId, result.BrewDayReadResult.Timers.BrewSessionId);
+                Assert.Equal(0, result.BrewDayReadResult.Timers.Offset);
+                Assert.Equal(0, result.BrewDayReadResult.Timers.TotalCount);
+                Assert.Equal(progressCallsBefore, progressQueries.Calls);
+                Assert.Equal(reminderCallsBefore + 1, reminderQueries.Calls);
             }
             else if (text == "/stock" && inventoryEnabled)
             {
@@ -342,6 +364,197 @@ public sealed class TelegramSlashExecutorTests
                 );
                 Assert.Equal(toolCallsBefore, toolAdapter.GetDetailedCalls);
             }
+        }
+    }
+
+    public static TheoryData<
+        string,
+        string,
+        BrewDayReadTarget,
+        BrewDayReadOutcome
+    > MismatchedTargetCases()
+    {
+        var validChat = senderUserId.ToString(CultureInfo.InvariantCulture);
+        var otherChat = (senderUserId + 1).ToString(CultureInfo.InvariantCulture);
+        var validScope = new InventoryTurnConversationScope(botKey, validChat, "main");
+        var data = new TheoryData<string, string, BrewDayReadTarget, BrewDayReadOutcome>();
+        foreach (var command in new[] { "/status", "/timers" })
+        {
+            data.Add(
+                "wrong bot",
+                command,
+                new BrewDayReadTarget(
+                    userA,
+                    validScope with
+                    {
+                        BotKey = "other-bot",
+                    },
+                    sessionId,
+                    RemindersOffset: 0
+                ),
+                BrewDayReadOutcome.PermissionDenied
+            );
+            data.Add(
+                "wrong chat",
+                command,
+                new BrewDayReadTarget(
+                    userA,
+                    validScope with
+                    {
+                        ChatKey = otherChat,
+                    },
+                    sessionId,
+                    RemindersOffset: 0
+                ),
+                BrewDayReadOutcome.PermissionDenied
+            );
+            data.Add(
+                "wrong channel",
+                command,
+                new BrewDayReadTarget(
+                    userA,
+                    validScope with
+                    {
+                        ChannelOrThreadKey = "thread-2",
+                    },
+                    sessionId,
+                    RemindersOffset: 0
+                ),
+                BrewDayReadOutcome.PermissionDenied
+            );
+            data.Add(
+                "wrong owner",
+                command,
+                new BrewDayReadTarget(userB, validScope, sessionId, RemindersOffset: 0),
+                BrewDayReadOutcome.PermissionDenied
+            );
+            data.Add(
+                "null target scope",
+                command,
+                new BrewDayReadTarget(
+                    userA,
+                    ConversationScope: null,
+                    sessionId,
+                    RemindersOffset: 0
+                ),
+                BrewDayReadOutcome.InvalidRequest
+            );
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(MismatchedTargetCases))]
+    public async Task TryExecuteAsync_denies_mismatched_scope_or_owner_target_without_querying(
+        string _,
+        string command,
+        BrewDayReadTarget target,
+        BrewDayReadOutcome expectedOutcome
+    )
+    {
+        var progressQueries = new StubBrewSessionProgressQueries(sessionId);
+        var reminderQueries = new StubSessionReminderReadQueries(sessionId);
+        var bound = CreateBoundMessage(inboxId, senderUserId, userA, command, telegramMessageId);
+        var receipt = CreateReceipt(inboxId, userA, identityA);
+        var reader = new ScriptedBoundReader(bound, bound);
+        var resolver = new ScriptedIdentityResolver(new TelegramIdentityLink(userA, identityA));
+
+        await using var provider = BuildOfflineProvider(
+            reader,
+            resolver,
+            services =>
+            {
+                services.Replace(
+                    ServiceDescriptor.Singleton<IBrewSessionProgressQueries>(progressQueries)
+                );
+                services.Replace(
+                    ServiceDescriptor.Singleton<ISessionReminderReadQueries>(reminderQueries)
+                );
+            }
+        );
+
+        var result = await provider
+            .GetRequiredService<TelegramSlashExecutor>()
+            .TryExecuteAsync(botKey, receipt, target, inventoryGroupEnabled: true);
+
+        Assert.NotNull(result);
+        Assert.Equal(BrewDaySlashRouteOutcome.BrewDayRead, result.Outcome);
+        Assert.Equal(inboxId, result.CorrelationId);
+        Assert.Equal(expectedOutcome, result.BrewDayReadResult?.Outcome);
+        Assert.Equal(0, progressQueries.Calls);
+        Assert.Equal(0, reminderQueries.Calls);
+    }
+
+    [Fact]
+    public async Task TryExecuteAsync_overwrites_bound_message_verified_bot_key_from_lookup_key()
+    {
+        var validChat = senderUserId.ToString(CultureInfo.InvariantCulture);
+        var forgedScope = new InventoryTurnConversationScope("forged-bot", validChat, "main");
+        var lookupScope = new InventoryTurnConversationScope(botKey, validChat, "main");
+        var rawBound = CreateBoundMessage(
+            inboxId,
+            senderUserId,
+            userA,
+            "/status",
+            telegramMessageId
+        );
+        var forgedBound = rawBound with
+        {
+            Message = rawBound.Message with { VerifiedBotKey = "forged-bot" },
+        };
+        var receipt = CreateReceipt(inboxId, userA, identityA);
+
+        var forgedProgress = new StubBrewSessionProgressQueries(sessionId);
+        await using (
+            var provider = BuildOfflineProvider(
+                new ScriptedBoundReader(forgedBound, forgedBound),
+                new ScriptedIdentityResolver(new TelegramIdentityLink(userA, identityA)),
+                services =>
+                    services.Replace(
+                        ServiceDescriptor.Singleton<IBrewSessionProgressQueries>(forgedProgress)
+                    )
+            )
+        )
+        {
+            var denied = await provider
+                .GetRequiredService<TelegramSlashExecutor>()
+                .TryExecuteAsync(
+                    botKey,
+                    receipt,
+                    new BrewDayReadTarget(userA, forgedScope, sessionId, RemindersOffset: 0),
+                    inventoryGroupEnabled: true
+                );
+
+            Assert.NotNull(denied);
+            Assert.Equal(BrewDayReadOutcome.PermissionDenied, denied.BrewDayReadResult?.Outcome);
+            Assert.Equal(0, forgedProgress.Calls);
+        }
+
+        var lookupProgress = new StubBrewSessionProgressQueries(sessionId);
+        await using (
+            var provider = BuildOfflineProvider(
+                new ScriptedBoundReader(forgedBound, forgedBound),
+                new ScriptedIdentityResolver(new TelegramIdentityLink(userA, identityA)),
+                services =>
+                    services.Replace(
+                        ServiceDescriptor.Singleton<IBrewSessionProgressQueries>(lookupProgress)
+                    )
+            )
+        )
+        {
+            var allowed = await provider
+                .GetRequiredService<TelegramSlashExecutor>()
+                .TryExecuteAsync(
+                    botKey,
+                    receipt,
+                    new BrewDayReadTarget(userA, lookupScope, sessionId, RemindersOffset: 0),
+                    inventoryGroupEnabled: true
+                );
+
+            Assert.NotNull(allowed);
+            Assert.Equal(BrewDayReadOutcome.Status, allowed.BrewDayReadResult?.Outcome);
+            Assert.Equal(1, lookupProgress.Calls);
         }
     }
 

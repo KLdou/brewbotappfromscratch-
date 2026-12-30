@@ -1,3 +1,4 @@
+using System.Globalization;
 using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Communication.BrewDay;
 using BrewBotApp.Application.Communication.Telegram;
@@ -8,6 +9,7 @@ namespace BrewBotApp.Application.Tests.Communication.Telegram;
 
 public sealed class TelegramSlashDispatcherTests
 {
+    private const string defaultBotKey = "brew-bot";
     private const long senderUserId = 420001L;
     private const long otherChatId = 420002L;
     private const long groupChatId = -100420001L;
@@ -505,12 +507,119 @@ public sealed class TelegramSlashDispatcherTests
         );
     }
 
+    public static TheoryData<string, string> MalformedVerifiedBotKeyCases() =>
+        new()
+        {
+            { "empty", "" },
+            { "spaces", "   " },
+            { "control whitespace", "\t\r\n" },
+            { "leading space", " brew-bot" },
+            { "trailing space", "brew-bot " },
+            { "leading tab", "\tbrew-bot" },
+            { "trailing newline", "brew-bot\n" },
+            { "embedded nul", "brew\0bot" },
+            { "only nul", "\0" },
+        };
+
+    [Theory]
+    [MemberData(nameof(MalformedVerifiedBotKeyCases))]
+    public async Task DispatchAsync_MalformedVerifiedBotKey_ReturnsNullWithoutCallingResolverOrRouter(
+        string _,
+        string badBotKey
+    )
+    {
+        var events = new List<string>();
+        var resolver = new RecordingIdentityResolver(events, validLink, validLink);
+        var actorContext = new MutableActorContext(ownerUserId, canMutateDomain: false);
+        var router = new RecordingSlashRouter(events);
+        var dispatcher = new TelegramSlashDispatcher(resolver, actorContext, router);
+
+        var result = await dispatcher.DispatchAsync(
+            CreateMessage(verifiedBotKey: badBotKey),
+            CreateTarget(),
+            inventoryGroupEnabled: true
+        );
+
+        Assert.Null(result);
+        Assert.Empty(events);
+        Assert.Empty(resolver.Calls);
+        Assert.Empty(router.Calls);
+    }
+
+    public static TheoryData<string, string?, bool, bool> ConversationScopeCases() =>
+        new()
+        {
+            { "/status", defaultBotKey, false, true },
+            { "/status", defaultBotKey, true, true },
+            { "/timers", defaultBotKey, true, true },
+            { "/stock", defaultBotKey, true, true },
+            { "/status", null, true, false },
+            { "/timers", null, true, false },
+            { "/stock", null, true, false },
+        };
+
+    [Theory]
+    [MemberData(nameof(ConversationScopeCases))]
+    public async Task DispatchAsync_VerifiedBotKey_BuildsExactScopeIndependentlyOfTarget(
+        string commandText,
+        string? botKey,
+        bool supplySpoofedTarget,
+        bool expectScope
+    )
+    {
+        var events = new List<string>();
+        var resolver = new RecordingIdentityResolver(events, validLink, validLink);
+        var actorContext = new MutableActorContext(ownerUserId, canMutateDomain: false);
+        var brewDayHandler = new RecordingBrewDayReadHandler(events);
+        var inventoryHandler = new RecordingInventoryTextTurnHandler(events);
+        var router = new BrewDaySlashRouter(brewDayHandler, inventoryHandler);
+        var dispatcher = new TelegramSlashDispatcher(resolver, actorContext, router);
+
+        var spoofedScope = new InventoryTurnConversationScope("spoof-bot", "999999", "thread-9");
+        var target = supplySpoofedTarget
+            ? CreateTarget() with
+            {
+                ConversationScope = spoofedScope,
+            }
+            : null;
+        var expectedScope = expectScope
+            ? new InventoryTurnConversationScope(
+                botKey!,
+                senderUserId.ToString(CultureInfo.InvariantCulture),
+                "main"
+            )
+            : null;
+
+        var result = await dispatcher.DispatchAsync(
+            CreateMessage(text: commandText, verifiedBotKey: botKey),
+            target,
+            inventoryGroupEnabled: true
+        );
+
+        Assert.NotNull(result);
+        Assert.Equal(correlationId, result.CorrelationId);
+        if (commandText == "/stock")
+        {
+            var call = Assert.Single(inventoryHandler.Calls);
+            AssertEnvelope(call.Envelope, commandText, expectedScope);
+            Assert.Empty(brewDayHandler.Calls);
+        }
+        else
+        {
+            var call = Assert.Single(brewDayHandler.Calls);
+            Assert.Same(target, call.Target);
+            AssertEnvelope(call.Envelope, commandText, expectedScope);
+            Assert.Empty(inventoryHandler.Calls);
+        }
+    }
+
     private static TelegramSlashMessage CreateMessage(
         Guid? correlation = null,
         long senderId = senderUserId,
         long chatId = senderUserId,
         Guid? verifiedOwner = null,
-        string? text = "/status"
+        string? text = "/status",
+        string? verifiedBotKey = null
     ) =>
         new(
             CorrelationId: correlation ?? correlationId,
@@ -518,7 +627,10 @@ public sealed class TelegramSlashDispatcherTests
             PrivateChatId: chatId,
             VerifiedOwnerUserId: verifiedOwner ?? ownerUserId,
             Text: text
-        );
+        )
+        {
+            VerifiedBotKey = verifiedBotKey,
+        };
 
     private static BrewDayReadTarget CreateTarget() =>
         new(
@@ -546,7 +658,11 @@ public sealed class TelegramSlashDispatcherTests
             DispatchTrace: []
         );
 
-    private static void AssertEnvelope(InventoryVerifiedTurnEnvelope envelope, string expectedText)
+    private static void AssertEnvelope(
+        InventoryVerifiedTurnEnvelope envelope,
+        string expectedText,
+        InventoryTurnConversationScope? expectedScope = null
+    )
     {
         Assert.Equal(correlationId, envelope.CorrelationId);
         Assert.Equal(ownerUserId, envelope.ResolvedUserId);
@@ -554,7 +670,7 @@ public sealed class TelegramSlashDispatcherTests
         Assert.True(envelope.IsIdentityActive);
         Assert.Equal(InventoryTurnUpdateKind.TextMessage, envelope.UpdateKind);
         Assert.Equal(expectedText, envelope.Text);
-        Assert.Null(envelope.ConversationScope);
+        Assert.Equal(expectedScope, envelope.ConversationScope);
         Assert.Null(envelope.TrustedContext);
     }
 

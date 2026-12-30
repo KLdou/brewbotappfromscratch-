@@ -10,4 +10,10 @@ public sealed record TelegramSlashMessage(
     long PrivateChatId,
     Guid VerifiedOwnerUserId,
     string? Text
-);
+)
+{
+    /// <summary>
+    /// Trusted bot key supplied by the bound-message reader lookup; never inferred from a target.
+    /// </summary>
+    public string? VerifiedBotKey { get; init; }
+}
