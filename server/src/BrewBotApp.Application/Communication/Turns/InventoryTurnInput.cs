@@ -26,5 +26,6 @@ public sealed record InventoryTurnControls(
     string? MutationIdempotencyKey,
     int MaxModelSteps,
     int MaxToolCalls,
-    int TotalTokenBudget
+    int TotalTokenBudget,
+    bool CanonicalGroupEnabled = false
 );

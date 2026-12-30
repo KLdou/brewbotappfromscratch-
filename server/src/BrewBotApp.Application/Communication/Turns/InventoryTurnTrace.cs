@@ -6,6 +6,7 @@ public enum InventoryTurnTraceTool
     InventoryGetDetailed = 1,
     InventoryListPackageHistory = 2,
     InventoryRecordReceipt = 3,
+    CanonicalSearchIngredients = 4,
 }
 
 public enum InventoryToolProposalOutcome
@@ -20,6 +21,7 @@ public enum InventoryToolProposalOutcome
     RejectedInvalidArguments = 8,
     RejectedMutationLimitExceeded = 9,
     RejectedMalformedProposal = 10,
+    RejectedCanonicalBindingMismatch = 11,
 }
 
 public enum InventoryToolDispatchOutcome

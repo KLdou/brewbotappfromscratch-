@@ -1,3 +1,4 @@
+using BrewBotApp.Application.Canonical.Models.Results;
 using BrewBotApp.Application.Communication.Tools.Binding;
 using BrewBotApp.Application.Inventory.Models.Results;
 
@@ -30,6 +31,11 @@ public sealed record InventoryPackageHistoryToolObservation(
     string CallId,
     InventoryPackageHistoryPage Page
 ) : InventoryTurnToolObservation(CallId, InventoryToolNames.ListPackageHistory);
+
+public sealed record CanonicalIngredientSearchToolObservation(
+    string CallId,
+    CanonicalIngredientSearchPage Page
+) : InventoryTurnToolObservation(CallId, InventoryToolNames.CanonicalSearchIngredients);
 
 public sealed record InventoryTurnModelRequest(
     Guid CorrelationId,

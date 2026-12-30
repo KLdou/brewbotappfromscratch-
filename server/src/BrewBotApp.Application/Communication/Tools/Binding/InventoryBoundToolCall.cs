@@ -1,3 +1,4 @@
+using BrewBotApp.Application.Canonical.Models.Queries;
 using BrewBotApp.Application.Communication.Tools.Inventory;
 using BrewBotApp.Application.Inventory.Models.Queries;
 
@@ -13,3 +14,6 @@ public sealed record BoundInventoryListPackageHistoryCall(InventoryPackageHistor
 
 public sealed record BoundInventoryRecordReceiptCall(InventoryReceiptArguments Arguments)
     : InventoryBoundToolCall(InventoryToolNames.RecordReceipt);
+
+public sealed record BoundCanonicalSearchIngredientsCall(CanonicalIngredientSearchQuery Query)
+    : InventoryBoundToolCall(InventoryToolNames.CanonicalSearchIngredients);

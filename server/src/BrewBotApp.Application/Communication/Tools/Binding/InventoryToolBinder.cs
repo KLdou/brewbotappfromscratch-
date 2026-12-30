@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using BrewBotApp.Application.Canonical.Models.Queries;
 using BrewBotApp.Application.Common.Models.Ingredients;
 using BrewBotApp.Application.Communication.Tools.Inventory;
 using BrewBotApp.Application.Inventory.Models.Queries;
@@ -10,6 +11,8 @@ namespace BrewBotApp.Application.Communication.Tools.Binding;
 public sealed class InventoryToolBinder : IInventoryToolBinder
 {
     private const int maxIngredientFilters = InventoryToolDefinitions.MaxIngredientFilters;
+    private const int minSearchTextLength = InventoryToolDefinitions.MinSearchTextLength;
+    private const int maxSearchTextLength = InventoryToolDefinitions.MaxSearchTextLength;
     private const int defaultOffset = InventoryToolDefinitions.DefaultOffset;
     private const int defaultLimit = InventoryToolDefinitions.DefaultLimit;
     private const int minLimit = InventoryToolDefinitions.MinLimit;
@@ -103,6 +106,9 @@ public sealed class InventoryToolBinder : IInventoryToolBinder
                 InventoryToolNames.GetDetailed => ParseGetDetailed(ref reader),
                 InventoryToolNames.ListPackageHistory => ParseListPackageHistory(ref reader),
                 InventoryToolNames.RecordReceipt => ParseRecordReceipt(ref reader),
+                InventoryToolNames.CanonicalSearchIngredients => ParseCanonicalSearchIngredients(
+                    ref reader
+                ),
                 _ => InventoryToolBindingResult.Failure(
                     InventoryToolBindingErrorCode.ToolNotAvailable,
                     null,
@@ -146,7 +152,33 @@ public sealed class InventoryToolBinder : IInventoryToolBinder
 
     private static bool IsToolAllowed(InventoryToolPolicy policy, string? toolName)
     {
-        if (!policy.InventoryGroupEnabled || string.IsNullOrEmpty(toolName))
+        if (string.IsNullOrEmpty(toolName))
+        {
+            return false;
+        }
+
+        if (policy.RestrictToDetailedRead)
+        {
+            return policy.InventoryGroupEnabled
+                && string.Equals(
+                    toolName,
+                    InventoryToolNames.GetDetailed,
+                    StringComparison.Ordinal
+                );
+        }
+
+        if (
+            string.Equals(
+                toolName,
+                InventoryToolNames.CanonicalSearchIngredients,
+                StringComparison.Ordinal
+            )
+        )
+        {
+            return policy.CanonicalGroupEnabled;
+        }
+
+        if (!policy.InventoryGroupEnabled)
         {
             return false;
         }
@@ -763,6 +795,174 @@ public sealed class InventoryToolBinder : IInventoryToolBinder
             null,
             "Unexpected end of JSON object."
         );
+    }
+
+    private static InventoryToolBindingResult ParseCanonicalSearchIngredients(
+        ref Utf8JsonReader reader
+    )
+    {
+        string? text = null;
+        var hasText = false;
+        IReadOnlyList<IngredientIdentity>? ingredients = null;
+        var includeInactive = false;
+        var offset = defaultOffset;
+        var limit = defaultLimit;
+        var seenProperties = new HashSet<string>(StringComparer.Ordinal);
+
+        while (reader.Read())
+        {
+            if (reader.TokenType == JsonTokenType.EndObject)
+            {
+                if (!hasText || text is null)
+                {
+                    return InventoryToolBindingResult.Failure(
+                        InventoryToolBindingErrorCode.MissingRequiredProperty,
+                        "text",
+                        "Missing required property text."
+                    );
+                }
+
+                return InventoryToolBindingResult.Success(
+                    new BoundCanonicalSearchIngredientsCall(
+                        new CanonicalIngredientSearchQuery(
+                            text,
+                            ingredients,
+                            includeInactive,
+                            offset,
+                            limit
+                        )
+                    )
+                );
+            }
+
+            if (reader.TokenType != JsonTokenType.PropertyName)
+            {
+                return InventoryToolBindingResult.Failure(
+                    InventoryToolBindingErrorCode.InvalidJson,
+                    null,
+                    "Expected a JSON property name."
+                );
+            }
+
+            var propertyName = reader.GetString()!;
+            if (!seenProperties.Add(propertyName))
+            {
+                return InventoryToolBindingResult.Failure(
+                    InventoryToolBindingErrorCode.DuplicateProperty,
+                    null,
+                    "Duplicate property in tool arguments."
+                );
+            }
+
+            if (!reader.Read())
+            {
+                return InventoryToolBindingResult.Failure(
+                    InventoryToolBindingErrorCode.InvalidJson,
+                    null,
+                    "Unexpected end of JSON arguments."
+                );
+            }
+
+            switch (propertyName)
+            {
+                case "text":
+                    hasText = true;
+                    var textFailure = TryReadCanonicalSearchText(ref reader, out text);
+                    if (textFailure is not null)
+                    {
+                        return textFailure;
+                    }
+
+                    break;
+                case "ingredients":
+                    var ingredientsFailure = TryParseIngredients(ref reader, out ingredients);
+                    if (ingredientsFailure is not null)
+                    {
+                        return ingredientsFailure;
+                    }
+
+                    break;
+                case "includeInactive":
+                    var inactiveFailure = TryReadBoolean(
+                        ref reader,
+                        "includeInactive",
+                        out includeInactive
+                    );
+                    if (inactiveFailure is not null)
+                    {
+                        return inactiveFailure;
+                    }
+
+                    break;
+                case "offset":
+                    var offsetFailure = TryReadOffset(ref reader, out offset);
+                    if (offsetFailure is not null)
+                    {
+                        return offsetFailure;
+                    }
+
+                    break;
+                case "limit":
+                    var limitFailure = TryReadLimit(ref reader, out limit);
+                    if (limitFailure is not null)
+                    {
+                        return limitFailure;
+                    }
+
+                    break;
+                default:
+                    return InventoryToolBindingResult.Failure(
+                        InventoryToolBindingErrorCode.UnknownProperty,
+                        null,
+                        "Unknown property in tool arguments."
+                    );
+            }
+        }
+
+        return InventoryToolBindingResult.Failure(
+            InventoryToolBindingErrorCode.InvalidJson,
+            null,
+            "Unexpected end of JSON object."
+        );
+    }
+
+    private static InventoryToolBindingResult? TryReadCanonicalSearchText(
+        ref Utf8JsonReader reader,
+        out string? value
+    )
+    {
+        value = null;
+        if (reader.TokenType != JsonTokenType.String)
+        {
+            return InventoryToolBindingResult.Failure(
+                InventoryToolBindingErrorCode.InvalidPropertyType,
+                "text",
+                "Expected a string value for text."
+            );
+        }
+
+        var raw = reader.GetString()!;
+        if (raw.Contains('\0', StringComparison.Ordinal))
+        {
+            return InventoryToolBindingResult.Failure(
+                InventoryToolBindingErrorCode.InvalidPropertyValue,
+                "text",
+                "Search text must not contain NUL characters."
+            );
+        }
+
+        var trimmed = raw.Trim();
+        if (trimmed.Length < minSearchTextLength || trimmed.Length > maxSearchTextLength)
+        {
+            return InventoryToolBindingResult.Failure(
+                InventoryToolBindingErrorCode.InvalidPropertyValue,
+                "text",
+                "Search text length must be between 1 and 200 UTF-16 code units after trimming."
+            );
+        }
+
+        value = trimmed;
+        return null;
     }
 
     private static InventoryToolBindingResult? TryReadBoolean(

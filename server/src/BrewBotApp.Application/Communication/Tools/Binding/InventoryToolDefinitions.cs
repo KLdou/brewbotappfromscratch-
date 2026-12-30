@@ -5,7 +5,10 @@ namespace BrewBotApp.Application.Communication.Tools.Binding;
 internal static class InventoryToolDefinitions
 {
     internal const string InventoryGroupName = "inventory";
+    internal const string CanonicalGroupName = "canonical";
     internal const int MaxIngredientFilters = 100;
+    internal const int MinSearchTextLength = 1;
+    internal const int MaxSearchTextLength = 200;
     internal const int DefaultOffset = 0;
     internal const int DefaultLimit = 50;
     internal const int MinLimit = 1;
@@ -26,18 +29,51 @@ internal static class InventoryToolDefinitions
         StringComparer.Ordinal
     );
 
+    private static readonly ToolObjectSchema ingredientItemSchema = BuildIngredientItemSchema();
+    private static readonly ToolPropertySchema ingredientsPropertySchema =
+        BuildIngredientsPropertySchema();
+    private static readonly ToolPropertySchema offsetPropertySchema = new(
+        Type: "integer",
+        Description: "Zero-based pagination offset.",
+        DefaultValue: DefaultOffset,
+        Minimum: 0,
+        Maximum: int.MaxValue
+    );
+    private static readonly ToolPropertySchema limitPropertySchema = new(
+        Type: "integer",
+        Description: "Maximum number of rows to return.",
+        DefaultValue: DefaultLimit,
+        Minimum: MinLimit,
+        Maximum: MaxLimit
+    );
+
     private static readonly ToolDefinition getDetailedDefinition = BuildGetDetailedDefinition();
     private static readonly ToolDefinition listPackageHistoryDefinition =
         BuildListPackageHistoryDefinition();
     private static readonly ToolDefinition recordReceiptDefinition = BuildRecordReceiptDefinition();
+    private static readonly ToolDefinition canonicalSearchIngredientsDefinition =
+        BuildCanonicalSearchIngredientsDefinition();
 
     private static readonly IReadOnlyList<ToolDefinition> emptyDefinitions =
         Array.Empty<ToolDefinition>();
+
+    private static readonly IReadOnlyList<ToolDefinition> detailedOnlyDefinitions =
+        Array.AsReadOnly([getDetailedDefinition]);
+
+    private static readonly IReadOnlyList<ToolDefinition> canonicalOnlyDefinitions =
+        Array.AsReadOnly([canonicalSearchIngredientsDefinition]);
 
     private static readonly IReadOnlyList<ToolDefinition> readOnlyDefinitions = Array.AsReadOnly([
         getDetailedDefinition,
         listPackageHistoryDefinition,
     ]);
+
+    private static readonly IReadOnlyList<ToolDefinition> readOnlyWithCanonicalDefinitions =
+        Array.AsReadOnly([
+            getDetailedDefinition,
+            listPackageHistoryDefinition,
+            canonicalSearchIngredientsDefinition,
+        ]);
 
     private static readonly IReadOnlyList<ToolDefinition> readWriteDefinitions = Array.AsReadOnly([
         getDetailedDefinition,
@@ -45,19 +81,38 @@ internal static class InventoryToolDefinitions
         recordReceiptDefinition,
     ]);
 
+    private static readonly IReadOnlyList<ToolDefinition> readWriteWithCanonicalDefinitions =
+        Array.AsReadOnly([
+            getDetailedDefinition,
+            listPackageHistoryDefinition,
+            recordReceiptDefinition,
+            canonicalSearchIngredientsDefinition,
+        ]);
+
     public static IReadOnlyList<ToolDefinition> GetDefinitions(InventoryToolPolicy policy)
     {
+        if (policy.RestrictToDetailedRead)
+        {
+            return policy.InventoryGroupEnabled ? detailedOnlyDefinitions : emptyDefinitions;
+        }
+
         if (!policy.InventoryGroupEnabled)
         {
-            return emptyDefinitions;
+            return policy.CanonicalGroupEnabled ? canonicalOnlyDefinitions : emptyDefinitions;
+        }
+
+        if (policy.CanonicalGroupEnabled)
+        {
+            return policy.MutationsPermitted
+                ? readWriteWithCanonicalDefinitions
+                : readOnlyWithCanonicalDefinitions;
         }
 
         return policy.MutationsPermitted ? readWriteDefinitions : readOnlyDefinitions;
     }
 
-    private static ToolDefinition BuildGetDetailedDefinition()
-    {
-        var ingredientItemSchema = new ToolObjectSchema(
+    private static ToolObjectSchema BuildIngredientItemSchema() =>
+        new(
             Properties: new ReadOnlyDictionary<string, ToolPropertySchema>(
                 new Dictionary<string, ToolPropertySchema>(StringComparer.Ordinal)
                 {
@@ -79,6 +134,18 @@ internal static class InventoryToolDefinitions
             AdditionalProperties: false
         );
 
+    private static ToolPropertySchema BuildIngredientsPropertySchema() =>
+        new(
+            Type: "array",
+            Description: "Optional list of ingredient filters (OR across items, AND within each item).",
+            Nullable: true,
+            DefaultValue: null,
+            MaxItems: MaxIngredientFilters,
+            ItemObjectSchema: ingredientItemSchema
+        );
+
+    private static ToolDefinition BuildGetDetailedDefinition()
+    {
         return new ToolDefinition(
             Name: InventoryToolNames.GetDetailed,
             Group: InventoryGroupName,
@@ -88,14 +155,7 @@ internal static class InventoryToolDefinitions
                 Properties: new ReadOnlyDictionary<string, ToolPropertySchema>(
                     new Dictionary<string, ToolPropertySchema>(StringComparer.Ordinal)
                     {
-                        ["ingredients"] = new ToolPropertySchema(
-                            Type: "array",
-                            Description: "Optional list of ingredient filters (OR across items, AND within each item).",
-                            Nullable: true,
-                            DefaultValue: null,
-                            MaxItems: MaxIngredientFilters,
-                            ItemObjectSchema: ingredientItemSchema
-                        ),
+                        ["ingredients"] = ingredientsPropertySchema,
                         ["includeArchived"] = new ToolPropertySchema(
                             Type: "boolean",
                             Description: "Include archived inventory items.",
@@ -106,23 +166,42 @@ internal static class InventoryToolDefinitions
                             Description: "Include empty inventory items.",
                             DefaultValue: false
                         ),
-                        ["offset"] = new ToolPropertySchema(
-                            Type: "integer",
-                            Description: "Zero-based pagination offset.",
-                            DefaultValue: DefaultOffset,
-                            Minimum: 0,
-                            Maximum: int.MaxValue
-                        ),
-                        ["limit"] = new ToolPropertySchema(
-                            Type: "integer",
-                            Description: "Maximum number of rows to return.",
-                            DefaultValue: DefaultLimit,
-                            Minimum: MinLimit,
-                            Maximum: MaxLimit
-                        ),
+                        ["offset"] = offsetPropertySchema,
+                        ["limit"] = limitPropertySchema,
                     }
                 ),
                 Required: Array.Empty<string>(),
+                AdditionalProperties: false
+            )
+        );
+    }
+
+    private static ToolDefinition BuildCanonicalSearchIngredientsDefinition()
+    {
+        return new ToolDefinition(
+            Name: InventoryToolNames.CanonicalSearchIngredients,
+            Group: CanonicalGroupName,
+            Description: "Search canonical ingredients by exact case-insensitive name or alias.",
+            IsMutation: false,
+            Parameters: new ToolObjectSchema(
+                Properties: new ReadOnlyDictionary<string, ToolPropertySchema>(
+                    new Dictionary<string, ToolPropertySchema>(StringComparer.Ordinal)
+                    {
+                        ["text"] = new ToolPropertySchema(
+                            Type: "string",
+                            Description: "Exact ingredient name or alias to search (1..200 UTF-16 code units after trimming)."
+                        ),
+                        ["ingredients"] = ingredientsPropertySchema,
+                        ["includeInactive"] = new ToolPropertySchema(
+                            Type: "boolean",
+                            Description: "Include inactive canonical ingredients.",
+                            DefaultValue: false
+                        ),
+                        ["offset"] = offsetPropertySchema,
+                        ["limit"] = limitPropertySchema,
+                    }
+                ),
+                Required: Array.AsReadOnly(["text"]),
                 AdditionalProperties: false
             )
         );
@@ -149,20 +228,8 @@ internal static class InventoryToolDefinitions
                             Description: "Allow reading history of an archived package.",
                             DefaultValue: false
                         ),
-                        ["offset"] = new ToolPropertySchema(
-                            Type: "integer",
-                            Description: "Zero-based pagination offset.",
-                            DefaultValue: DefaultOffset,
-                            Minimum: 0,
-                            Maximum: int.MaxValue
-                        ),
-                        ["limit"] = new ToolPropertySchema(
-                            Type: "integer",
-                            Description: "Maximum number of history entries to return.",
-                            DefaultValue: DefaultLimit,
-                            Minimum: MinLimit,
-                            Maximum: MaxLimit
-                        ),
+                        ["offset"] = offsetPropertySchema,
+                        ["limit"] = limitPropertySchema,
                     }
                 ),
                 Required: Array.AsReadOnly(["packageId"]),

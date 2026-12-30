@@ -1,4 +1,6 @@
 using System.Text;
+using BrewBotApp.Application.Canonical.Models.Results;
+using BrewBotApp.Application.Canonical.Queries;
 using BrewBotApp.Application.Common.Commands;
 using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Common.Queries;
@@ -17,18 +19,23 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
     private readonly IApplicationActorContext actorContext;
     private readonly IInventoryToolBinder toolBinder;
     private readonly IInventoryToolAdapter toolAdapter;
+    private readonly ICanonicalIngredientQueries canonicalIngredientQueries;
     private readonly IInventoryTextTurnModel model;
 
     public InventoryTextTurnHandler(
         IApplicationActorContext actorContext,
         IInventoryToolBinder toolBinder,
         IInventoryToolAdapter toolAdapter,
+        ICanonicalIngredientQueries canonicalIngredientQueries,
         IInventoryTextTurnModel model
     )
     {
         this.actorContext = actorContext ?? throw new ArgumentNullException(nameof(actorContext));
         this.toolBinder = toolBinder ?? throw new ArgumentNullException(nameof(toolBinder));
         this.toolAdapter = toolAdapter ?? throw new ArgumentNullException(nameof(toolAdapter));
+        this.canonicalIngredientQueries =
+            canonicalIngredientQueries
+            ?? throw new ArgumentNullException(nameof(canonicalIngredientQueries));
         this.model = model ?? throw new ArgumentNullException(nameof(model));
     }
 
@@ -192,8 +199,12 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
             && controls.WritesEnabled
             && this.actorContext.CanMutateDomain
             && hasUsableKey;
-        var policy = new InventoryToolPolicy(controls.InventoryGroupEnabled, mutationsPermitted);
-        var availableTools = this.toolBinder.DiscoverTools(policy);
+        var activePolicy = new InventoryToolPolicy(
+            controls.InventoryGroupEnabled,
+            mutationsPermitted,
+            controls.CanonicalGroupEnabled
+        );
+        var availableTools = this.toolBinder.DiscoverTools(activePolicy);
 
         long actualTokens = 0;
         long estimatedTokens = 0;
@@ -206,6 +217,8 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
         var dispatchTrace = new List<InventoryToolDispatchTraceEntry>();
         InventoryDetailedPage? lastDetailedPage = null;
         InventoryPackageHistoryPage? lastPackageHistoryPage = null;
+        CanonicalIngredientSearchPage? lastCanonicalSearchPage = null;
+        CanonicalIngredientCandidate? resolvedCandidate = null;
 
         InventoryTextTurnResult Finish(
             InventoryTurnOutcome outcome,
@@ -213,7 +226,8 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
             RecordInventoryReceiptResult? committedReceipt = null,
             QueryError? queryError = null,
             CommandError? commandError = null,
-            InventoryToolBindingErrorCode? bindingErrorCode = null
+            InventoryToolBindingErrorCode? bindingErrorCode = null,
+            CanonicalResolutionStopReason? clarificationReason = null
         ) =>
             new(
                 Outcome: outcome,
@@ -229,7 +243,9 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
                 ModelStepsExecuted: modelStepsExecuted,
                 ToolCallsDispatched: toolCallsDispatched,
                 ProposalTrace: proposalTrace.ToArray(),
-                DispatchTrace: dispatchTrace.ToArray()
+                DispatchTrace: dispatchTrace.ToArray(),
+                CanonicalSearchPage: lastCanonicalSearchPage,
+                ClarificationReason: clarificationReason
             );
 
         void RecordProposal(InventoryTurnTraceTool tool, InventoryToolProposalOutcome outcome) =>
@@ -380,7 +396,7 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
             }
 
             var bindResult = this.toolBinder.Bind(
-                policy,
+                activePolicy,
                 proposal.ToolName,
                 proposal.ArgumentsJson
             );
@@ -396,12 +412,102 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
                 return Finish(InventoryTurnOutcome.ProposalRejected, bindingErrorCode: errorCode);
             }
 
+            if (resolvedCandidate is not null)
+            {
+                if (bindResult.BoundCall is not BoundInventoryGetDetailedCall resolvedDetailedCall)
+                {
+                    RecordProposal(
+                        traceTool,
+                        InventoryToolProposalOutcome.RejectedToolNotAvailable
+                    );
+
+                    return Finish(
+                        InventoryTurnOutcome.ProposalRejected,
+                        bindingErrorCode: InventoryToolBindingErrorCode.ToolNotAvailable
+                    );
+                }
+
+                if (
+                    !MatchesResolvedCanonicalCandidate(
+                        resolvedDetailedCall.Query,
+                        resolvedCandidate
+                    )
+                )
+                {
+                    RecordProposal(
+                        traceTool,
+                        InventoryToolProposalOutcome.RejectedCanonicalBindingMismatch
+                    );
+
+                    return Finish(
+                        InventoryTurnOutcome.ProposalRejected,
+                        bindingErrorCode: InventoryToolBindingErrorCode.InvalidPropertyValue
+                    );
+                }
+            }
+
             RecordProposal(traceTool, InventoryToolProposalOutcome.Accepted);
 
             cancellationToken.ThrowIfCancellationRequested();
 
             switch (bindResult.BoundCall)
             {
+                case BoundCanonicalSearchIngredientsCall canonicalSearch:
+                {
+                    toolCallsDispatched++;
+                    var queryResult = await this.canonicalIngredientQueries.SearchAsync(
+                        canonicalSearch.Query,
+                        cancellationToken
+                    );
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!queryResult.IsSuccess || queryResult.Value is null)
+                    {
+                        RecordDispatch(
+                            InventoryTurnTraceTool.CanonicalSearchIngredients,
+                            InventoryToolDispatchOutcome.ApplicationFailed
+                        );
+
+                        return Finish(
+                            InventoryTurnOutcome.ApplicationFailed,
+                            queryError: queryResult.Error
+                        );
+                    }
+
+                    RecordDispatch(
+                        InventoryTurnTraceTool.CanonicalSearchIngredients,
+                        InventoryToolDispatchOutcome.Succeeded
+                    );
+                    var searchPage = queryResult.Value;
+                    lastCanonicalSearchPage = searchPage;
+
+                    if (
+                        !TryResolveUniqueCandidate(
+                            searchPage,
+                            out var uniqueCandidate,
+                            out var stopReason
+                        )
+                    )
+                    {
+                        return Finish(
+                            InventoryTurnOutcome.ClarificationRequired,
+                            clarificationReason: stopReason
+                        );
+                    }
+
+                    resolvedCandidate = uniqueCandidate;
+                    activePolicy = activePolicy with
+                    {
+                        CanonicalGroupEnabled = false,
+                        MutationsPermitted = false,
+                        RestrictToDetailedRead = true,
+                    };
+                    availableTools = this.toolBinder.DiscoverTools(activePolicy);
+                    observations.Add(
+                        new CanonicalIngredientSearchToolObservation(normalizedCallId, searchPage)
+                    );
+                    break;
+                }
+
                 case BoundInventoryGetDetailedCall getDetailed:
                 {
                     toolCallsDispatched++;
@@ -552,8 +658,112 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
             InventoryToolNames.ListPackageHistory =>
                 InventoryTurnTraceTool.InventoryListPackageHistory,
             InventoryToolNames.RecordReceipt => InventoryTurnTraceTool.InventoryRecordReceipt,
+            InventoryToolNames.CanonicalSearchIngredients =>
+                InventoryTurnTraceTool.CanonicalSearchIngredients,
             _ => InventoryTurnTraceTool.Unknown,
         };
+
+    private static bool TryResolveUniqueCandidate(
+        CanonicalIngredientSearchPage page,
+        out CanonicalIngredientCandidate? candidate,
+        out CanonicalResolutionStopReason? stopReason
+    )
+    {
+        candidate = null;
+        stopReason = null;
+
+        if (page.MatchStatus == CanonicalIngredientMatchStatus.NoMatch)
+        {
+            stopReason = CanonicalResolutionStopReason.NoMatch;
+            return false;
+        }
+
+        if (page.MatchStatus == CanonicalIngredientMatchStatus.Ambiguous)
+        {
+            stopReason = CanonicalResolutionStopReason.Ambiguous;
+            return false;
+        }
+
+        if (
+            page.MatchStatus != CanonicalIngredientMatchStatus.Unique
+            || page.TotalRows != 1
+            || page.HasMore
+            || (page.Items is not null && page.Items.Count > 1)
+        )
+        {
+            stopReason = CanonicalResolutionStopReason.InconsistentUniquePage;
+            return false;
+        }
+
+        if (page.Items is null || page.Items.Count == 0 || page.Items[0] is null)
+        {
+            stopReason = CanonicalResolutionStopReason.MissingCandidate;
+            return false;
+        }
+
+        var item = page.Items[0];
+        if (!item.IsActive)
+        {
+            stopReason = CanonicalResolutionStopReason.InactiveCandidate;
+            return false;
+        }
+
+        if (
+            item.Ingredient is null
+            || item.Ingredient.CanonicalIngredientId is null
+            || item.Ingredient.CanonicalIngredientId.Value == Guid.Empty
+            || string.IsNullOrWhiteSpace(item.Name)
+            || (
+                item.Ingredient.IngredientKind is not null
+                && !InventoryToolDefinitions.AllowedIngredientKinds.Contains(
+                    item.Ingredient.IngredientKind
+                )
+            )
+        )
+        {
+            stopReason = CanonicalResolutionStopReason.InvalidCandidate;
+            return false;
+        }
+
+        candidate = item;
+        return true;
+    }
+
+    private static bool MatchesResolvedCanonicalCandidate(
+        InventoryDetailedQuery query,
+        CanonicalIngredientCandidate resolvedCandidate
+    )
+    {
+        if (query.Ingredients is null || query.Ingredients.Count != 1)
+        {
+            return false;
+        }
+
+        var filter = query.Ingredients[0];
+        if (
+            filter is null
+            || filter.CanonicalIngredientId is null
+            || filter.CanonicalIngredientId.Value
+                != resolvedCandidate.Ingredient.CanonicalIngredientId!.Value
+        )
+        {
+            return false;
+        }
+
+        if (
+            filter.IngredientKind is not null
+            && !string.Equals(
+                filter.IngredientKind,
+                resolvedCandidate.Ingredient.IngredientKind,
+                StringComparison.Ordinal
+            )
+        )
+        {
+            return false;
+        }
+
+        return true;
+    }
 
     private static long SaturatingAdd(long left, long right)
     {

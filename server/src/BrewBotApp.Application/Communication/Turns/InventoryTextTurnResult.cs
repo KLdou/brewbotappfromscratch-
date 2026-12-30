@@ -1,3 +1,4 @@
+using BrewBotApp.Application.Canonical.Models.Results;
 using BrewBotApp.Application.Common.Commands;
 using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.Application.Communication.Tools.Binding;
@@ -20,6 +21,17 @@ public enum InventoryTurnOutcome
     ModelFailed = 11,
     TokenBudgetExhausted = 12,
     IterationLimitExceeded = 13,
+    ClarificationRequired = 14,
+}
+
+public enum CanonicalResolutionStopReason
+{
+    NoMatch = 1,
+    Ambiguous = 2,
+    MissingCandidate = 3,
+    InactiveCandidate = 4,
+    InvalidCandidate = 5,
+    InconsistentUniquePage = 6,
 }
 
 public sealed record InventoryTextTurnResult(
@@ -36,5 +48,7 @@ public sealed record InventoryTextTurnResult(
     int ModelStepsExecuted,
     int ToolCallsDispatched,
     IReadOnlyList<InventoryToolProposalTraceEntry> ProposalTrace,
-    IReadOnlyList<InventoryToolDispatchTraceEntry> DispatchTrace
+    IReadOnlyList<InventoryToolDispatchTraceEntry> DispatchTrace,
+    CanonicalIngredientSearchPage? CanonicalSearchPage = null,
+    CanonicalResolutionStopReason? ClarificationReason = null
 );

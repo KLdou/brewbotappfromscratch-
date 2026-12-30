@@ -1179,8 +1179,15 @@ public sealed class InventoryTextTurnTests
             receiptCommands,
             actorContext
         );
+        var canonicalQueries = new RecordingCanonicalIngredientQueries();
         var model = new ScriptedInventoryTurnModel();
-        var handler = new InventoryTextTurnHandler(actorContext, binder, adapter, model);
+        var handler = new InventoryTextTurnHandler(
+            actorContext,
+            binder,
+            adapter,
+            canonicalQueries,
+            model
+        );
         return new TurnTestHarness(handler, queries, packageQueries, receiptCommands, model);
     }
 
