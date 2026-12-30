@@ -21,3 +21,9 @@ Rows below concern only the specified finding and corresponding proposed change,
 | S2-050.02 | Covered in 122a0b7 | Require success and one fresh completion call before comparing hashes | Same focused run. |
 | S2-080.03 | Covered in 122a0b7 | Different sessions under same user and plan, assert notification and plan | Same focused run. |
 | S2-082.05 | Covered in 122a0b7 | Pass real candidate identities and verify distinct simultaneous plan groups | Same focused run. |
+| S2-035.01 | Covered in 1cb2ac7 | Pin canonical extreme exponents including negative normalization | [126 focused passed across session fixtures](2026-12-30-phase3-infra-assert-antigravity.md); reviewed erinfraassert outputs removed. |
+| S2-039.04 | Fixed in 1cb2ac7 | Void revision fixture uses zero amount | Same focused run. |
+| S2-137.01 | Fixed in 1cb2ac7 | Clone all three session role pointers and verify after step-only edit | Same focused run. |
+| S2-137.05 | Covered in 1cb2ac7 | Isolate stale step from stale session and verify unchanged backing values | Same focused run. |
+| S2-140.02 | Fixed in 1cb2ac7 | Exact D-format lineage assertions and after-only N/B negative controls | Same focused run. |
+| S2-140.04 | Covered in 1cb2ac7 | Verify all baseline revision records before rollback | Same focused run. |
