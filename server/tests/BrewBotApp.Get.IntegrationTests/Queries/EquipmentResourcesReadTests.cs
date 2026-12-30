@@ -109,6 +109,14 @@ public sealed class EquipmentResourcesReadTests(PersistentGetFixture fixture)
         Assert.Equal(2, allActive.TotalRows);
         Assert.False(allActive.HasMore);
         Assert.Equal(2, allActive.Items.Count);
+        Assert.Equal(
+            new[]
+            {
+                EquipmentResourcesFixtureIds.OwnerAActiveKettleUse,
+                EquipmentResourcesFixtureIds.OwnerAActiveFermenterUse,
+            },
+            allActive.Items.Select(item => item.EquipmentUseId)
+        );
         Assert.DoesNotContain(
             allActive.Items,
             item => item.EquipmentUseId == EquipmentResourcesFixtureIds.OwnerAReleasedKettleUse
@@ -176,7 +184,10 @@ public sealed class EquipmentResourcesReadTests(PersistentGetFixture fixture)
         Assert.Equal(2, page0Result.Value!.TotalRows);
         Assert.True(page0Result.Value.HasMore);
         var firstPagedItem = Assert.Single(page0Result.Value.Items);
-        Assert.Equal(allActive.Items[0].EquipmentUseId, firstPagedItem.EquipmentUseId);
+        Assert.Equal(
+            EquipmentResourcesFixtureIds.OwnerAActiveKettleUse,
+            firstPagedItem.EquipmentUseId
+        );
 
         var page1Result = await ownerAQueries.ListOccupancyAsync(
             new EquipmentOccupancyQuery(Offset: 1, Limit: 1)
@@ -185,7 +196,10 @@ public sealed class EquipmentResourcesReadTests(PersistentGetFixture fixture)
         Assert.Equal(2, page1Result.Value!.TotalRows);
         Assert.False(page1Result.Value.HasMore);
         var secondPagedItem = Assert.Single(page1Result.Value.Items);
-        Assert.Equal(allActive.Items[1].EquipmentUseId, secondPagedItem.EquipmentUseId);
+        Assert.Equal(
+            EquipmentResourcesFixtureIds.OwnerAActiveFermenterUse,
+            secondPagedItem.EquipmentUseId
+        );
         Assert.NotEqual(firstPagedItem.EquipmentUseId, secondPagedItem.EquipmentUseId);
 
         var beyondEndResult = await ownerAQueries.ListOccupancyAsync(
