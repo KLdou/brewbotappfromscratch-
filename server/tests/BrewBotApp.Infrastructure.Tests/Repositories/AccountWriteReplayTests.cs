@@ -829,13 +829,13 @@ public sealed class AccountWriteReplayTests
             new DomainAuditRow
             {
                 Id = audit.Id,
-                UserId = ownerId,
-                OperationId = op.Id,
+                UserId = audit.UserId,
+                OperationId = audit.OperationId,
                 EntityKind = audit.EntityKind,
                 EntityId = audit.EntityId,
                 Action = audit.Action,
                 Details = auditDoc,
-                CreatedAt = op.CreatedAt,
+                CreatedAt = audit.CreatedAt,
             },
         ]);
 
@@ -902,13 +902,13 @@ public sealed class AccountWriteReplayTests
             new DomainAuditRow
             {
                 Id = audit.Id,
-                UserId = ownerId,
-                OperationId = op.Id,
+                UserId = audit.UserId,
+                OperationId = audit.OperationId,
                 EntityKind = audit.EntityKind,
                 EntityId = audit.EntityId,
                 Action = audit.Action,
                 Details = auditDoc,
-                CreatedAt = op.CreatedAt,
+                CreatedAt = audit.CreatedAt,
             },
         ]);
 

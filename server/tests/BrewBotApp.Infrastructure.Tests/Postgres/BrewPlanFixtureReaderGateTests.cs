@@ -149,12 +149,17 @@ public sealed class BrewPlanFixtureReaderGateTests
         var runTask = Run(primary, factory, _ => Task.CompletedTask, timeProvider: clock);
 
         await primary.CleanupWaiting.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(new[] { TimeSpan.FromSeconds(20) }, clock.InitialDelays);
         clock.Advance(TimeSpan.FromMilliseconds(19_999));
         Assert.False(runTask.IsCompleted);
         Assert.Equal(0, factory.Opens);
 
         clock.Advance(TimeSpan.FromMilliseconds(1));
-        await runTask;
+        await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(
+            new[] { TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(20) },
+            clock.InitialDelays
+        );
 
         Assert.Equal(1, factory.Opens);
         Assert.Equal(new[] { "proof", "LOGIN" }, fresh.Events);
@@ -309,7 +314,19 @@ public sealed class BrewPlanFixtureReaderGateTests
     {
         private readonly object gate = new();
         private readonly List<ManualTimer> timers = [];
+        private readonly List<TimeSpan> initialDelays = [];
         private long elapsedTicks;
+
+        public TimeSpan[] InitialDelays
+        {
+            get
+            {
+                lock (this.gate)
+                {
+                    return this.initialDelays.ToArray();
+                }
+            }
+        }
 
         public override long GetTimestamp()
         {
@@ -333,6 +350,7 @@ public sealed class BrewPlanFixtureReaderGateTests
             lock (this.gate)
             {
                 this.timers.Add(timer);
+                this.initialDelays.Add(dueTime);
             }
 
             return timer;
