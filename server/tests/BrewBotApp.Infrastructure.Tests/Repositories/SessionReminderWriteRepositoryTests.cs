@@ -9,6 +9,7 @@ using BrewBotApp.Infrastructure.Persistence.Models.Identity;
 using BrewBotApp.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace BrewBotApp.Infrastructure.Tests.Repositories;
 
@@ -453,6 +454,103 @@ public sealed class SessionReminderWriteRepositoryTests
         Assert.Equal(CommandFailureKind.Conflict, concurrentFail.Error!.Kind);
         Assert.Equal("ExpectedSessionConcurrencyVersion", concurrentFail.Error.Field);
         Assert.Single(store.Operations);
+    }
+
+    [Fact]
+    public async Task SetSessionRemindersAsync_maps_clean_idempotency_unique_violation_to_Conflict()
+    {
+        var store = new BrewSessionBoilStepTestSession();
+        store.Sessions.Add(CreateSession(status: "Brewing", remindersEnabled: true));
+        var pg = new PostgresException(
+            "duplicate idempotency key",
+            "ERROR",
+            "ERROR",
+            PostgresErrorCodes.UniqueViolation,
+            constraintName: "uq_domain_operation_idempotency"
+        );
+        store.FlushFailureAt = 1;
+        store.FlushFailure = new DbUpdateException("simulated unique conflict", pg);
+
+        var repo = CreateRepository(store);
+        var service = CreateService(repo, ownerId);
+
+        var result = await service.SetSessionRemindersAsync(
+            new SetSessionRemindersCommand("unique-clean-key", sessionId, 4L, false)
+        );
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(CommandFailureKind.Conflict, result.Error!.Kind);
+        Assert.Equal("IdempotencyKey", result.Error.Field);
+        Assert.Equal(1, store.RollbackCount);
+        Assert.Empty(store.Operations);
+    }
+
+    [Fact]
+    public async Task SetSessionRemindersAsync_rethrows_concurrency_failure_with_attached_rollback_cleanup_cause()
+    {
+        var store = new BrewSessionBoilStepTestSession();
+        store.Sessions.Add(CreateSession(status: "Brewing", remindersEnabled: true));
+        var original = new DbUpdateConcurrencyException("simulated conflict");
+        var cleanup = new InvalidOperationException("simulated rollback failure");
+        store.FlushFailureAt = 1;
+        store.FlushFailure = original;
+        store.RollbackFailure = cleanup;
+
+        var repo = CreateRepository(store);
+        var service = CreateService(repo, ownerId);
+
+        var thrown = await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() =>
+            service.SetSessionRemindersAsync(
+                new SetSessionRemindersCommand("concurrency-cleanup-key", sessionId, 4L, false)
+            )
+        );
+
+        Assert.Same(original, thrown);
+        Assert.True(EfUnitOfWork.HasCleanupFailure(thrown));
+        Assert.Same(cleanup, thrown.Data[EfUnitOfWork.PersistenceCleanupFailureDataKey]);
+        Assert.Equal(1, store.RollbackCount);
+    }
+
+    [Fact]
+    public async Task ChangeReminderStepAsync_rethrows_unique_violation_with_attached_disposal_cleanup_cause()
+    {
+        var store = new BrewSessionBoilStepTestSession();
+        store.Sessions.Add(CreateSession(status: "Brewing", remindersEnabled: true));
+        store.Steps.Add(CreateStep(step1Id, kind: "Action", status: "Pending", version: 2L));
+        var pg = new PostgresException(
+            "duplicate idempotency key",
+            "ERROR",
+            "ERROR",
+            PostgresErrorCodes.UniqueViolation,
+            constraintName: "uq_domain_operation_idempotency"
+        );
+        var original = new DbUpdateException("simulated unique conflict", pg);
+        var cleanup = new IOException("simulated disposal failure");
+        store.FlushFailureAt = 1;
+        store.FlushFailure = original;
+        store.DisposeTransactionFailure = cleanup;
+
+        var repo = CreateRepository(store);
+        var service = CreateService(repo, ownerId);
+
+        var thrown = await Assert.ThrowsAsync<DbUpdateException>(() =>
+            service.ChangeReminderStepAsync(
+                new ChangeSessionReminderStepCommand(
+                    "unique-cleanup-key",
+                    sessionId,
+                    4L,
+                    SessionReminderStepRole.GravityCheck,
+                    SessionReminderStepAction.Set,
+                    step1Id,
+                    2L
+                )
+            )
+        );
+
+        Assert.Same(original, thrown);
+        Assert.True(EfUnitOfWork.HasCleanupFailure(thrown));
+        Assert.Same(cleanup, thrown.Data[EfUnitOfWork.PersistenceCleanupFailureDataKey]);
+        Assert.Equal(1, store.RollbackCount);
     }
 
     [Fact]

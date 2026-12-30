@@ -8,6 +8,7 @@ using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
 using BrewBotApp.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace BrewBotApp.Infrastructure.Tests.Repositories;
 
@@ -451,6 +452,89 @@ public sealed class ReminderReconciliationRepositoryTests
         );
         Assert.Equal(1, session.RollbackCount);
         Assert.Empty(session.Notifications);
+        Assert.False(dbContext.ChangeTracker.HasChanges());
+    }
+
+    [Fact]
+    public async Task ReconcileScopeAsync_maps_clean_unique_violation_to_Conflict_and_clears_tracker()
+    {
+        var (repo, session, dbContext) = CreateHarness(baseNow);
+        SeedPlanScope(session, scheduledAt: baseNow.AddHours(1));
+        var scope = new ReminderReconciliationScope(ownerId, planId, null);
+
+        var pg = new PostgresException(
+            "duplicate deduplication key",
+            "ERROR",
+            "ERROR",
+            PostgresErrorCodes.UniqueViolation,
+            constraintName: "uq_notification_deduplication_key"
+        );
+        session.FlushFailureAt = 1;
+        session.FlushFailure = new DbUpdateException("Simulated unique conflict.", pg);
+
+        var result = await repo.ReconcileScopeAsync(scope);
+
+        Assert.False(result.IsSuccess);
+        Assert.Null(result.Value);
+        Assert.Equal(ReminderReconciliationFailureKind.Conflict, result.Error?.Kind);
+        Assert.Equal("DeduplicationKey", result.Error?.Field);
+        Assert.Equal(1, session.RollbackCount);
+        Assert.Empty(session.Notifications);
+        Assert.False(dbContext.ChangeTracker.HasChanges());
+    }
+
+    [Fact]
+    public async Task ReconcileScopeAsync_rethrows_concurrency_failure_with_attached_rollback_cleanup_cause()
+    {
+        var (repo, session, dbContext) = CreateHarness(baseNow);
+        SeedPlanScope(session, scheduledAt: baseNow.AddHours(1));
+        var scope = new ReminderReconciliationScope(ownerId, planId, null);
+
+        var original = new DbUpdateConcurrencyException("Simulated concurrency conflict.");
+        var cleanup = new InvalidOperationException("Simulated rollback failure.");
+        session.FlushFailureAt = 1;
+        session.FlushFailure = original;
+        session.RollbackFailure = cleanup;
+
+        var thrown = await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() =>
+            repo.ReconcileScopeAsync(scope)
+        );
+
+        Assert.Same(original, thrown);
+        Assert.True(EfUnitOfWork.HasCleanupFailure(thrown));
+        Assert.Same(cleanup, thrown.Data[EfUnitOfWork.PersistenceCleanupFailureDataKey]);
+        Assert.Equal(1, session.RollbackCount);
+        Assert.False(dbContext.ChangeTracker.HasChanges());
+    }
+
+    [Fact]
+    public async Task ReconcileScopeAsync_rethrows_unique_violation_with_attached_disposal_cleanup_cause()
+    {
+        var (repo, session, dbContext) = CreateHarness(baseNow);
+        SeedPlanScope(session, scheduledAt: baseNow.AddHours(1));
+        var scope = new ReminderReconciliationScope(ownerId, planId, null);
+
+        var pg = new PostgresException(
+            "duplicate deduplication key",
+            "ERROR",
+            "ERROR",
+            PostgresErrorCodes.UniqueViolation,
+            constraintName: "uq_notification_deduplication_key"
+        );
+        var original = new DbUpdateException("Simulated unique conflict.", pg);
+        var cleanup = new IOException("Simulated transaction disposal failure.");
+        session.FlushFailureAt = 1;
+        session.FlushFailure = original;
+        session.DisposeTransactionFailure = cleanup;
+
+        var thrown = await Assert.ThrowsAsync<DbUpdateException>(() =>
+            repo.ReconcileScopeAsync(scope)
+        );
+
+        Assert.Same(original, thrown);
+        Assert.True(EfUnitOfWork.HasCleanupFailure(thrown));
+        Assert.Same(cleanup, thrown.Data[EfUnitOfWork.PersistenceCleanupFailureDataKey]);
+        Assert.Equal(1, session.RollbackCount);
         Assert.False(dbContext.ChangeTracker.HasChanges());
     }
 

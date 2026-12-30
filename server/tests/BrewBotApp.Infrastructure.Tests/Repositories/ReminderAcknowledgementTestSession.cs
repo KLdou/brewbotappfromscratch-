@@ -25,6 +25,8 @@ internal sealed class ReminderAcknowledgementTestSession : IUnitOfWorkSession
     public bool HasQueryFault { get; set; }
     public bool HasPendingChanges => this.pendingAdds.Count > 0;
     public Exception? FlushFailure { get; set; }
+    public Exception? RollbackFailure { get; set; }
+    public Exception? DisposeTransactionFailure { get; set; }
     public int FlushCount { get; private set; }
     public int CommitCount { get; private set; }
     public int RollbackCount { get; private set; }
@@ -141,12 +143,22 @@ internal sealed class ReminderAcknowledgementTestSession : IUnitOfWorkSession
     public Task RollbackAsync(CancellationToken cancellationToken)
     {
         this.RollbackCount++;
+        if (this.RollbackFailure is not null)
+        {
+            return Task.FromException(this.RollbackFailure);
+        }
+
         this.ClearTransactionState();
         return Task.CompletedTask;
     }
 
     public Task DisposeTransactionAsync(CancellationToken cancellationToken)
     {
+        if (this.DisposeTransactionFailure is not null)
+        {
+            return Task.FromException(this.DisposeTransactionFailure);
+        }
+
         this.ClearTransactionState();
         return Task.CompletedTask;
     }

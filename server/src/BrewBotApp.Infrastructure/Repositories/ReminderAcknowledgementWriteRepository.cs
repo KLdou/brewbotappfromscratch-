@@ -584,7 +584,8 @@ public sealed partial class ReminderAcknowledgementWriteRepository
             await transaction.CommitAsync(cancellationToken);
             return null;
         }
-        catch (DbUpdateConcurrencyException)
+        catch (DbUpdateConcurrencyException exception)
+            when (!EfUnitOfWork.HasCleanupFailure(exception))
         {
             this.dbContext.ChangeTracker.Clear();
             audit.Details?.Dispose();
@@ -594,7 +595,8 @@ public sealed partial class ReminderAcknowledgementWriteRepository
             );
         }
         catch (DbUpdateException exception)
-            when (exception.GetBaseException()
+            when (!EfUnitOfWork.HasCleanupFailure(exception)
+                && exception.GetBaseException()
                     is PostgresException
                     {
                         SqlState: PostgresErrorCodes.UniqueViolation,

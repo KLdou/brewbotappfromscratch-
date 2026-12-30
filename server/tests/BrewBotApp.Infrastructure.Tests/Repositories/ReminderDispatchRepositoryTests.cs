@@ -8,6 +8,7 @@ using BrewBotApp.Infrastructure.Persistence.Models.RecipesPlans;
 using BrewBotApp.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace BrewBotApp.Infrastructure.Tests.Repositories;
 
@@ -322,6 +323,89 @@ public sealed class ReminderDispatchRepositoryTests
 
         Assert.Equal(ReminderDispatchClaimStatus.Conflict, result.Status);
         Assert.Equal("ConcurrencyVersion", result.Field);
+        Assert.False(dbContext.ChangeTracker.HasChanges());
+    }
+
+    [Fact]
+    public async Task TryClaimAsync_maps_clean_unique_violation_to_Conflict_and_clears_tracker()
+    {
+        var (repo, session, dbContext) = CreateHarness(baseNow);
+        SeedActivePlanWithDueReminder(session, scheduledAt: baseNow.AddMinutes(-10));
+        var pg = new PostgresException(
+            "duplicate delivery key",
+            "ERROR",
+            "ERROR",
+            PostgresErrorCodes.UniqueViolation,
+            constraintName: "uq_notification_delivery_key"
+        );
+        session.FlushFailure = new DbUpdateException("simulated unique conflict", pg);
+
+        var result = await repo.TryClaimAsync(
+            new ReminderReconciliationScope(ownerId, planId, null),
+            workerId1,
+            TimeSpan.FromMinutes(2)
+        );
+
+        Assert.Equal(ReminderDispatchClaimStatus.Conflict, result.Status);
+        Assert.Equal("DeliveryKey", result.Field);
+        Assert.Equal(1, session.RollbackCount);
+        Assert.False(dbContext.ChangeTracker.HasChanges());
+    }
+
+    [Fact]
+    public async Task TryClaimAsync_rethrows_concurrency_failure_with_attached_rollback_cleanup_cause()
+    {
+        var (repo, session, dbContext) = CreateHarness(baseNow);
+        SeedActivePlanWithDueReminder(session, scheduledAt: baseNow.AddMinutes(-10));
+        var original = new DbUpdateConcurrencyException("simulated conflict");
+        var cleanup = new InvalidOperationException("simulated rollback failure");
+        session.FlushFailure = original;
+        session.RollbackFailure = cleanup;
+
+        var thrown = await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() =>
+            repo.TryClaimAsync(
+                new ReminderReconciliationScope(ownerId, planId, null),
+                workerId1,
+                TimeSpan.FromMinutes(2)
+            )
+        );
+
+        Assert.Same(original, thrown);
+        Assert.True(EfUnitOfWork.HasCleanupFailure(thrown));
+        Assert.Same(cleanup, thrown.Data[EfUnitOfWork.PersistenceCleanupFailureDataKey]);
+        Assert.Equal(1, session.RollbackCount);
+        Assert.False(dbContext.ChangeTracker.HasChanges());
+    }
+
+    [Fact]
+    public async Task TryClaimAsync_rethrows_unique_violation_with_attached_disposal_cleanup_cause()
+    {
+        var (repo, session, dbContext) = CreateHarness(baseNow);
+        SeedActivePlanWithDueReminder(session, scheduledAt: baseNow.AddMinutes(-10));
+        var pg = new PostgresException(
+            "duplicate delivery key",
+            "ERROR",
+            "ERROR",
+            PostgresErrorCodes.UniqueViolation,
+            constraintName: "uq_notification_delivery_key"
+        );
+        var original = new DbUpdateException("simulated unique conflict", pg);
+        var cleanup = new IOException("simulated disposal failure");
+        session.FlushFailure = original;
+        session.DisposeTransactionFailure = cleanup;
+
+        var thrown = await Assert.ThrowsAsync<DbUpdateException>(() =>
+            repo.TryClaimAsync(
+                new ReminderReconciliationScope(ownerId, planId, null),
+                workerId1,
+                TimeSpan.FromMinutes(2)
+            )
+        );
+
+        Assert.Same(original, thrown);
+        Assert.True(EfUnitOfWork.HasCleanupFailure(thrown));
+        Assert.Same(cleanup, thrown.Data[EfUnitOfWork.PersistenceCleanupFailureDataKey]);
+        Assert.Equal(1, session.RollbackCount);
         Assert.False(dbContext.ChangeTracker.HasChanges());
     }
 

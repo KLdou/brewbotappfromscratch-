@@ -59,6 +59,8 @@ internal sealed class ReminderDispatchRepositoryTestSession : IUnitOfWorkSession
     public int FlushFailureAt { get; set; }
     public Exception? FlushFailure { get; set; }
     public Exception? CommitFailure { get; set; }
+    public Exception? RollbackFailure { get; set; }
+    public Exception? DisposeTransactionFailure { get; set; }
     public int FlushCount => this.flushCalls;
     public int BeginCount { get; private set; }
     public int CommitAttemptCount { get; private set; }
@@ -263,6 +265,11 @@ internal sealed class ReminderDispatchRepositoryTestSession : IUnitOfWorkSession
     {
         cancellationToken.ThrowIfCancellationRequested();
         this.RollbackCount++;
+        if (this.RollbackFailure is not null)
+        {
+            return Task.FromException(this.RollbackFailure);
+        }
+
         if (this.txBeginSnapshot is not null)
         {
             this.RestoreSnapshot(this.txBeginSnapshot);
@@ -275,6 +282,11 @@ internal sealed class ReminderDispatchRepositoryTestSession : IUnitOfWorkSession
     public Task DisposeTransactionAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (this.DisposeTransactionFailure is not null)
+        {
+            return Task.FromException(this.DisposeTransactionFailure);
+        }
+
         return Task.CompletedTask;
     }
 

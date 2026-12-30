@@ -16,6 +16,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace BrewBotApp.Infrastructure.Tests.Repositories;
 
@@ -776,6 +777,124 @@ public sealed class ReminderAcknowledgementWriteRepositoryTests
 
         Assert.Empty(session.Operations);
         Assert.Empty(session.Audits);
+    }
+
+    [Fact]
+    public async Task AcknowledgeReminderAsync_maps_clean_idempotency_unique_violation_to_Conflict()
+    {
+        var session = new ReminderAcknowledgementTestSession();
+        var notification = CreateNotification(
+            ownerId,
+            planId,
+            sessionId,
+            stepId: null,
+            kind: ReminderSchedule.KindWaterSalts,
+            status: ReminderNotificationStatuses.Sent,
+            version: 2L
+        );
+        session.Notifications.Add(notification);
+        var sentDelivery = CreateDelivery(ownerId, "Sent", sentAt: baseNow.AddMinutes(-5));
+        session.Deliveries.Add(sentDelivery);
+        session.DeliveryItems.Add(CreateDeliveryItem(ownerId, sentDelivery.Id, notification.Id, 0));
+
+        var pg = new PostgresException(
+            "duplicate idempotency key",
+            "ERROR",
+            "ERROR",
+            PostgresErrorCodes.UniqueViolation,
+            constraintName: "uq_domain_operation_idempotency"
+        );
+        session.FlushFailure = new DbUpdateException("simulated unique conflict", pg);
+
+        var (service, _) = CreateEfHarness(session, ownerId, baseNow);
+        var result = await service.AcknowledgeReminderAsync(
+            new AcknowledgeReminderCommand("ack-unique-clean", notification.Id, 2L)
+        );
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(CommandFailureKind.Conflict, result.Error!.Kind);
+        Assert.Equal("IdempotencyKey", result.Error.Field);
+        Assert.Equal(1, session.RollbackCount);
+        Assert.Empty(session.Operations);
+    }
+
+    [Fact]
+    public async Task AcknowledgeReminderAsync_rethrows_concurrency_failure_with_attached_rollback_cleanup_cause()
+    {
+        var session = new ReminderAcknowledgementTestSession();
+        var notification = CreateNotification(
+            ownerId,
+            planId,
+            sessionId,
+            stepId: null,
+            kind: ReminderSchedule.KindWaterSalts,
+            status: ReminderNotificationStatuses.Sent,
+            version: 2L
+        );
+        session.Notifications.Add(notification);
+        var sentDelivery = CreateDelivery(ownerId, "Sent", sentAt: baseNow.AddMinutes(-5));
+        session.Deliveries.Add(sentDelivery);
+        session.DeliveryItems.Add(CreateDeliveryItem(ownerId, sentDelivery.Id, notification.Id, 0));
+
+        var original = new DbUpdateConcurrencyException("simulated conflict");
+        var cleanup = new InvalidOperationException("simulated rollback failure");
+        session.FlushFailure = original;
+        session.RollbackFailure = cleanup;
+
+        var (service, _) = CreateEfHarness(session, ownerId, baseNow);
+        var thrown = await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() =>
+            service.AcknowledgeReminderAsync(
+                new AcknowledgeReminderCommand("ack-concurrency-cleanup", notification.Id, 2L)
+            )
+        );
+
+        Assert.Same(original, thrown);
+        Assert.True(EfUnitOfWork.HasCleanupFailure(thrown));
+        Assert.Same(cleanup, thrown.Data[EfUnitOfWork.PersistenceCleanupFailureDataKey]);
+        Assert.Equal(1, session.RollbackCount);
+    }
+
+    [Fact]
+    public async Task AcknowledgeReminderAsync_rethrows_unique_violation_with_attached_disposal_cleanup_cause()
+    {
+        var session = new ReminderAcknowledgementTestSession();
+        var notification = CreateNotification(
+            ownerId,
+            planId,
+            sessionId,
+            stepId: null,
+            kind: ReminderSchedule.KindWaterSalts,
+            status: ReminderNotificationStatuses.Sent,
+            version: 2L
+        );
+        session.Notifications.Add(notification);
+        var sentDelivery = CreateDelivery(ownerId, "Sent", sentAt: baseNow.AddMinutes(-5));
+        session.Deliveries.Add(sentDelivery);
+        session.DeliveryItems.Add(CreateDeliveryItem(ownerId, sentDelivery.Id, notification.Id, 0));
+
+        var pg = new PostgresException(
+            "duplicate idempotency key",
+            "ERROR",
+            "ERROR",
+            PostgresErrorCodes.UniqueViolation,
+            constraintName: "uq_domain_operation_idempotency"
+        );
+        var original = new DbUpdateException("simulated unique conflict", pg);
+        var cleanup = new IOException("simulated disposal failure");
+        session.FlushFailure = original;
+        session.DisposeTransactionFailure = cleanup;
+
+        var (service, _) = CreateEfHarness(session, ownerId, baseNow);
+        var thrown = await Assert.ThrowsAsync<DbUpdateException>(() =>
+            service.AcknowledgeReminderAsync(
+                new AcknowledgeReminderCommand("ack-unique-cleanup", notification.Id, 2L)
+            )
+        );
+
+        Assert.Same(original, thrown);
+        Assert.True(EfUnitOfWork.HasCleanupFailure(thrown));
+        Assert.Same(cleanup, thrown.Data[EfUnitOfWork.PersistenceCleanupFailureDataKey]);
+        Assert.Equal(1, session.RollbackCount);
     }
 
     private static (

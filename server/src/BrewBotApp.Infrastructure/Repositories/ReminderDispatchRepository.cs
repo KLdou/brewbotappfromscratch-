@@ -227,13 +227,14 @@ public sealed class ReminderDispatchRepository : IReminderDispatchRepository
             await transaction.CommitAsync(cancellationToken);
             return result;
         }
-        catch (DbUpdateConcurrencyException)
+        catch (DbUpdateConcurrencyException ex) when (!EfUnitOfWork.HasCleanupFailure(ex))
         {
             this.dbContext.ChangeTracker.Clear();
             return ReminderDispatchClaimResult.Conflict("ConcurrencyVersion");
         }
         catch (DbUpdateException ex)
-            when (ex.GetBaseException()
+            when (!EfUnitOfWork.HasCleanupFailure(ex)
+                && ex.GetBaseException()
                     is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation }
             )
         {

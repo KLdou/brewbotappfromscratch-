@@ -310,6 +310,121 @@ public sealed class ReminderSendRepositoryTests
     }
 
     [Fact]
+    public async Task SendAsync_PrepareConcurrencyWithRollbackCleanupFailure_RethrowsOriginalWithoutCallingTransport()
+    {
+        var clock = new MutableTimeProvider(baseNow);
+        await using var harness = CreateHarness(clock);
+        var (scope, _) = SeedDueSessionStep(harness.Session, baseNow);
+
+        var claim = (
+            await harness.DispatchRepository.TryClaimAsync(
+                scope,
+                Guid.NewGuid(),
+                TimeSpan.FromMinutes(5)
+            )
+        ).Claim!;
+
+        var original = new DbUpdateConcurrencyException("simulated prepare conflict");
+        var cleanup = new InvalidOperationException("simulated prepare rollback failure");
+        harness.Session.FlushFailure = original;
+        harness.Session.RollbackFailure = cleanup;
+
+        var transportCalls = 0;
+        var transport = new DelegateTransport(
+            (_, _) =>
+            {
+                transportCalls++;
+                return Task.FromResult(ReminderSendTransportResult.Sent(1L));
+            }
+        );
+
+        var thrown = await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() =>
+            harness.SendService.SendAsync(claim, transport)
+        );
+
+        Assert.Same(original, thrown);
+        Assert.True(EfUnitOfWork.HasCleanupFailure(thrown));
+        Assert.Same(cleanup, thrown.Data[EfUnitOfWork.PersistenceCleanupFailureDataKey]);
+        Assert.Equal(0, transportCalls);
+        Assert.False(harness.DbContext.ChangeTracker.HasChanges());
+    }
+
+    [Fact]
+    public async Task SendAsync_FinalizeCleanConcurrencyAfterTransport_ReturnsConflictWithTransportAttempted()
+    {
+        var clock = new MutableTimeProvider(baseNow);
+        await using var harness = CreateHarness(clock);
+        var (scope, _) = SeedDueSessionStep(harness.Session, baseNow);
+
+        var claim = (
+            await harness.DispatchRepository.TryClaimAsync(
+                scope,
+                Guid.NewGuid(),
+                TimeSpan.FromMinutes(5)
+            )
+        ).Claim!;
+
+        var transportCalls = 0;
+        var transport = new DelegateTransport(
+            (_, _) =>
+            {
+                transportCalls++;
+                harness.Session.FlushFailure = new DbUpdateConcurrencyException(
+                    "simulated finalize conflict"
+                );
+                return Task.FromResult(ReminderSendTransportResult.Sent(777L));
+            }
+        );
+
+        var result = await harness.SendService.SendAsync(claim, transport);
+
+        Assert.Equal(ReminderSendStatus.Conflict, result.Status);
+        Assert.Equal("ConcurrencyVersion", result.Field);
+        Assert.True(result.TransportAttempted);
+        Assert.Equal(1, transportCalls);
+        Assert.False(harness.DbContext.ChangeTracker.HasChanges());
+    }
+
+    [Fact]
+    public async Task SendAsync_FinalizeConcurrencyAfterTransportWithDisposalCleanupFailure_RethrowsOriginalWithoutRetry()
+    {
+        var clock = new MutableTimeProvider(baseNow);
+        await using var harness = CreateHarness(clock);
+        var (scope, _) = SeedDueSessionStep(harness.Session, baseNow);
+
+        var claim = (
+            await harness.DispatchRepository.TryClaimAsync(
+                scope,
+                Guid.NewGuid(),
+                TimeSpan.FromMinutes(5)
+            )
+        ).Claim!;
+
+        var original = new DbUpdateConcurrencyException("simulated finalize conflict");
+        var cleanup = new IOException("simulated finalize disposal failure");
+        var transportCalls = 0;
+        var transport = new DelegateTransport(
+            (_, _) =>
+            {
+                transportCalls++;
+                harness.Session.FlushFailure = original;
+                harness.Session.DisposeTransactionFailure = cleanup;
+                return Task.FromResult(ReminderSendTransportResult.Sent(888L));
+            }
+        );
+
+        var thrown = await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() =>
+            harness.SendService.SendAsync(claim, transport)
+        );
+
+        Assert.Same(original, thrown);
+        Assert.True(EfUnitOfWork.HasCleanupFailure(thrown));
+        Assert.Same(cleanup, thrown.Data[EfUnitOfWork.PersistenceCleanupFailureDataKey]);
+        Assert.Equal(1, transportCalls);
+        Assert.False(harness.DbContext.ChangeTracker.HasChanges());
+    }
+
+    [Fact]
     public async Task FinalizeAsync_CancelledDuringIo_DoesNotResurrectDelivery()
     {
         var clock = new MutableTimeProvider(baseNow);
@@ -906,6 +1021,7 @@ public sealed class ReminderSendRepositoryTests
     ) : IAsyncDisposable
     {
         public ReminderDispatchRepositoryTestSession Session => session;
+        public BrewBotDbContext DbContext => dbContext;
         public ReminderDispatchRepository DispatchRepository => dispatchRepository;
         public ReminderSendRepository SendRepository => sendRepository;
         public ReminderSendService SendService => sendService;

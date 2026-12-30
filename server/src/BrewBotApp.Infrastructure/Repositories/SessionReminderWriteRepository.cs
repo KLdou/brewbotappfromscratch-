@@ -608,7 +608,8 @@ public sealed partial class SessionReminderWriteRepository(
             await transaction.CommitAsync(cancellationToken);
             return null;
         }
-        catch (DbUpdateConcurrencyException)
+        catch (DbUpdateConcurrencyException exception)
+            when (!EfUnitOfWork.HasCleanupFailure(exception))
         {
             audit.Details?.Dispose();
             return new CommandError(
@@ -617,7 +618,8 @@ public sealed partial class SessionReminderWriteRepository(
             );
         }
         catch (DbUpdateException exception)
-            when (exception.GetBaseException()
+            when (!EfUnitOfWork.HasCleanupFailure(exception)
+                && exception.GetBaseException()
                     is PostgresException
                     {
                         SqlState: PostgresErrorCodes.UniqueViolation,

@@ -375,7 +375,7 @@ public sealed class ReminderSendRepository : IReminderSendRepository
 
             return result;
         }
-        catch (DbUpdateConcurrencyException)
+        catch (DbUpdateConcurrencyException ex) when (!EfUnitOfWork.HasCleanupFailure(ex))
         {
             this.dbContext.ChangeTracker.Clear();
             return ReminderSendPrepareResult.Terminal(
@@ -641,7 +641,7 @@ public sealed class ReminderSendRepository : IReminderSendRepository
             await transaction.CommitAsync(cancellationToken);
             return result;
         }
-        catch (DbUpdateConcurrencyException)
+        catch (DbUpdateConcurrencyException ex) when (!EfUnitOfWork.HasCleanupFailure(ex))
         {
             this.dbContext.ChangeTracker.Clear();
             return ReminderSendResult.Conflict(

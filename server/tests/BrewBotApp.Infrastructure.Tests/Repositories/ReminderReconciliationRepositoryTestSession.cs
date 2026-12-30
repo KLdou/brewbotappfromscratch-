@@ -49,6 +49,8 @@ internal sealed class ReminderReconciliationRepositoryTestSession : IUnitOfWorkS
     public int FlushFailureAt { get; set; }
     public Exception? FlushFailure { get; set; }
     public Exception? CommitFailure { get; set; }
+    public Exception? RollbackFailure { get; set; }
+    public Exception? DisposeTransactionFailure { get; set; }
     public int FlushCount => this.flushCalls;
     public int BeginCount { get; private set; }
     public int CommitAttemptCount { get; private set; }
@@ -180,6 +182,11 @@ internal sealed class ReminderReconciliationRepositoryTestSession : IUnitOfWorkS
     {
         this.RollbackCount++;
         this.HasPendingChanges = false;
+        if (this.RollbackFailure is not null)
+        {
+            return Task.FromException(this.RollbackFailure);
+        }
+
         if (this.txBeginSnapshot is not null)
         {
             this.RestoreSnapshot(this.txBeginSnapshot);
@@ -189,7 +196,15 @@ internal sealed class ReminderReconciliationRepositoryTestSession : IUnitOfWorkS
         return Task.CompletedTask;
     }
 
-    public Task DisposeTransactionAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task DisposeTransactionAsync(CancellationToken cancellationToken)
+    {
+        if (this.DisposeTransactionFailure is not null)
+        {
+            return Task.FromException(this.DisposeTransactionFailure);
+        }
+
+        return Task.CompletedTask;
+    }
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
