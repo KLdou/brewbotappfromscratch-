@@ -183,7 +183,7 @@ internal sealed class TelegramPlainTextSender : ITelegramPlainTextSender, IDispo
         }
     }
 
-    private static void ValidateBotToken(string botToken, string paramName)
+    internal static void ValidateBotToken(string botToken, string paramName)
     {
         if (string.IsNullOrEmpty(botToken))
         {
