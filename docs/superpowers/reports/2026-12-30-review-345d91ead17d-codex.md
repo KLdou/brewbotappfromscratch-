@@ -29,3 +29,5 @@ Rows below concern only the specified finding and corresponding proposed change,
 | S2-140.04 | Covered in 1cb2ac7 | Verify all baseline revision records before rollback | Same focused run. |
 | S2-104.01 | Covered in a61b888 | Canonical pending WaterSalts fixture isolates max vs max-1 arithmetic | [30 focused passed](2026-12-30-phase3-reminder-boundaries-antigravity.md); reviewed errembounds outputs removed. |
 | S2-106.02 | Covered in a61b888 | Competing worker denied one microsecond before persisted expiry, succeeds at expiry | Same focused run. |
+| S2-005.01 | Covered in 33cc33b | Assert both 20s timer registrations and bound fallback completion | [27 focused passed](2026-12-30-phase3-deadline-audit-antigravity.md); reviewed erdeadaudit outputs removed. |
+| S2-008.03 | Covered in 33cc33b | Both replay fixtures preserve emitted audit owner, operation and creation timestamp | Same focused run. |
