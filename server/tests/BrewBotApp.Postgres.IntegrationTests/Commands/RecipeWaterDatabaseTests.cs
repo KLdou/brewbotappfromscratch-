@@ -642,6 +642,7 @@ public sealed class RecipeWaterDatabaseTests(OwnedPersistenceFixture fixture)
             Assert.True(res.IsSuccess, $"Unexpected error: {res.Error}");
             created = res.Value!;
             Assert.False(created.WasReplayed);
+            Assert.Equal(7.456789m, created.Profile.Ph);
         }
 
         var profileId = created.Profile.WaterProfileId;
@@ -660,7 +661,7 @@ public sealed class RecipeWaterDatabaseTests(OwnedPersistenceFixture fixture)
             Assert.Equal(14.25m, row.ClPpm);
             Assert.Equal(22.75m, row.So4Ppm);
             Assert.Equal(180.5m, row.Hco3Ppm);
-            Assert.Equal(created.Profile.Ph, row.Ph);
+            Assert.Equal(7.456789m, row.Ph);
             Assert.Equal("municipal supply", row.Notes);
             Assert.Equal(1L, row.ConcurrencyVersion);
             Assert.Null(row.ArchivedAt);
@@ -706,7 +707,7 @@ public sealed class RecipeWaterDatabaseTests(OwnedPersistenceFixture fixture)
             Assert.Equal(14.25m, row.ClPpm);
             Assert.Equal(22.75m, row.So4Ppm);
             Assert.Equal(180.5m, row.Hco3Ppm);
-            Assert.Equal(created.Profile.Ph, row.Ph);
+            Assert.Equal(7.456789m, row.Ph);
             Assert.Equal(2L, row.ConcurrencyVersion);
             Assert.Equal(t1, row.UpdatedAt);
             Assert.Null(row.ArchivedAt);

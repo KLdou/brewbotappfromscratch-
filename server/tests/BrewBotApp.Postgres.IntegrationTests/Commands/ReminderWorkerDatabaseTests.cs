@@ -648,7 +648,7 @@ public sealed class ReminderWorkerLeaseAndSuppressionDatabaseTests(OwnedPersiste
                 );
             Assert.Equal("Pending", futureNotif.Status);
             Assert.Equal(mashInActualStartUtc, futureNotif.BasisActualStartAt);
-            Assert.True(futureNotif.PlannedAt > mashInActualStartUtc);
+            Assert.Equal(mashInActualStartUtc.AddSeconds(900), futureNotif.PlannedAt);
 
             var persistedDelivery = await verify
                 .Set<NotificationDeliveryRow>()
