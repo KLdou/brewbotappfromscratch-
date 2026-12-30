@@ -4,6 +4,7 @@ using System.Text.Json;
 using BrewBotApp.Application.BrewMeasurements;
 using BrewBotApp.Application.BrewSessions.Models.Commands;
 using BrewBotApp.Application.Common.Commands;
+using BrewBotApp.Application.Inventory.Models.Commands;
 using BrewBotApp.BrewingCalculations.Measurements;
 using BrewBotApp.BrewingCalculations.Recipes;
 using BrewBotApp.BrewingCalculations.Units;
@@ -837,37 +838,95 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
 
         // 5. Standalone Associate failure (with prior calculation & persisted current revision at writer entry)
         {
+            const string standaloneDebitReason = "Standalone hop weigh-out";
             var sAssoc = CreateStandardSession("Brewing", 1L);
             SeedActiveReservation(sAssoc);
-            var (_, _, _, priorCalcId, _) = await SeedConsistentBaselineWithPriorCalculationAsync(
-                sAssoc,
-                "seed-prior-assoc",
-                package2Id,
-                amount: 10m
+            var (_, _, _, priorCalcId, priorBaseline) =
+                await SeedConsistentBaselineWithPriorCalculationAsync(
+                    sAssoc,
+                    "seed-prior-assoc",
+                    package2Id,
+                    amount: 10m
+                );
+            var package1BeforeDebit = priorBaseline.Packages.Single(p => p.Id == package1Id);
+            Assert.Equal(200m, package1BeforeDebit.CurrentAmount);
+            Assert.Equal(1L, package1BeforeDebit.ConcurrencyVersion);
+            var package2BeforeDebit = priorBaseline.Packages.Single(p => p.Id == package2Id);
+            Assert.Equal(190m, package2BeforeDebit.CurrentAmount);
+            Assert.Equal(2L, package2BeforeDebit.ConcurrencyVersion);
+
+            using var dbBalance = CreateDummyDbContext(baseNow);
+            var balanceClock = new FixedTimeProvider(baseNow);
+            var balanceUow = new EfUnitOfWork(sAssoc, balanceClock);
+            sAssoc.TrackedContext = dbBalance;
+            var balanceRepo = new InventoryBalanceRepository(balanceUow, dbBalance, balanceClock);
+            var debitRes = await balanceRepo.CorrectPackageBalanceAsync(
+                ownerId,
+                new PreparedInventoryBalanceCorrection(
+                    IdempotencyKey: "seed-standalone-debit-assoc",
+                    RequestHash: validHash,
+                    PackageId: package1Id,
+                    RemainingAmount: 150m,
+                    Unit: "g",
+                    ExpectedConcurrencyVersion: 1L,
+                    Reason: standaloneDebitReason,
+                    OccurredAt: boilStart
+                )
             );
-            var txId = Guid.NewGuid();
-            sAssoc.Transactions.Add(
-                new InventoryTransactionRow
-                {
-                    Id = txId,
-                    UserId = ownerId,
-                    InventoryItemId = package1Id,
-                    OperationId = Guid.NewGuid(),
-                    LineNumber = 0,
-                    Kind = "ManualAdjustment",
-                    AmountDelta = -50m,
-                    OccurredAt = boilStart,
-                    CreatedAt = boilStart,
-                }
-            );
-            // Persist the standalone transaction into durable baseline before the failing association.
-            await sAssoc.BeginAsync(CancellationToken.None);
-            await sAssoc.FlushAsync(CancellationToken.None);
-            await sAssoc.CommitAsync(CancellationToken.None);
+            Assert.True(debitRes.IsSuccess, $"Standalone balance debit failed: {debitRes.Error}");
+            var debit = debitRes.Value!;
+            Assert.False(debit.WasReplayed);
+            Assert.Equal(package1Id, debit.PackageId);
+            Assert.Equal(200m, debit.PreviousAmount);
+            Assert.Equal(150m, debit.CorrectedAmount);
+            Assert.Equal(-50m, debit.DeltaAmount);
+            Assert.Equal("g", debit.Unit);
+            Assert.Equal(2L, debit.ResultingConcurrencyVersion);
+            var txId = debit.InventoryTransactionId;
             var baseline = sAssoc.ReadDurableSnapshot();
+
+            // Baseline assertions: realistic owner-bound debit on package1 (200 g v1 -> 150 g v2),
+            // matching operation/transaction/reason, prior calculation and unrelated package2 preserved.
+            var baselinePkg1 = baseline.Packages.Single(p => p.Id == package1Id);
+            Assert.Equal(150m, baselinePkg1.CurrentAmount);
+            Assert.Equal(2L, baselinePkg1.ConcurrencyVersion);
+            Assert.Equal(package2BeforeDebit, baseline.Packages.Single(p => p.Id == package2Id));
+            Assert.Equal(
+                priorCalcId,
+                baseline.Sessions.Single(s => s.Id == sessionId).CurrentCalculationId
+            );
+            Assert.Contains(baseline.Calculations, c => c.Id == priorCalcId);
+
+            var baselineDebitTx = Assert.Single(baseline.Transactions, t => t.Id == txId);
+            Assert.Equal(ownerId, baselineDebitTx.UserId);
+            Assert.Equal(package1Id, baselineDebitTx.InventoryItemId);
+            Assert.Equal(debit.OperationId, baselineDebitTx.OperationId);
+            Assert.Equal(0, baselineDebitTx.LineNumber);
+            Assert.Equal("ManualAdjustment", baselineDebitTx.Kind);
+            Assert.Equal(-50m, baselineDebitTx.AmountDelta);
+            Assert.Null(baselineDebitTx.CorrectionOfId);
+            Assert.Equal(standaloneDebitReason, baselineDebitTx.Reason);
+
+            var baselineDebitOp = Assert.Single(
+                baseline.Operations,
+                o => o.Id == baselineDebitTx.OperationId
+            );
+            Assert.Equal(debit.OperationId, baselineDebitOp.Id);
+            Assert.Equal(ownerId, baselineDebitOp.UserId);
+            Assert.Equal("CorrectInventoryPackageBalance", baselineDebitOp.Kind);
+            Assert.Equal("Committed", baselineDebitOp.Status);
+            Assert.Single(
+                baseline.Audits,
+                a =>
+                    a.OperationId == baselineDebitOp.Id
+                    && a.EntityId == package1Id
+                    && a.Action == "InventoryPackageBalanceCorrected"
+            );
+
             var baselineUsageIds = baseline.Usages.Select(u => u.Id).ToHashSet();
             var baselineRevIds = baseline.UsageRevisions.Select(r => r.Id).ToHashSet();
             var baselineOpIds = baseline.Operations.Select(o => o.Id).ToHashSet();
+            var baselineAllocIds = baseline.Allocations.Select(a => a.Id).ToHashSet();
             var commitsBefore = sAssoc.CommitCount;
             var rollbacksBefore = sAssoc.RollbackCount;
 
@@ -911,6 +970,50 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
             Assert.False(newRev.IsVoid);
             Assert.Equal(newOp.Id, newRev.OperationId);
             Assert.Equal(baseline.Allocations.Length + 1, tentative.Allocations.Length);
+
+            // At writer entry: original debit, operation, quantity, version, package2 and transactions persist unchanged;
+            // association must not debit again and creates exactly one positive 20 g allocation linked to new usage & original tx.
+            Assert.Equal(baselinePkg1, tentative.Packages.Single(p => p.Id == package1Id));
+            Assert.Equal(package2BeforeDebit, tentative.Packages.Single(p => p.Id == package2Id));
+            Assert.Equal(baseline.Transactions, tentative.Transactions);
+            Assert.Equal(baselineDebitTx, Assert.Single(tentative.Transactions, t => t.Id == txId));
+            Assert.Equal(
+                baselineDebitOp,
+                Assert.Single(tentative.Operations, o => o.Id == baselineDebitOp.Id)
+            );
+
+            var newAlloc = Assert.Single(
+                tentative.Allocations,
+                a => !baselineAllocIds.Contains(a.Id)
+            );
+            Assert.Equal(20m, newAlloc.ConsumedDelta);
+            Assert.Equal("Associate", newAlloc.Kind);
+            Assert.Equal(newUsage.Id, newAlloc.UsageId);
+            Assert.Equal(package1Id, newAlloc.InventoryItemId);
+            Assert.Equal(txId, newAlloc.TransactionId);
+            Assert.Equal(newOp.Id, newAlloc.OperationId);
+
+            // After durable rollback: original debit, operation, quantity, version, package2 and transactions persist unchanged;
+            // no tentative association edits survive failure.
+            var durableAfter = sAssoc.ReadDurableSnapshot();
+            Assert.Equal(baselinePkg1, durableAfter.Packages.Single(p => p.Id == package1Id));
+            Assert.Equal(
+                package2BeforeDebit,
+                durableAfter.Packages.Single(p => p.Id == package2Id)
+            );
+            Assert.Equal(baseline.Transactions, durableAfter.Transactions);
+            Assert.Equal(
+                baselineDebitTx,
+                Assert.Single(durableAfter.Transactions, t => t.Id == txId)
+            );
+            Assert.Equal(
+                baselineDebitOp,
+                Assert.Single(durableAfter.Operations, o => o.Id == baselineDebitOp.Id)
+            );
+            Assert.DoesNotContain(durableAfter.Operations, o => o.Id == newOp.Id);
+            Assert.DoesNotContain(durableAfter.Usages, u => u.Id == newUsage.Id);
+            Assert.DoesNotContain(durableAfter.UsageRevisions, r => r.Id == newRev.Id);
+            Assert.DoesNotContain(durableAfter.Allocations, a => a.Id == newAlloc.Id);
         }
 
         // 6. Durable success control (same shared UoW/DbContext/AutoRecalculator with real writer)
@@ -1683,12 +1786,14 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                     .ToArray(),
                 this.Transactions.Select(t => new TxSnap(
                         t.Id,
+                        t.UserId,
                         t.InventoryItemId,
                         t.OperationId,
                         t.LineNumber,
                         t.Kind,
                         t.AmountDelta,
-                        t.CorrectionOfId
+                        t.CorrectionOfId,
+                        t.Reason
                     ))
                     .OrderBy(t => t.Id)
                     .ToArray(),
@@ -1713,7 +1818,13 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                     ))
                     .OrderBy(e => e.Id)
                     .ToArray(),
-                this.Operations.Select(o => new OpSnap(o.Id, o.IdempotencyKey, o.Kind, o.Status))
+                this.Operations.Select(o => new OpSnap(
+                        o.Id,
+                        o.UserId,
+                        o.IdempotencyKey,
+                        o.Kind,
+                        o.Status
+                    ))
                     .OrderBy(o => o.Id)
                     .ToArray(),
                 this.Audits.Select(a => new AuditSnap(a.Id, a.OperationId, a.EntityId, a.Action))
@@ -2016,6 +2127,31 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
             cancellationToken.ThrowIfCancellationRequested();
             this.FlushCount++;
             this.OnFlush?.Invoke(this.FlushCount);
+
+            var previousPackages = (this.TentativeSnapshot ?? this.DurableSnapshot)?.Packages;
+            if (previousPackages is not null)
+            {
+                var previousById = previousPackages.ToDictionary(p => p.Id);
+                foreach (var pkg in this.Packages)
+                {
+                    if (
+                        previousById.TryGetValue(pkg.Id, out var prev)
+                        && pkg.ConcurrencyVersion == prev.ConcurrencyVersion
+                        && (
+                            pkg.CurrentAmount != prev.CurrentAmount
+                            || !string.Equals(
+                                pkg.PackageState,
+                                prev.PackageState,
+                                StringComparison.Ordinal
+                            )
+                        )
+                    )
+                    {
+                        pkg.ConcurrencyVersion++;
+                    }
+                }
+            }
+
             foreach (var audit in this.Audits)
             {
                 if (!this.capturedAuditJson.ContainsKey(audit.Id) && audit.Details is not null)
@@ -2139,12 +2275,14 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
 
     private sealed record TxSnap(
         Guid Id,
+        Guid UserId,
         Guid InventoryItemId,
         Guid OperationId,
         int LineNumber,
         string Kind,
         decimal AmountDelta,
-        Guid? CorrectionOfId
+        Guid? CorrectionOfId,
+        string? Reason
     );
 
     private sealed record ResSnap(
@@ -2166,7 +2304,13 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         string Reason
     );
 
-    private sealed record OpSnap(Guid Id, string IdempotencyKey, string Kind, string Status);
+    private sealed record OpSnap(
+        Guid Id,
+        Guid UserId,
+        string IdempotencyKey,
+        string Kind,
+        string Status
+    );
 
     private sealed record AuditSnap(Guid Id, Guid OperationId, Guid EntityId, string Action);
 
