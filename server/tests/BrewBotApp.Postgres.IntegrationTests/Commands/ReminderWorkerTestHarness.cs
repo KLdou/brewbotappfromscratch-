@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Globalization;
 using System.Text.RegularExpressions;
+using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Notifications;
 using BrewBotApp.Application.Persistence;
 using BrewBotApp.Infrastructure.Persistence;
@@ -70,7 +71,8 @@ internal static class ReminderWorkerTestHarness
 {
     public static ServiceProvider CreateWorkerServiceProvider(
         OwnedPersistenceFixture fixture,
-        TimeProvider clock
+        TimeProvider clock,
+        QueryTrackingBehavior queryTrackingBehavior = QueryTrackingBehavior.TrackAll
     )
     {
         ArgumentNullException.ThrowIfNull(fixture);
@@ -79,8 +81,13 @@ internal static class ReminderWorkerTestHarness
         var services = new ServiceCollection();
         services.AddSingleton(clock);
         services.AddDbContext<BrewBotDbContext>(options =>
-            options.UseNpgsql(fixture.Lease.RuntimeDataSource)
-        );
+        {
+            options.UseNpgsql(fixture.Lease.RuntimeDataSource);
+            if (queryTrackingBehavior != QueryTrackingBehavior.TrackAll)
+            {
+                options.UseQueryTrackingBehavior(queryTrackingBehavior);
+            }
+        });
         services.AddScoped<IUnitOfWork, EfUnitOfWork>();
         services.AddScoped<IReminderReconciliationRepository, ReminderReconciliationRepository>();
         services.AddScoped<IReminderDispatchRepository, ReminderDispatchRepository>();
@@ -97,6 +104,97 @@ internal static class ReminderWorkerTestHarness
         return services.BuildServiceProvider(
             new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true }
         );
+    }
+
+    public static ServiceProvider CreateAcknowledgementCommandProvider(
+        OwnedPersistenceFixture fixture,
+        Guid ownerId,
+        TimeProvider clock,
+        QueryTrackingBehavior queryTrackingBehavior
+    )
+    {
+        ArgumentNullException.ThrowIfNull(fixture);
+        ArgumentNullException.ThrowIfNull(clock);
+
+        var services = new ServiceCollection();
+        services.AddSingleton(clock);
+        services.AddDbContext<BrewBotDbContext>(options =>
+        {
+            options.UseNpgsql(fixture.Lease.RuntimeDataSource);
+            if (queryTrackingBehavior != QueryTrackingBehavior.TrackAll)
+            {
+                options.UseQueryTrackingBehavior(queryTrackingBehavior);
+            }
+        });
+        services.AddScoped<IUnitOfWork, EfUnitOfWork>();
+        services.AddScoped<IApplicationActorContext>(_ => new FixedWorkerActorContext(ownerId));
+        services.AddScoped<ICommandAccessService, CommandAccessService>();
+        services.AddScoped<
+            IReminderAcknowledgementWriteRepository,
+            ReminderAcknowledgementWriteRepository
+        >();
+        services.AddScoped<IReminderAcknowledgementCommands, ReminderAcknowledgementCommands>();
+
+        return services.BuildServiceProvider(
+            new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true }
+        );
+    }
+
+    public static async Task QuiesceOwnerScopesAsync(
+        OwnedPersistenceFixture fixture,
+        DateTimeOffset archivedAtUtc,
+        params Guid[] ownerIds
+    )
+    {
+        if (ownerIds.Length == 0)
+        {
+            return;
+        }
+
+        await using var db = fixture.CreateRuntimeContext();
+
+        var plans = await db.Set<BrewPlanRow>()
+            .Where(p => ownerIds.Contains(p.UserId) && p.ArchivedAt == null)
+            .ToListAsync();
+        foreach (var plan in plans)
+        {
+            plan.ArchivedAt = archivedAtUtc;
+            plan.UpdatedAt = archivedAtUtc;
+        }
+
+        var sessions = await db.Set<BrewSessionRow>()
+            .Where(s => ownerIds.Contains(s.UserId) && s.ArchivedAt == null)
+            .ToListAsync();
+        foreach (var session in sessions)
+        {
+            session.RemindersEnabled = false;
+            session.ArchivedAt = archivedAtUtc;
+            session.UpdatedAt = archivedAtUtc;
+        }
+
+        var notifications = await db.Set<NotificationRow>()
+            .Where(n =>
+                ownerIds.Contains(n.UserId)
+                && (
+                    n.Status == ReminderNotificationStatuses.Pending
+                    || n.Status == ReminderNotificationStatuses.Sent
+                    || n.Status == ReminderNotificationStatuses.Failed
+                )
+            )
+            .ToListAsync();
+        foreach (var notification in notifications)
+        {
+            notification.Status = ReminderNotificationStatuses.Cancelled;
+            notification.UpdatedAt = archivedAtUtc;
+        }
+
+        await db.SaveChangesAsync();
+    }
+
+    private sealed class FixedWorkerActorContext(Guid userId) : IApplicationActorContext
+    {
+        public Guid UserId => userId;
+        public bool CanMutateDomain => true;
     }
 
     public static async Task<SeededOwner> SeedOwnerWithTelegramAsync(

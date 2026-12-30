@@ -519,12 +519,12 @@ public sealed partial class SessionReminderWriteRepository(
     )
     {
         this.DetachUnchangedSession(ownerId, brewSessionId);
-        var session = await this
-            .unitOfWork.GetTable<BrewSessionRow>()
-            .SingleOrDefaultAsync(
-                s => s.UserId == ownerId && s.Id == brewSessionId,
-                cancellationToken
-            );
+        var session = await BuildTrackedSessionQueryable(
+                this.unitOfWork.GetTable<BrewSessionRow>(),
+                ownerId,
+                brewSessionId
+            )
+            .SingleOrDefaultAsync(cancellationToken);
 
         if (session is null)
         {

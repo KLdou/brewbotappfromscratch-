@@ -44,6 +44,12 @@ public sealed partial class SessionReminderWriteRepository
         Guid? GravityCheckStepId
     );
 
+    internal static IQueryable<BrewSessionRow> BuildTrackedSessionQueryable(
+        IQueryable<BrewSessionRow> sessions,
+        Guid ownerId,
+        Guid brewSessionId
+    ) => sessions.AsTracking().Where(s => s.UserId == ownerId && s.Id == brewSessionId);
+
     internal static IQueryable<ExistingReminderOperationProjection> BuildExistingOperationQueryable(
         IQueryable<DomainOperationRow> operations,
         Guid ownerId,

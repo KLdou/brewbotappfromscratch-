@@ -458,7 +458,7 @@ public sealed partial class ReminderAcknowledgementWriteRepository
         IQueryable<NotificationRow> notifications,
         Guid ownerId,
         Guid notificationId
-    ) => notifications.Where(n => n.UserId == ownerId && n.Id == notificationId);
+    ) => notifications.AsTracking().Where(n => n.UserId == ownerId && n.Id == notificationId);
 
     internal static IQueryable<NotificationDeliveryRow> BuildHasSuccessfulSentEvidenceQueryable(
         IQueryable<NotificationDeliveryRow> deliveries,
@@ -481,17 +481,21 @@ public sealed partial class ReminderAcknowledgementWriteRepository
         Guid ownerId,
         Guid notificationId
     ) =>
-        deliveries.Where(d =>
-            d.UserId == ownerId
-            && (
-                d.Status == deliveryStatusPending
-                || d.Status == deliveryStatusRetry
-                || d.Status == deliveryStatusInFlight
-            )
-            && deliveryItems.Any(i =>
-                i.UserId == ownerId && i.DeliveryId == d.Id && i.NotificationId == notificationId
-            )
-        );
+        deliveries
+            .AsTracking()
+            .Where(d =>
+                d.UserId == ownerId
+                && (
+                    d.Status == deliveryStatusPending
+                    || d.Status == deliveryStatusRetry
+                    || d.Status == deliveryStatusInFlight
+                )
+                && deliveryItems.Any(i =>
+                    i.UserId == ownerId
+                    && i.DeliveryId == d.Id
+                    && i.NotificationId == notificationId
+                )
+            );
 
     internal static IQueryable<DomainAuditRow> BuildOperationAuditsQueryable(
         IQueryable<DomainAuditRow> audits,

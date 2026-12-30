@@ -444,7 +444,10 @@ public sealed partial class ReminderReconciliationRepository : IReminderReconcil
         IQueryable<NotificationRow> notifications,
         Guid ownerId,
         IReadOnlyCollection<Guid> notificationIds
-    ) => notifications.Where(n => n.UserId == ownerId && notificationIds.Contains(n.Id));
+    ) =>
+        notifications
+            .AsTracking()
+            .Where(n => n.UserId == ownerId && notificationIds.Contains(n.Id));
 
     internal static IQueryable<NotificationDeliveryRow> BuildAffectedUnsentDeliveriesQueryable(
         IQueryable<NotificationDeliveryRow> deliveries,
@@ -452,19 +455,21 @@ public sealed partial class ReminderReconciliationRepository : IReminderReconcil
         Guid ownerId,
         IReadOnlyCollection<Guid> affectedNotificationIds
     ) =>
-        deliveries.Where(d =>
-            d.UserId == ownerId
-            && (
-                d.Status == deliveryStatusPending
-                || d.Status == deliveryStatusRetry
-                || d.Status == deliveryStatusInFlight
-            )
-            && deliveryItems.Any(i =>
-                i.UserId == ownerId
-                && i.DeliveryId == d.Id
-                && affectedNotificationIds.Contains(i.NotificationId)
-            )
-        );
+        deliveries
+            .AsTracking()
+            .Where(d =>
+                d.UserId == ownerId
+                && (
+                    d.Status == deliveryStatusPending
+                    || d.Status == deliveryStatusRetry
+                    || d.Status == deliveryStatusInFlight
+                )
+                && deliveryItems.Any(i =>
+                    i.UserId == ownerId
+                    && i.DeliveryId == d.Id
+                    && affectedNotificationIds.Contains(i.NotificationId)
+                )
+            );
 
     private static bool HasMutations(ReminderReconciliationApplyOutcome outcome) =>
         outcome.ClosedCount > 0

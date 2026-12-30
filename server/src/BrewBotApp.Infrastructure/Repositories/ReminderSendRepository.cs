@@ -47,13 +47,16 @@ public sealed class ReminderSendRepository : IReminderSendRepository
         IQueryable<NotificationDeliveryRow> deliveries,
         Guid ownerId,
         Guid deliveryId
-    ) => deliveries.Where(d => d.UserId == ownerId && d.Id == deliveryId);
+    ) => deliveries.AsTracking().Where(d => d.UserId == ownerId && d.Id == deliveryId);
 
     internal static IQueryable<NotificationRow> BuildNotificationsByIdsQueryable(
         IQueryable<NotificationRow> notifications,
         Guid ownerId,
         IReadOnlyCollection<Guid> notificationIds
-    ) => notifications.Where(n => n.UserId == ownerId && notificationIds.Contains(n.Id));
+    ) =>
+        notifications
+            .AsTracking()
+            .Where(n => n.UserId == ownerId && notificationIds.Contains(n.Id));
 
     public async Task<ReminderSendPrepareResult> PrepareAsync(
         ClaimedReminderDelivery claim,

@@ -255,6 +255,7 @@ public sealed class ReminderDispatchRepository : IReminderDispatchRepository
         IReadOnlyCollection<Guid> dueNotificationIds
     ) =>
         deliveries
+            .AsTracking()
             .Where(d =>
                 d.UserId == ownerId
                 && (
