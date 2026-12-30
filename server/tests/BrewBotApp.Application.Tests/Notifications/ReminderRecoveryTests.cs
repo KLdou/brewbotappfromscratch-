@@ -68,10 +68,10 @@ public sealed class ReminderRecoveryTests
             Guid.Parse("00000000-0000-0000-0000-000000000003"),
             now.AddMinutes(-20)
         );
-        // Second session for same owner stays separate.
+        // Synthetic pure-input case: same owner and plan, different session.
         var nSession2 = new ReminderRecovery.DueNotificationInput(
             ownerA,
-            plan2,
+            plan1,
             session2,
             Guid.Parse("00000000-0000-0000-0000-000000000004"),
             now.AddMinutes(-5)
@@ -127,6 +127,8 @@ public sealed class ReminderRecoveryTests
         Assert.Equal(TimeSpan.FromMinutes(10), result1[1].Items[1].Lateness);
         Assert.Equal(ownerB, result1[2].UserId);
         Assert.Equal(session2, result1[3].BrewSessionId);
+        Assert.Equal(plan1, result1[3].BrewPlanId);
+        Assert.Equal(nSession2.NotificationId, Assert.Single(result1[3].Items).NotificationId);
     }
 
     [Fact]

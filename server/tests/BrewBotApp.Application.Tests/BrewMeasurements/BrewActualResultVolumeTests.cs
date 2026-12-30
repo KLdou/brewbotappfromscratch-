@@ -183,7 +183,7 @@ public sealed class BrewActualResultVolumeTests
         Assert.Null(volumeInput.CorrectionOutcome.UnavailableReason);
 
         Assert.Equal(12.387m, snap.OgBrix);
-        Assert.NotNull(snap.FgBrix);
+        Assert.Equal(2.561m, snap.FgBrix);
         Assert.Equal(5.32m, snap.AbvPercent);
         Assert.Equal("asbc_balling_abv", snap.AbvMethod);
         Assert.Equal("1.0.0", snap.AbvFormulaVersion);

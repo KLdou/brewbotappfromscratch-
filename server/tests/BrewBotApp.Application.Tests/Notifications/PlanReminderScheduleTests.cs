@@ -99,21 +99,89 @@ public sealed class PlanReminderScheduleTests
 
         // Exact deadline integrates with ReminderRecovery.GroupDue as standalone plan (BrewSessionId == null).
         var notifId = Guid.Parse("99999999-9999-9999-9999-999999999901");
+        Assert.Equal(userId, minsk.UserId);
+        Assert.Equal(planId, minsk.BrewPlanId);
+        var secondPlanId = Guid.Parse("33333333-3333-3333-3333-333333333333");
+        var secondNotifId = Guid.Parse("99999999-9999-9999-9999-999999999902");
+        var second = Assert.Single(
+            PlanReminderSchedule.ForPlan(
+                Plan(
+                    precision: "Date",
+                    scheduledOn: new DateOnly(2026, 12, 29),
+                    timeZone: "Europe/Minsk"
+                ) with
+                {
+                    BrewPlanId = secondPlanId,
+                }
+            )
+        );
+        Assert.Equal(userId, second.UserId);
+        Assert.Equal(secondPlanId, second.BrewPlanId);
+        Assert.NotEqual(minsk.DeduplicationKey, second.DeduplicationKey);
+        Assert.Equal(minsk.PlannedAtUtc, second.PlannedAtUtc);
+
         var dueAt = minsk.PlannedAtUtc;
         var groupedBefore = ReminderRecovery.GroupDue(
             dueAt.AddSeconds(-1),
-            [new ReminderRecovery.DueNotificationInput(userId, planId, null, notifId, dueAt)]
+            [
+                new ReminderRecovery.DueNotificationInput(
+                    minsk.UserId,
+                    minsk.BrewPlanId,
+                    minsk.BrewSessionId,
+                    notifId,
+                    dueAt
+                ),
+            ]
         );
         Assert.Empty(groupedBefore);
 
         var groupedExact = ReminderRecovery.GroupDue(
             dueAt,
-            [new ReminderRecovery.DueNotificationInput(userId, planId, null, notifId, dueAt)]
+            [
+                new ReminderRecovery.DueNotificationInput(
+                    minsk.UserId,
+                    minsk.BrewPlanId,
+                    minsk.BrewSessionId,
+                    notifId,
+                    dueAt
+                ),
+            ]
         );
         var g = Assert.Single(groupedExact);
         Assert.Null(g.BrewSessionId);
         Assert.Equal(planId, g.BrewPlanId);
         Assert.Equal(TimeSpan.Zero, Assert.Single(g.Items).Lateness);
+
+        var both = ReminderRecovery.GroupDue(
+            dueAt,
+            [
+                new ReminderRecovery.DueNotificationInput(
+                    minsk.UserId,
+                    minsk.BrewPlanId,
+                    minsk.BrewSessionId,
+                    notifId,
+                    dueAt
+                ),
+                new ReminderRecovery.DueNotificationInput(
+                    second.UserId,
+                    second.BrewPlanId,
+                    second.BrewSessionId,
+                    secondNotifId,
+                    second.PlannedAtUtc
+                ),
+            ]
+        );
+        Assert.Equal(2, both.Count);
+        var firstGroup = Assert.Single(
+            both,
+            group => group.BrewPlanId == planId && group.BrewSessionId is null
+        );
+        Assert.Equal(notifId, Assert.Single(firstGroup.Items).NotificationId);
+        var secondGroup = Assert.Single(
+            both,
+            group => group.BrewPlanId == secondPlanId && group.BrewSessionId is null
+        );
+        Assert.Equal(secondNotifId, Assert.Single(secondGroup.Items).NotificationId);
     }
 
     [Fact]

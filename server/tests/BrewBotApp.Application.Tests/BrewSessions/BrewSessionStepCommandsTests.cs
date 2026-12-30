@@ -370,7 +370,8 @@ public sealed class BrewSessionStepCommandsTests
             redundantStart.AddTicks(-7).ToUniversalTime(),
             repo.LastComplete.ActualStartAt
         );
-        await commands.CompleteStepAsync(
+        var priorCalls = repo.CallCount;
+        var equivalent = await commands.CompleteStepAsync(
             new CompleteBrewSessionStepCommand(
                 "kc-ignored-start-equivalent-offset",
                 sessionId,
@@ -380,6 +381,8 @@ public sealed class BrewSessionStepCommandsTests
                 ActualStartAt: redundantStart.ToUniversalTime()
             )
         );
+        Assert.True(equivalent.IsSuccess);
+        Assert.Equal(priorCalls + 1, repo.CallCount);
         Assert.Equal(ignoredStartHash, repo.LastComplete!.RequestHash);
         await commands.CompleteStepAsync(
             new CompleteBrewSessionStepCommand(

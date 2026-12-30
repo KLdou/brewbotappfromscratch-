@@ -6,7 +6,7 @@ namespace BrewBotApp.Application.Tests.BrewSessions;
 
 public sealed class BrewSessionHopFormTests
 {
-    private static BrewActualResultSnapshot CalculateWithForm(string? form)
+    private static BrewActualResultSnapshot CalculateWithForm(string? form, out Guid usageId)
     {
         var calc = BrewActualResultTestData.CreateRealCalculator();
         var usage = BrewActualResultTestData.HopUsage(
@@ -17,6 +17,7 @@ public sealed class BrewSessionHopFormTests
             alphaAcidPercent: 8.0m,
             occurredAt: BrewActualResultTestData.BoilStartUtc.AddMinutes(30)
         );
+        usageId = usage.UsageId;
         var res = calc.Calculate(BrewActualResultTestData.BaseFactsWithUsages(usage));
         Assert.True(res.IsSuccess, $"Unexpected error for form '{form}': {res.Error}");
         return res.Value!;
@@ -45,13 +46,13 @@ public sealed class BrewSessionHopFormTests
         string canonicalForm
     )
     {
-        var canonical = CalculateWithForm(canonicalForm);
-        var actual = CalculateWithForm(alias);
+        var canonical = CalculateWithForm(canonicalForm, out _);
+        var actual = CalculateWithForm(alias, out var usageId);
 
         Assert.NotNull(canonical.Ibu);
         Assert.True(canonical.Ibu > 0m);
         Assert.Equal(canonical.Ibu, actual.Ibu);
-        Assert.DoesNotContain("HOP_FORM_MISSING", actual.MissingInputCodes);
+        Assert.DoesNotContain($"USAGE_HOP_FORM_UNKNOWN:{usageId:D}", actual.MissingInputCodes);
     }
 
     [Theory]
@@ -63,7 +64,8 @@ public sealed class BrewSessionHopFormTests
     [InlineData("LeafWithoutMatch")]
     public void Session_and_actual_result_hop_form_unknown_or_blank_returns_null_ibu(string? raw)
     {
-        var actual = CalculateWithForm(raw);
+        var actual = CalculateWithForm(raw, out var usageId);
         Assert.Null(actual.Ibu);
+        Assert.Contains($"USAGE_HOP_FORM_UNKNOWN:{usageId:D}", actual.MissingInputCodes);
     }
 }
