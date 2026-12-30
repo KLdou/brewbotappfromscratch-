@@ -329,6 +329,7 @@ function Read-TestRunTrxEvidence {
             $failureReasons += "TRX skipped/NotExecuted UnitTestResult rows ($rowSkipped) do not match Counters skipped ($skipped)."
         }
         if ($rowOther -gt 0) {
+            $isDocumentConsistent = $false
             $failureReasons += "TRX contains $rowOther UnitTestResult row(s) with non-passing/unexpected outcome."
         }
     }

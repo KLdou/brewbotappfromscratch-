@@ -518,6 +518,31 @@ try {
         Assert-True ($ev.FailureReason -match 'executed \(1\) exceeds total \(0\)') "Expected executed > total reason, got: $($ev.FailureReason)"
         Assert-Equal 0 $ev.PassedTestNames.Count 'Inconsistent counters must not certify passing names'
     }
+
+    # 30. ER-TRX-UNKNOWN: unknown outcome row fails without certifying sibling passing names
+    Invoke-TestCase 'Unknown_outcome_row_fails_without_certifying_sibling_names' {
+        $caseDir = Join-Path $syntheticRoot '30-unknown-row'
+        $trxPath = Join-Path $caseDir 'unit.trx'
+        $raw = @(
+            '    <UnitTestResult testName="Good" outcome="Passed" />',
+            '    <UnitTestResult testName="Bad" outcome="Other" />'
+        ) -join "`n"
+        New-SyntheticTrx -Path $trxPath -Outcome 'Completed' -Total '2' -Executed '2' -Passed '1' -Failed '0' -RawResultsXml $raw
+        $ev = Read-TestRunTrxEvidence -TrxPath $trxPath
+        Assert-True (-not $ev.Valid) 'Unknown outcome row must fail'
+        Assert-True ($ev.FailureReason -match 'non-passing/unexpected outcome') "Expected unexpected outcome reason, got: $($ev.FailureReason)"
+        Assert-True ($ev.PassedTestNames -is [array] -and $ev.PassedTestNames.Count -eq 0) "Unknown outcome row must not certify sibling passing names (count=$($ev.PassedTestNames.Count))"
+    }
+
+    # 31. ER-TRX-UNKNOWN control: coherent Passed + Failed run with failed=1 still attests Good
+    Invoke-TestCase 'Coherent_passed_and_failed_rows_control_still_attests_good' {
+        $caseDir = Join-Path $syntheticRoot '31-coherent-passed-failed-control'
+        $trxPath = Join-Path $caseDir 'unit.trx'
+        New-SyntheticTrx -Path $trxPath -Outcome 'Failed' -Total '2' -Executed '2' -Passed '1' -Failed '1' -PassedNames @('Good') -FailedNames @('Bad')
+        $ev = Read-TestRunTrxEvidence -TrxPath $trxPath
+        Assert-True (-not $ev.Valid) 'Coherent failed run must fail'
+        Assert-True ($ev.PassedTestNames -is [array] -and $ev.PassedTestNames.Count -eq 1 -and $ev.PassedTestNames[0] -eq 'Good') "Coherent failed run must still attest Good (count=$($ev.PassedTestNames.Count))"
+    }
 }
 finally {
     if (Test-Path -LiteralPath $syntheticRoot) {
