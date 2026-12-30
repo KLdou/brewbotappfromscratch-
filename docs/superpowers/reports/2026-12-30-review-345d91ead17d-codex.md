@@ -31,3 +31,4 @@ Rows below concern only the specified finding and corresponding proposed change,
 | S2-106.02 | Covered in a61b888 | Competing worker denied one microsecond before persisted expiry, succeeds at expiry | Same focused run. |
 | S2-005.01 | Covered in 33cc33b | Assert both 20s timer registrations and bound fallback completion | [27 focused passed](2026-12-30-phase3-deadline-audit-antigravity.md); reviewed erdeadaudit outputs removed. |
 | S2-008.03 | Covered in 33cc33b | Both replay fixtures preserve emitted audit owner, operation and creation timestamp | Same focused run. |
+| S2-003.02 | Fixed in bd2aab8 | Adapted small diff: platform/input determine expected entries, include hidden files and directories recursively | [97 focused passed on Windows](2026-12-30-phase3-drift-entries-antigravity.md); non-Windows success not executed. Reviewed erdrift outputs removed. |
