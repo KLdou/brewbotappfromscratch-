@@ -5,8 +5,9 @@
 карточка tool описывает адаптацию сценария для агента, а не переносит правила в prompt.
 
 Пользователь поручил вести каталог и синхронизировать его с Application 2026-10-11.
-Сейчас это документация будущих tools. Реестр, схемы провайдеров, AI-адаптеры и их проверки
-ещё не реализованы. Проектные имена и camelCase-аргументы ниже не являются опубликованным API.
+В четырёх строках отмечен офлайн-пилот: [проверка аргументов](../../server/src/BrewBotApp.Application/Communication/Tools/Binding/)
+и [обработка диалога](../../server/src/BrewBotApp.Application/Communication/Turns/) проверены
+на сценарной модели без Telegram и внешнего провайдера. Проектные имена и camelCase-аргументы ниже не являются опубликованным API.
 Общий формат сериализованного ответа будет закреплён при проектировании адаптера; смысл
 полей и ошибок уже определяется существующими typed Application-контрактами.
 
@@ -18,12 +19,12 @@
 | Профиль | [account_update_profile](account/profile-settings.md#account_update_profile) | IAccountCommands.UpdateProfileAsync | Application и Infrastructure реализованы, модульные тесты пройдены, мутирующая проверка PostgreSQL отложена; tool описан, адаптер отложен |
 | Профиль | [account_update_settings](account/profile-settings.md#account_update_settings) | IAccountCommands.UpdateSettingsAsync | Application и Infrastructure реализованы, модульные тесты пройдены, мутирующая проверка PostgreSQL отложена; tool описан, адаптер отложен |
 | Склад | [inventory_get_common](inventory/stock-summaries.md#inventory_get_common) | IInventoryQueries.GetCommonAsync | Application реализован и проверен Codex; tool описан, адаптер отложен |
-| Склад | [inventory_get_detailed](inventory/stock-summaries.md#inventory_get_detailed) | IInventoryQueries.GetDetailedAsync | Application реализован и проверен Codex; tool описан, адаптер отложен |
+| Склад | [inventory_get_detailed](inventory/stock-summaries.md#inventory_get_detailed) | IInventoryQueries.GetDetailedAsync | Application реализован и проверен Codex; офлайн-пилот проверен |
 | Склад | [inventory_list_packages](inventory/packages-reservations.md#inventory_list_packages) | IInventoryPackageQueries.ListPackagesAsync | Application реализован и проверен Codex; tool описан, адаптер отложен |
 | Склад | [inventory_get_package](inventory/packages-reservations.md#inventory_get_package) | IInventoryPackageQueries.GetPackageAsync | Application реализован и проверен Codex; tool описан, адаптер отложен |
-| Склад | [inventory_list_package_history](inventory/package-history.md#inventory_list_package_history) | IInventoryPackageQueries.ListPackageHistoryAsync | Application и Infrastructure реализованы; tool описан, адаптер отложен |
+| Склад | [inventory_list_package_history](inventory/package-history.md#inventory_list_package_history) | IInventoryPackageQueries.ListPackageHistoryAsync | Application и Infrastructure реализованы; офлайн-пилот проверен |
 | Склад | [inventory_list_active_reservations](inventory/packages-reservations.md#inventory_list_active_reservations) | IInventoryReservationQueries.ListActiveReservationsAsync | Application реализован и проверен Codex; tool описан, адаптер отложен |
-| Склад | [inventory_record_receipt](inventory/receipt.md#inventory_record_receipt) | IInventoryReceiptCommands.RecordReceiptAsync | Application реализован и проверен Codex на PostgreSQL; tool описан, адаптер отложен |
+| Склад | [inventory_record_receipt](inventory/receipt.md#inventory_record_receipt) | IInventoryReceiptCommands.RecordReceiptAsync | Application реализован и проверен Codex на PostgreSQL; офлайн-пилот проверен |
 | Склад | [inventory_correct_package_balance](inventory/balance-correction.md#inventory_correct_package_balance) | IInventoryBalanceCommands.CorrectPackageBalanceAsync | Application и Infrastructure реализованы, модульные тесты пройдены, мутирующая проверка PostgreSQL отложена; tool описан, адаптер отложен |
 | Склад | [inventory_record_waste](inventory/waste.md#inventory_record_waste) | IInventoryWasteCommands.RecordWasteAsync | Application и Infrastructure реализованы, модульные тесты пройдены, мутирующая проверка PostgreSQL отложена; tool описан, адаптер отложен |
 | Склад | [inventory_update_package](inventory/package-updates.md#inventory_update_package) | IInventoryPackageCommands.UpdatePackageAsync | Application и Infrastructure реализованы, модульные тесты пройдены, мутирующая проверка PostgreSQL отложена; tool описан, адаптер отложен |
@@ -31,7 +32,7 @@
 | Склад | [inventory_map_package_canonical](inventory/package-mapping.md#inventory_map_package_canonical) | IInventoryMappingCommands.MapPackageToCanonicalAsync | Application и Infrastructure реализованы, модульные тесты пройдены, мутирующая проверка PostgreSQL отложена; tool описан, адаптер отложен |
 | Склад | [inventory_list_freshness_alerts](inventory/freshness-alerts.md#inventory_list_freshness_alerts) | IInventoryFreshnessQueries.ListFreshnessAlertsAsync | Application и Infrastructure реализованы, модульные тесты и целевые PostgreSQL GET-проверки пройдены; tool описан, адаптер отложен |
 | Склад | [inventory_match_packages](inventory/package-matching.md#inventory_match_packages) | IInventoryMatchingQueries.MatchPackagesAsync | Application и Infrastructure реализованы, модульные тесты и целевые PostgreSQL GET-проверки пройдены; tool описан, адаптер отложен |
-| Справочник | [canonical_search_ingredients](canonical/ingredient-search.md#canonical_search_ingredients) | ICanonicalIngredientQueries.SearchAsync | Application реализован и проверен; tool описан, адаптер отложен |
+| Справочник | [canonical_search_ingredients](canonical/ingredient-search.md#canonical_search_ingredients) | ICanonicalIngredientQueries.SearchAsync | Application реализован и проверен; офлайн-пилот проверен |
 | Справочник | [canonical_get_ingredient](canonical/catalog-and-styles.md#canonical_get_ingredient) | ICanonicalIngredientCatalogQueries.GetDetailsAsync | Application и Infrastructure реализованы, модульные и целевые PostgreSQL GET-тесты пройдены; tool описан, адаптер отложен |
 | Справочник | [canonical_browse_ingredients](canonical/catalog-and-styles.md#canonical_browse_ingredients) | ICanonicalIngredientCatalogQueries.BrowseAsync | Application и Infrastructure реализованы, модульные, SQL-трансляционные и целевые PostgreSQL GET-тесты пройдены; tool описан, адаптер отложен |
 | Справочник | [beer_style_search](canonical/catalog-and-styles.md#beer_style_search) | IBeerStyleQueries.SearchStylesAsync | Application и Infrastructure реализованы, модульные, SQL-трансляционные и целевые PostgreSQL GET-тесты пройдены; tool описан, адаптер отложен |

@@ -3,7 +3,7 @@
 Постраничное чтение журнала складских движений по одной упаковке владельца (`INV-04`).
 
 > [!NOTE]
-> Реализация собрана в Application и Infrastructure. Подключение AI/API-адаптера отложено. [Запрос Application](../../../server/src/BrewBotApp.Application/Inventory/Packages/IInventoryPackageQueries.cs) · [Репозиторий](../../../server/src/BrewBotApp.Infrastructure/Repositories/InventoryRepository.cs)
+> Реализация собрана в Application и Infrastructure. Адаптер проверен в [офлайн-пилоте](../README.md) без реальной доставки. [Запрос Application](../../../server/src/BrewBotApp.Application/Inventory/Packages/IInventoryPackageQueries.cs) · [Репозиторий](../../../server/src/BrewBotApp.Infrastructure/Repositories/InventoryRepository.cs)
 
 ## inventory_list_package_history
 

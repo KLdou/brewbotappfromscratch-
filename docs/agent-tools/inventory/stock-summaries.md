@@ -3,8 +3,10 @@
 Статус на 2026-10-11: Application реализован и независимо проверен Codex в APP-INV-01;
 списки выбора [APP-INV-SELECT-01 после C1](../../superpowers/reports/2026-10-11-inventory-ingredient-selections-codex.md)
 также независимо проверены и приняты Codex.
-Окончательная пользовательская приёмка фичи ожидается. Ни один из описанных tools пока
-не зарегистрирован и не реализован. Названия и JSON-аргументы — проект адаптера.
+Окончательная пользовательская приёмка фичи ожидается.
+
+На 2026-12-30 в [офлайн-пилоте](../README.md) проверен `inventory_get_detailed`.
+Подключения к Telegram и реальной модели нет.
 
 Основание: [принятый дизайн Application](../../superpowers/specs/2026-10-10-application-inventory-queries-design.md),
 [план реализации списков выбора](../../superpowers/plans/2026-10-11-inventory-ingredient-selections.md)

@@ -1,9 +1,9 @@
 # Приход ингредиента на склад (`inventory_record_receipt`)
 
-Описание проектного (будущего) tool-контракта для standalone-прихода физического ингредиента на склад владельца.
+Описание tool-контракта для standalone-прихода физического ингредиента на склад владельца.
 
 > [!NOTE]
-> Реализован Application- и Infrastructure-слой (`IInventoryReceiptCommands.RecordReceiptAsync`). Runtime AI/API-адаптер и сценарий `AwaitingConfirmation` отложены на последующие этапы.
+> Реализован Application- и Infrastructure-слой (`IInventoryReceiptCommands.RecordReceiptAsync`). В [офлайн-пилоте](../README.md) проверены аргументы, права и серверный ключ на тестовых двойниках. Реальная запись из Telegram и сценарий `AwaitingConfirmation` отложены на последующие этапы.
 
 ## inventory_record_receipt
 
