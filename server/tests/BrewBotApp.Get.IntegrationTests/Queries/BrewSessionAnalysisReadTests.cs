@@ -103,6 +103,8 @@ public sealed class BrewSessionAnalysisReadTests(PersistentGetFixture fixture)
         );
         Assert.True(forecastRes.IsSuccess, $"Unexpected error: {forecastRes.Error}");
         var forecast = forecastRes.Value!;
+        Assert.Equal(3, forecast.ActualUsageCount);
+        Assert.Equal(2, forecast.FermentableUsageCount);
         Assert.Null(forecast.PredictedIntoFermenterMl);
         Assert.Null(forecast.PredictedPostBoilMl);
         Assert.Null(forecast.OgAtOriginalVolumeSg);
@@ -159,7 +161,10 @@ public sealed class BrewSessionAnalysisReadTests(PersistentGetFixture fixture)
             extractAssumption.Notes,
             StringComparison.Ordinal
         );
-        Assert.Contains("ReferenceRevision=2", extractAssumption.Notes, StringComparison.Ordinal);
+        Assert.Contains(
+            (extractAssumption.Notes ?? string.Empty).Split(';'),
+            token => string.Equals(token.Trim(), "ReferenceRevision=2", StringComparison.Ordinal)
+        );
 
         var moistureAssumption = Assert.Single(
             lateOnlyForecast.Assumptions,
@@ -177,7 +182,10 @@ public sealed class BrewSessionAnalysisReadTests(PersistentGetFixture fixture)
             moistureAssumption.Notes,
             StringComparison.Ordinal
         );
-        Assert.Contains("ReferenceRevision=2", moistureAssumption.Notes, StringComparison.Ordinal);
+        Assert.Contains(
+            (moistureAssumption.Notes ?? string.Empty).Split(';'),
+            token => string.Equals(token.Trim(), "ReferenceRevision=2", StringComparison.Ordinal)
+        );
 
         // Known lot color 0 must NOT trigger reference color fallback
         Assert.DoesNotContain(
