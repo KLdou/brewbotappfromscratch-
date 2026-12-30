@@ -708,6 +708,14 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                 tentative.UsageRevisions,
                 r => !baselineRevIds.Contains(r.Id)
             );
+            Assert.Equal(baseline.UsageRevisions.Length + 1, tentative.UsageRevisions.Length);
+            foreach (var previous in baseline.UsageRevisions)
+            {
+                Assert.Equal(
+                    previous,
+                    Assert.Single(tentative.UsageRevisions, r => r.Id == previous.Id)
+                );
+            }
             Assert.Equal(newRev.Id, updatedUsage.CurrentRevisionId);
             Assert.NotEqual(origRevId, newRev.Id);
             Assert.Equal(existingUsageId, newRev.UsageId);

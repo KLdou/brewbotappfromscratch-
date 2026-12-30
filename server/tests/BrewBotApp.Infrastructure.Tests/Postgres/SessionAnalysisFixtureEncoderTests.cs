@@ -37,12 +37,19 @@ public sealed class SessionAnalysisFixtureEncoderTests
         using var exp1000 = JsonDocument.Parse("{\"value\":1e1000}");
         using var exp999 = JsonDocument.Parse("{\"value\":10e999}");
         var encoded1000 = SessionAnalysisFixtureEncoder.CanonicalizeJson(exp1000);
+        Assert.Equal("JSON:{\"value\":1e1000}", encoded1000);
         Assert.Equal(encoded1000, SessionAnalysisFixtureEncoder.CanonicalizeJson(exp999));
         Assert.True(encoded1000!.Length < 64, $"Unexpected unbounded expansion: {encoded1000}");
 
         using var negExpA = JsonDocument.Parse("{\"value\":1.25e-500}");
         using var negExpB = JsonDocument.Parse("{\"value\":0.125e-499}");
         var encodedNegExp = SessionAnalysisFixtureEncoder.CanonicalizeJson(negExpA);
+        Assert.Equal("JSON:{\"value\":1.25e-500}", encodedNegExp);
+        using var negative = JsonDocument.Parse("{\"value\":-0.125e-499}");
+        Assert.Equal(
+            "JSON:{\"value\":-1.25e-500}",
+            SessionAnalysisFixtureEncoder.CanonicalizeJson(negative)
+        );
         Assert.Equal(encodedNegExp, SessionAnalysisFixtureEncoder.CanonicalizeJson(negExpB));
         Assert.True(encodedNegExp!.Length < 64, $"Unexpected unbounded expansion: {encodedNegExp}");
     }

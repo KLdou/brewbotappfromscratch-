@@ -463,7 +463,7 @@ public sealed class BrewSessionAnalysisReadRepositoryPackageSwapTests
             RevisionNumber = revNumber,
             OperationId = opId,
             OriginalName = "Magnum",
-            Amount = 20m,
+            Amount = isVoid ? 0m : 20m,
             Unit = "g",
             IngredientKind = "Hop",
             OccurredAt = createdAt,

@@ -2407,9 +2407,42 @@ public sealed class BrewSessionStepsAutoRecalculationTests
     }
 
     [Fact]
+    public async Task Step_only_flush_preserves_role_pointers_on_unchanged_session()
+    {
+        var session = CreateStandardSession("Brewing", 5L, boilStepId: null);
+        session.EmulateIdentityResolution = true;
+        session.Steps.AddRange([
+            CreateStep(mashStepId, planMashStepId, "Mash", 0, "Pending", 1L),
+            CreateStep(heatStepId, planHeatStepId, "Heat", 1, "Pending", 1L),
+            CreateStep(boilStepId, planBoilStepId, "Boil", 2, "Pending", 1L),
+        ]);
+        var source = Assert.Single(session.Sessions);
+        source.MashInStepId = mashStepId;
+        source.MashOutStepId = heatStepId;
+        source.GravityCheckStepId = boilStepId;
+        using var db = CreateDummyDbContext(baseNow);
+        session.TrackedContext = db;
+        await session.BeginAsync(CancellationToken.None);
+        var edited = await session
+            .GetTable<BrewSessionStepRow>()
+            .SingleAsync(s => s.Id == heatStepId);
+        edited.Notes = "step only";
+        await session.FlushAsync(CancellationToken.None);
+        await session.CommitAsync(CancellationToken.None);
+
+        var stored = Assert.Single(session.Sessions);
+        Assert.Equal(mashStepId, stored.MashInStepId);
+        Assert.Equal(heatStepId, stored.MashOutStepId);
+        Assert.Equal(boilStepId, stored.GravityCheckStepId);
+        Assert.Equal(5L, stored.ConcurrencyVersion);
+        Assert.Equal("step only", session.Steps.Single(s => s.Id == heatStepId).Notes);
+    }
+
+    [Fact]
     public async Task Identity_mode_flush_rejects_stale_concurrent_updates_atomically_without_version_regression()
     {
-        // Case A: both session and step externally advanced from v5 to v8 before flush -> conflict, no version regression.
+        // Both-stale control and isolated step-stale control; a valid earlier session must not be published.
+        foreach (var sessionStale in new[] { true, false })
         {
             var session = CreateStandardSession("Brewing", 5L, boilStepId: null);
             session.Sessions[0].Name = "Initial Name";
@@ -2431,9 +2464,13 @@ public sealed class BrewSessionStepsAutoRecalculationTests
             trackedSession.Name = "Local Stale Name";
             trackedStep.Notes = "local-stale-note";
 
-            // External concurrent writer advances both backing rows to v8.
-            session.Sessions[0].ConcurrencyVersion = 8L;
-            session.Sessions[0].Name = "External Winner Name";
+            // Only the step is stale in the second pass.
+            if (sessionStale)
+            {
+                session.Sessions[0].ConcurrencyVersion = 8L;
+                session.Sessions[0].Name = "External Winner Name";
+            }
+
             session.Steps[0].ConcurrencyVersion = 8L;
             session.Steps[0].Notes = "external-winner-note";
 
@@ -2443,8 +2480,11 @@ public sealed class BrewSessionStepsAutoRecalculationTests
             );
             await session.RollbackAsync(CancellationToken.None);
 
-            Assert.Equal(8L, session.Sessions[0].ConcurrencyVersion);
-            Assert.Equal("External Winner Name", session.Sessions[0].Name);
+            Assert.Equal(sessionStale ? 8L : 5L, session.Sessions[0].ConcurrencyVersion);
+            Assert.Equal(
+                sessionStale ? "External Winner Name" : "Initial Name",
+                session.Sessions[0].Name
+            );
             Assert.False(session.Sessions[0].RemindersEnabled);
             Assert.Equal(8L, session.Steps[0].ConcurrencyVersion);
             Assert.Equal("external-winner-note", session.Steps[0].Notes);
@@ -3392,6 +3432,9 @@ public sealed class BrewSessionStepsAutoRecalculationTests
                 InternalNotes = backing.InternalNotes,
                 PublicNotes = backing.PublicNotes,
                 BoilStepId = backing.BoilStepId,
+                MashInStepId = backing.MashInStepId,
+                MashOutStepId = backing.MashOutStepId,
+                GravityCheckStepId = backing.GravityCheckStepId,
                 CurrentCalculationId = backing.CurrentCalculationId,
                 ArchivedAt = backing.ArchivedAt,
                 CreatedAt = backing.CreatedAt,

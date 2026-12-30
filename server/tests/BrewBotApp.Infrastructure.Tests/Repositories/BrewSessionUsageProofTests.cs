@@ -145,12 +145,20 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
 
         var before = root.GetProperty("before");
         Assert.True(
-            Guid.TryParse(before.GetProperty("usageId").GetString(), out var beforeUsageId)
+            Guid.TryParseExact(
+                before.GetProperty("usageId").GetString(),
+                "D",
+                out var beforeUsageId
+            )
                 && beforeUsageId != Guid.Empty,
             "before.usageId must be a non-empty GUID"
         );
         Assert.True(
-            Guid.TryParse(before.GetProperty("revisionId").GetString(), out var beforeRevId)
+            Guid.TryParseExact(
+                before.GetProperty("revisionId").GetString(),
+                "D",
+                out var beforeRevId
+            )
                 && beforeRevId != Guid.Empty,
             "before.revisionId must be a non-empty GUID"
         );
@@ -169,7 +177,7 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
         {
             Assert.True(
                 element.ValueKind == JsonValueKind.String
-                    && Guid.TryParse(element.GetString(), out var parsed)
+                    && Guid.TryParseExact(element.GetString(), "D", out var parsed)
                     && parsed != Guid.Empty,
                 $"{propertyName} must be a non-empty GUID"
             );
@@ -305,6 +313,49 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                     oldRevId
                 )
             );
+
+            var canonical = JsonSerializer.Serialize(
+                new
+                {
+                    schemaVersion = 1,
+                    action = "Correct",
+                    voidRevisionId = (string?)null,
+                    before = new { usageId = oldUsageId, revisionId = oldRevId },
+                    after = new { usageId = oldUsageId, revisionId = newRevId },
+                }
+            );
+            var good = ev with { MetadataJson = canonical };
+            AssertCorrectionEventLineage(
+                snap,
+                good,
+                ownerId,
+                opId,
+                "Correct",
+                oldUsageId,
+                oldRevId
+            );
+            foreach (var format in new[] { "N", "B" })
+            {
+                var changed = good with
+                {
+                    MetadataJson = canonical.Replace(
+                        newRevId.ToString("D"),
+                        newRevId.ToString(format),
+                        StringComparison.Ordinal
+                    ),
+                };
+                Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+                    AssertCorrectionEventLineage(
+                        snap,
+                        changed,
+                        ownerId,
+                        opId,
+                        "Correct",
+                        oldUsageId,
+                        oldRevId
+                    )
+                );
+            }
         }
 
         // 2. Void with non-GUID voidRevisionId
