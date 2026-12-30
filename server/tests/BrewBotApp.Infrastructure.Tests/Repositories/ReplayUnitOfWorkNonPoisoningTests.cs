@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using BrewBotApp.Application.Account.Models.Commands;
 using BrewBotApp.Application.Account.Models.Results;
+using BrewBotApp.Application.Common.Commands;
 using BrewBotApp.Application.Equipment.Models.Commands;
 using BrewBotApp.Application.Equipment.Models.Results;
 using BrewBotApp.Application.Inventory.Balances;
@@ -331,6 +332,172 @@ public sealed class ReplayUnitOfWorkNonPoisoningTests
             unrelated,
             "Unsaved settings edit"
         );
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(86401)]
+    public async Task Account_settings_invalid_retained_repeat_seconds_clean_scope_rolls_back_and_allows_explicit_repair_on_same_uow(
+        int retainedRepeatSeconds
+    )
+    {
+        await using var db = CreateDummyDbContext();
+        var session = new InMemorySession(db);
+        var settings = RegisterAccountSettingsIntervalFixture(session, retainedRepeatSeconds);
+
+        await using var uow = new EfUnitOfWork(session, TimeProvider.System);
+        var repo = new AccountWriteRepository(uow, db, new FixedTimeProvider(fixedNow));
+
+        var refusal = await repo.UpdateSettingsAsync(
+            ownerId,
+            CreatePreparedAccountSettingsUpdate("k-settings-invalid-retained")
+        );
+
+        Assert.False(refusal.IsSuccess);
+        Assert.Equal(
+            new CommandError(CommandFailureKind.InvalidData, "RepeatSeconds"),
+            refusal.Error
+        );
+        Assert.Equal(retainedRepeatSeconds, settings.RepeatSeconds);
+        Assert.Equal("ru", settings.Language);
+        Assert.Equal(1L, settings.ConcurrencyVersion);
+        Assert.Equal(1, session.BeginCount);
+        Assert.Equal(0, session.FlushCount);
+        Assert.Equal(0, session.CommitCount);
+        Assert.Equal(1, session.RollbackCount);
+        Assert.Equal(1, session.DisposeTransactionCount);
+        Assert.Empty(session.AddedEntities);
+        Assert.Empty(session.RemovedEntities);
+        Assert.False(db.ChangeTracker.HasChanges());
+
+        var repair = await repo.UpdateSettingsAsync(
+            ownerId,
+            CreatePreparedAccountSettingsUpdate(
+                "k-settings-repair",
+                AccountFieldPatch<int?>.Set(300)
+            )
+        );
+
+        Assert.True(repair.IsSuccess, $"Unexpected error: {repair.Error}");
+        Assert.False(repair.Value!.WasReplayed);
+        Assert.False(repair.Value.WasCreated);
+        Assert.Equal(300, repair.Value.Settings.RepeatSeconds);
+        Assert.Equal("en", repair.Value.Settings.Language);
+        Assert.Equal(2L, repair.Value.Settings.ConcurrencyVersion);
+        Assert.Equal(300, settings.RepeatSeconds);
+        Assert.Equal("en", settings.Language);
+        Assert.Equal(2L, settings.ConcurrencyVersion);
+        Assert.Equal(2, session.BeginCount);
+        Assert.Equal(1, session.FlushCount);
+        Assert.Equal(1, session.CommitCount);
+        Assert.Equal(1, session.RollbackCount);
+        Assert.Equal(2, session.DisposeTransactionCount);
+        Assert.Single(session.AddedEntities.OfType<DomainOperationRow>());
+        Assert.Single(session.AddedEntities.OfType<DomainAuditRow>());
+        Assert.Empty(session.RemovedEntities);
+    }
+
+    [Fact]
+    public async Task Account_settings_invalid_retained_repeat_seconds_dirty_scope_rejects_clean_rollback_preserves_tracker_and_poisons_uow()
+    {
+        await using var db = CreateDummyDbContext();
+        var unrelated = AttachModifiedUnrelatedUser(db, "Unsaved interval edit");
+        var session = new InMemorySession(db);
+        var settings = RegisterAccountSettingsIntervalFixture(session, 0);
+
+        await using var uow = new EfUnitOfWork(session, TimeProvider.System);
+        var repo = new AccountWriteRepository(uow, db, new FixedTimeProvider(fixedNow));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            repo.UpdateSettingsAsync(
+                ownerId,
+                CreatePreparedAccountSettingsUpdate("k-settings-invalid-dirty")
+            )
+        );
+
+        Assert.Equal(
+            "Cannot cleanly roll back a transaction with pending or flushed changes, or after a fault.",
+            ex.Message
+        );
+        Assert.Equal(0, settings.RepeatSeconds);
+        Assert.Equal("ru", settings.Language);
+        Assert.Equal(1L, settings.ConcurrencyVersion);
+        await AssertDirtyRollbackPoisonedUowAsync(
+            session,
+            uow,
+            db,
+            unrelated,
+            "Unsaved interval edit"
+        );
+    }
+
+    [Fact]
+    public async Task Account_settings_invalid_retained_repeat_seconds_faulted_session_rejects_clean_rollback_and_poisons_uow()
+    {
+        await using var db = CreateDummyDbContext();
+        var session = new InMemorySession(db) { FaultOnSettingsRead = true };
+        var settings = RegisterAccountSettingsIntervalFixture(session, 0);
+
+        await using var uow = new EfUnitOfWork(session, TimeProvider.System);
+        var repo = new AccountWriteRepository(uow, db, new FixedTimeProvider(fixedNow));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            repo.UpdateSettingsAsync(
+                ownerId,
+                CreatePreparedAccountSettingsUpdate("k-settings-invalid-fault")
+            )
+        );
+
+        Assert.Equal("The Unit of Work has failed and cannot be reused.", ex.Message);
+        Assert.Equal(0, settings.RepeatSeconds);
+        Assert.Equal("ru", settings.Language);
+        Assert.Equal(1L, settings.ConcurrencyVersion);
+        Assert.Equal(1, session.BeginCount);
+        Assert.Equal(0, session.FlushCount);
+        Assert.Equal(0, session.CommitCount);
+        Assert.Equal(1, session.RollbackCount);
+        Assert.Equal(1, session.DisposeTransactionCount);
+        Assert.Empty(session.AddedEntities);
+        Assert.Empty(session.RemovedEntities);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => uow.SaveChangesAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => uow.BeginTransactionAsync());
+        Assert.Equal(0, session.FlushCount);
+        Assert.Equal(0, session.CommitCount);
+    }
+
+    [Fact]
+    public async Task Account_settings_invalid_retained_repeat_seconds_rollback_failure_is_not_swallowed_and_poisons_uow()
+    {
+        await using var db = CreateDummyDbContext();
+        var rollbackFailure = new InvalidOperationException("Simulated rollback failure");
+        var session = new InMemorySession(db) { RollbackFailure = rollbackFailure };
+        var settings = RegisterAccountSettingsIntervalFixture(session, 0);
+
+        await using var uow = new EfUnitOfWork(session, TimeProvider.System);
+        var repo = new AccountWriteRepository(uow, db, new FixedTimeProvider(fixedNow));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            repo.UpdateSettingsAsync(
+                ownerId,
+                CreatePreparedAccountSettingsUpdate("k-settings-invalid-rollback-failure")
+            )
+        );
+
+        Assert.Same(rollbackFailure, ex);
+        Assert.Equal(0, settings.RepeatSeconds);
+        Assert.Equal("ru", settings.Language);
+        Assert.Equal(1L, settings.ConcurrencyVersion);
+        Assert.Equal(1, session.BeginCount);
+        Assert.Equal(0, session.FlushCount);
+        Assert.Equal(0, session.CommitCount);
+        Assert.Equal(1, session.RollbackCount);
+        Assert.Equal(1, session.DisposeTransactionCount);
+        Assert.Empty(session.AddedEntities);
+        Assert.Empty(session.RemovedEntities);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => uow.SaveChangesAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => uow.BeginTransactionAsync());
+        Assert.Equal(0, session.FlushCount);
+        Assert.Equal(0, session.CommitCount);
     }
 
     [Fact]
@@ -766,7 +933,43 @@ public sealed class ReplayUnitOfWorkNonPoisoningTests
         return auditDoc;
     }
 
-    private static PreparedAccountSettingsUpdate CreatePreparedAccountSettingsUpdate(string key) =>
+    private static UserSettingsRow RegisterAccountSettingsIntervalFixture(
+        InMemorySession session,
+        int repeatSeconds
+    )
+    {
+        session.RegisterTable([
+            new AppUserRow
+            {
+                Id = ownerId,
+                DisplayName = "Brewer",
+                CreatedAt = fixedNow.AddDays(-2),
+                UpdatedAt = fixedNow.AddDays(-1),
+                ConcurrencyVersion = 1L,
+            },
+        ]);
+        var settings = new UserSettingsRow
+        {
+            Id = Guid.NewGuid(),
+            UserId = ownerId,
+            TimeZone = "UTC",
+            Language = "ru",
+            UnitSystem = "Metric",
+            DensityUnit = "SG",
+            RemindersEnabled = true,
+            RepeatSeconds = repeatSeconds,
+            CreatedAt = fixedNow.AddDays(-2),
+            UpdatedAt = fixedNow.AddDays(-1),
+            ConcurrencyVersion = 1L,
+        };
+        session.RegisterTable([settings]);
+        return settings;
+    }
+
+    private static PreparedAccountSettingsUpdate CreatePreparedAccountSettingsUpdate(
+        string key,
+        AccountFieldPatch<int?> repeatSeconds = default
+    ) =>
         new(
             key,
             validHash,
@@ -778,7 +981,7 @@ public sealed class ReplayUnitOfWorkNonPoisoningTests
             DensityMethod: default,
             DefaultDensityDeviceId: default,
             RemindersEnabled: default,
-            RepeatSeconds: default
+            RepeatSeconds: repeatSeconds
         );
 
     private static JsonDocument RegisterEquipmentCreateReplay(
@@ -1105,6 +1308,8 @@ public sealed class ReplayUnitOfWorkNonPoisoningTests
         private readonly Dictionary<Type, object> tables = new();
         private Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? efTransaction;
         public bool HasQueryFault { get; set; }
+        public bool FaultOnSettingsRead { get; set; }
+        public Exception? RollbackFailure { get; set; }
         public bool HasPendingChanges => this.innerSession.HasPendingChanges;
         public List<object> AddedEntities { get; } = [];
         public List<object> RemovedEntities { get; } = [];
@@ -1118,10 +1323,17 @@ public sealed class ReplayUnitOfWorkNonPoisoningTests
             where T : class => this.tables[typeof(T)] = rows.ToList();
 
         public IQueryable<T> GetTable<T>()
-            where T : class =>
-            this.tables.TryGetValue(typeof(T), out var rows) && rows is IEnumerable<T> typed
+            where T : class
+        {
+            if (this.FaultOnSettingsRead && typeof(T) == typeof(UserSettingsRow))
+            {
+                this.HasQueryFault = true;
+            }
+
+            return this.tables.TryGetValue(typeof(T), out var rows) && rows is IEnumerable<T> typed
                 ? typed.AsTestAsyncQueryable()
                 : Enumerable.Empty<T>().AsTestAsyncQueryable();
+        }
 
         public void Add<T>(T entity)
             where T : class
@@ -1175,6 +1387,11 @@ public sealed class ReplayUnitOfWorkNonPoisoningTests
         public async Task RollbackAsync(CancellationToken cancellationToken)
         {
             this.RollbackCount++;
+            if (this.RollbackFailure is not null)
+            {
+                throw this.RollbackFailure;
+            }
+
             if (this.efTransaction is not null)
             {
                 await this.efTransaction.RollbackAsync(cancellationToken);

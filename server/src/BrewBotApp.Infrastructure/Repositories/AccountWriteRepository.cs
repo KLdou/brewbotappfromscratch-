@@ -382,6 +382,7 @@ public sealed class AccountWriteRepository : IAccountWriteRepository
             );
         if (effectiveRepeatSeconds < minRepeatSeconds || effectiveRepeatSeconds > maxRepeatSeconds)
         {
+            await transaction.RollbackCleanAsync(cancellationToken);
             return CommandResult<UpdateAccountSettingsResult>.Failure(
                 new CommandError(CommandFailureKind.InvalidData, "RepeatSeconds")
             );
