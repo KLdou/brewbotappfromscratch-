@@ -850,10 +850,10 @@ public sealed class ReadFixtureSourceDriftTests
             workDir.Directory
         );
 
-        if (OperatingSystem.IsWindows() || requestedFileName == canonicalFileName)
+        var expectRejection = OperatingSystem.IsWindows() || requestedFileName == canonicalFileName;
+        if (expectRejection)
         {
             Assert.Equal(1, result.ExitCode);
-            Assert.Equal([Path.GetFullPath(canonicalPath)], Directory.GetFiles(workDir.Directory));
         }
         else
         {
@@ -864,6 +864,34 @@ public sealed class ReadFixtureSourceDriftTests
             );
         }
 
+        string[] expectedEntries;
+        if (expectRejection)
+        {
+            expectedEntries = [canonicalFileName];
+        }
+        else if (string.CompareOrdinal(canonicalFileName, requestedFileName) <= 0)
+        {
+            expectedEntries = [canonicalFileName, requestedFileName];
+        }
+        else
+        {
+            expectedEntries = [requestedFileName, canonicalFileName];
+        }
+
+        var actualEntries = Directory
+            .EnumerateFileSystemEntries(
+                workDir.Directory,
+                "*",
+                new EnumerationOptions
+                {
+                    RecurseSubdirectories = true,
+                    AttributesToSkip = FileAttributes.None,
+                }
+            )
+            .Select(path => Path.GetRelativePath(workDir.Directory, path))
+            .OrderBy(path => path, StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(expectedEntries, actualEntries);
         Assert.Equal(markerBytes, File.ReadAllBytes(canonicalPath));
     }
 
