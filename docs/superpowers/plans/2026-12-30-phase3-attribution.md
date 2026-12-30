@@ -39,3 +39,23 @@ or DB. No invented production IDs. Distinguish an offline core from live support
   -FocusedProject app -FocusedFilter 'FullyQualifiedName~Communication.Knowledge'
   -SkipFull then -Phase final -OutDir .artifacts/p3attr/final without -SkipFull.
   Preserve logs/TRX for review and report tests_final evidence.
+
+## Correction 1
+
+Use existing implementation as baseline. Initial scaffold exceptions alone
+are not behavioral evidence. Add real failing assertions before correcting:
+
+- 40.0000001 IBU is not 40; 29.9999999 is not 30. Format decimals exactly
+  without spurious rounding in single and comparison prose, test verdicts.
+- Saved claim labels are copied verbatim into user-visible text. Never emit
+  untrusted links or forged lines: render only trusted labels and URLs in
+  Text, retaining claim metadata separately as data, not executable markup.
+  Test injected URL/newline labels for Markdown and ModelGeneral, and a
+  ModelGeneral-only reply with no URLs. Reject padded known section locators
+  or return unresolved (exact match, no silently trimming to verified).
+- Position int.MaxValue is schema-valid: avoid overflow of display index.
+  Hash and decode one private snapshot of the supplied bytes, not two reads
+  of a caller-owned span. Keep existing validations.
+- Same gates with .artifacts/p3attrc1/red and .artifacts/p3attrc1/final.
+  Report docs/superpowers/reports/2026-12-30-phase3-attribution-c1-antigravity.md.
+  Include assertion failures, final evidence and confirmed command stop.
