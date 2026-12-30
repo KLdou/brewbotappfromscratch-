@@ -1,0 +1,43 @@
+# P3-TELEGRAM-PROCESS Antigravity Report
+
+- **Task**: `P3-TELEGRAM-PROCESS` — stored inbox to verified read-only slash result
+- **Plan**: [2026-12-30-phase3-telegram-process.md](../plans/2026-12-30-phase3-telegram-process.md)
+- **Branch**: `feat/telegram-ai`
+- **Outcome**: `completed`
+- **tests_final**: `true`
+
+## Files Created / Modified (In Scope Only)
+- [TelegramPrivateSlashProcessor.cs](../../../server/src/BrewBotApp.Infrastructure/Telegram/TelegramPrivateSlashProcessor.cs) (new: internal singleton processor)
+- [TelegramSlashServiceCollectionExtensions.cs](../../../server/src/BrewBotApp.Infrastructure/Telegram/TelegramSlashServiceCollectionExtensions.cs) (modified: `TryAddScoped` append repository and `TryAddSingleton<TelegramPrivateSlashProcessor>` in `AddTelegramSlashReads` only)
+- [TelegramPrivateSlashProcessorTests.cs](../../../server/tests/BrewBotApp.Infrastructure.Tests/Telegram/TelegramPrivateSlashProcessorTests.cs) (new: offline unit tests)
+- [TelegramSlashScopeDatabaseTests.cs](../../../server/tests/BrewBotApp.Postgres.IntegrationTests/Commands/TelegramSlashScopeDatabaseTests.cs) (modified: added 3 processor PG tests reusing `BuildSlashProvider` and existing harnesses)
+- [2026-12-30-phase3-telegram-process-antigravity.md](2026-12-30-phase3-telegram-process-antigravity.md) (new)
+
+No host, schema, external service, model, delivery, business mutation, `Processed` flag, sensitive logging, shared harness, or git commit changes were made.
+
+## Implemented Behavior
+- Internal `TelegramPrivateSlashProcessor(IServiceScopeFactory, TelegramSlashExecutor)` registered only via opt-in `AddTelegramSlashReads`, alongside `TryAddScoped<ITelegramConversationAppendRepository, TelegramConversationAppendRepository>()`.
+- `TryProcessAsync(string botKey, Guid inboxId, TimeSpan leaseDuration, BrewDayReadTarget? target, bool inventoryGroupEnabled, CancellationToken = default) -> Task<BrewDaySlashRouteResult?>` accepts only trusted worker parameters, validates `botKey` (`TelegramInboxLockedRow.ValidateBotKey`), non-empty `inboxId`, and `leaseDuration.Ticks >= TelegramInboxLockedRow.PostgresMicrosecondTicks` before creating any scope, checks cancellation between every step, and propagates exceptions directly.
+- Executes sequential `await using` fresh async scopes fully disposed before the next step: (1) `ITelegramInboxClaimRepository.TryClaimAsync` verifying non-null fence matching `inboxId`, non-empty `LeaseToken`, `ConcurrencyVersion >= 1`, UTC `LeaseUntil`; (2) `ITelegramInboxBindRepository.TryBindAsync` verifying `TelegramInboxBoundVerification.IsValidReceipt`, matching `InboxId`/`LeaseToken`, refreshed `ConcurrencyVersion > claimFence.ConcurrencyVersion`, and matching microsecond-truncated UTC `LeaseUntil`; (3) `ITelegramConversationAppendRepository.TryAppendPrivateAsync` with refreshed `bindReceipt`, allowing only non-empty `MessageId`/`ConversationId` with `Inserted` or `SameInbox` (`DuplicateUpdate`, unknown dispositions, or `null` return `null` with no dispatch); (4) `TelegramSlashExecutor.TryExecuteAsync` with the refreshed receipt and unchanged trusted args (preserving executor re-reads and actor isolation). Never returns binding/lease state.
+
+## Behavioral RED Evidence (Stub Returning `null`)
+- Offline RED (`scripts/run-task-gates.ps1 -Phase baseline -OutDir .artifacts/p3process/red2 -FocusedProject infra -FocusedFilter 'FullyQualifiedName~TelegramPrivateSlashProcessor' -SkipFull`): `diff-check` (`0.25s`), `diff-check-staged` (`0.21s`), `git-status` (`0.22s`), `build` (`22.78s`, `0` warnings / `0` errors) exit `0`; `focused`: `Failed`, `1/7` passed (DI/reflection test), `6` failed behaviorally, `0` skipped, `4.08s`, exit `1` ([focused.trx](../../../.artifacts/p3process/red2/trx-focused/focused.trx), [summary.json](../../../.artifacts/p3process/red2/summary.json)).
+- Owned PG RED (`FullyQualifiedName~TelegramSlashScope`, `--no-build --no-restore`, `BREWBOT_TEST_ENV_FILE` set to repo `.env`, redacted, run `077b4c8ffaf44330adad9e3e8ba087d7`): `Failed`, `1/4` passed (pre-existing test), `3` failed behaviorally on stub, `0` skipped, `13.639s`, exit `1` ([telegram-slash-scope-red.trx](../../../.artifacts/p3processpg/red-077b4c8ffaf44330adad9e3e8ba087d7/trx/telegram-slash-scope-red.trx), [test.exit.txt](../../../.artifacts/p3processpg/red-077b4c8ffaf44330adad9e3e8ba087d7/test.exit.txt)); cleanup exit `0` (`0.162s`, `HasFailures: false`, `Findings: []`, [cleanup-report.json](../../../.artifacts/p3processpg/red-077b4c8ffaf44330adad9e3e8ba087d7/cleanup-report.json)).
+
+## Final Verification Evidence (`tests_final=true`, No Edits After Final Build)
+- **CPU / Concurrency**: `16` logical CPUs; `Release` solution build (`-m`, `0` warnings / `0` errors); `RunConfiguration.MaxCpuCount=0 xUnit.MaxParallelThreads=0`; concurrent `Application.Tests` + `Infrastructure.Tests` wall `67.87s`.
+- **Offline final gate** (`scripts/run-task-gates.ps1 -Phase final -OutDir .artifacts/p3process/final -FocusedProject infra -FocusedFilter 'FullyQualifiedName~Telegram'`): `diff-check` (`0.25s`), `diff-check-staged` (`0.21s`), `git-status` (`0.22s`), `build` (`41.28s`, `0` warnings / `0` errors) exit `0`; `all_passed=True`, `tests_final_candidate=True` ([summary.json](../../../.artifacts/p3process/final/summary.json)).
+  - `focused` (`Infrastructure.Tests`, `FullyQualifiedName~Telegram`): `Completed`, `376/376` passed, `0` failed, `0` skipped, `10.4s`, exit `0` ([focused.trx](../../../.artifacts/p3process/final/trx-focused/focused.trx)).
+  - `app` (`BrewBotApp.Application.Tests`): `Completed`, `1961/1961` passed, `0` failed, `0` skipped, `6.36s`, exit `0` ([app.trx](../../../.artifacts/p3process/final/trx-app/app.trx)).
+  - `infra` (`BrewBotApp.Infrastructure.Tests`): `Completed`, `4167/4167` passed, `0` failed, `0` skipped, `67.88s`, exit `0` ([infra.trx](../../../.artifacts/p3process/final/trx-infra/infra.trx)).
+- **Owned PG final gate** (no rebuild, `--no-build --no-restore`, `BREWBOT_TEST_ENV_FILE` set to repo `.env`, redacted, run `1169220af01f4a238fca8c4e86cf5cf3`, total `27.161s`):
+  - `dotnet test server/tests/BrewBotApp.Postgres.IntegrationTests/BrewBotApp.Postgres.IntegrationTests.csproj --filter 'FullyQualifiedName~TelegramSlashScope|FullyQualifiedName~TelegramConversationPrivate' --framework net10.0 -c Release --no-build --no-restore` -> `Completed`, `11/11` passed, `0` failed, `0` skipped, `26.906s`, exit `0` ([telegram-process-final.trx](../../../.artifacts/p3processpg/final-1169220af01f4a238fca8c4e86cf5cf3/trx/telegram-process-final.trx), [test.exit.txt](../../../.artifacts/p3processpg/final-1169220af01f4a238fca8c4e86cf5cf3/test.exit.txt), [test.elapsed.txt](../../../.artifacts/p3processpg/final-1169220af01f4a238fca8c4e86cf5cf3/test.elapsed.txt)).
+  - `BrewBotApp.TestSupport.dll cleanup --report ...` (in `finally`, exact run only, no global pool cleanup) -> exit `0` (`0.228s`, `HasFailures: false`, `Findings: []`, [cleanup-report.json](../../../.artifacts/p3processpg/final-1169220af01f4a238fca8c4e86cf5cf3/cleanup-report.json), [cleanup.exit.txt](../../../.artifacts/p3processpg/final-1169220af01f4a238fca8c4e86cf5cf3/cleanup.exit.txt), [cleanup.elapsed.txt](../../../.artifacts/p3processpg/final-1169220af01f4a238fca8c4e86cf5cf3/cleanup.elapsed.txt)).
+  - Ownership dir `.artifacts/owned-test-databases/` has `0` leftover run-owned markers (only pre-existing `resource-gates/`).
+
+## Prior Attempts, Limitations & Confirmation
+- Prior offline RED `.artifacts/p3process/red` failed to compile (`CS0051` visibility on internal enum parameter in xUnit `[Theory]`, fixed by passing `string dispositionName` in [TelegramPrivateSlashProcessorTests.cs](../../../server/tests/BrewBotApp.Infrastructure.Tests/Telegram/TelegramPrivateSlashProcessorTests.cs)); retained for traceability.
+- Prior PG RED `.artifacts/p3processpg/red-08aa3f451cfb48d0b4a5e964211fac36` terminated early on PowerShell 5.1 stderr `NativeCommandError` under `$ErrorActionPreference = 'Stop'` (no TRX/exit file); `finally` cleanup exited cleanly (`HasFailures: false`, `Findings: []`).
+- Note: private `User` text is staged even when not a slash command; slash results are internal previews only, never delivered, and inbox rows remain `Claimed` (no `Processed` flag).
+- Skipped/unselected gates per plan: unfiltered `Postgres.IntegrationTests`, `RoundTrip.IntegrationTests`, `Get.IntegrationTests`, `BrewingCalculations.Tests`, persistent GET DB, live Telegram, and pre-commit code-style formatting (`scripts/check-code-style.ps1`).
+- No source/test/build-input edits occurred after the final offline and PG gates. All task writes and commands stopped prior to publishing `RESULT`.

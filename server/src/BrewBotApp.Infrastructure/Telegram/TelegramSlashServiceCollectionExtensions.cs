@@ -40,6 +40,10 @@ internal static class TelegramSlashServiceCollectionExtensions
         services.TryAddScoped<ITelegramInboxClaimRepository, TelegramInboxClaimRepository>();
         services.TryAddScoped<ITelegramInboxBindRepository, TelegramInboxBindRepository>();
         services.TryAddScoped<ITelegramInboxBoundReader, TelegramInboxBoundReader>();
+        services.TryAddScoped<
+            ITelegramConversationAppendRepository,
+            TelegramConversationAppendRepository
+        >();
         services.TryAddScoped<ITelegramIdentityResolver, TelegramIdentityReadRepository>();
         services.TryAddScoped<IBrewDayReadHandler, BrewDayReadHandler>();
         services.TryAddScoped<IBrewDaySlashRouter>(sp =>
@@ -56,6 +60,7 @@ internal static class TelegramSlashServiceCollectionExtensions
         });
         services.TryAddScoped<ITelegramSlashDispatcher, TelegramSlashDispatcher>();
         services.TryAddSingleton<TelegramSlashExecutor>();
+        services.TryAddSingleton<TelegramPrivateSlashProcessor>();
         return services;
     }
 }
