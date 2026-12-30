@@ -574,6 +574,256 @@ public sealed class TelegramSlashScopeDatabaseTests(OwnedPersistenceFixture fixt
         Assert.Equal(3L, afterDenied.ConcurrencyVersion);
     }
 
+    [Fact]
+    public async Task Receive_synthetic_update_quarantines_without_metadata_ignores_changed_replay_then_processor_executes_status()
+    {
+        var botKey = TelegramInboxTestHarness.UniqueBotKey("update-rx");
+        var sender = await TelegramInboxTestHarness.SeedSenderAsync(
+            this.fixture,
+            TelegramInboxTestHarness.NextSenderId(),
+            TelegramSlashScopeDatabaseTests.baseTime
+        );
+        var updateId = TelegramInboxTestHarness.NextUpdateId();
+        var otherUserId = TelegramInboxTestHarness.NextSenderId();
+        const long originalMessageId = 700_001L;
+        var clock = new AdjustableTimeProvider(TelegramSlashScopeDatabaseTests.baseTime);
+        var dispatchedCorrelations = new ConcurrentBag<Guid>();
+        var modelResolved = false;
+
+        await using var provider = this.BuildSlashProvider(
+            clock,
+            services =>
+            {
+                services.AddScoped<IInventoryTextTurnModel>(_ =>
+                {
+                    modelResolved = true;
+                    throw new InvalidOperationException("DI model must never be resolved.");
+                });
+                services.Replace(
+                    ServiceDescriptor.Scoped<ITelegramSlashDispatcher>(
+                        sp => new RecordingSlashDispatcher(
+                            new TelegramSlashDispatcher(
+                                sp.GetRequiredService<ITelegramIdentityResolver>(),
+                                sp.GetRequiredService<IApplicationActorContext>(),
+                                sp.GetRequiredService<IBrewDaySlashRouter>()
+                            ),
+                            dispatchedCorrelations
+                        )
+                    )
+                );
+            }
+        );
+
+        var originalUpdate = System.Text.Encoding.UTF8.GetBytes(
+            $$"""
+            {
+              "update_id": {{updateId}},
+              "message": {
+                "message_id": {{originalMessageId}},
+                "date": 1735578000,
+                "from": {
+                  "id": {{sender.TelegramUserId}},
+                  "is_bot": false,
+                  "first_name": "SecretNameSentinel",
+                  "last_name": "SecretLastSentinel",
+                  "username": "secret_user_sentinel",
+                  "language_code": "ru"
+                },
+                "chat": {
+                  "id": {{sender.TelegramUserId}},
+                  "type": "private",
+                  "first_name": "SecretChatSentinel",
+                  "username": "secret_chat_user_sentinel"
+                },
+                "text": "/status",
+                "entities": [{"offset": 0, "length": 7, "type": "bot_command"}],
+                "reply_to_message": {
+                  "message_id": 10,
+                  "from": {"id": {{otherUserId}}, "is_bot": true},
+                  "chat": {"id": {{otherUserId}}, "type": "private"},
+                  "text": "nested_reply_sentinel"
+                }
+              }
+            }
+            """
+        );
+
+        var updateReceiver = provider.GetRequiredService<TelegramPrivateTextUpdateReceiver>();
+        clock.Set(TelegramSlashScopeDatabaseTests.baseTime.AddSeconds(1));
+        var received = await updateReceiver.TryReceiveAsync(botKey, originalUpdate);
+
+        Assert.NotNull(received);
+        Assert.True(received.Inserted);
+        Assert.NotEqual(Guid.Empty, received.InboxId);
+        Assert.Empty(dispatchedCorrelations);
+        Assert.False(modelResolved);
+        Assert.Empty(
+            await TelegramConversationPrivateTestSupport.LoadConversationsByUserAsync(
+                this.fixture,
+                sender.UserId!.Value
+            )
+        );
+        Assert.Empty(
+            await TelegramConversationPrivateTestSupport.LoadMessagesByBotAsync(
+                this.fixture,
+                botKey
+            )
+        );
+
+        var quarantined = await TelegramInboxTestHarness.ReloadInboxAsNoTrackingAsync(
+            this.fixture,
+            received.InboxId
+        );
+        Assert.Equal(botKey, quarantined.BotKey);
+        Assert.Equal(updateId, quarantined.UpdateId);
+        Assert.Equal(sender.TelegramUserId, quarantined.TelegramUserId);
+        Assert.Equal(sender.TelegramUserId, quarantined.ChatId);
+        Assert.Equal(TelegramInboxLeaseTransitions.ReceivedStatus, quarantined.Status);
+        Assert.Null(quarantined.VerifiedUserId);
+        Assert.Null(quarantined.LeaseOwner);
+        Assert.Null(quarantined.LeaseUntil);
+        Assert.Equal(0, quarantined.Attempts);
+        Assert.Null(quarantined.ErrorCode);
+        Assert.Equal(1L, quarantined.ConcurrencyVersion);
+        Assert.NotNull(quarantined.RawUpdate);
+        var rawProps = quarantined.RawUpdate!.RootElement.EnumerateObject().ToArray();
+        Assert.Equal(2, rawProps.Length);
+        Assert.Equal(
+            originalMessageId,
+            quarantined.RawUpdate.RootElement.GetProperty("message_id").GetInt64()
+        );
+        Assert.Equal("/status", quarantined.RawUpdate.RootElement.GetProperty("text").GetString());
+        var rawText = quarantined.RawUpdate.RootElement.GetRawText();
+        Assert.DoesNotContain("SecretNameSentinel", rawText, StringComparison.Ordinal);
+        Assert.DoesNotContain("SecretLastSentinel", rawText, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret_user_sentinel", rawText, StringComparison.Ordinal);
+        Assert.DoesNotContain("SecretChatSentinel", rawText, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret_chat_user_sentinel", rawText, StringComparison.Ordinal);
+        Assert.DoesNotContain("nested_reply_sentinel", rawText, StringComparison.Ordinal);
+        Assert.DoesNotContain("first_name", rawText, StringComparison.Ordinal);
+        Assert.DoesNotContain("username", rawText, StringComparison.Ordinal);
+        Assert.DoesNotContain("entities", rawText, StringComparison.Ordinal);
+        Assert.DoesNotContain("date", rawText, StringComparison.Ordinal);
+        Assert.DoesNotContain("reply_to_message", rawText, StringComparison.Ordinal);
+
+        // Replay same update_id with changed payload/sender must not overwrite or dispatch.
+        var changedReplayUpdate = System.Text.Encoding.UTF8.GetBytes(
+            $$"""
+            {
+              "update_id": {{updateId}},
+              "message": {
+                "message_id": 700999,
+                "from": {"id": {{otherUserId}}, "is_bot": false, "first_name": "Attacker"},
+                "chat": {"id": {{otherUserId}}, "type": "private"},
+                "text": "/status overwritten"
+              }
+            }
+            """
+        );
+        clock.Set(TelegramSlashScopeDatabaseTests.baseTime.AddSeconds(2));
+        var replayed = await updateReceiver.TryReceiveAsync(botKey, changedReplayUpdate);
+
+        Assert.NotNull(replayed);
+        Assert.False(replayed.Inserted);
+        Assert.Equal(received.InboxId, replayed.InboxId);
+        Assert.Empty(dispatchedCorrelations);
+        Assert.False(modelResolved);
+
+        var afterReplay = await TelegramInboxTestHarness.ReloadInboxAsNoTrackingAsync(
+            this.fixture,
+            received.InboxId
+        );
+        Assert.Equal(sender.TelegramUserId, afterReplay.TelegramUserId);
+        Assert.Equal(sender.TelegramUserId, afterReplay.ChatId);
+        Assert.Equal(TelegramInboxLeaseTransitions.ReceivedStatus, afterReplay.Status);
+        Assert.Equal(0, afterReplay.Attempts);
+        Assert.Equal(1L, afterReplay.ConcurrencyVersion);
+        Assert.NotNull(afterReplay.RawUpdate);
+        Assert.Equal(2, afterReplay.RawUpdate!.RootElement.EnumerateObject().Count());
+        Assert.Equal(
+            originalMessageId,
+            afterReplay.RawUpdate.RootElement.GetProperty("message_id").GetInt64()
+        );
+        Assert.Equal("/status", afterReplay.RawUpdate.RootElement.GetProperty("text").GetString());
+
+        // Separately invoke existing processor to run /status from quarantined row.
+        clock.Set(TelegramSlashScopeDatabaseTests.baseTime.AddSeconds(5));
+        var processed = await provider
+            .GetRequiredService<TelegramPrivateSlashProcessor>()
+            .TryProcessAsync(
+                botKey,
+                received.InboxId,
+                TimeSpan.FromMinutes(2),
+                target: null,
+                inventoryGroupEnabled: true
+            );
+
+        Assert.NotNull(processed);
+        Assert.Equal(BrewDaySlashRouteOutcome.BrewDayRead, processed.Outcome);
+        Assert.Equal(received.InboxId, processed.CorrelationId);
+        Assert.Equal(
+            BrewDayReadOutcome.SessionSelectionRequired,
+            processed.BrewDayReadResult?.Outcome
+        );
+        Assert.Equal(received.InboxId, Assert.Single(dispatchedCorrelations));
+        Assert.False(modelResolved);
+
+        var storedMessage = Assert.Single(
+            await TelegramConversationPrivateTestSupport.LoadMessagesByBotAsync(
+                this.fixture,
+                botKey
+            )
+        );
+        Assert.Equal(received.InboxId, storedMessage.InboxId);
+        Assert.Equal(originalMessageId, storedMessage.TelegramMessageId);
+        Assert.Equal("/status", storedMessage.Text);
+
+        var afterProcess = await TelegramInboxTestHarness.ReloadInboxAsNoTrackingAsync(
+            this.fixture,
+            received.InboxId
+        );
+        Assert.Equal(TelegramInboxLeaseTransitions.ClaimedStatus, afterProcess.Status);
+        Assert.Equal(sender.UserId.Value, afterProcess.VerifiedUserId);
+        Assert.Equal(1, afterProcess.Attempts);
+        Assert.Equal(3L, afterProcess.ConcurrencyVersion);
+    }
+
+    [Fact]
+    public async Task Receive_unsupported_update_returns_null_and_inserts_no_inbox_rows()
+    {
+        var botKey = TelegramInboxTestHarness.UniqueBotKey("update-invalid");
+        var senderId = TelegramInboxTestHarness.NextSenderId();
+        var updateId = TelegramInboxTestHarness.NextUpdateId();
+        var clock = new AdjustableTimeProvider(TelegramSlashScopeDatabaseTests.baseTime);
+
+        await using var provider = this.BuildSlashProvider(clock);
+        var updateReceiver = provider.GetRequiredService<TelegramPrivateTextUpdateReceiver>();
+
+        var unsupportedGroup = System.Text.Encoding.UTF8.GetBytes(
+            $$"""
+            {
+              "update_id": {{updateId}},
+              "message": {
+                "message_id": 800001,
+                "from": {"id": {{senderId}}, "is_bot": false},
+                "chat": {"id": {{senderId}}, "type": "group"},
+                "text": "/status"
+              }
+            }
+            """
+        );
+        var receipt = await updateReceiver.TryReceiveAsync(botKey, unsupportedGroup);
+        Assert.Null(receipt);
+
+        await using var db = this.fixture.CreateRuntimeContext();
+        var rows =
+            await db.Set<BrewBotApp.Infrastructure.Persistence.Models.Communication.TelegramInboxRow>()
+                .AsNoTracking()
+                .Where(row => row.BotKey == botKey)
+                .ToListAsync();
+        Assert.Empty(rows);
+    }
+
     private ServiceProvider BuildSlashProvider(
         TimeProvider clock,
         Action<IServiceCollection>? configure = null

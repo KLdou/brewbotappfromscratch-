@@ -61,6 +61,7 @@ internal static class TelegramSlashServiceCollectionExtensions
         services.TryAddScoped<ITelegramSlashDispatcher, TelegramSlashDispatcher>();
         services.TryAddSingleton<TelegramSlashExecutor>();
         services.TryAddSingleton<TelegramPrivateSlashProcessor>();
+        services.TryAddSingleton<TelegramPrivateTextUpdateReceiver>();
         return services;
     }
 }
