@@ -27,3 +27,5 @@ Rows below concern only the specified finding and corresponding proposed change,
 | S2-137.05 | Covered in 1cb2ac7 | Isolate stale step from stale session and verify unchanged backing values | Same focused run. |
 | S2-140.02 | Fixed in 1cb2ac7 | Exact D-format lineage assertions and after-only N/B negative controls | Same focused run. |
 | S2-140.04 | Covered in 1cb2ac7 | Verify all baseline revision records before rollback | Same focused run. |
+| S2-104.01 | Covered in a61b888 | Canonical pending WaterSalts fixture isolates max vs max-1 arithmetic | [30 focused passed](2026-12-30-phase3-reminder-boundaries-antigravity.md); reviewed errembounds outputs removed. |
+| S2-106.02 | Covered in a61b888 | Competing worker denied one microsecond before persisted expiry, succeeds at expiry | Same focused run. |
