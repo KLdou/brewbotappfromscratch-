@@ -36,3 +36,18 @@ Report tests_final, RED, TRX, limitations, cleanup; relative links. No commits; 
 writes and commands before RESULT. Resume scripted wait.
 Prior a22b3c3: 491 focused, 1961 Application, 4284 Infrastructure, 6 PG passed; p3update
 gates removed, exact PG cleanup confirmed and evidence retained.
+
+## Correction 1
+
+Two display issues in reviewed formatter. Add behavioral RED for each before fixing:
+- Current partial stock and timer headers claim "показано: X–Y" from full input page
+  even when length cap drops some or ALL rows. Preserve page range and total, but label
+  it as the source page (e.g. "страница: X–Y из N") rather than claiming all shown, or
+  give accurate rendered counts. Exercise nonzero offset + huge first stock row, and
+  partial timers truncated by 4096. Preserve truncation marker and bounded whole rows.
+- BrewSessionProgressReadRepository clamps RemainingSeconds to zero after deadline.
+  Actual overdue case must say "просрочено", not "просрочено (осталось 0 с)".
+  Prefer overdue flag over conflicting nonnegative remaining time. Keep non-overdue
+  zero distinguishable. Exercise actual clamped case and control.
+Same scope, gates and STOP rules; fresh .artifacts/p3replyc1/red and final. New report
+docs/superpowers/reports/2026-12-30-phase3-telegram-replies-c1-antigravity.md.
