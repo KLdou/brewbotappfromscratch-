@@ -919,7 +919,7 @@ public sealed class BrewRecipeAndBatchCalculator : IBrewRecipeAndBatchCalculator
             requireAboveWater: false,
             DiagnosticCodes.MissingBoilGravity,
             requiresBoilGravity
-                ? "Boil wort gravity (BoilGravitySg or BoilGravityBrix) is required for Tinseth IBU calculation and is never defaulted silently."
+                ? $"Boil wort gravity (BoilGravitySg or BoilGravityBrix) is required for {request.IbuMethod} IBU calculation and is never defaulted silently."
                 : string.Empty,
             requiresBoilGravity
                 ? "What is the average wort gravity during the boil (in SG or °Brix)?"

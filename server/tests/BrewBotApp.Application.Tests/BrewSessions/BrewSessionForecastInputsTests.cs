@@ -3978,6 +3978,7 @@ public sealed class BrewSessionForecastInputsTests
                     CreateSource([invalidWp], yeastAttenuation: 76m) with
                     {
                         TargetVolumeMl = null,
+                        TargetVolumeBasis = null,
                     }
                 ),
                 spyAlone

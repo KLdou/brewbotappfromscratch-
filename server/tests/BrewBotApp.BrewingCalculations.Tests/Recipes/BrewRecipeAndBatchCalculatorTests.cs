@@ -1807,7 +1807,14 @@ public sealed class BrewRecipeAndBatchCalculatorTests
                 mixed.MissingInputs,
                 m => m.Code == DiagnosticCodes.MissingHopAlphaAcid && m.TargetId == "hop-b"
             );
-            Assert.Contains(mixed.MissingInputs, m => m.Code == DiagnosticCodes.MissingBoilGravity);
+            CalculationDiagnostic missingBoilGravity = Assert.Single(
+                mixed.MissingInputs,
+                m => m.Code == DiagnosticCodes.MissingBoilGravity
+            );
+            Assert.Equal(
+                $"Boil wort gravity (BoilGravitySg or BoilGravityBrix) is required for {ibuMethod} IBU calculation and is never defaulted silently.",
+                missingBoilGravity.Message
+            );
 
             CalculationDiagnostic warn = Assert.Single(
                 mixed.Warnings,
