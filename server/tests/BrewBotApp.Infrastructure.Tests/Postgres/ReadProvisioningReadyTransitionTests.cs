@@ -510,6 +510,81 @@ public sealed class ReadProvisioningReadyTransitionTests : IDisposable
         );
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cleanup_throw_on_confirmed_non_Ready_preserves_primary_and_cleanup_errors_with_neutral_output(
+        bool faultedTask
+    )
+    {
+        var aclEntry = this.SeedAclConfiguredEntry();
+        const string primarySentinel = "PRIMARY_SENTINEL_ERROR_MARKER";
+        const string cleanupSentinel = "CLEANUP_SENTINEL_ERROR_MARKER";
+        var primaryError = new IOException($"Simulated marker failure: {primarySentinel}.");
+        var cleanupError = new InvalidOperationException(
+            $"Simulated cleanup failure: {cleanupSentinel}."
+        );
+        var cleanupCalls = 0;
+        var saveCalls = 0;
+
+        var ex = await Assert.ThrowsAsync<ReadProvisioningCleanupException>(() =>
+            ReadProvisioningReadyTransition.CommitReadyAndPublishAsync(
+                this.registryDirectory,
+                aclEntry,
+                onReadyBeforePublish: _ => throw primaryError,
+                publishSettingsAsync: () => Task.CompletedTask,
+                cleanup: () =>
+                {
+                    cleanupCalls++;
+                    if (faultedTask)
+                    {
+                        return Task.FromException<ReadCleanupOutcome>(cleanupError);
+                    }
+
+                    throw cleanupError;
+                },
+                saveEntry: (dir, entry) =>
+                {
+                    saveCalls++;
+                    ReadDatabaseRegistry.SaveEntry(dir, entry);
+                }
+            )
+        );
+
+        Assert.Equal(1, cleanupCalls);
+        Assert.Equal(0, saveCalls);
+        Assert.IsAssignableFrom<AggregateException>(ex);
+        Assert.Equal(2, ex.InnerExceptions.Count);
+        Assert.Same(primaryError, ex.InnerExceptions[0]);
+        Assert.Same(cleanupError, ex.InnerExceptions[1]);
+
+        Assert.Equal(
+            "Provisioning failed and ownership-verified cleanup threw an exception; failing closed without Failed rewrite.",
+            ex.Message
+        );
+        Assert.DoesNotContain(primarySentinel, ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(cleanupSentinel, ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(this.registryDirectory, ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(nonce, ex.Message, StringComparison.Ordinal);
+
+        var rendered = ex.ToString();
+        Assert.Contains(
+            nameof(ReadProvisioningCleanupException),
+            rendered,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(ex.Message, rendered, StringComparison.Ordinal);
+        Assert.DoesNotContain(primarySentinel, rendered, StringComparison.Ordinal);
+        Assert.DoesNotContain(cleanupSentinel, rendered, StringComparison.Ordinal);
+        Assert.DoesNotContain(this.registryDirectory, rendered, StringComparison.Ordinal);
+        Assert.DoesNotContain(nonce, rendered, StringComparison.Ordinal);
+
+        var durable = ReadDatabaseRegistry.FindEntry(this.registryDirectory, generation);
+        Assert.NotNull(durable);
+        Assert.Equal("AclConfigured", durable!.Stage);
+        Assert.Null(durable.CleanedUpAtUtc);
+    }
+
     private ReadDatabaseRegistryEntry SeedAclConfiguredEntry()
     {
         var entry = new ReadDatabaseRegistryEntry(

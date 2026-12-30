@@ -156,10 +156,18 @@ internal static class ReadProvisioningReadyTransition
             );
         }
 
-        var cleanupOutcome = await ReadCleanupCoordinator.HandleProvisioningFailureAsync(
-            durableEntry,
-            cleanup
-        );
+        ReadCleanupOutcome cleanupOutcome;
+        try
+        {
+            cleanupOutcome = await ReadCleanupCoordinator.HandleProvisioningFailureAsync(
+                durableEntry,
+                cleanup
+            );
+        }
+        catch (Exception cleanupError)
+        {
+            throw new ReadProvisioningCleanupException(provisioningError, cleanupError);
+        }
         if (!cleanupOutcome.Completed)
         {
             throw new AggregateException(
