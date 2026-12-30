@@ -49,3 +49,14 @@ scripts/run-task-gates.ps1 -OutDir .artifacts/p3brewreads/red -Phase baseline
 -SkipFull -FocusedProject app -FocusedFilter 'FullyQualifiedName~BrewDayReadTests'
 then same focus with -Phase final -OutDir .artifacts/p3brewreads/final without
 -SkipFull. Provide tests_final evidence per verification.md; leave logs for review.
+
+## Correction 1
+
+First RED was a throwing scaffold, not behavioral evidence. Add real failing
+assertions on the current code BEFORE editing production. Reject impossible query
+responses as InvalidQueryResponse with no payload: completed > total; a reminder
+page larger than its limit; nonempty rows past total (use overflow-safe arithmetic);
+and no rows when offset < total (HasMore would never advance). Keep valid empty
+offset >= total, virtual items, and valid partial pages. Verify actual query projection
+in ReminderReadProjection. Keep scope; same gates under p3brewreadsc1, separate
+report; do not change first evidence. No other work.
