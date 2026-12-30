@@ -143,16 +143,29 @@ internal static class ManifestGenerationCommand
                 ReadFixtureProfiles.SessionAnalysisId,
                 StringComparison.Ordinal
             )
-            || string.Equals(
+        )
+        {
+            File.WriteAllText(
+                effectiveTargetPath,
+                manifest.ToCrlfJson(),
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)
+            );
+        }
+        else if (
+            string.Equals(
                 profile.Id,
                 ReadFixtureProfiles.EquipmentResourcesId,
                 StringComparison.Ordinal
             )
         )
         {
+            var lfJson = manifest
+                .ToJson()
+                .Replace("\r\n", "\n", StringComparison.Ordinal)
+                .Replace("\r", "\n", StringComparison.Ordinal);
             File.WriteAllText(
                 effectiveTargetPath,
-                manifest.ToCrlfJson(),
+                lfJson,
                 new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)
             );
         }

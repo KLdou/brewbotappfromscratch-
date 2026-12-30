@@ -152,6 +152,19 @@ public sealed class EquipmentResourcesReadFixtureProfileTests
             ]);
             Assert.Equal(0, ok.ExitCode);
             Assert.True(File.Exists(validTarget));
+
+            var generatedBytes = File.ReadAllBytes(validTarget);
+            var trackedBytes = File.ReadAllBytes(TrackedFixturePath());
+            Assert.False(
+                generatedBytes.Length >= 3
+                    && generatedBytes[0] == 0xEF
+                    && generatedBytes[1] == 0xBB
+                    && generatedBytes[2] == 0xBF
+            );
+            Assert.DoesNotContain((byte)'\r', generatedBytes);
+            Assert.Contains((byte)'\n', generatedBytes);
+            Assert.Equal(trackedBytes, generatedBytes);
+
             var parsed = ReadDatabaseManifest.FromJson(File.ReadAllText(validTarget));
             var expected = ReadFixtureProfiles.GenerateExpectedManifest(profileId);
             Assert.True(parsed.Matches(expected, out var reason), reason);
@@ -230,5 +243,33 @@ public sealed class EquipmentResourcesReadFixtureProfileTests
         await Assert.ThrowsAsync<OperationCanceledException>(() =>
             profile.ComputeLiveTableManifestsAsync(null!, cts.Token)
         );
+    }
+
+    private static string TrackedFixturePath() =>
+        Path.Combine(
+            FindRepositoryRoot(),
+            "server",
+            "tests",
+            "BrewBotApp.TestSupport",
+            "Fixtures",
+            "Reads",
+            manifestName
+        );
+
+    private static string FindRepositoryRoot()
+    {
+        for (
+            var directory = new DirectoryInfo(AppContext.BaseDirectory);
+            directory is not null;
+            directory = directory.Parent
+        )
+        {
+            if (File.Exists(Path.Combine(directory.FullName, "server", "BrewBotApp.slnx")))
+            {
+                return directory.FullName;
+            }
+        }
+
+        throw new InvalidOperationException("Repository root is unavailable.");
     }
 }
