@@ -50,6 +50,7 @@
    - `ChoiceRequired` — у упаковок отличаются свойства, пересчёт изменил требуемую массу (`EffectiveRequiredAmount != RequiredAmount`) или пересчёт невозможен из-за неизвестного свойства упаковки.
    - `InsufficientPhysicalStock` — есть годные упаковки, но физического запаса недостаточно для всех вариантов.
    - `NoUsableStock` — нет ни одной непросроченной упаковки с ненулевым остатком.
+   - **Форма хмеля (`Hop.Form`):** распознанные алиасы (через общий парсер `Pellet`/`Plug`/`WholeLeaf`) считаются эквивалентными в `Differences` и при сравнении упаковок одного `Canonical` (`HasDifferingSameCanonicalProperties` / `AutoSelected`); исходные строки `Form` сохраняются. Различные формы (включая `Plug` vs `Pellet`), неизвестные/пустые значения и не-хмель сравниваются как раньше.
 4. **Альтернативные `Canonical` (`Substitutes`):** ранжируются по уровню родства `HierarchyDescendant` (0) -> `HierarchySibling` (1) -> `HierarchyParent` (2) -> `SharedTags` (3), далее по числу общих тегов, полному свободному покрытию, свободному остатку, имени и ID.
 
 ### Ошибки (`QueryError`)

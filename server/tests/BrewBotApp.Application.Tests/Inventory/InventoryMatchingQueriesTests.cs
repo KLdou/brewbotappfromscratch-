@@ -984,7 +984,8 @@ public sealed class InventoryMatchingQueriesTests
         DateOnly? openedOn = null,
         decimal? alphaAcid = null,
         decimal? extractPercent = null,
-        string? extractBasis = null
+        string? extractBasis = null,
+        string? form = null
     ) =>
         new(
             new InventoryPackageDetails(
@@ -1021,7 +1022,10 @@ public sealed class InventoryMatchingQueriesTests
                 null,
                 null,
                 new DateTimeOffset(2026, 10, 1, 0, 0, 0, TimeSpan.Zero)
-            ),
+            ) with
+            {
+                Form = form,
+            },
             canonicalId,
             canonicalName,
             kind
@@ -1110,6 +1114,159 @@ public sealed class InventoryMatchingQueriesTests
             wholeLeafCandidate.Adjustment.AdjustedAmount,
             wholeConeCandidate.Adjustment.AdjustedAmount
         );
+    }
+
+    private static async Task<(
+        InventoryPackageMatchResult Value,
+        Guid[] PackageIds
+    )> MatchByFormsAsync(
+        string kind,
+        decimal requiredAmount,
+        string? referenceForm,
+        params string?[] packageForms
+    )
+    {
+        var name = kind == "Hop" ? "Magnum" : "Pilsner";
+        decimal? aa = kind == "Hop" ? 10.0m : null;
+        var amount = kind == "Hop" ? 100m : 1000m;
+        var ids = packageForms.Select(_ => Guid.NewGuid()).ToArray();
+        var repo = new MatchingRepositoryFake
+        {
+            TargetCanonical = new InventoryMatchingCanonicalInfo(targetId, null, kind, name, true),
+            SameCanonicalPackages = packageForms
+                .Select(
+                    (form, i) =>
+                        CreatePkg(
+                            ids[i],
+                            targetId,
+                            kind,
+                            name,
+                            amount,
+                            "g",
+                            "Sealed",
+                            alphaAcid: aa,
+                            form: form
+                        )
+                )
+                .ToArray(),
+        };
+        var result = await CreateSut(repo, ownerA)
+            .MatchPackagesAsync(
+                new InventoryPackageMatchQuery(
+                    targetId,
+                    requiredAmount,
+                    "g",
+                    AsOfDate: defaultDate,
+                    IncludeSubstitutes: false,
+                    ReferenceProperties: new InventoryMatchReferenceProperties(
+                        AlphaAcidPercent: aa,
+                        Form: referenceForm
+                    )
+                )
+            );
+        Assert.True(result.IsSuccess, $"Unexpected error: {result.Error}");
+        return (result.Value!, ids);
+    }
+
+    [Theory]
+    [InlineData("WholeLeaf", "WholeCone", null)]
+    [InlineData("WholeLeaf", "WholeLeaf", " WholeCone ")]
+    [InlineData("Pellet", "Pellets", " pellets ")]
+    [InlineData("Plug", "Plugs", " plugs ")]
+    [InlineData("WholeLeaf", "Whole", "Whole Leaf")]
+    [InlineData("WholeCone", "Cone", "Cones")]
+    [InlineData("Leaf", "WholeLeaf", "WholeCone")]
+    public async Task MatchPackagesAsync_HopForm_alias_families_match_without_difference_or_choice(
+        string refForm,
+        string pkg1Form,
+        string? pkg2Form
+    )
+    {
+        var forms = pkg2Form is null ? new[] { pkg1Form } : [pkg1Form, pkg2Form];
+        var (value, ids) = await MatchByFormsAsync("Hop", 20m, refForm, forms);
+
+        Assert.False(value.HasDifferingSameCanonicalProperties);
+        Assert.Equal(InventoryMatchSelectionOutcome.AutoSelected, value.SelectionOutcome);
+        if (forms.Length == 1)
+        {
+            Assert.Equal(ids[0], value.RecommendedPackageId);
+        }
+
+        for (var i = 0; i < forms.Length; i++)
+        {
+            var c = value.SameCanonicalPackages.Single(x => x.Package.Package.Id == ids[i]);
+            Assert.Empty(c.Differences);
+            Assert.Equal(InventorySubstitutionAdjustmentStatus.Calculated, c.Adjustment.Status);
+            Assert.Equal(20m, c.Adjustment.AdjustedAmount);
+            Assert.Equal(20m, c.EffectiveRequiredAmount);
+            Assert.Equal(forms[i], c.Package.Form);
+        }
+    }
+
+    [Fact]
+    public async Task MatchPackagesAsync_HopForm_distinct_Plug_and_Pellet_remain_distinct_even_when_amounts_round_alike()
+    {
+        var (value, ids) = await MatchByFormsAsync("Hop", 0.05m, "Plugs", "Plug", "Pellets");
+
+        Assert.True(value.HasDifferingSameCanonicalProperties);
+        Assert.Equal(InventoryMatchSelectionOutcome.ChoiceRequired, value.SelectionOutcome);
+
+        var plug = value.SameCanonicalPackages.Single(x => x.Package.Package.Id == ids[0]);
+        var pellet = value.SameCanonicalPackages.Single(x => x.Package.Package.Id == ids[1]);
+        Assert.Equal(InventorySubstitutionAdjustmentStatus.Calculated, plug.Adjustment.Status);
+        Assert.Equal(InventorySubstitutionAdjustmentStatus.Calculated, pellet.Adjustment.Status);
+        Assert.Equal(0.05m, plug.EffectiveRequiredAmount);
+        Assert.Equal(0.05m, pellet.EffectiveRequiredAmount);
+        Assert.Empty(plug.Differences);
+
+        var diff = Assert.Single(pellet.Differences);
+        Assert.Equal(nameof(InventoryMatchReferenceProperties.Form), diff.PropertyName);
+        Assert.Equal("Plugs", diff.ReferenceValue);
+        Assert.Equal("Pellets", diff.CandidateValue);
+        Assert.False(diff.IsUnknownOnReference);
+        Assert.False(diff.IsUnknownOnCandidate);
+    }
+
+    [Theory]
+    [InlineData("Hop", "Cryo", "Cryo", true, "Pellet")]
+    [InlineData("Hop", "Cryo", "cryo", false, null)]
+    [InlineData("Hop", null, null, true, "WholeCone")]
+    [InlineData("Hop", "WholeLeaf", "WholeCone", true, null)]
+    [InlineData("Malt", "WholeLeaf", "WholeLeaf", true, "WholeCone")]
+    public async Task MatchPackagesAsync_HopForm_unknown_missing_and_non_hop_controls_preserve_existing_semantics(
+        string kind,
+        string? refForm,
+        string? matchPkgForm,
+        bool hasDiffPkg,
+        string? diffPkgForm
+    )
+    {
+        var forms = hasDiffPkg ? new[] { matchPkgForm, diffPkgForm } : [matchPkgForm];
+        var requiredAmount = kind == "Hop" ? 20m : 500m;
+        var (value, ids) = await MatchByFormsAsync(kind, requiredAmount, refForm, forms);
+
+        Assert.Equal(hasDiffPkg, value.HasDifferingSameCanonicalProperties);
+        Assert.Equal(
+            hasDiffPkg
+                ? InventoryMatchSelectionOutcome.ChoiceRequired
+                : InventoryMatchSelectionOutcome.AutoSelected,
+            value.SelectionOutcome
+        );
+        Assert.Empty(
+            value.SameCanonicalPackages.Single(x => x.Package.Package.Id == ids[0]).Differences
+        );
+
+        if (hasDiffPkg)
+        {
+            var diff = Assert.Single(
+                value.SameCanonicalPackages.Single(x => x.Package.Package.Id == ids[1]).Differences
+            );
+            Assert.Equal(nameof(InventoryMatchReferenceProperties.Form), diff.PropertyName);
+            Assert.Equal(refForm, diff.ReferenceValue);
+            Assert.Equal(diffPkgForm, diff.CandidateValue);
+            Assert.Equal(refForm is null, diff.IsUnknownOnReference);
+            Assert.Equal(diffPkgForm is null, diff.IsUnknownOnCandidate);
+        }
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider

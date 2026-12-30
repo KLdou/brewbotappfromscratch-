@@ -104,7 +104,7 @@ internal static class InventoryPackageMatchEvaluator
             )
             .ToList();
 
-        var hasDifferingProperties = HaveDifferingPhysicalProperties(orderedUsable);
+        var hasDifferingProperties = HaveDifferingPhysicalProperties(orderedUsable, target.Kind);
         var warnings = new List<string>();
         if (expiredCandidates.Count > 0)
         {
@@ -375,7 +375,7 @@ internal static class InventoryPackageMatchEvaluator
 
         var coversPhysically = summary.CurrentAmount >= effectiveRequired;
         var wouldAffectOtherReservations = effectiveRequired > availableWithoutImpact;
-        var differences = ComputeDifferences(details, referenceProperties);
+        var differences = ComputeDifferences(details, canonicalKind, referenceProperties);
 
         return new InventoryPackageMatchCandidate(
             details,
@@ -701,6 +701,7 @@ internal static class InventoryPackageMatchEvaluator
 
     private static IReadOnlyList<InventoryPropertyDifference> ComputeDifferences(
         InventoryPackageDetails candidate,
+        string canonicalKind,
         InventoryMatchReferenceProperties? referenceProperties
     )
     {
@@ -717,12 +718,7 @@ internal static class InventoryPackageMatchEvaluator
             referenceProperties.AlphaAcidPercent,
             candidate.Package.AlphaAcidPercent
         );
-        CompareString(
-            diffs,
-            nameof(InventoryMatchReferenceProperties.Form),
-            referenceProperties.Form,
-            candidate.Form
-        );
+        CompareForm(diffs, canonicalKind, referenceProperties.Form, candidate.Form);
         CompareDecimal(
             diffs,
             nameof(InventoryMatchReferenceProperties.ExtractPercent),
@@ -803,6 +799,26 @@ internal static class InventoryPackageMatchEvaluator
         );
     }
 
+    private static void CompareForm(
+        List<InventoryPropertyDifference> diffs,
+        string canonicalKind,
+        string? refValue,
+        string? candValue
+    )
+    {
+        if (
+            string.Equals(canonicalKind, "Hop", StringComparison.Ordinal)
+            && ParseHopForm(refValue) is HopForm refHopForm
+            && ParseHopForm(candValue) is HopForm candHopForm
+            && refHopForm == candHopForm
+        )
+        {
+            return;
+        }
+
+        CompareString(diffs, nameof(InventoryMatchReferenceProperties.Form), refValue, candValue);
+    }
+
     private static void CompareString(
         List<InventoryPropertyDifference> diffs,
         string name,
@@ -869,7 +885,8 @@ internal static class InventoryPackageMatchEvaluator
     }
 
     private static bool HaveDifferingPhysicalProperties(
-        IReadOnlyList<InventoryMatchingPackageRecord> records
+        IReadOnlyList<InventoryMatchingPackageRecord> records,
+        string canonicalKind
     )
     {
         if (records.Count <= 1)
@@ -877,10 +894,10 @@ internal static class InventoryPackageMatchEvaluator
             return false;
         }
 
-        var first = CreatePropertySignature(records[0].Details);
+        var first = CreatePropertySignature(records[0].Details, canonicalKind);
         for (var i = 1; i < records.Count; i++)
         {
-            if (!first.Equals(CreatePropertySignature(records[i].Details)))
+            if (!first.Equals(CreatePropertySignature(records[i].Details, canonicalKind)))
             {
                 return true;
             }
@@ -889,11 +906,14 @@ internal static class InventoryPackageMatchEvaluator
         return false;
     }
 
-    private static PackagePropertySignature CreatePropertySignature(InventoryPackageDetails d) =>
+    private static PackagePropertySignature CreatePropertySignature(
+        InventoryPackageDetails d,
+        string canonicalKind
+    ) =>
         new(
             d.ManufacturerName,
             d.CountryOfOrigin,
-            d.Form,
+            NormalizeFormForSignature(canonicalKind, d.Form),
             d.CropYear,
             d.Package.AlphaAcidPercent,
             d.ColorEbc,
@@ -905,6 +925,12 @@ internal static class InventoryPackageMatchEvaluator
             d.DensityGPerMl,
             d.GrainState
         );
+
+    private static string? NormalizeFormForSignature(string canonicalKind, string? rawForm) =>
+        string.Equals(canonicalKind, "Hop", StringComparison.Ordinal)
+        && ParseHopForm(rawForm) is HopForm parsed
+            ? parsed.ToString()
+            : rawForm;
 
     private static IOrderedEnumerable<InventoryMatchingPackageRecord> OrderUsablePackages(
         IEnumerable<InventoryMatchingPackageRecord> packages

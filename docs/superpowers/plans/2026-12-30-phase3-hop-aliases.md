@@ -25,3 +25,15 @@ controls. Document selection behavior in card. Run scripts/run-task-gates.ps1 -P
 Report RED, final tests_final evidence, limitations and cleanup. Offline only; Codex owns
 inventory.matching GET after handoff. No commits. Stop all writes and commands before RESULT;
 continue file wait.
+
+## Correction 1 — keep the fix small
+
+Reviewed red2 (7 failing) and final (40 passing). Behavior is on target but 584 test
+lines and duplicated difference construction are excessive for this local fix.
+Use a shared small fixture helper and theory rows rather than repeating query setup;
+aim for roughly 120–170 added test lines without dropping control cases. For production,
+skip CompareString only when both parse to the same known Hop form; otherwise reuse it.
+Use one compact normalized key for the signature (parsed name or unchanged raw value,
+only for Hop). Keep the parser and original strings intact. Shorten the card.
+Reuse verified red2 as frozen RED; no stub or revert. Same final gates in
+.artifacts/eraliasc1/final. Report in docs/superpowers/reports/2026-12-30-phase3-hop-aliases-c1-antigravity.md.
