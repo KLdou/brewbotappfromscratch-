@@ -14,6 +14,7 @@ using BrewBotApp.Application.Canonical;
 using BrewBotApp.Application.Canonical.Queries;
 using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Common.Validation;
+using BrewBotApp.Application.Communication.Tools.Inventory;
 using BrewBotApp.Application.Equipment;
 using BrewBotApp.Application.Equipment.Commands;
 using BrewBotApp.Application.Equipment.Queries;
@@ -72,6 +73,7 @@ public static class DependencyInjection
         services.AddScoped<IInventoryWasteCommands, InventoryWasteCommands>();
         services.AddScoped<IInventoryPackageCommands, InventoryPackageCommands>();
         services.AddScoped<IInventoryMappingCommands, InventoryMappingCommands>();
+        services.AddScoped<IInventoryToolAdapter, InventoryToolAdapter>();
         services.AddScoped<ICanonicalIngredientQueries, CanonicalIngredientQueries>();
         services.AddScoped<ICanonicalIngredientCatalogQueries, CanonicalIngredientCatalogQueries>();
         services.AddScoped<IBeerStyleQueries, BeerStyleQueries>();
