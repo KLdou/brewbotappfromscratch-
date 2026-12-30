@@ -5,7 +5,12 @@ Antigravity scope server/tests/BrewBotApp.Infrastructure.Tests/Repositories/
 BrewSessionUsageAutoRecalculationTests.cs, BrewSessionUsageCorrectionEventTests.cs,
 new BrewSessionUsage*Proof*.cs partials if needed, report
 docs/superpowers/reports/2026-12-30-usage-proof-antigravity.md.
-Review observations only in ExternalReview/brewbot-review-{644185116d86,b388efc030cb}.md.
+Source observations are local, ignored files, not part of a clean clone. Match each
+`ExternalReview/brewbot-review-{644185116d86,b388efc030cb}.md` by filename and SHA-256
+in the [register](../../development/external-reviews.csv); see [priorities](../../development/phase2-review-priorities.csv)
+83.1–83.3 and 103.1–103.2 respectively. If absent or mismatched, record the limitation:
+the checks below can be run from Git, but do not claim coverage of an unverified source.
+Do not commit the originals.
 No production change, no database access. Verify current code, keep test helpers focused.
 
 - 103.1: behavioral RED before changing fake. Snapshot baseline including existing
@@ -33,7 +38,9 @@ docs/superpowers/reports/2026-12-30-usage-proof-c1-antigravity.md. Keep all prio
 Restore lost checks: both paths assert the original single recorded event kind,
 record operation ID and null metadata after recording. Preserve it through prior
 correction in rollback baseline. For committed Correct, Swap, Void assert exact
-counts 2/3/4 and all preceding immutable events preserved. Check swapSpy and voidSpy
+counts 2/3/4 and preservation of the preceding events' compared fields: ID, owner,
+operation, kind, step, usage and metadata. EventSnap does not compare session ID,
+occurrence time, description, measurement ID or creation time. Check swapSpy and voidSpy
 tentative event equals committed event, as for Correct. No other changes.
 Test-only assertions: style, Release solution build -m and focused
 FullyQualifiedName~BrewSessionUsageAutoRecalculationTests only using final gates
