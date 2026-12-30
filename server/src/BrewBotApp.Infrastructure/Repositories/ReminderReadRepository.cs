@@ -112,6 +112,11 @@ public sealed class ReminderReadRepository : ISessionReminderReadRepository
             );
         }
 
+        if (!this.dbContext.ChangeTracker.AutoDetectChangesEnabled)
+        {
+            this.dbContext.ChangeTracker.DetectChanges();
+        }
+
         if (this.dbContext.ChangeTracker.HasChanges())
         {
             throw new InvalidOperationException(

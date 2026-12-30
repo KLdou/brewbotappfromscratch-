@@ -119,6 +119,53 @@ public sealed class ReminderReadRepositoryTests
     }
 
     [Fact]
+    public async Task GetSessionRemindersAsync_rejects_scalar_edit_when_auto_detect_changes_is_disabled()
+    {
+        var options = new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql("Host=localhost;Database=brewbot_test;Username=u;Password=p")
+            .Options;
+        await using var context = new BrewBotDbContext(options);
+        var uow = new InMemoryReadUnitOfWork();
+        var snapshotTracker = new SnapshotTracker();
+        var sut = new ReminderReadRepository(
+            uow,
+            context,
+            new FixedTimeProvider(baseNow),
+            snapshotTracker.BeginAsync
+        );
+
+        var settings = new UserSettingsRow
+        {
+            Id = Guid.Parse("66666666-6666-4666-8666-666666666666"),
+            UserId = ownerId,
+            TimeZone = "UTC",
+            Language = "en",
+            UnitSystem = "Metric",
+            DensityUnit = "SG",
+            RemindersEnabled = true,
+            RepeatSeconds = 300,
+            CreatedAt = baseNow,
+            UpdatedAt = baseNow,
+            ConcurrencyVersion = 1,
+        };
+        context.Set<UserSettingsRow>().Attach(settings);
+        Assert.Equal(EntityState.Unchanged, context.Entry(settings).State);
+
+        context.ChangeTracker.AutoDetectChangesEnabled = false;
+        settings.RepeatSeconds = 600;
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            sut.GetSessionRemindersAsync(ownerId, new SessionRemindersQuery(sessionId))
+        );
+
+        Assert.Contains("pending unsaved changes", ex.Message, StringComparison.Ordinal);
+        Assert.Equal(0, snapshotTracker.BeginCount);
+        Assert.Equal(0, snapshotTracker.DisposeCount);
+        Assert.False(context.ChangeTracker.AutoDetectChangesEnabled);
+        Assert.Equal(0, uow.SaveChangesCalls);
+    }
+
+    [Fact]
     public async Task GetSessionRemindersAsync_hides_unknown_foreign_and_archived_and_returns_empty_for_terminal_or_disabled()
     {
         var options = new DbContextOptionsBuilder<BrewBotDbContext>()
