@@ -532,9 +532,10 @@ public static class BrewSessionActualForecastCalculator
             diagnostics.Add("MashExtractionRequiresKettleLossForFermenterVolume");
         }
 
-        var summaryVolumeMl = hasUnknownExtractContribution
-            ? normalizedTargetIntoFermenterMl
-            : predictedIntoFermenterMl ?? normalizedTargetIntoFermenterMl;
+        var summaryVolumeMl =
+            hasUnknownExtractContribution ? normalizedTargetIntoFermenterMl
+            : predictedIntoFermenterMl is > 0m ? predictedIntoFermenterMl
+            : normalizedTargetIntoFermenterMl;
         decimal? predictedFgSg = null;
         decimal? predictedFgBrix = null;
         decimal? predictedAbv = null;
@@ -693,9 +694,64 @@ public static class BrewSessionActualForecastCalculator
                             predictedAbv = GetKnownMetric(fa.AbvPercent);
                         }
                     }
-                    else if (hasRelevantHops)
+                    else
                     {
-                        isBitternessIncomplete = true;
+                        var colorResult = recipeCalculator.CalculateColor(
+                            new ColorRequest(summaryVolumeMl.Value, fermentables)
+                        );
+                        AppendAssumptions(
+                            colorResult.Assumptions,
+                            assumptions,
+                            avoidDuplicates: true
+                        );
+                        AppendDiagnosticCodes(colorResult.Errors, diagnostics);
+                        AppendDiagnosticCodes(colorResult.MissingInputs, diagnostics);
+                        AppendDiagnosticCodes(colorResult.Warnings, diagnostics);
+
+                        if (colorResult.Data is { } colorData)
+                        {
+                            summaryColorEvaluated = true;
+                            CollectUsageIds(
+                                colorData.ExcludedFermentableIds,
+                                actualUsageIds,
+                                summaryColorExcludedIds
+                            );
+                            predictedColor = GetKnownMetric(colorData.Ebc);
+                        }
+
+                        if (hops.Count > 0)
+                        {
+                            var bitternessResult = recipeCalculator.CalculateBitterness(
+                                new BitternessRequest(
+                                    BatchVolumeMl: summaryVolumeMl.Value,
+                                    HopAdditions: hops,
+                                    BoilGravitySg: resolvedInputs.BoilGravitySg,
+                                    BoilGravityBrix: resolvedInputs.BoilGravityBrix,
+                                    IbuMethod: ibuMethodEnum
+                                )
+                            );
+                            AppendAssumptions(
+                                bitternessResult.Assumptions,
+                                assumptions,
+                                avoidDuplicates: true
+                            );
+                            AppendDiagnosticCodes(bitternessResult.Errors, diagnostics);
+                            AppendDiagnosticCodes(bitternessResult.MissingInputs, diagnostics);
+                            AppendDiagnosticCodes(bitternessResult.Warnings, diagnostics);
+
+                            predictedIbu = ApplyBitternessResult(
+                                bitternessResult.Data,
+                                actualUsageIds,
+                                excludedIds,
+                                excludedIdSet,
+                                hasRelevantHops,
+                                ref isBitternessIncomplete
+                            );
+                        }
+                        else if (hasRelevantHops)
+                        {
+                            isBitternessIncomplete = true;
+                        }
                     }
                 }
                 else if (hops.Count > 0)
@@ -1372,7 +1428,8 @@ public static class BrewSessionActualForecastCalculator
     private static void AppendAssumptions(
         IReadOnlyList<CalculationAssumption> sourceAssumptions,
         List<BrewSessionForecastAssumption> target,
-        string? skipParameterName = null
+        string? skipParameterName = null,
+        bool avoidDuplicates = false
     )
     {
         foreach (var assumption in sourceAssumptions)
@@ -1389,14 +1446,18 @@ public static class BrewSessionActualForecastCalculator
                 continue;
             }
 
-            target.Add(
-                new BrewSessionForecastAssumption(
-                    assumption.ParameterName,
-                    assumption.ValueDescription,
-                    assumption.Source.ToString(),
-                    assumption.Basis
-                )
+            var mapped = new BrewSessionForecastAssumption(
+                assumption.ParameterName,
+                assumption.ValueDescription,
+                assumption.Source.ToString(),
+                assumption.Basis
             );
+            if (avoidDuplicates && target.Contains(mapped))
+            {
+                continue;
+            }
+
+            target.Add(mapped);
         }
     }
 

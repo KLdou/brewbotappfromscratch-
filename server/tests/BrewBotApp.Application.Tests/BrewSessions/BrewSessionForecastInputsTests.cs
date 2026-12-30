@@ -1690,6 +1690,502 @@ public sealed class BrewSessionForecastInputsTests
     }
 
     [Fact]
+    public async Task Forecast_preserves_independent_ibu_and_color_when_modeled_partial_og_fails()
+    {
+        var malt = CreateMaltUsage(4500m);
+        var hop = CreateHopUsage();
+        var missingDensitySyrup = new BrewSessionForecastUsageInput(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            "Liquid Malt Extract",
+            Guid.NewGuid(),
+            Amount: 500m,
+            Unit: "ml",
+            IngredientKind: "Adjunct",
+            Form: "Syrup",
+            AlphaAcidPercent: null,
+            ColorEbc: 8m,
+            ExtractPercent: 80m,
+            ExtractBasis: "AsIs",
+            MoisturePercent: null,
+            DensityGPerMl: null,
+            ReferenceExtractPercent: null,
+            ReferenceExtractBasis: null,
+            ReferenceColorEbc: null,
+            PlanStage: "Boil",
+            PlannedDurationSeconds: 900,
+            PlannedRelativeOffsetSeconds: null,
+            PlannedWhirlpoolTemperatureC: null,
+            PlannedTotalBoilDurationSeconds: 3600
+        );
+
+        var realCalc = new BrewRecipeAndBatchCalculator();
+        var hopInput = new HopAdditionInput(
+            hop.UsageId.ToString("D"),
+            hop.OriginalName,
+            hop.Amount,
+            hop.AlphaAcidPercent,
+            TimeSpan.FromSeconds(hop.PlannedDurationSeconds!.Value),
+            HopForm.Pellet
+        );
+        var maltInput = new FermentableInput(
+            malt.UsageId.ToString("D"),
+            malt.OriginalName,
+            malt.Amount,
+            malt.ExtractPercent,
+            ExtractBasis.DryBasis,
+            malt.MoisturePercent,
+            malt.ColorEbc,
+            AffectedByMashEfficiency: true
+        );
+        var expectedIbu = realCalc
+            .CalculateBitterness(
+                new BitternessRequest(
+                    BatchVolumeMl: 3750m,
+                    HopAdditions: [hopInput],
+                    BoilGravitySg: 1.050m,
+                    IbuMethod: IbuMethod.Tinseth
+                )
+            )
+            .Data!.TotalIbu.Value;
+        var expectedEbc = realCalc
+            .CalculateColor(new ColorRequest(BatchVolumeMl: 3750m, Fermentables: [maltInput]))
+            .Data!.Ebc.Value;
+
+        // 1. Modeled partial OG fails at 3750 ml, but independent IBU and EBC still match standalone oracles.
+        var spy = new BrewSessionForecastCalculatorSpy();
+        var primaryRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource(
+                        [malt, hop, missingDensitySyrup],
+                        yeastAttenuation: 76m,
+                        targetVolumeMl: 3750m,
+                        targetVolumeBasis: "IntoFermenter"
+                    )
+                ),
+                spy
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.050m)
+            );
+        Assert.True(primaryRes.IsSuccess);
+        var primary = primaryRes.Value!;
+        Assert.Equal(expectedIbu, primary.PredictedIbu);
+        Assert.False(primary.IsBitternessIncomplete);
+        Assert.Equal(expectedEbc, primary.PredictedColorEbc);
+        Assert.Contains(DiagnosticCodes.FormulaRangeExceeded, primary.Diagnostics);
+        Assert.Contains(
+            $"MissingFermentableMass:{missingDensitySyrup.UsageId}",
+            primary.Diagnostics
+        );
+        Assert.Single(primary.ExcludedUsageIds, id => id == missingDensitySyrup.UsageId);
+        Assert.Null(primary.PredictedFgSg);
+        Assert.Null(primary.PredictedFgBrix);
+        Assert.Null(primary.PredictedAbvPercent);
+        var nonEfficiencyAssumptions = primary
+            .Assumptions.Where(a => a.Key != "EfficiencyPercent")
+            .ToArray();
+        Assert.Equal(nonEfficiencyAssumptions.Distinct().Count(), nonEfficiencyAssumptions.Length);
+        Assert.NotNull(spy.LastSummaryRequest);
+        Assert.Equal(3750m, spy.LastSummaryRequest.TargetVolumeMl);
+        Assert.NotNull(spy.LastBitternessRequest);
+        Assert.Equal(3750m, spy.LastBitternessRequest.BatchVolumeMl);
+        Assert.NotNull(spy.LastColorRequest);
+        Assert.Equal(3750m, spy.LastColorRequest.BatchVolumeMl);
+
+        // 2. Missing gravity independently: no fabricated IBU (and incomplete extract never derives gravity), EBC still preserved.
+        var missingGravSpy = new BrewSessionForecastCalculatorSpy();
+        var missingGravRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource(
+                        [malt, hop, missingDensitySyrup],
+                        yeastAttenuation: 76m,
+                        targetVolumeMl: 3750m,
+                        targetVolumeBasis: "IntoFermenter"
+                    )
+                ),
+                missingGravSpy
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, PreBoilVolumeMl: 25000m)
+            );
+        Assert.True(missingGravRes.IsSuccess);
+        var missingGrav = missingGravRes.Value!;
+        Assert.Null(missingGrav.PredictedIbu);
+        Assert.True(missingGrav.IsBitternessIncomplete);
+        Assert.Equal(expectedEbc, missingGrav.PredictedColorEbc);
+        Assert.Contains(DiagnosticCodes.FormulaRangeExceeded, missingGrav.Diagnostics);
+        Assert.Contains(
+            $"MissingFermentableMass:{missingDensitySyrup.UsageId}",
+            missingGrav.Diagnostics
+        );
+        Assert.Contains(DiagnosticCodes.MissingBoilGravity, missingGrav.Diagnostics);
+        Assert.Contains(missingDensitySyrup.UsageId, missingGrav.ExcludedUsageIds);
+        Assert.Contains(hop.UsageId, missingGrav.ExcludedUsageIds);
+        Assert.Null(missingGrav.PredictedFgSg);
+        Assert.Null(missingGrav.PredictedFgBrix);
+        Assert.Null(missingGrav.PredictedAbvPercent);
+        Assert.NotNull(missingGravSpy.LastColorRequest);
+        Assert.Equal(3750m, missingGravSpy.LastColorRequest.BatchVolumeMl);
+
+        // 3. Missing color independently: no fabricated color, IBU still preserved.
+        var maltMissingColor = malt with
+        {
+            ColorEbc = null,
+            ReferenceColorEbc = null,
+        };
+        var missingColorSpy = new BrewSessionForecastCalculatorSpy();
+        var missingColorRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource(
+                        [maltMissingColor, hop, missingDensitySyrup],
+                        yeastAttenuation: 76m,
+                        targetVolumeMl: 3750m,
+                        targetVolumeBasis: "IntoFermenter"
+                    )
+                ),
+                missingColorSpy
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.050m)
+            );
+        Assert.True(missingColorRes.IsSuccess);
+        var missingColor = missingColorRes.Value!;
+        Assert.Null(missingColor.PredictedColorEbc);
+        Assert.Equal(expectedIbu, missingColor.PredictedIbu);
+        Assert.False(missingColor.IsBitternessIncomplete);
+        Assert.Contains(DiagnosticCodes.FormulaRangeExceeded, missingColor.Diagnostics);
+        Assert.Contains(
+            $"MissingFermentableMass:{missingDensitySyrup.UsageId}",
+            missingColor.Diagnostics
+        );
+        Assert.Contains(DiagnosticCodes.MissingFermentableColor, missingColor.Diagnostics);
+        Assert.Single(missingColor.ExcludedUsageIds, id => id == missingDensitySyrup.UsageId);
+        Assert.Null(missingColor.PredictedFgSg);
+        Assert.Null(missingColor.PredictedFgBrix);
+        Assert.Null(missingColor.PredictedAbvPercent);
+        Assert.NotNull(missingColorSpy.LastBitternessRequest);
+        Assert.Equal(3750m, missingColorSpy.LastBitternessRequest.BatchVolumeMl);
+
+        // 4. Used reference assumptions (color, extract, moisture) remain recorded with provenance.
+        var maltWithRef = malt with
+        {
+            ColorEbc = null,
+            ExtractPercent = null,
+            ExtractBasis = null,
+            MoisturePercent = null,
+            ReferenceColorEbc = 4m,
+            ReferenceExtractPercent = 80m,
+            ReferenceExtractBasis = "DryBasis",
+            ReferenceMoisturePercent = 4m,
+            ReferenceId = Guid.NewGuid(),
+            ReferenceRevisionNumber = 2,
+        };
+        var refSpy = new BrewSessionForecastCalculatorSpy();
+        var refRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource(
+                        [maltWithRef, hop, missingDensitySyrup],
+                        yeastAttenuation: 76m,
+                        targetVolumeMl: 3750m,
+                        targetVolumeBasis: "IntoFermenter"
+                    )
+                ),
+                refSpy
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.050m)
+            );
+        Assert.True(refRes.IsSuccess);
+        var refForecast = refRes.Value!;
+        Assert.Equal(expectedEbc, refForecast.PredictedColorEbc);
+        Assert.Equal(expectedIbu, refForecast.PredictedIbu);
+        Assert.False(refForecast.IsBitternessIncomplete);
+        Assert.Single(
+            refForecast.Assumptions,
+            a => a.Key == $"Color:{maltWithRef.UsageId}" && a.Source == "CanonicalReference"
+        );
+        Assert.Single(
+            refForecast.Assumptions,
+            a => a.Key == $"Extract:{maltWithRef.UsageId}" && a.Source == "CanonicalReference"
+        );
+        Assert.Single(
+            refForecast.Assumptions,
+            a => a.Key == $"Moisture:{maltWithRef.UsageId}" && a.Source == "CanonicalReference"
+        );
+        var refNonEfficiencyAssumptions = refForecast
+            .Assumptions.Where(a => a.Key != "EfficiencyPercent")
+            .ToArray();
+        Assert.Equal(
+            refNonEfficiencyAssumptions.Distinct().Count(),
+            refNonEfficiencyAssumptions.Length
+        );
+    }
+
+    [Fact]
+    public async Task Forecast_zero_extract_flavoring_and_hot_hop_uses_target_volume_for_ibu_and_keeps_zero_prediction_distinct()
+    {
+        var hop = CreateHopUsage();
+        var flavoringNoDensity = new BrewSessionForecastUsageInput(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            "Botanical Flavoring",
+            Guid.NewGuid(),
+            Amount: 500m,
+            Unit: "ml",
+            IngredientKind: "Adjunct",
+            Form: "Liquid",
+            AlphaAcidPercent: null,
+            ColorEbc: null,
+            ExtractPercent: 0m,
+            ExtractBasis: "AsIs",
+            MoisturePercent: null,
+            DensityGPerMl: null,
+            ReferenceExtractPercent: null,
+            ReferenceExtractBasis: null,
+            ReferenceColorEbc: null,
+            PlanStage: "Boil",
+            PlannedDurationSeconds: 900,
+            PlannedRelativeOffsetSeconds: null,
+            PlannedWhirlpoolTemperatureC: null,
+            PlannedTotalBoilDurationSeconds: 3600
+        );
+        var flavoringWithDensity = flavoringNoDensity with { DensityGPerMl = 1.2m };
+        var query = new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.050m);
+
+        // 1. With 1.2 g/ml density: PredictedIntoFermenterMl is 0 ml, but bitterness uses 20000 ml fallback -> 24.74 IBU complete.
+        var spyWithDensity = new BrewSessionForecastCalculatorSpy();
+        var withDensityRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource(
+                        [flavoringWithDensity, hop],
+                        yeastAttenuation: 76m,
+                        targetVolumeMl: 20000m,
+                        targetVolumeBasis: "IntoFermenter"
+                    )
+                ),
+                spyWithDensity
+            )
+            .ForecastActualCompositionAsync(query);
+        Assert.True(withDensityRes.IsSuccess);
+        var withDensity = withDensityRes.Value!;
+        Assert.Equal(0m, withDensity.PredictedIntoFermenterMl);
+        Assert.Equal(24.74m, withDensity.PredictedIbu);
+        Assert.False(withDensity.IsBitternessIncomplete);
+        Assert.Empty(withDensity.ExcludedUsageIds);
+        Assert.DoesNotContain("SummaryVolumeUnavailable", withDensity.Diagnostics);
+        Assert.NotNull(spyWithDensity.LastSummaryRequest);
+        Assert.Equal(20000m, spyWithDensity.LastSummaryRequest.TargetVolumeMl);
+        Assert.NotNull(spyWithDensity.LastBitternessRequest);
+        Assert.Equal(20000m, spyWithDensity.LastBitternessRequest.BatchVolumeMl);
+
+        // 2. With absent density: flavoring is excluded for missing mass, bitterness uses 20000 ml -> 24.74 IBU complete.
+        var spyNoDensity = new BrewSessionForecastCalculatorSpy();
+        var noDensityRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource(
+                        [flavoringNoDensity, hop],
+                        yeastAttenuation: 76m,
+                        targetVolumeMl: 20000m,
+                        targetVolumeBasis: "IntoFermenter"
+                    )
+                ),
+                spyNoDensity
+            )
+            .ForecastActualCompositionAsync(query);
+        Assert.True(noDensityRes.IsSuccess);
+        var noDensity = noDensityRes.Value!;
+        Assert.Null(noDensity.PredictedIntoFermenterMl);
+        Assert.Equal(24.74m, noDensity.PredictedIbu);
+        Assert.False(noDensity.IsBitternessIncomplete);
+        Assert.Single(noDensity.ExcludedUsageIds, id => id == flavoringNoDensity.UsageId);
+        Assert.NotNull(spyNoDensity.LastBitternessRequest);
+        Assert.Equal(20000m, spyNoDensity.LastBitternessRequest.BatchVolumeMl);
+
+        // 3. Positive predicted volume precedence: with malt added, positive PredictedIntoFermenterMl takes precedence over 20000 ml target.
+        var malt = CreateMaltUsage(4500m);
+        var spyPositive = new BrewSessionForecastCalculatorSpy();
+        var positiveRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource(
+                        [malt, flavoringWithDensity, hop],
+                        yeastAttenuation: 76m,
+                        targetVolumeMl: 20000m,
+                        targetVolumeBasis: "IntoFermenter"
+                    )
+                ),
+                spyPositive
+            )
+            .ForecastActualCompositionAsync(query);
+        Assert.True(positiveRes.IsSuccess);
+        var positive = positiveRes.Value!;
+        Assert.NotNull(positive.PredictedIntoFermenterMl);
+        Assert.True(positive.PredictedIntoFermenterMl > 20000m);
+        var realCalc = new BrewRecipeAndBatchCalculator();
+        var expectedPositiveIbu = realCalc
+            .CalculateBitterness(
+                new BitternessRequest(
+                    BatchVolumeMl: positive.PredictedIntoFermenterMl!.Value,
+                    HopAdditions:
+                    [
+                        new HopAdditionInput(
+                            hop.UsageId.ToString("D"),
+                            hop.OriginalName,
+                            hop.Amount,
+                            hop.AlphaAcidPercent,
+                            TimeSpan.FromSeconds(hop.PlannedDurationSeconds!.Value),
+                            HopForm.Pellet
+                        ),
+                    ],
+                    BoilGravitySg: 1.050m,
+                    IbuMethod: IbuMethod.Tinseth
+                )
+            )
+            .Data!.TotalIbu.Value;
+        Assert.Equal(expectedPositiveIbu, positive.PredictedIbu);
+        Assert.NotEqual(24.74m, positive.PredictedIbu);
+        Assert.False(positive.IsBitternessIncomplete);
+        Assert.NotNull(spyPositive.LastSummaryRequest);
+        Assert.Equal(
+            positive.PredictedIntoFermenterMl,
+            spyPositive.LastSummaryRequest.TargetVolumeMl
+        );
+    }
+
+    [Fact]
+    public async Task Forecast_failed_summary_without_eligible_hops_preserves_color_and_does_not_invent_zero_ibu()
+    {
+        var malt = CreateMaltUsage(4500m);
+        var missingDensitySyrup = new BrewSessionForecastUsageInput(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            "Liquid Malt Extract",
+            Guid.NewGuid(),
+            Amount: 500m,
+            Unit: "ml",
+            IngredientKind: "Adjunct",
+            Form: "Syrup",
+            AlphaAcidPercent: null,
+            ColorEbc: 8m,
+            ExtractPercent: 80m,
+            ExtractBasis: "AsIs",
+            MoisturePercent: null,
+            DensityGPerMl: null,
+            ReferenceExtractPercent: null,
+            ReferenceExtractBasis: null,
+            ReferenceColorEbc: null,
+            PlanStage: "Boil",
+            PlannedDurationSeconds: 900,
+            PlannedRelativeOffsetSeconds: null,
+            PlannedWhirlpoolTemperatureC: null,
+            PlannedTotalBoilDurationSeconds: 3600
+        );
+
+        var realCalc = new BrewRecipeAndBatchCalculator();
+        var maltInput = new FermentableInput(
+            malt.UsageId.ToString("D"),
+            malt.OriginalName,
+            malt.Amount,
+            malt.ExtractPercent,
+            ExtractBasis.DryBasis,
+            malt.MoisturePercent,
+            malt.ColorEbc,
+            AffectedByMashEfficiency: true
+        );
+        var expectedEbc = realCalc
+            .CalculateColor(new ColorRequest(BatchVolumeMl: 3750m, Fermentables: [maltInput]))
+            .Data!.Ebc.Value;
+
+        // 1. No hops at all when modeled partial OG fails at 3750 ml: preserve EBC, keep IBU null and not incomplete, never call bitterness.
+        var noHopSpy = new BrewSessionForecastCalculatorSpy();
+        var noHopRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource(
+                        [malt, missingDensitySyrup],
+                        yeastAttenuation: 76m,
+                        targetVolumeMl: 3750m,
+                        targetVolumeBasis: "IntoFermenter"
+                    )
+                ),
+                noHopSpy
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.050m)
+            );
+        Assert.True(noHopRes.IsSuccess);
+        var noHop = noHopRes.Value!;
+        Assert.Equal(expectedEbc, noHop.PredictedColorEbc);
+        Assert.Null(noHop.PredictedIbu);
+        Assert.False(noHop.IsBitternessIncomplete);
+        Assert.Contains(DiagnosticCodes.FormulaRangeExceeded, noHop.Diagnostics);
+        Assert.Contains($"MissingFermentableMass:{missingDensitySyrup.UsageId}", noHop.Diagnostics);
+        Assert.Single(noHop.ExcludedUsageIds, id => id == missingDensitySyrup.UsageId);
+        Assert.Null(noHop.PredictedFgSg);
+        Assert.Null(noHop.PredictedFgBrix);
+        Assert.Null(noHop.PredictedAbvPercent);
+        Assert.NotNull(noHopSpy.LastSummaryRequest);
+        Assert.Equal(3750m, noHopSpy.LastSummaryRequest.TargetVolumeMl);
+        Assert.NotNull(noHopSpy.LastColorRequest);
+        Assert.Equal(3750m, noHopSpy.LastColorRequest.BatchVolumeMl);
+        Assert.Equal(0, noHopSpy.BitternessCallCount);
+        Assert.Null(noHopSpy.LastBitternessRequest);
+
+        // 2. All relevant hops excluded when modeled partial OG fails: preserve EBC, keep IBU null, flag incomplete, never call bitterness.
+        var excludedHotHop = CreateHopUsage() with
+        {
+            PlannedDurationSeconds = null,
+            PlannedRelativeOffsetSeconds = null,
+            PlannedTotalBoilDurationSeconds = null,
+        };
+        var excludedHopSpy = new BrewSessionForecastCalculatorSpy();
+        var excludedHopRes = await CreateSut(
+                ownerId,
+                new SpyAnalysisReadRepo(
+                    CreateSource(
+                        [malt, missingDensitySyrup, excludedHotHop],
+                        yeastAttenuation: 76m,
+                        targetVolumeMl: 3750m,
+                        targetVolumeBasis: "IntoFermenter"
+                    )
+                ),
+                excludedHopSpy
+            )
+            .ForecastActualCompositionAsync(
+                new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.050m)
+            );
+        Assert.True(excludedHopRes.IsSuccess);
+        var excludedHop = excludedHopRes.Value!;
+        Assert.Equal(expectedEbc, excludedHop.PredictedColorEbc);
+        Assert.Null(excludedHop.PredictedIbu);
+        Assert.True(excludedHop.IsBitternessIncomplete);
+        Assert.Contains(DiagnosticCodes.FormulaRangeExceeded, excludedHop.Diagnostics);
+        Assert.Contains(
+            $"MissingFermentableMass:{missingDensitySyrup.UsageId}",
+            excludedHop.Diagnostics
+        );
+        Assert.Contains(missingDensitySyrup.UsageId, excludedHop.ExcludedUsageIds);
+        Assert.Contains(excludedHotHop.UsageId, excludedHop.ExcludedUsageIds);
+        Assert.Null(excludedHop.PredictedFgSg);
+        Assert.Null(excludedHop.PredictedFgBrix);
+        Assert.Null(excludedHop.PredictedAbvPercent);
+        Assert.NotNull(excludedHopSpy.LastColorRequest);
+        Assert.Equal(3750m, excludedHopSpy.LastColorRequest.BatchVolumeMl);
+        Assert.Equal(0, excludedHopSpy.BitternessCallCount);
+        Assert.Null(excludedHopSpy.LastBitternessRequest);
+    }
+
+    [Fact]
     public async Task Forecast_explicit_query_attenuation_vs_none_keeps_ibu_independent_while_toggling_fg_abv()
     {
         var malt = CreateMaltUsage(4500m);
@@ -3648,10 +4144,26 @@ public sealed class BrewSessionForecastInputsTests
         ) => throw new NotSupportedException();
 
         public CalculationResult<BitternessData> CalculateBitterness(BitternessRequest request) =>
-            throw new NotSupportedException();
+            new(
+                CalculationStatus.InvalidInput,
+                Data: null,
+                FormulasUsed: [],
+                Assumptions: [],
+                Errors: [],
+                MissingInputs: [],
+                Warnings: []
+            );
 
         public CalculationResult<ColorData> CalculateColor(ColorRequest request) =>
-            throw new NotSupportedException();
+            new(
+                CalculationStatus.InvalidInput,
+                Data: null,
+                FormulasUsed: [],
+                Assumptions: [],
+                Errors: [],
+                MissingInputs: [],
+                Warnings: []
+            );
 
         public CalculationResult<FermentationAndAlcoholData> CalculateFermentationAndAlcohol(
             FermentationAndAlcoholRequest request
@@ -3886,10 +4398,26 @@ public sealed class BrewSessionForecastInputsTests
         ) => throw new NotSupportedException();
 
         public CalculationResult<BitternessData> CalculateBitterness(BitternessRequest request) =>
-            throw new NotSupportedException();
+            new(
+                CalculationStatus.InvalidInput,
+                Data: null,
+                FormulasUsed: [],
+                Assumptions: [],
+                Errors: [],
+                MissingInputs: [],
+                Warnings: []
+            );
 
         public CalculationResult<ColorData> CalculateColor(ColorRequest request) =>
-            throw new NotSupportedException();
+            new(
+                CalculationStatus.InvalidInput,
+                Data: null,
+                FormulasUsed: [],
+                Assumptions: [],
+                Errors: [],
+                MissingInputs: [],
+                Warnings: []
+            );
 
         public CalculationResult<FermentationAndAlcoholData> CalculateFermentationAndAlcohol(
             FermentationAndAlcoholRequest request

@@ -15,9 +15,11 @@ internal sealed class BrewSessionForecastCalculatorSpy : IBrewRecipeAndBatchCalc
     private readonly List<BatchRecalculationRequest> batchRequests = [];
     private readonly List<RecipeSummaryRequest> summaryRequests = [];
     private readonly List<BitternessRequest> bitternessRequests = [];
+    private readonly List<ColorRequest> colorRequests = [];
     private readonly ReadOnlyCollection<BatchRecalculationRequest> batchRequestsView;
     private readonly ReadOnlyCollection<RecipeSummaryRequest> summaryRequestsView;
     private readonly ReadOnlyCollection<BitternessRequest> bitternessRequestsView;
+    private readonly ReadOnlyCollection<ColorRequest> colorRequestsView;
 
     public BrewSessionForecastCalculatorSpy(
         Func<RecipeSummaryRequest, int, CalculationResult<RecipeSummaryData>?>? summaryOverride =
@@ -28,15 +30,18 @@ internal sealed class BrewSessionForecastCalculatorSpy : IBrewRecipeAndBatchCalc
         this.batchRequestsView = this.batchRequests.AsReadOnly();
         this.summaryRequestsView = this.summaryRequests.AsReadOnly();
         this.bitternessRequestsView = this.bitternessRequests.AsReadOnly();
+        this.colorRequestsView = this.colorRequests.AsReadOnly();
     }
 
     public IReadOnlyList<BatchRecalculationRequest> BatchRequests => this.batchRequestsView;
     public IReadOnlyList<RecipeSummaryRequest> SummaryRequests => this.summaryRequestsView;
     public IReadOnlyList<BitternessRequest> BitternessRequests => this.bitternessRequestsView;
+    public IReadOnlyList<ColorRequest> ColorRequests => this.colorRequestsView;
 
     public int BatchCallCount => this.batchRequests.Count;
     public int SummaryCallCount => this.summaryRequests.Count;
     public int BitternessCallCount => this.bitternessRequests.Count;
+    public int ColorCallCount => this.colorRequests.Count;
 
     public BatchRecalculationRequest? LastBatchRequest =>
         this.batchRequests.Count > 0 ? this.batchRequests[^1] : null;
@@ -46,6 +51,9 @@ internal sealed class BrewSessionForecastCalculatorSpy : IBrewRecipeAndBatchCalc
 
     public BitternessRequest? LastBitternessRequest =>
         this.bitternessRequests.Count > 0 ? this.bitternessRequests[^1] : null;
+
+    public ColorRequest? LastColorRequest =>
+        this.colorRequests.Count > 0 ? this.colorRequests[^1] : null;
 
     public CalculationResult<OriginalGravityData> CalculateOriginalGravity(
         OriginalGravityRequest request
@@ -65,8 +73,11 @@ internal sealed class BrewSessionForecastCalculatorSpy : IBrewRecipeAndBatchCalc
         return this.inner.CalculateBitterness(request);
     }
 
-    public CalculationResult<ColorData> CalculateColor(ColorRequest request) =>
-        this.inner.CalculateColor(request);
+    public CalculationResult<ColorData> CalculateColor(ColorRequest request)
+    {
+        this.colorRequests.Add(request);
+        return this.inner.CalculateColor(request);
+    }
 
     public CalculationResult<FermentationAndAlcoholData> CalculateFermentationAndAlcohol(
         FermentationAndAlcoholRequest request

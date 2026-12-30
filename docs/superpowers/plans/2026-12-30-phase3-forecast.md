@@ -37,3 +37,18 @@ library, storage or schema changes. No DB, network or runtime registration.
 Prior acceptance: cb7da28 offline source attribution only. C1 5 behavioral
 failures then 38 focused / 1801 app / 3784 infra green. Reviewed temporary
 p3attr and p3attrc1 gate artifacts removed; durable reports retained.
+
+## Correction 1
+
+- On failed summary with malt/syrup but no hops, standalone bitterness
+  with an empty list currently invents a 0 IBU forecast (calculator line
+  945). Preserve prior failed-summary no-hop behavior (null, not incomplete);
+  do not call bitterness with empty hops. If relevant hops all excluded,
+  still flag incomplete. Preserve successful summaries and cold-side behavior.
+- RED first: add real public no-hop failure scenario using 3750 ml fixture,
+  preserve EBC, assert null IBU before spy checks. Existing RED log shows
+  NullReferenceException at spy accesses, not forecast assertions: move
+  public value checks before spy checks and assert non-null requests
+  explicitly in both original regressions. Do not revert production.
+- Same gates at .artifacts/erforecastc1/red and .artifacts/erforecastc1/final.
+  Report docs/superpowers/reports/2026-12-30-phase3-forecast-c1-antigravity.md.
