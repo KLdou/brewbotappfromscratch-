@@ -222,7 +222,7 @@ internal static class TelegramInboxLeaseTransitions
         return true;
     }
 
-    private static bool HasLiveMatchingFence(
+    internal static bool HasLiveMatchingFence(
         TelegramInboxRow row,
         TelegramInboxLeaseFence? fence,
         DateTimeOffset nowUtc,
