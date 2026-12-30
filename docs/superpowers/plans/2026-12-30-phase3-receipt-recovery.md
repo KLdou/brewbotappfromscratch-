@@ -54,3 +54,26 @@ Hold no shared database transaction across calls. Do not inject IServiceProvider
 
 Prior acceptance 9931c29: 29 focused, 1592 app and 3753 infra passed. Verified
 red-behavioral and final; p3context transient output removed; durable report retained.
+
+## Correction 1 — fail closed across the journal and transport boundary
+
+Use original scope and same gates under .artifacts/p3recoveryc1. First demonstrate
+real RED on non-Updated delivery save, unsafe failure body and duplicate unknown.
+
+- SaveDeliverySucceededAsync NotFound or InvalidState currently reports Completed.
+  Require Updated on ALL journal saves. Keep stale fencing distinct. Other rejected
+  saves => ResultPersistenceFailed with no receipt or success. Preserve indeterminate
+  commit semantics on unknown. Do not pretend failed delivery is durably recorded.
+  Require a valid positive claim token and the correct non-null claimed entry
+  (entry ID, owner and route) before any side effect. No fallback to unclaimed entry.
+- DeliveryAttempt.FailureCode is arbitrary. Do not persist it verbatim even trimmed;
+  use safe fixed code or enum. Test it contains a fake token and arbitrary message.
+  Reject noncanonical whitespace-padded routes rather than silently merging distinct
+  scopes. Test bot, chat, thread variants including on recovery.
+- Unknown commit may be retried ONLY by explicit RecoverAsync in fresh scope. Duplicate
+  ExecutePreparedAsync must not retry an unknown action; enforce atomically with
+  claim in store including races. Same for lost execution lease after possible commit.
+  Test duplicate with new proposal/key before explicit recovery: no additional calls.
+  Keep successful duplicate and safe delivery retry semantics. Test both unknown paths.
+- Add focused negative tests for rejected transitions and malformed claims, verify
+  no disclosure/false success. No DB. Continue scripted Gemini wait after RESULT.
