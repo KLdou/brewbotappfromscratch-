@@ -423,6 +423,379 @@ public sealed class TelegramInboxLeaseTransitionsTests
         Assert.Equal(long.MaxValue, row.ConcurrencyVersion);
     }
 
+    [Fact]
+    public void TryProcess_transitions_bound_live_row_to_processed_clearing_lease_and_preserving_binding_and_attempts()
+    {
+        using var payload = JsonDocument.Parse("""{"message_id":77,"text":"/status"}""");
+        var row = CreateReceivedRow(rawUpdate: payload, attempts: 1);
+        var claimAt = TelegramInboxLeaseTransitionsTests.baseTime.AddSeconds(1);
+        var expiry = claimAt.AddSeconds(30);
+
+        Assert.True(
+            TelegramInboxLeaseTransitions.TryClaim(
+                row,
+                TelegramInboxLeaseTransitionsTests.tokenA,
+                claimAt,
+                expiry,
+                out var claimFence
+            )
+        );
+        Assert.True(
+            TelegramInboxLeaseTransitions.TryBind(
+                row,
+                claimFence,
+                9001L,
+                new TelegramIdentityLink(
+                    TelegramInboxLeaseTransitionsTests.userA,
+                    TelegramInboxLeaseTransitionsTests.identityA
+                ),
+                claimAt.AddSeconds(2),
+                out var boundFence
+            )
+        );
+
+        var processAt = claimAt.AddSeconds(5).AddTicks(9L);
+        var processed = TelegramInboxLeaseTransitions.TryProcess(row, boundFence, processAt);
+
+        Assert.True(processed);
+        Assert.Equal(TelegramInboxLeaseTransitions.ProcessedStatus, row.Status);
+        Assert.Null(row.LeaseOwner);
+        Assert.Null(row.LeaseUntil);
+        Assert.Null(row.ErrorCode);
+        Assert.Equal(TelegramInboxLeaseTransitionsTests.userA, row.VerifiedUserId);
+        Assert.Equal(2, row.Attempts);
+        Assert.Equal(4L, row.ConcurrencyVersion);
+        Assert.Equal(claimAt.AddSeconds(5), row.UpdatedAt);
+        Assert.Equal(TelegramInboxLeaseTransitionsTests.inboxId, row.Id);
+        Assert.Equal("primary-bot", row.BotKey);
+        Assert.Equal(42L, row.UpdateId);
+        Assert.Equal(9001L, row.TelegramUserId);
+        Assert.Equal(7777L, row.ChatId);
+        Assert.Same(payload, row.RawUpdate);
+        Assert.Equal(TelegramInboxLeaseTransitionsTests.baseTime, row.CreatedAt);
+
+        var snapshot = RowSnapshot.Capture(row);
+        Assert.False(TelegramInboxLeaseTransitions.TryProcess(row, boundFence, processAt));
+        Assert.False(
+            TelegramInboxLeaseTransitions.TryClaim(
+                row,
+                TelegramInboxLeaseTransitionsTests.tokenB,
+                processAt.AddSeconds(1),
+                processAt.AddSeconds(30),
+                out var nextFence
+            )
+        );
+        Assert.Null(nextFence);
+        snapshot.AssertEqual(row);
+    }
+
+    [Theory]
+    [InlineData(-1L, true)]
+    [InlineData(-10L, true)]
+    [InlineData(0L, false)]
+    [InlineData(9L, false)]
+    public void TryProcess_honors_exact_expiry_cutoff_and_postgres_microseconds(
+        long nowOffsetFromExpiryTicks,
+        bool expectedSuccess
+    )
+    {
+        var expiry = TelegramInboxLeaseTransitionsTests.baseTime.AddSeconds(20);
+        var row = CreateClaimedRow(
+            leaseUntil: expiry,
+            verifiedUserId: TelegramInboxLeaseTransitionsTests.userA,
+            concurrencyVersion: 3L
+        );
+        var fence = new TelegramInboxLeaseFence(
+            TelegramInboxLeaseTransitionsTests.inboxId,
+            TelegramInboxLeaseTransitionsTests.tokenA,
+            3L,
+            expiry
+        );
+        var before = RowSnapshot.Capture(row);
+
+        var result = TelegramInboxLeaseTransitions.TryProcess(
+            row,
+            fence,
+            expiry.AddTicks(nowOffsetFromExpiryTicks)
+        );
+
+        Assert.Equal(expectedSuccess, result);
+        if (!expectedSuccess)
+        {
+            before.AssertEqual(row);
+            return;
+        }
+
+        Assert.Equal(TelegramInboxLeaseTransitions.ProcessedStatus, row.Status);
+        Assert.Null(row.LeaseOwner);
+        Assert.Null(row.LeaseUntil);
+        Assert.Equal(4L, row.ConcurrencyVersion);
+        Assert.Equal(0L, row.UpdatedAt.UtcTicks % 10L);
+    }
+
+    [Fact]
+    public void TryProcess_allows_exact_headroom_boundary_and_refuses_max_version()
+    {
+        var expiry = TelegramInboxLeaseTransitionsTests.baseTime.AddSeconds(30);
+        var processAt = TelegramInboxLeaseTransitionsTests.baseTime.AddSeconds(5);
+
+        var atHeadroom = CreateClaimedRow(
+            leaseUntil: expiry,
+            verifiedUserId: TelegramInboxLeaseTransitionsTests.userA,
+            concurrencyVersion: long.MaxValue - 1L
+        );
+        var headroomFence = new TelegramInboxLeaseFence(
+            TelegramInboxLeaseTransitionsTests.inboxId,
+            TelegramInboxLeaseTransitionsTests.tokenA,
+            long.MaxValue - 1L,
+            expiry
+        );
+        Assert.True(TelegramInboxLeaseTransitions.TryProcess(atHeadroom, headroomFence, processAt));
+        Assert.Equal(long.MaxValue, atHeadroom.ConcurrencyVersion);
+        Assert.Equal(TelegramInboxLeaseTransitions.ProcessedStatus, atHeadroom.Status);
+
+        var atMax = CreateClaimedRow(
+            leaseUntil: expiry,
+            verifiedUserId: TelegramInboxLeaseTransitionsTests.userA,
+            concurrencyVersion: long.MaxValue
+        );
+        var maxFence = new TelegramInboxLeaseFence(
+            TelegramInboxLeaseTransitionsTests.inboxId,
+            TelegramInboxLeaseTransitionsTests.tokenA,
+            long.MaxValue,
+            expiry
+        );
+        var before = RowSnapshot.Capture(atMax);
+        Assert.False(TelegramInboxLeaseTransitions.TryProcess(atMax, maxFence, processAt));
+        before.AssertEqual(atMax);
+    }
+
+    [Theory]
+    [MemberData(nameof(RefusedProcessCases))]
+    public void TryProcess_refuses_unbound_stale_mismatched_invalid_or_terminal_rows_without_mutation(
+        string _,
+        Func<TelegramInboxRow> rowFactory,
+        FenceSpec? fenceSpec,
+        DateTimeOffset nowUtc
+    )
+    {
+        var row = rowFactory();
+        var fence = fenceSpec?.ToFence();
+        var before = RowSnapshot.Capture(row);
+
+        var result = TelegramInboxLeaseTransitions.TryProcess(row, fence, nowUtc);
+
+        Assert.False(result);
+        before.AssertEqual(row);
+    }
+
+    public static IEnumerable<object[]> RefusedProcessCases()
+    {
+        var t0 = TelegramInboxLeaseTransitionsTests.baseTime;
+        var expiry = t0.AddSeconds(30);
+        var liveNow = t0.AddSeconds(5);
+        var validFence = new FenceSpec(
+            TelegramInboxLeaseTransitionsTests.inboxId,
+            TelegramInboxLeaseTransitionsTests.tokenA,
+            3L,
+            expiry
+        );
+
+        yield return new object[]
+        {
+            "unbound_null_verified_user",
+            (Func<TelegramInboxRow>)(
+                () =>
+                    CreateClaimedRow(
+                        leaseUntil: expiry,
+                        verifiedUserId: null,
+                        concurrencyVersion: 3L
+                    )
+            ),
+            validFence,
+            liveNow,
+        };
+        yield return new object[]
+        {
+            "empty_verified_user",
+            (Func<TelegramInboxRow>)(
+                () =>
+                    CreateClaimedRow(
+                        leaseUntil: expiry,
+                        verifiedUserId: Guid.Empty,
+                        concurrencyVersion: 3L
+                    )
+            ),
+            validFence,
+            liveNow,
+        };
+        yield return new object[]
+        {
+            "null_fence",
+            (Func<TelegramInboxRow>)(
+                () =>
+                    CreateClaimedRow(
+                        leaseUntil: expiry,
+                        verifiedUserId: TelegramInboxLeaseTransitionsTests.userA,
+                        concurrencyVersion: 3L
+                    )
+            ),
+            null!,
+            liveNow,
+        };
+        yield return new object[]
+        {
+            "wrong_inbox_id",
+            (Func<TelegramInboxRow>)(
+                () =>
+                    CreateClaimedRow(
+                        leaseUntil: expiry,
+                        verifiedUserId: TelegramInboxLeaseTransitionsTests.userA,
+                        concurrencyVersion: 3L
+                    )
+            ),
+            validFence with
+            {
+                InboxId = Guid.NewGuid(),
+            },
+            liveNow,
+        };
+        yield return new object[]
+        {
+            "wrong_lease_token",
+            (Func<TelegramInboxRow>)(
+                () =>
+                    CreateClaimedRow(
+                        leaseUntil: expiry,
+                        verifiedUserId: TelegramInboxLeaseTransitionsTests.userA,
+                        concurrencyVersion: 3L
+                    )
+            ),
+            validFence with
+            {
+                LeaseToken = TelegramInboxLeaseTransitionsTests.tokenB,
+            },
+            liveNow,
+        };
+        yield return new object[]
+        {
+            "stale_version",
+            (Func<TelegramInboxRow>)(
+                () =>
+                    CreateClaimedRow(
+                        leaseUntil: expiry,
+                        verifiedUserId: TelegramInboxLeaseTransitionsTests.userA,
+                        concurrencyVersion: 4L
+                    )
+            ),
+            validFence,
+            liveNow,
+        };
+        yield return new object[]
+        {
+            "mismatched_deadline",
+            (Func<TelegramInboxRow>)(
+                () =>
+                    CreateClaimedRow(
+                        leaseUntil: expiry.AddSeconds(1),
+                        verifiedUserId: TelegramInboxLeaseTransitionsTests.userA,
+                        concurrencyVersion: 3L
+                    )
+            ),
+            validFence,
+            liveNow,
+        };
+        yield return new object[]
+        {
+            "non_utc_now",
+            (Func<TelegramInboxRow>)(
+                () =>
+                    CreateClaimedRow(
+                        leaseUntil: expiry,
+                        verifiedUserId: TelegramInboxLeaseTransitionsTests.userA,
+                        concurrencyVersion: 3L
+                    )
+            ),
+            validFence,
+            liveNow.ToOffset(TimeSpan.FromHours(1)),
+        };
+        yield return new object[]
+        {
+            "moving_before_updated_at",
+            (Func<TelegramInboxRow>)(
+                () =>
+                    CreateClaimedRow(
+                        leaseUntil: expiry,
+                        verifiedUserId: TelegramInboxLeaseTransitionsTests.userA,
+                        updatedAt: liveNow.AddSeconds(1),
+                        concurrencyVersion: 3L
+                    )
+            ),
+            validFence,
+            liveNow,
+        };
+        yield return new object[]
+        {
+            "with_error_code",
+            (Func<TelegramInboxRow>)(
+                () =>
+                    CreateClaimedRow(
+                        leaseUntil: expiry,
+                        verifiedUserId: TelegramInboxLeaseTransitionsTests.userA,
+                        errorCode: "access_denied",
+                        concurrencyVersion: 3L
+                    )
+            ),
+            validFence,
+            liveNow,
+        };
+        yield return new object[]
+        {
+            "already_processed",
+            (Func<TelegramInboxRow>)(
+                () =>
+                    CreateClaimedRow(
+                        leaseUntil: expiry,
+                        verifiedUserId: TelegramInboxLeaseTransitionsTests.userA,
+                        status: TelegramInboxLeaseTransitions.ProcessedStatus,
+                        concurrencyVersion: 3L
+                    )
+            ),
+            validFence,
+            liveNow,
+        };
+        yield return new object[]
+        {
+            "already_rejected",
+            (Func<TelegramInboxRow>)(
+                () =>
+                    CreateClaimedRow(
+                        leaseUntil: expiry,
+                        verifiedUserId: TelegramInboxLeaseTransitionsTests.userA,
+                        status: TelegramInboxLeaseTransitions.RejectedStatus,
+                        concurrencyVersion: 3L
+                    )
+            ),
+            validFence,
+            liveNow,
+        };
+        yield return new object[]
+        {
+            "zero_attempts",
+            (Func<TelegramInboxRow>)(
+                () =>
+                    CreateClaimedRow(
+                        leaseUntil: expiry,
+                        verifiedUserId: TelegramInboxLeaseTransitionsTests.userA,
+                        attempts: 0,
+                        concurrencyVersion: 3L
+                    )
+            ),
+            validFence,
+            liveNow,
+        };
+    }
+
     [Theory]
     [MemberData(nameof(RefusedClaimCases))]
     public void TryClaim_refuses_invalid_terminal_malformed_or_overflowing_rows_without_mutation(

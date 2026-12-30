@@ -650,23 +650,40 @@ public sealed class TelegramPrivateSlashProcessorTests
     }
 
     [Fact]
-    public async Task TryProcessAndStageAsync_contract_and_no_default_staging_store_registration()
+    public async Task TryProcessAndStageAsync_contract_and_scoped_staging_store_registration()
     {
+        var defaultServices = new ServiceCollection();
+        defaultServices.AddBrewBotApplication();
+        defaultServices.AddBrewBotPersistence(unusedConnectionString);
+
+        Assert.False(typeof(ITelegramSlashReplyStagingStore).IsPublic);
+        Assert.DoesNotContain(
+            defaultServices,
+            descriptor => descriptor.ServiceType == typeof(ITelegramSlashReplyStagingStore)
+        );
+
         var services = new ServiceCollection();
         services.AddBrewBotApplication();
         services.AddBrewBotPersistence(unusedConnectionString);
         services.AddTelegramSlashReads();
 
-        Assert.False(typeof(ITelegramSlashReplyStagingStore).IsPublic);
-        Assert.DoesNotContain(
+        var descriptor = Assert.Single(
             services,
-            descriptor => descriptor.ServiceType == typeof(ITelegramSlashReplyStagingStore)
+            d => d.ServiceType == typeof(ITelegramSlashReplyStagingStore)
         );
+        Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime);
+        Assert.Equal(typeof(TelegramSlashReplyStagingStore), descriptor.ImplementationType);
 
         await using var provider = services.BuildServiceProvider(
             new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true }
         );
         Assert.NotNull(provider.GetRequiredService<TelegramPrivateSlashProcessor>());
+        await using var scope1 = provider.CreateAsyncScope();
+        await using var scope2 = provider.CreateAsyncScope();
+        var s1 = scope1.ServiceProvider.GetRequiredService<ITelegramSlashReplyStagingStore>();
+        var s2 = scope2.ServiceProvider.GetRequiredService<ITelegramSlashReplyStagingStore>();
+        Assert.IsType<TelegramSlashReplyStagingStore>(s1);
+        Assert.NotSame(s1, s2);
     }
 
     [Fact]

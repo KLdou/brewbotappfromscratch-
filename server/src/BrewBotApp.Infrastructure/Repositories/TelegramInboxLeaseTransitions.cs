@@ -222,6 +222,40 @@ internal static class TelegramInboxLeaseTransitions
         return true;
     }
 
+    internal static bool TryProcess(
+        TelegramInboxRow row,
+        TelegramInboxLeaseFence? fence,
+        DateTimeOffset nowUtc
+    )
+    {
+        ArgumentNullException.ThrowIfNull(row);
+
+        if (
+            !TelegramInboxLeaseTransitions.HasLiveMatchingFence(
+                row,
+                fence,
+                nowUtc,
+                out var normalizedNow,
+                out _
+            )
+            || !row.VerifiedUserId.HasValue
+            || row.VerifiedUserId.Value == Guid.Empty
+            || row.ConcurrencyVersion
+                > long.MaxValue - TelegramInboxLeaseTransitions.finalizeRequiredVersionHeadroom
+        )
+        {
+            return false;
+        }
+
+        row.Status = TelegramInboxLeaseTransitions.ProcessedStatus;
+        row.LeaseOwner = null;
+        row.LeaseUntil = null;
+        row.ErrorCode = null;
+        row.ConcurrencyVersion += 1L;
+        row.UpdatedAt = normalizedNow;
+        return true;
+    }
+
     internal static bool HasLiveMatchingFence(
         TelegramInboxRow row,
         TelegramInboxLeaseFence? fence,
