@@ -345,38 +345,6 @@ internal sealed class TelegramReplyDeliveryWorker
             return false;
         }
 
-        return TelegramReplyDeliveryWorker.IsValidPlainText(snapshot.PlainText);
-    }
-
-    private static bool IsValidPlainText(string? plainText)
-    {
-        if (
-            string.IsNullOrWhiteSpace(plainText)
-            || plainText.Length > TelegramSlashReplyFormatter.MaxMessageUtf16Length
-            || plainText.Contains('\0', StringComparison.Ordinal)
-        )
-        {
-            return false;
-        }
-
-        for (var i = 0; i < plainText.Length; i++)
-        {
-            var ch = plainText[i];
-            if (char.IsHighSurrogate(ch))
-            {
-                if (i + 1 >= plainText.Length || !char.IsLowSurrogate(plainText[i + 1]))
-                {
-                    return false;
-                }
-
-                i++;
-            }
-            else if (char.IsLowSurrogate(ch))
-            {
-                return false;
-            }
-        }
-
-        return true;
+        return TelegramPlainTextSendRequest.IsValidPlainText(snapshot.PlainText);
     }
 }
