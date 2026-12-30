@@ -10,16 +10,6 @@ public sealed partial class BrewActualResultCalculator
     private const string expectedIbuFormulaKey = "tinseth_ibu";
     private const string snapshotSource = "Snapshot";
 
-    private static readonly HashSet<string> knownNonHopIngredientKinds = new(StringComparer.Ordinal)
-    {
-        "Malt",
-        "Yeast",
-        "WaterAddition",
-        "Adjunct",
-        "FiningOrProcessingAid",
-        "Other",
-    };
-
     private (
         decimal? Ibu,
         string? IbuMethod,
@@ -61,10 +51,7 @@ public sealed partial class BrewActualResultCalculator
                 continue;
             }
 
-            if (
-                usage.IngredientKind is not null
-                && knownNonHopIngredientKinds.Contains(usage.IngredientKind)
-            )
+            if (BrewIngredientClassification.IsKnownNonHop(usage.IngredientKind))
             {
                 continue;
             }

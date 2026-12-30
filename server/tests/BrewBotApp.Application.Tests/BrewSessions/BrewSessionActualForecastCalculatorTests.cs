@@ -2010,8 +2010,16 @@ public sealed class BrewSessionActualForecastCalculatorTests
         );
     }
 
-    [Fact]
-    public void Unknown_kind_on_non_cold_stage_withholds_zero_or_partial_ibu_without_affecting_malt_or_known_non_hops()
+    [Theory]
+    [InlineData("Adjunct", true)]
+    [InlineData("adjunct", false)]
+    [InlineData(" Adjunct", false)]
+    [InlineData("Unrecognized", false)]
+    [InlineData(null, false)]
+    public void Non_hop_classification_is_ordinal_on_non_cold_stage(
+        string? ingredientKind,
+        bool isKnownNonHop
+    )
     {
         var malt = CreateMaltUsage();
         var unknownBoil = new BrewSessionForecastUsageInput(
@@ -2022,7 +2030,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
             null,
             25m,
             "g",
-            IngredientKind: null,
+            IngredientKind: ingredientKind,
             Form: null,
             AlphaAcidPercent: 7m,
             ColorEbc: null,
@@ -2045,7 +2053,7 @@ public sealed class BrewSessionActualForecastCalculatorTests
             new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.050m),
             this.calculator
         );
-        var withUnknown = BrewSessionActualForecastCalculator.Compute(
+        var classified = BrewSessionActualForecastCalculator.Compute(
             CreateSource([malt, unknownBoil]),
             new BrewSessionActualForecastQuery(sessionId, BoilGravitySg: 1.050m),
             this.calculator
@@ -2054,14 +2062,29 @@ public sealed class BrewSessionActualForecastCalculatorTests
         Assert.Equal(0m, baseline.PredictedIbu);
         Assert.False(baseline.IsBitternessIncomplete);
 
-        Assert.Null(withUnknown.PredictedIbu);
-        Assert.True(withUnknown.IsBitternessIncomplete);
-        Assert.Equal(0, withUnknown.HopUsageCount);
-        Assert.Equal([unknownBoil.UsageId], withUnknown.ExcludedUsageIds);
-        Assert.Contains($"UnknownIngredientKind:{unknownBoil.UsageId}", withUnknown.Diagnostics);
-        Assert.Equal(baseline.OgAtOriginalVolumeSg, withUnknown.OgAtOriginalVolumeSg);
-        Assert.Equal(baseline.PredictedColorEbc, withUnknown.PredictedColorEbc);
-        Assert.DoesNotContain(DiagnosticCodes.MissingBoilGravity, withUnknown.Diagnostics);
+        if (isKnownNonHop)
+        {
+            Assert.Equal(baseline.PredictedIbu, classified.PredictedIbu);
+            Assert.False(classified.IsBitternessIncomplete);
+            Assert.Equal(0, classified.HopUsageCount);
+            Assert.Empty(classified.ExcludedUsageIds);
+            Assert.DoesNotContain(
+                classified.Diagnostics,
+                diagnostic =>
+                    diagnostic.StartsWith("UnknownIngredientKind:", StringComparison.Ordinal)
+            );
+        }
+        else
+        {
+            Assert.Null(classified.PredictedIbu);
+            Assert.True(classified.IsBitternessIncomplete);
+            Assert.Equal(0, classified.HopUsageCount);
+            Assert.Equal([unknownBoil.UsageId], classified.ExcludedUsageIds);
+            Assert.Contains($"UnknownIngredientKind:{unknownBoil.UsageId}", classified.Diagnostics);
+            Assert.Equal(baseline.OgAtOriginalVolumeSg, classified.OgAtOriginalVolumeSg);
+            Assert.Equal(baseline.PredictedColorEbc, classified.PredictedColorEbc);
+            Assert.DoesNotContain(DiagnosticCodes.MissingBoilGravity, classified.Diagnostics);
+        }
     }
 
     [Fact]
