@@ -16,7 +16,7 @@ public sealed class ActualResultReadFixtureProfileTests
     private const string schemaSha =
         "3cce0145666383339f90eefd5e4266f2b385e8a3d33473395fb3e5e1f7a07ba8";
     private const string currentMigrationSourceSha256 =
-        "b2197639f7c324bc19df1847f2f9b539518e866e5b54ca4201489f0dad93e967";
+        "c13b981d728da1d183722cd654d4e3f3b2775e125563072e828ab12ba20d8986";
     private const string expectedAggregateDataSha =
         "7d4e8badfb5d3c5b3c045c8ee4709c8efc5d6660975c9a7d21685da463a2a8f7";
     private const string expectedFixtureSourceSha256 =

@@ -13,7 +13,7 @@ public sealed class BrewPlanResourcesFixtureProfileTests
     private const string v1MigrationSourceSha256 =
         "b7f28b204ae12a3955d6296b5783777312a6ac81de9f4129f3cefb060aec3892";
     private const string currentMigrationSourceSha256 =
-        "b2197639f7c324bc19df1847f2f9b539518e866e5b54ca4201489f0dad93e967";
+        "c13b981d728da1d183722cd654d4e3f3b2775e125563072e828ab12ba20d8986";
     private static readonly string[] sourcePaths =
     [
         "Fixtures/Reads/BrewPlanFixtureIds.cs",
