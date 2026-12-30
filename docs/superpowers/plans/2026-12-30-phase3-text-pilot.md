@@ -56,7 +56,7 @@ Pilsner P. M, P, A, B — разные фиксированные UUID фикс�
 [
   {
     "id": "magnum", "fixture": "inventory",
-    "history": [{"role":"assistant","tool_calls":[{"id":"m1","name":"canonical_search_ingredients","query":"Magnum"}]},
+    "history": [{"role":"assistant","tool_calls":[{"id":"m1","name":"canonical_search_ingredients","text":"Magnum"}]},
       {"role":"tool","tool_call_id":"m1","content":"Magnum: M"}],
     "message": "Сколько у меня Magnum?",
     "expect": {"tool_calls":[{"name":"inventory_get_detailed","ingredients":[{"canonicalIngredientId":"M"}]}],"reply":"230 g"}
@@ -72,7 +72,7 @@ Pilsner P. M, P, A, B — разные фиксированные UUID фикс�
   },
   {
     "id": "receipt", "fixture": "inventory",
-    "history": [{"role":"assistant","tool_calls":[{"id":"p1","name":"canonical_search_ingredients","query":"Pilsner"}]},
+    "history": [{"role":"assistant","tool_calls":[{"id":"p1","name":"canonical_search_ingredients","text":"Pilsner"}]},
       {"role":"tool","tool_call_id":"p1","content":"Pilsner: P, Malt"}],
     "message": "Купил 1 кг солода Pilsner",
     "expect": {"tool_calls":[{"name":"inventory_record_receipt","originalName":"Pilsner","canonicalIngredientId":"P","amount":1,"unit":"kg"}]}
