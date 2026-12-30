@@ -542,13 +542,21 @@ public sealed class EfUnitOfWork : IUnitOfWork
         CheckAccess(callbackInternal: false);
         EnsureActive(transaction);
         bool dirty;
-        lock (this.gate)
+        try
         {
-            dirty =
-                this.poisoned
-                || this.session.HasQueryFault
-                || this.activeTransactionFlushed
-                || this.session.HasPendingChanges;
+            lock (this.gate)
+            {
+                dirty =
+                    this.poisoned
+                    || this.session.HasQueryFault
+                    || this.activeTransactionFlushed
+                    || this.session.HasPendingChanges;
+            }
+        }
+        catch (Exception failure)
+        {
+            await RollbackTransactionPreservingAsync(transaction, failure, poison: true);
+            throw;
         }
 
         if (dirty)

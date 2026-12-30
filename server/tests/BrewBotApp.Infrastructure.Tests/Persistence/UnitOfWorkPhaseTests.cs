@@ -124,6 +124,85 @@ public sealed class UnitOfWorkPhaseTests
     }
 
     [Fact]
+    public async Task Rollback_clean_inspection_failure_cleans_up_immediately_poisons_and_skips_disposal_retry()
+    {
+        var failure = new InvalidOperationException("change tracker inspection failed");
+        var session = new RecordingSession { HasPendingChangesFailure = failure };
+        var unitOfWork = new EfUnitOfWork(session, TimeProvider.System);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+
+        var actual = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            transaction.RollbackCleanAsync()
+        );
+
+        Assert.Same(failure, actual);
+        Assert.Equal(new[] { "begin", "rollback", "transaction-dispose" }, session.Events);
+
+        await transaction.DisposeAsync();
+        Assert.Equal(new[] { "begin", "rollback", "transaction-dispose" }, session.Events);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => unitOfWork.SaveChangesAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            unitOfWork.BeginTransactionAsync()
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transaction.CommitAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transaction.RollbackCleanAsync());
+
+        await unitOfWork.DisposeAsync();
+        Assert.Equal(
+            new[] { "begin", "rollback", "transaction-dispose", "dispose" },
+            session.Events
+        );
+    }
+
+    [Fact]
+    public async Task Rollback_clean_inspection_failure_preserves_primary_exception_identity_on_secondary_cleanup_failures()
+    {
+        var primary = new InvalidOperationException("change tracker inspection failed");
+        var rollbackFailure = new IOException("rollback failed");
+        var disposalFailure = new IOException("transaction dispose failed");
+        var session = new RecordingSession
+        {
+            HasPendingChangesFailure = primary,
+            RollbackFailure = rollbackFailure,
+            TransactionDisposeFailure = disposalFailure,
+        };
+        var unitOfWork = new EfUnitOfWork(session, TimeProvider.System);
+        var transaction = await unitOfWork.BeginTransactionAsync();
+
+        var actual = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            transaction.RollbackCleanAsync()
+        );
+
+        Assert.Same(primary, actual);
+        var cleanupFailures = Assert.IsType<List<Exception>>(
+            actual.Data[EfUnitOfWork.PersistenceCleanupFailureDataKey]
+        );
+        Assert.Collection(
+            cleanupFailures,
+            failure => Assert.Same(rollbackFailure, failure),
+            failure => Assert.Same(disposalFailure, failure)
+        );
+        Assert.Equal(new[] { "begin", "rollback", "transaction-dispose" }, session.Events);
+
+        await transaction.DisposeAsync();
+        Assert.Equal(new[] { "begin", "rollback", "transaction-dispose" }, session.Events);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => unitOfWork.SaveChangesAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            unitOfWork.BeginTransactionAsync()
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transaction.CommitAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transaction.RollbackCleanAsync());
+
+        await unitOfWork.DisposeAsync();
+        Assert.Equal(
+            new[] { "begin", "rollback", "transaction-dispose", "dispose" },
+            session.Events
+        );
+    }
+
+    [Fact]
     public async Task Direct_saves_can_repeat_without_an_explicit_transaction()
     {
         var session = new RecordingSession();
@@ -894,9 +973,25 @@ public sealed class UnitOfWorkPhaseTests
 
     private sealed class RecordingSession : IUnitOfWorkSession
     {
+        private bool hasPendingChanges;
+
         public bool HasQueryFault { get; set; }
 
-        public bool HasPendingChanges { get; set; }
+        public Exception? HasPendingChangesFailure { get; init; }
+
+        public bool HasPendingChanges
+        {
+            get
+            {
+                if (HasPendingChangesFailure is not null)
+                {
+                    throw HasPendingChangesFailure;
+                }
+
+                return this.hasPendingChanges;
+            }
+            set => this.hasPendingChanges = value;
+        }
 
         public IQueryable<T> GetTable<T>()
             where T : class => Array.Empty<T>().AsQueryable();
