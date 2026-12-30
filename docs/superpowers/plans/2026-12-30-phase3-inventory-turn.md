@@ -61,3 +61,16 @@ failing assertions before implementation. Final full Release same focus under .a
 Read test-first, architecture, csharp, handoff, verification and review-and-cleanup.
 Give tests_final evidence, exits/durations/TRX, limitations, cleanup. Stop writes and commands
 before RESULT; use result.outcome and result.message. Continue scripted Gemini wait.
+
+## Correction 1 — trace malformed proposals and simplify turn state
+
+Behavioral RED: step with both a receipt proposal and nonblank final text currently
+drops the proposal trace. Return ModelFailed with ONE safe rejected-malformed proposal,
+usage accounted, no text/dispatch/service calls. Neither proposal nor text stays failed.
+Test cancellation during model returning terminal text: check cancellation immediately
+after await too. Never lose already committed receipt due to late cancellation.
+Reduce the repeated 15-argument BuildResult calls: local per-turn state or local Finish
+capturing it with named optional payloads/errors. No shared mutable state. Remove
+unreachable mutationAttempted branch (receipt always terminates). Preserve the separate
+proposal vs dispatch diagnostics. Keep API stable except additive outcome.
+Same scope and gates in .artifacts/p3turnc1. Use C1 report. No external calls or DB.
