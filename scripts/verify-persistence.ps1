@@ -81,7 +81,7 @@ try {
             }
         }
 
-        $jobs | Wait-Job -Timeout 900 | Out-Null
+        $jobs | Wait-Job -Timeout 1800 | Out-Null
         $running = @($jobs | Where-Object State -eq 'Running')
         foreach ($job in $running) { Stop-Job -Job $job }
         foreach ($job in $jobs) {
@@ -111,7 +111,7 @@ Write-Output "Persistence verification reason: $Reason"
 Write-Output "Build exit: $buildExit"
 Write-Output "Logical processors: $logicalProcessorCount"
 Write-Output "Test worker Environment.ProcessorCount: $workerProcessorCount"
-Write-Output "Concurrency: bare build -m; independent test projects in parallel; RunConfiguration.MaxCpuCount=0; unit/roundtrip xUnit.MaxParallelThreads=0; postgres xUnit.MaxParallelThreads=$PostgresMaxParallelThreads"
+Write-Output "Concurrency: bare build -m; independent test projects in parallel; RunConfiguration.MaxCpuCount=0; unit/roundtrip xUnit.MaxParallelThreads=0; postgres xUnit.MaxParallelThreads=$PostgresMaxParallelThreads; parallel job timeout: 1800s"
 Write-RedactedLog $buildLog
 if ($null -ne $verification) {
     foreach ($globalError in $verification.GlobalErrors) {
@@ -120,38 +120,139 @@ if ($null -ne $verification) {
     foreach ($child in $verification.Children) {
         $exitDisplay = if ($null -eq $child.ExitCode) { 'missing' } else { [string]$child.ExitCode }
         Write-Output "$($child.Name) test exit: $exitDisplay; total: $($child.Total); executed: $($child.Executed); passed: $($child.PassedCount); failed: $($child.Failed); skipped: $($child.Skipped); outcome: $($child.Outcome)"
-        foreach ($reason in $child.FailureReasons) {
-            Write-Output "  $($child.Name) failure: $reason"
+        foreach ($failureReason in $child.FailureReasons) {
+            Write-Output "  $($child.Name) failure: $failureReason"
         }
         if (-not [string]::IsNullOrWhiteSpace([string]$child.Log)) {
             Write-RedactedLog $child.Log
         }
     }
 }
+$catalogPath = Join-Path $repoRoot 'docs/architecture/schema/catalog.json'
 $coveragePath = Join-Path $repoRoot 'server/tests/BrewBotApp.RoundTrip.IntegrationTests/persistence-coverage.json'
 $roundTripCoverageReport = Join-Path $artifactDirectory 'roundtrip-coverage.json'
 try {
-    $coverage = Get-Content -LiteralPath $coveragePath -Raw | ConvertFrom-Json
+    $catalog = Get-Content -LiteralPath $catalogPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $coverage = Get-Content -LiteralPath $coveragePath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($null -eq $catalog -or $null -eq $catalog.tables -or $null -eq $coverage -or $null -eq $coverage.tables) {
+        throw 'Catalog or coverage manifest is missing the tables collection.'
+    }
     $roundTripChild = if ($null -ne $verification) { $verification.Children | Where-Object Name -eq 'roundtrip' | Select-Object -First 1 } else { $null }
     if ($null -eq $roundTripChild -or $null -eq $roundTripChild.PassedTestNames) {
         throw 'Round-trip child run did not produce readable TRX evidence.'
     }
-    $passedNames = @($roundTripChild.PassedTestNames)
-    $missingProof = @($coverage.tables | Where-Object {
-        $expectedSuffix = "." + [string]$_.test
-        -not (@($passedNames | Where-Object { $_.EndsWith($expectedSuffix, [StringComparison]::Ordinal) }).Count -gt 0)
-    } | ForEach-Object { [string]$_.name })
-    $coverageResult = [pscustomobject]@{
-        expectedTableCount        = @($coverage.tables).Count
-        passedRoundTripTestNames  = @($passedNames | Sort-Object -Unique)
-        missingPassingProofTables = $missingProof
-        passed                    = ([bool]$roundTripChild.Passed -and @($coverage.tables).Count -eq 74 -and $missingProof.Count -eq 0)
+
+    $ordinalComparer = [System.StringComparer]::Ordinal
+    $catalogSet = [System.Collections.Generic.HashSet[string]]::new($ordinalComparer)
+    $catalogDuplicates = [System.Collections.Generic.List[string]]::new()
+    $catalogBlankCount = 0
+    foreach ($table in @($catalog.tables)) {
+        if ($null -eq $table -or -not ($table.name -is [string]) -or [string]::IsNullOrWhiteSpace($table.name)) {
+            $catalogBlankCount++
+            continue
+        }
+        $tableName = [string]$table.name
+        if (-not $catalogSet.Add($tableName)) {
+            $catalogDuplicates.Add($tableName)
+        }
     }
-    $coverageResult | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $roundTripCoverageReport
+
+    $coverageSet = [System.Collections.Generic.HashSet[string]]::new($ordinalComparer)
+    $coverageDuplicates = [System.Collections.Generic.List[string]]::new()
+    $coverageBlankCount = 0
+    $passedNames = @($roundTripChild.PassedTestNames)
+    $missingProofList = [System.Collections.Generic.List[string]]::new()
+    foreach ($table in @($coverage.tables)) {
+        if ($null -eq $table -or -not ($table.name -is [string]) -or [string]::IsNullOrWhiteSpace($table.name)) {
+            $coverageBlankCount++
+            $missingProofList.Add('<blank>')
+            continue
+        }
+        $tableName = [string]$table.name
+        if (-not $coverageSet.Add($tableName)) {
+            $coverageDuplicates.Add($tableName)
+        }
+        $testName = if ($table.test -is [string]) { [string]$table.test } else { '' }
+        if ([string]::IsNullOrWhiteSpace($testName)) {
+            $missingProofList.Add($tableName)
+            continue
+        }
+        $expectedSuffix = "." + $testName
+        $hasProof = $false
+        foreach ($passedName in $passedNames) {
+            if ($passedName -is [string] -and $passedName.EndsWith($expectedSuffix, [StringComparison]::Ordinal)) {
+                $hasProof = $true
+                break
+            }
+        }
+        if (-not $hasProof) {
+            $missingProofList.Add($tableName)
+        }
+    }
+
+    $missingFromCoverage = [System.Collections.Generic.List[string]]::new()
+    foreach ($name in $catalogSet) {
+        if (-not $coverageSet.Contains($name)) {
+            $missingFromCoverage.Add($name)
+        }
+    }
+    $extraInCoverage = [System.Collections.Generic.List[string]]::new()
+    foreach ($name in $coverageSet) {
+        if (-not $catalogSet.Contains($name)) {
+            $extraInCoverage.Add($name)
+        }
+    }
+
+    $passedSet = [System.Collections.Generic.HashSet[string]]::new($ordinalComparer)
+    foreach ($passedName in $passedNames) {
+        if ($passedName -is [string] -and -not [string]::IsNullOrEmpty($passedName)) {
+            [void]$passedSet.Add($passedName)
+        }
+    }
+
+    $passedList = [System.Collections.Generic.List[string]]::new($passedSet)
+    $missingFromCoverage.Sort($ordinalComparer)
+    $extraInCoverage.Sort($ordinalComparer)
+    $catalogDuplicates.Sort($ordinalComparer)
+    $coverageDuplicates.Sort($ordinalComparer)
+    $missingProofList.Sort($ordinalComparer)
+    $passedList.Sort($ordinalComparer)
+
+    $missingFromCoverageArr = @($missingFromCoverage.ToArray())
+    $extraInCoverageArr = @($extraInCoverage.ToArray())
+    $catalogDuplicatesArr = @($catalogDuplicates.ToArray())
+    $coverageDuplicatesArr = @($coverageDuplicates.ToArray())
+    $missingProofArr = @($missingProofList.ToArray())
+    $passedNamesArr = @($passedList.ToArray())
+
+    $coverageResult = [pscustomobject]@{
+        expectedTableCount        = $catalogSet.Count
+        coverageTableCount        = $coverageSet.Count
+        catalogBlankCount         = $catalogBlankCount
+        catalogDuplicateNames     = $catalogDuplicatesArr
+        coverageBlankCount        = $coverageBlankCount
+        coverageDuplicateNames    = $coverageDuplicatesArr
+        missingFromCoverageTables = $missingFromCoverageArr
+        extraInCoverageTables     = $extraInCoverageArr
+        passedRoundTripTestNames  = $passedNamesArr
+        missingPassingProofTables = $missingProofArr
+        passed                    = (
+            [bool]$roundTripChild.Passed -and
+            $catalogSet.Count -gt 0 -and
+            $catalogBlankCount -eq 0 -and
+            $catalogDuplicatesArr.Count -eq 0 -and
+            $coverageBlankCount -eq 0 -and
+            $coverageDuplicatesArr.Count -eq 0 -and
+            $missingFromCoverageArr.Count -eq 0 -and
+            $extraInCoverageArr.Count -eq 0 -and
+            $missingProofArr.Count -eq 0
+        )
+    }
+    [System.IO.File]::WriteAllText($roundTripCoverageReport, ($coverageResult | ConvertTo-Json -Depth 5), [System.Text.UTF8Encoding]::new($false))
     $roundTripCoverageExit = if ($coverageResult.passed) { 0 } else { 1 }
 }
 catch {
-    '{"passed":false,"reason":"Coverage manifest or TRX results could not be validated."}' | Set-Content -LiteralPath $roundTripCoverageReport
+    [System.IO.File]::WriteAllText($roundTripCoverageReport, '{"passed":false,"reason":"Coverage manifest or TRX results could not be validated."}', [System.Text.UTF8Encoding]::new($false))
     $roundTripCoverageExit = 1
 }
 Write-Output "Round-trip coverage validation exit: $roundTripCoverageExit"

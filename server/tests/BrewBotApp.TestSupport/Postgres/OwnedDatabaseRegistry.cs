@@ -84,7 +84,9 @@ public static class OwnedDatabaseRegistry
         var registryDirectory = directory ?? RegistryDirectory;
         Directory.CreateDirectory(registryDirectory);
         var path = GetRecordPath(record.RunnerRunId, record.LeaseId, registryDirectory);
-        var tempPath = path + $".{Guid.NewGuid():N}.tmp";
+        var uniqueId = Guid.NewGuid().ToString("N");
+        var tempPath = path + $".{uniqueId}.tmp";
+        var backupPath = path + $".{uniqueId}.bak";
         try
         {
             using (
@@ -102,7 +104,14 @@ public static class OwnedDatabaseRegistry
                 stream.Flush(flushToDisk: true);
             }
 
-            File.Move(tempPath, path, overwrite: true);
+            if (File.Exists(path))
+            {
+                File.Replace(tempPath, path, backupPath);
+            }
+            else
+            {
+                File.Move(tempPath, path, overwrite: false);
+            }
         }
         finally
         {
@@ -110,10 +119,24 @@ public static class OwnedDatabaseRegistry
             {
                 File.Delete(tempPath);
             }
+
+            if (File.Exists(backupPath))
+            {
+                File.Delete(backupPath);
+            }
         }
     }
 
-    public static IReadOnlyList<OwnedDatabaseRegistryEntry> ReadEntries(string? directory = null)
+    public static IReadOnlyList<OwnedDatabaseRegistryEntry> ReadEntries(string? directory = null) =>
+        ReadEntries(directory, onStreamOpened: null);
+
+    internal static IReadOnlyList<OwnedDatabaseRegistryEntry> ReadEntries(
+        string? directory,
+        Action<string>? onStreamOpened,
+        Action<string>? beforeOpen = null,
+        Func<string, FileStream>? openStream = null,
+        Func<string, string[]>? enumerateFiles = null
+    )
     {
         var registryDirectory = directory ?? RegistryDirectory;
         if (!Directory.Exists(registryDirectory))
@@ -121,10 +144,24 @@ public static class OwnedDatabaseRegistry
             return [];
         }
 
+        var enumerator =
+            enumerateFiles
+            ?? (dir => Directory.GetFiles(dir, "*.json", SearchOption.TopDirectoryOnly));
+        var opener =
+            openStream
+            ?? (
+                filePath => new FileStream(
+                    filePath,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.Read | FileShare.Delete
+                )
+            );
+
         string[] paths;
         try
         {
-            paths = Directory.GetFiles(registryDirectory, "*.json", SearchOption.TopDirectoryOnly);
+            paths = enumerator(registryDirectory);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -143,7 +180,9 @@ public static class OwnedDatabaseRegistry
         {
             try
             {
-                using var stream = File.OpenRead(path);
+                beforeOpen?.Invoke(path);
+                using var stream = opener(path);
+                onStreamOpened?.Invoke(path);
                 var record = JsonSerializer.Deserialize<OwnedDatabaseRecord>(stream);
                 entries.Add(
                     record is null
@@ -155,6 +194,15 @@ public static class OwnedDatabaseRegistry
             {
                 entries.Add(new OwnedDatabaseRegistryEntry(path, null, "RegistryInvalidJson"));
             }
+            catch (FileNotFoundException)
+            {
+                if (!IsPathConfirmedRemoved(registryDirectory, path, enumerator))
+                {
+                    entries.Add(
+                        new OwnedDatabaseRegistryEntry(path, null, "RegistryEntryUnreadable")
+                    );
+                }
+            }
             catch (Exception exception)
                 when (exception is IOException or UnauthorizedAccessException)
             {
@@ -165,9 +213,46 @@ public static class OwnedDatabaseRegistry
         return entries;
     }
 
-    public static IReadOnlyList<OwnedDatabaseRecord> LoadAll()
+    private static bool IsPathConfirmedRemoved(
+        string registryDirectory,
+        string missingPath,
+        Func<string, string[]> enumerateFiles
+    )
     {
-        var entries = ReadEntries();
+        try
+        {
+            var currentPaths = enumerateFiles(registryDirectory);
+            var fullMissingPath = Path.GetFullPath(missingPath);
+            var comparer = OperatingSystem.IsWindows()
+                ? StringComparer.OrdinalIgnoreCase
+                : StringComparer.Ordinal;
+            return !currentPaths.Any(candidate =>
+                comparer.Equals(Path.GetFullPath(candidate), fullMissingPath)
+            );
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    public static IReadOnlyList<OwnedDatabaseRecord> LoadAll() => LoadAll(directory: null);
+
+    internal static IReadOnlyList<OwnedDatabaseRecord> LoadAll(
+        string? directory,
+        Action<string>? onStreamOpened = null,
+        Action<string>? beforeOpen = null,
+        Func<string, FileStream>? openStream = null,
+        Func<string, string[]>? enumerateFiles = null
+    )
+    {
+        var entries = ReadEntries(
+            directory,
+            onStreamOpened,
+            beforeOpen,
+            openStream,
+            enumerateFiles
+        );
         if (entries.Any(entry => entry.ErrorCode is not null))
         {
             throw new InvalidOperationException(

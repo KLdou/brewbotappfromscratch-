@@ -257,6 +257,7 @@ public sealed class TelegramSlashScopeDatabaseTests(OwnedPersistenceFixture fixt
         Assert.Equal(sender.UserId.Value, afterFirst.VerifiedUserId);
         Assert.Equal(1, afterFirst.Attempts);
         Assert.Equal(3L, afterFirst.ConcurrencyVersion);
+        Assert.Equal(firstAttemptAt, afterFirst.UpdatedAt);
         Assert.Null(afterFirst.ErrorCode);
 
         // Retry under live lease is denied with no extra history or inbox change.
@@ -841,7 +842,10 @@ public sealed class TelegramSlashScopeDatabaseTests(OwnedPersistenceFixture fixt
         services.RemoveAll<DbContextOptions<BrewBotDbContext>>();
         services.RemoveAll<DbContextOptions>();
         services.RemoveAll<BrewBotDbContext>();
-        services.AddScoped(_ => new BrewBotDbContext(options));
+        services.AddScoped(sp => new BrewBotDbContext(
+            options,
+            sp.GetRequiredService<TimeProvider>()
+        ));
         services.AddTelegramSlashReads();
         configure?.Invoke(services);
         return services.BuildServiceProvider(
