@@ -64,3 +64,19 @@ after private-field naming and formatting only (p3portstyle final -SkipFull buil
 01181f2: verified exact byte substitutions against Git. Codex removed reviewed temporary
 gate output p3inventoryport, p3inventoryportc1, p3inventoryportc2 and p3portstyle;
 durable reports retained. Live persistence and delivery remain out of scope.
+
+## Correction 1 — strict raw Unicode and bounded decimal parsing
+
+Same scope. Encoding.UTF8.GetBytes uses replacement fallback: the catch is ineffective.
+First test a valid receipt containing an actual isolated UTF-16 surrogate constructed in
+memory in originalName (NOT the JSON escape) => InvalidJson with no bound write, no leak.
+Show behavioral RED, then use strict UTF8Encoding(false, true). Keep valid non-BMP pairs.
+Also avoid unbounded BigInteger construction and repeated division of attacker-controlled
+digits. Compare normalized significant digits and scale with parsed invariant decimal
+in linear time, ignoring insignificant trailing zeros; use a safe wide exponent and
+avoid Math.Abs(int.MinValue). JSON reader already validates numeric grammar.
+Test 10k trailing zeros after 1.0 (exact) and same followed by 1 (reject), 1e-2147483648
+(reject without throwing), valid exponent and decimal max. No timing assertions.
+Separate decimal helper and definition builders out of the 1350-line parser into
+focused files, avoid new dependencies. Keep public surface. Same gates under
+.artifacts/p3bindingc1. No changes outside binding files/tests and C1 report.
