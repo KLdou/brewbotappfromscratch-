@@ -1355,6 +1355,198 @@ public sealed class TelegramReplyDeliveryWorkerTests
         Assert.Null(finalizeEx.InnerException);
     }
 
+    [Fact]
+    public async Task TryDeliverAsync_WithRealSenderValidReceipt_SendsSinglePostAndMarksSent()
+    {
+        const string syntheticToken = "100001:synthetic-worker_token-A1";
+        var fence = TelegramReplyDeliveryWorkerTests.CreateFence();
+        var snapshot = TelegramReplyDeliveryWorkerTests.CreateSnapshot(fence);
+        var store = new FakeDeliveryStore
+        {
+            OnTryClaim = (_, _, _, _) => fence,
+            OnReadForSend = (_, _, _) =>
+                new TelegramReplyDeliveryReadResult(
+                    TelegramReplyDeliveryReadStatus.Ready,
+                    snapshot
+                ),
+            OnTryMarkSent = (_, _, _, _) => true,
+        };
+        var scopeFactory = new RecordingScopeFactory(store);
+        var sendCount = 0;
+        string? capturedUri = null;
+        string? capturedBody = null;
+        string[]? capturedHeaders = null;
+        using var sender = new TelegramPlainTextSender(
+            TelegramReplyDeliveryWorkerTests.botKey,
+            syntheticToken,
+            TimeSpan.FromSeconds(10),
+            new ComposedTestHandler(
+                async (request, token) =>
+                {
+                    Assert.Equal(0, scopeFactory.ActiveScopeCount);
+                    sendCount++;
+                    capturedUri = request.RequestUri?.AbsoluteUri;
+                    capturedHeaders = request.Headers.Select(header => header.Key).ToArray();
+                    capturedBody = await request.Content!.ReadAsStringAsync(token);
+                    var json = TelegramReplyDeliveryWorkerTests.FormatReceiptJson(
+                        TelegramReplyDeliveryWorkerTests.telegramOutputMessageId,
+                        TelegramReplyDeliveryWorkerTests.telegramUserId
+                    );
+                    return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(
+                            json,
+                            System.Text.Encoding.UTF8,
+                            "application/json"
+                        ),
+                    };
+                }
+            )
+        );
+        var worker = TelegramReplyDeliveryWorkerTests.CreateWorker(
+            scopeFactory,
+            sender,
+            new MutableTimeProvider(TelegramReplyDeliveryWorkerTests.baseUtc)
+        );
+
+        var outcome = await worker.TryDeliverAsync(
+            TelegramReplyDeliveryWorkerTests.botKey,
+            TelegramReplyDeliveryWorkerTests.messageId,
+            TelegramReplyDeliveryWorkerTests.leaseDuration
+        );
+
+        Assert.Equal(TelegramReplyDeliveryOutcome.Sent, outcome);
+        Assert.Equal(1, sendCount);
+        Assert.Equal($"https://api.telegram.org/bot{syntheticToken}/sendMessage", capturedUri);
+        Assert.Empty(capturedHeaders!);
+        Assert.Contains(
+            $"\"chat_id\":{TelegramReplyDeliveryWorkerTests.telegramUserId}",
+            capturedBody
+        );
+        Assert.Contains("\"link_preview_options\":{\"is_disabled\":true}", capturedBody);
+        Assert.DoesNotContain("parse_mode", capturedBody);
+        Assert.DoesNotContain(TelegramReplyDeliveryWorkerTests.inboxId.ToString(), capturedBody);
+        Assert.Equal(
+            TelegramReplyDeliveryWorkerTests.telegramOutputMessageId,
+            Assert.Single(store.MarkSentCalls).TelegramMessageId
+        );
+        Assert.Empty(store.ReleaseCalls);
+        Assert.Empty(store.SuppressCalls);
+    }
+
+    [Theory]
+    [InlineData("http-500")]
+    [InlineData("wrong-chat")]
+    [InlineData("fault")]
+    public async Task TryDeliverAsync_WithRealSenderAmbiguousFailure_DoesNotReleaseOrMarkSent(
+        string failureKind
+    )
+    {
+        const string syntheticToken = "100001:synthetic-worker_token-A1";
+        var fence = TelegramReplyDeliveryWorkerTests.CreateFence();
+        var snapshot = TelegramReplyDeliveryWorkerTests.CreateSnapshot(fence);
+        var store = new FakeDeliveryStore
+        {
+            OnTryClaim = (_, _, _, _) => fence,
+            OnReadForSend = (_, _, _) =>
+                new TelegramReplyDeliveryReadResult(
+                    TelegramReplyDeliveryReadStatus.Ready,
+                    snapshot
+                ),
+            OnTryMarkSent = (_, _, _, _) => true,
+            OnTryReleaseForRetry = (_, _, _) => true,
+        };
+        var scopeFactory = new RecordingScopeFactory(store);
+        var sendCount = 0;
+        using var sender = new TelegramPlainTextSender(
+            TelegramReplyDeliveryWorkerTests.botKey,
+            syntheticToken,
+            TimeSpan.FromSeconds(10),
+            new ComposedTestHandler(
+                (_, _) =>
+                {
+                    Assert.Equal(0, scopeFactory.ActiveScopeCount);
+                    sendCount++;
+                    return failureKind switch
+                    {
+                        "http-500" => Task.FromResult(
+                            new HttpResponseMessage(System.Net.HttpStatusCode.InternalServerError)
+                            {
+                                Content = new StringContent(
+                                    TelegramReplyDeliveryWorkerTests.FormatReceiptJson(
+                                        TelegramReplyDeliveryWorkerTests.telegramOutputMessageId,
+                                        TelegramReplyDeliveryWorkerTests.telegramUserId
+                                    )
+                                ),
+                            }
+                        ),
+                        "wrong-chat" => Task.FromResult(
+                            new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                            {
+                                Content = new StringContent(
+                                    TelegramReplyDeliveryWorkerTests.FormatReceiptJson(
+                                        TelegramReplyDeliveryWorkerTests.telegramOutputMessageId,
+                                        TelegramReplyDeliveryWorkerTests.telegramUserId + 1L
+                                    )
+                                ),
+                            }
+                        ),
+                        "fault" => Task.FromException<HttpResponseMessage>(
+                            new HttpRequestException($"secret {syntheticToken}")
+                        ),
+                        _ => throw new ArgumentOutOfRangeException(nameof(failureKind)),
+                    };
+                }
+            )
+        );
+        var worker = TelegramReplyDeliveryWorkerTests.CreateWorker(
+            scopeFactory,
+            sender,
+            new MutableTimeProvider(TelegramReplyDeliveryWorkerTests.baseUtc)
+        );
+
+        var outcome = await worker.TryDeliverAsync(
+            TelegramReplyDeliveryWorkerTests.botKey,
+            TelegramReplyDeliveryWorkerTests.messageId,
+            TelegramReplyDeliveryWorkerTests.leaseDuration
+        );
+
+        Assert.Equal(TelegramReplyDeliveryOutcome.Ambiguous, outcome);
+        Assert.Equal(1, sendCount);
+        Assert.Empty(store.MarkSentCalls);
+        Assert.Empty(store.ReleaseCalls);
+        Assert.Empty(store.SuppressCalls);
+    }
+
+    private sealed class ComposedTestHandler(
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> onSend
+    ) : HttpMessageHandler
+    {
+        private readonly Func<
+            HttpRequestMessage,
+            CancellationToken,
+            Task<HttpResponseMessage>
+        > onSend = onSend;
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        ) => this.onSend(request, cancellationToken);
+    }
+
+    private static string FormatReceiptJson(long telegramMessageId, long chatId) =>
+        System.Text.Json.JsonSerializer.Serialize(
+            new
+            {
+                ok = true,
+                result = new
+                {
+                    message_id = telegramMessageId,
+                    chat = new { type = "private", id = chatId },
+                },
+            }
+        );
+
     private static TelegramReplyDeliveryWorker CreateWorker(
         IServiceScopeFactory scopeFactory,
         ITelegramPlainTextSender sender,
