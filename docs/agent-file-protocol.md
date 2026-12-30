@@ -76,6 +76,7 @@ keeps its previous writer until stopped and reconciled per collaboration policy.
 | State | Action | Next state |
 | --- | --- | --- |
 | `READY`, Gemini | Claim exact ID/sequence under lock before first edit | `RUNNING`, Gemini |
+| `READY`, Gemini | Codex withdraws an [unclaimed assignment](#unclaimed-assignment) after 5 minutes under lock | `PAUSED`, User (file assignment only) |
 | `RUNNING`, Gemini | Execute task, save report, stop all task commands/writes | `RESULT`, Codex |
 | `RESULT`, Codex | Claim fresh result before reading diff/report | `REVIEWING`, Codex |
 | `REVIEWING`, Codex | Independent acceptance, gates, cleanup, and commit | Immediately prepare and publish next task's `READY` in the active workstream |
@@ -137,6 +138,27 @@ Push/publication requires separate user authorization.
 
 ## Waiting, STOP, and recovery
 
+### Unclaimed assignment
+
+If Antigravity has not claimed a new file assignment (including a correction) **5 minutes
+after Codex published `READY`**, assume a likely quota limit, not a confirmed outage.
+The user authorizes continuing with native Codex subagents without another question.
+
+1. For the first Codex wait use `-TimeoutSeconds 300` on immediate publication. After a
+   delay or restart, use only the remaining seconds (round up) from the original
+   `updated_at_utc`; if already due, check immediately. Do not restart the five-minute clock.
+2. At the deadline take `writer.lock`. Recheck `STOP`, session, worktree, exact published
+   task ID, sequence, timestamp, recipient Gemini and state. Only withdraw the unchanged
+   `READY` if at least 300 seconds have elapsed. If Gemini claimed first, follow the actual
+   state: resume normal waits for `RUNNING` or review `RESULT`. Never infer a stopped
+   writer from elapsed time, a stale heartbeat or a monitor timeout.
+3. Under the lock atomically publish `PAUSED` for the file assignment (next sequence,
+   `resume_state=READY`, reason: unclaimed after five minutes, superseded by native handoff).
+   This invalidates late claims. Record `native/native` in the session before dispatch.
+   Announce the switch, check the live model list and continue under a fresh task ID using
+   [AGENTS.md](../AGENTS.md#native-codex-executor-pair-mode-only), preserving scope, evidence
+   and correction count. Never reopen the superseded assignment. No automatic switch back.
+
 ### Scripted wait
 
 After publishing `READY` (Codex) or `RESULT` (Gemini), the active agent launches the shared
@@ -147,7 +169,7 @@ credentials. It does not modify mailbox/session, take `writer.lock`, or claim ta
 
 Draft the next plan in short stages, checking events on the running monitor handle between stages
 and checking `STOP` before writes. Never start a second monitor. On an event, pause drafting and
-apply the exit-code table below: `STOP` halts work, `TIMEOUT` resumes the same wait, `RESULT`
+apply the exit-code table below: `STOP` halts work, `TIMEOUT` follows the claim deadline, `RESULT`
 triggers reconciliation and acceptance. If a correction is needed, send it first; never publish
 the next topic draft before accepting and committing the current one.
 
@@ -158,7 +180,7 @@ publication**, not from re-reading a mailbox that may already have moved:
 # Codex: exact task just published READY.
 powershell -NoProfile -NonInteractive -File scripts/wait-agent-mailbox.ps1 `
     -Worktree $worktree -SessionId $sessionId -Role Codex `
-    -TaskId $taskId -AfterSequence $publishedSequence
+    -TaskId $taskId -AfterSequence $publishedSequence -TimeoutSeconds 300
 
 # Gemini: wait for a different task ID after its own RESULT.
 powershell -NoProfile -NonInteractive -File scripts/wait-agent-mailbox.ps1 `
@@ -178,7 +200,7 @@ one JSON metadata record; prompt/result messages are not copied.
 | Exit | Event | Action by primary agent |
 | --- | --- | --- |
 | 0 | `RESULT` / `READY` | Re-check fresh control under lock and claim `REVIEWING` / `RUNNING`; event alone is not acceptance |
-| 2 | `TIMEOUT` | Immediately repeat monitor with the same expectations; do not end the work cycle |
+| 2 | `TIMEOUT` | Apply the [unclaimed assignment check](#unclaimed-assignment) for Codex awaiting claim; otherwise immediately repeat the same wait |
 | 3 | `STOP` | Safely stop work and follow the `PAUSED` procedure |
 | 4 | `PAUSED` / `BLOCKED` / `DONE` | Preserve state; do not auto-select the next task |
 | 1 | `ERROR` | Report the limitation/error; do not reset mailbox or switch executors |
@@ -194,7 +216,7 @@ scheduling, not "instant".
 Each run writes an atomic heartbeat only to its own unique
 `.agent-exchange/watchers/<role>-<pid>-<watch-id>.json`: expectations, PID, timestamps, observed
 state/sequence, interval/deadline, active flag, and terminal event. `active=false` means that run
-ended; on `TIMEOUT`, launch the next one. A stale heartbeat alone does not prove the executor
+ended; on `TIMEOUT`, follow the exit-code table. A stale heartbeat alone does not prove the executor
 stopped and does not authorize removing a lock or taking over a task.
 
 Use the available IDE shell tool with yield/session handle; the returned JSON arrives in the
@@ -231,7 +253,8 @@ On restart, check `STOP`, `session.json`, and `mailbox.json` first. Then refresh
 instructions in `AGENTS.md`, `GEMINI.md`, this protocol and the applicable
 agent rules before acting on the saved state. Do not rely on a prior session's result format.
 
-- `READY`: Gemini claims only with a confirmed choice for the current working session; Codex waits.
+- `READY`: Gemini claims only with a confirmed choice for the current working session; Codex
+  applies the [original five-minute deadline](#unclaimed-assignment).
 - `RUNNING`: Codex waits; Gemini resumes the same `task_id` after confirming the prior Gemini
   session ended, reconciling saved steps without blindly re-running them.
 - `RESULT`: Codex claims/reviews; Gemini waits.
@@ -259,7 +282,7 @@ On RESULT, review the diff and evidence; reuse verified tests_final=true runs. A
 While implementation/corrections run, draft the next plan from accepted commits while keeping the monitor active.
 After acceptance and commit, reconcile the plan, check ExternalReview, and immediately publish the next READY. Do not wait for "continue".
 Use DONE when authorized tasks in the current workstream are exhausted. Corrections are capped at 3 rounds.
-While waiting, use shared scripts/wait-agent-mailbox.ps1 per the scripted-wait contract; repeat on TIMEOUT.
+Use scripts/wait-agent-mailbox.ps1 per the scripted-wait contract. Apply the 5-minute fallback only to unclaimed READY.
 Merge only after explicit final user acceptance of the feature per AGENTS.md.
 Do not push without separate authorization. If waiting stops, report it explicitly.
 ```

@@ -37,10 +37,10 @@ At the start of each working session, before assigning implementation, Codex:
    are allowed while waiting if no executor is `RUNNING`. Silence is not consent.
 5. Saves the choice and a unique `session_id` in ignored `.agent-exchange/session.json`. Reuses
    it throughout the continuous session without re-asking. Explicit phrasing like `"В этой сессии
-   Luna"` or `"В этой сессии Antigravity"` already counts as the answer. If limits are exhausted
-   or the executor is unavailable, asks again whether to switch to Luna or wait. A five-hour quota
-   window is not guaranteed availability; switching requires a user decision with no automatic
-   timers.
+   Luna"` or `"В этой сессии Antigravity"` already counts as the answer. If a file assignment
+   stays `READY` for 5 minutes after publication, follow the user-authorized
+   [switch to native Codex subagents](agent-file-protocol.md#unclaimed-assignment).
+   For other quota or availability problems, ask the user how to proceed.
 
 `session.json` format (example, not an actual user selection):
 
@@ -76,7 +76,8 @@ Once Antigravity is selected, use the existing Gemini IDE session. For file mode
 activates it in both chats using commands from the [file protocol](agent-file-protocol.md). Codex
 delivers assignments and receives results via the local mailbox. Both active IDE agents continue
 via the [shared scripted-wait contract](agent-file-protocol.md#scripted-wait): one PowerShell
-monitor, no separate model for polling. `TIMEOUT` continues waiting; a new event returns to the
+monitor, no separate model for polling. Except for the unclaimed assignment check above,
+`TIMEOUT` continues waiting; a new event returns to the
 active tool call. Waking a stopped IDE session requires a separate supported mechanism, not a
 Markdown promise. Never run `agy`, `codex exec`, other agent CLIs, agent APIs, UI automation, or
 background launchers to wake another agent.

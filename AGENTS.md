@@ -56,9 +56,12 @@
 - **Pair mode:** wait for the explicit answer before assigning implementation. Persist the pair
   choice + session ID in ignored `.agent-exchange/session.json`. Reuse across
   compaction/corrections; re-ask only on exhaustion, unavailability, or user change. No silent
-  switches or model substitutions. Switch only by user decision after prior task stops and is
-  reconciled. Choosing the native Codex executor authorizes the per-task selection below,
-  not a switch to or from Antigravity.
+  switches or model substitutions. Switch only by user decision after prior work stops and is
+  reconciled, with one standing exception: if an Antigravity file assignment remains unclaimed
+  (`READY`) **5 minutes after publication**, suspect quota exhaustion. Follow the
+  [unclaimed assignment procedure](docs/agent-file-protocol.md#unclaimed-assignment) and
+  continue with native Codex subagents without asking again. Never take over `RUNNING` work.
+  Native selection uses the table below; switching back requires the user's decision.
 - Single-writer (pair mode): only the implementer edits task source while running; Codex inspects
   only after all writes/commands stop. Explicitly authorized parallel Codex work on disjoint
   docs/tooling never permits touching or reading partial task source.
