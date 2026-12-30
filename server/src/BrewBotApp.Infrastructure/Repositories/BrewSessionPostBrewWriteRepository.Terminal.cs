@@ -269,7 +269,7 @@ public sealed partial class BrewSessionPostBrewWriteRepository
             warnings.Add(
                 new BrewSessionPostBrewWarning(
                     "MissingPackagedVolume",
-                    "Session completed without a packaged volume measurement or packaging entries."
+                    "Session completed without a selected packaged volume measurement."
                 )
             );
         }

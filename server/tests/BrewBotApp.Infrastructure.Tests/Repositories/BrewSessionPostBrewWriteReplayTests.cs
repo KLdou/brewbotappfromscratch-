@@ -714,7 +714,14 @@ public sealed class BrewSessionPostBrewWriteReplayTests
         Assert.Equal("Completed", res.Value!.SessionStatus);
         Assert.Equal("Completed", res.Value.PlanStatus);
         Assert.Contains(res.Value.Warnings, w => w.Code == "MissingFinalGravity");
-        Assert.Contains(res.Value.Warnings, w => w.Code == "MissingPackagedVolume");
+        var packagedVolumeWarning = Assert.Single(
+            res.Value.Warnings,
+            warning => warning.Code == "MissingPackagedVolume"
+        );
+        Assert.Equal(
+            "Session completed without a selected packaged volume measurement.",
+            packagedVolumeWarning.Message
+        );
         Assert.Equal("Released", res.Value.ReleasedReservations[0].NewStatus);
         Assert.Equal(0m, uow.Reservations[0].ReservedAmount);
         Assert.Single(uow.ReservationEvents);
@@ -740,7 +747,45 @@ public sealed class BrewSessionPostBrewWriteReplayTests
         );
         Assert.True(replayed.IsSuccess);
         Assert.True(replayed.Value!.WasReplayed);
-        Assert.Contains(replayed.Value.Warnings, w => w.Code == "MissingPackagedVolume");
+        var replayedPackagedVolumeWarning = Assert.Single(
+            replayed.Value.Warnings,
+            warning => warning.Code == "MissingPackagedVolume"
+        );
+        Assert.Equal(
+            "Session completed without a selected packaged volume measurement.",
+            replayedPackagedVolumeWarning.Message
+        );
+
+        var capturedAudit = Assert.Single(
+            uow.Audits,
+            audit => audit.Action == "BrewSessionCompleted"
+        );
+        using var replayAudit = BrewSessionPostBrewAuditSnapshots.CreateCompleteSessionAudit(
+            replayed.Value
+        );
+        var legacyAuditDetails = replayAudit
+            .RootElement.GetRawText()
+            .Replace(
+                "Session completed without a selected packaged volume measurement.",
+                "Session completed without a packaged volume measurement or packaging entries.",
+                StringComparison.Ordinal
+            );
+        capturedAudit.Details = JsonDocument.Parse(legacyAuditDetails);
+
+        var legacyReplayed = await repo.CompleteSessionAsync(
+            ownerId,
+            new PreparedCompleteBrewSession("k-comp", hashA, sessionId, 1L, fixedNow, [], null)
+        );
+        Assert.True(legacyReplayed.IsSuccess);
+        Assert.True(legacyReplayed.Value!.WasReplayed);
+        var legacyPackagedVolumeWarning = Assert.Single(
+            legacyReplayed.Value.Warnings,
+            warning => warning.Code == "MissingPackagedVolume"
+        );
+        Assert.Equal(
+            "Session completed without a packaged volume measurement or packaging entries.",
+            legacyPackagedVolumeWarning.Message
+        );
     }
 
     [Fact]
