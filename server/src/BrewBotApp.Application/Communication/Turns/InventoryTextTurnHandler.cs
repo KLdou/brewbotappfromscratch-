@@ -100,10 +100,48 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
             return CreateSimpleFailure(InventoryTurnOutcome.InvalidRequest, correlationId);
         }
 
+        InventoryTurnModelContext? modelContext = null;
+        if (envelope.TrustedContext is not null)
+        {
+            var context = envelope.TrustedContext;
+            if (
+                context.OwnerUserId == Guid.Empty
+                || context.OwnerUserId != this.actorContext.UserId
+            )
+            {
+                return CreateSimpleFailure(InventoryTurnOutcome.PermissionDenied, correlationId);
+            }
+
+            if (
+                !IsCompleteScope(envelope.ConversationScope)
+                || !IsCompleteScope(context.ConversationScope)
+            )
+            {
+                return CreateSimpleFailure(InventoryTurnOutcome.InvalidRequest, correlationId);
+            }
+
+            if (!ScopesMatchOrdinal(envelope.ConversationScope!, context.ConversationScope!))
+            {
+                return CreateSimpleFailure(InventoryTurnOutcome.PermissionDenied, correlationId);
+            }
+
+            if (
+                !TryProjectContextSelection(
+                    context.Selection,
+                    out modelContext,
+                    out var contextClarificationReason
+                )
+            )
+            {
+                return CreateContextClarificationFailure(correlationId, contextClarificationReason);
+            }
+        }
+
         return await HandleOrdinaryTextAsync(
             correlationId,
             envelope.Text,
             controls,
+            modelContext,
             cancellationToken
         );
     }
@@ -190,6 +228,7 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
         Guid correlationId,
         string userText,
         InventoryTurnControls controls,
+        InventoryTurnModelContext? modelContext,
         CancellationToken cancellationToken
     )
     {
@@ -204,7 +243,11 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
             mutationsPermitted,
             controls.CanonicalGroupEnabled
         );
-        var availableTools = this.toolBinder.DiscoverTools(activePolicy);
+        var availableTools = FilterToolsForContext(
+            this.toolBinder.DiscoverTools(activePolicy),
+            modelContext,
+            out var allowedContextToolNames
+        );
 
         long actualTokens = 0;
         long estimatedTokens = 0;
@@ -289,7 +332,8 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
                 UserText: userText,
                 AvailableTools: availableTools,
                 RemainingTokenBudget: (int)remainingTokens,
-                ToolObservations: observations.ToArray()
+                ToolObservations: observations.ToArray(),
+                Context: modelContext
             );
 
             modelStepsExecuted++;
@@ -395,6 +439,22 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
                 return Finish(InventoryTurnOutcome.ProposalRejected);
             }
 
+            if (
+                allowedContextToolNames is not null
+                && (
+                    proposal.ToolName is null
+                    || !allowedContextToolNames.Contains(proposal.ToolName)
+                )
+            )
+            {
+                RecordProposal(traceTool, InventoryToolProposalOutcome.RejectedToolNotAvailable);
+
+                return Finish(
+                    InventoryTurnOutcome.ProposalRejected,
+                    bindingErrorCode: InventoryToolBindingErrorCode.ToolNotAvailable
+                );
+            }
+
             var bindResult = this.toolBinder.Bind(
                 activePolicy,
                 proposal.ToolName,
@@ -410,6 +470,22 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
                 RecordProposal(traceTool, proposalOutcome);
 
                 return Finish(InventoryTurnOutcome.ProposalRejected, bindingErrorCode: errorCode);
+            }
+
+            if (
+                modelContext is not null
+                && !MatchesModelContextConstraint(bindResult.BoundCall, modelContext)
+            )
+            {
+                RecordProposal(
+                    traceTool,
+                    InventoryToolProposalOutcome.RejectedContextConstraintMismatch
+                );
+
+                return Finish(
+                    InventoryTurnOutcome.ProposalRejected,
+                    bindingErrorCode: InventoryToolBindingErrorCode.InvalidPropertyValue
+                );
             }
 
             if (resolvedCandidate is not null)
@@ -774,6 +850,274 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
 
         return left + right;
     }
+
+    private static bool IsCompleteScope(InventoryTurnConversationScope? scope) =>
+        scope is not null
+        && !string.IsNullOrWhiteSpace(scope.BotKey)
+        && !string.IsNullOrWhiteSpace(scope.ChatKey)
+        && !string.IsNullOrWhiteSpace(scope.ChannelOrThreadKey);
+
+    private static bool ScopesMatchOrdinal(
+        InventoryTurnConversationScope left,
+        InventoryTurnConversationScope right
+    ) =>
+        string.Equals(left.BotKey, right.BotKey, StringComparison.Ordinal)
+        && string.Equals(left.ChatKey, right.ChatKey, StringComparison.Ordinal)
+        && string.Equals(
+            left.ChannelOrThreadKey,
+            right.ChannelOrThreadKey,
+            StringComparison.Ordinal
+        );
+
+    private static bool IsValidKnownIngredient(InventoryKnownIngredient? ingredient) =>
+        ingredient is not null
+        && ingredient.CanonicalIngredientId != Guid.Empty
+        && !string.IsNullOrWhiteSpace(ingredient.Name)
+        && (
+            ingredient.IngredientKind is null
+            || InventoryToolDefinitions.AllowedIngredientKinds.Contains(ingredient.IngredientKind)
+        );
+
+    private static bool TryProjectContextSelection(
+        InventoryTurnContextSelection? selection,
+        out InventoryTurnModelContext? projectedContext,
+        out InventoryTurnContextClarificationReason clarificationReason
+    )
+    {
+        projectedContext = null;
+        clarificationReason = InventoryTurnContextClarificationReason.MissingSelection;
+
+        switch (selection)
+        {
+            case null:
+                return false;
+
+            case KnownIngredientTurnSelection knownSelection:
+                if (!IsValidKnownIngredient(knownSelection.Ingredient))
+                {
+                    clarificationReason =
+                        InventoryTurnContextClarificationReason.InvalidKnownIngredient;
+                    return false;
+                }
+
+                projectedContext = new KnownIngredientModelContext(knownSelection.Ingredient!);
+                return true;
+
+            case PendingReceiptClarificationTurnSelection receiptSelection:
+                if (!IsValidKnownIngredient(receiptSelection.Ingredient))
+                {
+                    clarificationReason =
+                        InventoryTurnContextClarificationReason.InvalidKnownIngredient;
+                    return false;
+                }
+
+                projectedContext = new PendingReceiptClarificationModelContext(
+                    receiptSelection.Ingredient!
+                );
+                return true;
+
+            case SelectedPackageTurnSelection packageSelection:
+            {
+                if (
+                    packageSelection.KnownPackageIds is null
+                    || packageSelection.KnownPackageIds.Count == 0
+                )
+                {
+                    clarificationReason =
+                        InventoryTurnContextClarificationReason.InvalidPackageCandidates;
+                    return false;
+                }
+
+                var knownPackageIds = new HashSet<Guid>();
+                foreach (var candidateId in packageSelection.KnownPackageIds)
+                {
+                    if (candidateId == Guid.Empty)
+                    {
+                        clarificationReason =
+                            InventoryTurnContextClarificationReason.InvalidPackageCandidates;
+                        return false;
+                    }
+
+                    knownPackageIds.Add(candidateId);
+                }
+
+                if (
+                    packageSelection.SelectedPackageId is null
+                    || packageSelection.SelectedPackageId.Value == Guid.Empty
+                )
+                {
+                    clarificationReason =
+                        InventoryTurnContextClarificationReason.MissingSelectedPackage;
+                    return false;
+                }
+
+                if (!knownPackageIds.Contains(packageSelection.SelectedPackageId.Value))
+                {
+                    clarificationReason =
+                        InventoryTurnContextClarificationReason.UnknownSelectedPackage;
+                    return false;
+                }
+
+                projectedContext = new SelectedPackageModelContext(
+                    packageSelection.SelectedPackageId.Value
+                );
+                return true;
+            }
+
+            default:
+                return false;
+        }
+    }
+
+    private static IReadOnlyList<ToolDefinition> FilterToolsForContext(
+        IReadOnlyList<ToolDefinition> discoveredTools,
+        InventoryTurnModelContext? modelContext,
+        out HashSet<string>? allowedToolNames
+    )
+    {
+        if (modelContext is null)
+        {
+            allowedToolNames = null;
+            return discoveredTools;
+        }
+
+        var filtered = new List<ToolDefinition>(discoveredTools.Count);
+        var names = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var tool in discoveredTools)
+        {
+            var permittedForContext = modelContext switch
+            {
+                KnownIngredientModelContext => tool.Name
+                    is InventoryToolNames.GetDetailed
+                        or InventoryToolNames.RecordReceipt,
+                SelectedPackageModelContext => tool.Name == InventoryToolNames.ListPackageHistory,
+                PendingReceiptClarificationModelContext => tool.Name
+                    == InventoryToolNames.RecordReceipt,
+                _ => false,
+            };
+
+            if (permittedForContext)
+            {
+                filtered.Add(tool);
+                names.Add(tool.Name);
+            }
+        }
+
+        allowedToolNames = names;
+        return Array.AsReadOnly(filtered.ToArray());
+    }
+
+    private static bool MatchesModelContextConstraint(
+        InventoryBoundToolCall boundCall,
+        InventoryTurnModelContext modelContext
+    ) =>
+        (modelContext, boundCall) switch
+        {
+            (
+                KnownIngredientModelContext knownContext,
+                BoundInventoryGetDetailedCall detailedCall
+            ) => MatchesKnownIngredientDetailedQuery(detailedCall.Query, knownContext.Ingredient),
+            (
+                KnownIngredientModelContext knownContext,
+                BoundInventoryRecordReceiptCall receiptCall
+            ) => MatchesKnownIngredientReceipt(receiptCall.Arguments, knownContext.Ingredient),
+            (
+                SelectedPackageModelContext packageContext,
+                BoundInventoryListPackageHistoryCall historyCall
+            ) => packageContext.SelectedPackageId != Guid.Empty
+                && historyCall.Query.PackageId == packageContext.SelectedPackageId,
+            (
+                PendingReceiptClarificationModelContext receiptContext,
+                BoundInventoryRecordReceiptCall receiptCall
+            ) => MatchesKnownIngredientReceipt(receiptCall.Arguments, receiptContext.Ingredient),
+            _ => false,
+        };
+
+    private static bool MatchesKnownIngredientDetailedQuery(
+        InventoryDetailedQuery query,
+        InventoryKnownIngredient knownIngredient
+    )
+    {
+        if (query.Ingredients is null || query.Ingredients.Count != 1)
+        {
+            return false;
+        }
+
+        var filter = query.Ingredients[0];
+        if (
+            filter is null
+            || filter.CanonicalIngredientId is null
+            || filter.CanonicalIngredientId.Value != knownIngredient.CanonicalIngredientId
+        )
+        {
+            return false;
+        }
+
+        if (
+            filter.IngredientKind is not null
+            && !string.Equals(
+                filter.IngredientKind,
+                knownIngredient.IngredientKind,
+                StringComparison.Ordinal
+            )
+        )
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool MatchesKnownIngredientReceipt(
+        InventoryReceiptArguments arguments,
+        InventoryKnownIngredient knownIngredient
+    )
+    {
+        if (
+            arguments.CanonicalIngredientId is null
+            || arguments.CanonicalIngredientId.Value != knownIngredient.CanonicalIngredientId
+        )
+        {
+            return false;
+        }
+
+        if (
+            arguments.IngredientKind is not null
+            && !string.Equals(
+                arguments.IngredientKind,
+                knownIngredient.IngredientKind,
+                StringComparison.Ordinal
+            )
+        )
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static InventoryTextTurnResult CreateContextClarificationFailure(
+        Guid correlationId,
+        InventoryTurnContextClarificationReason reason
+    ) =>
+        new(
+            Outcome: InventoryTurnOutcome.ClarificationRequired,
+            CorrelationId: correlationId,
+            ReplyText: null,
+            DetailedPage: null,
+            PackageHistoryPage: null,
+            CommittedReceipt: null,
+            QueryError: null,
+            CommandError: null,
+            BindingErrorCode: null,
+            TokenUsage: InventoryTurnTokenTotals.Zero,
+            ModelStepsExecuted: 0,
+            ToolCallsDispatched: 0,
+            ProposalTrace: [],
+            DispatchTrace: [],
+            ContextClarificationReason: reason
+        );
 
     private static InventoryTextTurnResult CreateSimpleFailure(
         InventoryTurnOutcome outcome,

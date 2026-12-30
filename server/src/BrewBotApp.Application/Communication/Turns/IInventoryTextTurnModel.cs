@@ -42,7 +42,8 @@ public sealed record InventoryTurnModelRequest(
     string UserText,
     IReadOnlyList<ToolDefinition> AvailableTools,
     int RemainingTokenBudget,
-    IReadOnlyList<InventoryTurnToolObservation> ToolObservations
+    IReadOnlyList<InventoryTurnToolObservation> ToolObservations,
+    InventoryTurnModelContext? Context = null
 );
 
 public sealed record InventoryTurnModelStepResult(

@@ -22,6 +22,7 @@ public enum InventoryToolProposalOutcome
     RejectedMutationLimitExceeded = 9,
     RejectedMalformedProposal = 10,
     RejectedCanonicalBindingMismatch = 11,
+    RejectedContextConstraintMismatch = 12,
 }
 
 public enum InventoryToolDispatchOutcome

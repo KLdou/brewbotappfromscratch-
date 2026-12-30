@@ -34,6 +34,15 @@ public enum CanonicalResolutionStopReason
     InconsistentUniquePage = 6,
 }
 
+public enum InventoryTurnContextClarificationReason
+{
+    MissingSelection = 1,
+    InvalidKnownIngredient = 2,
+    MissingSelectedPackage = 3,
+    UnknownSelectedPackage = 4,
+    InvalidPackageCandidates = 5,
+}
+
 public sealed record InventoryTextTurnResult(
     InventoryTurnOutcome Outcome,
     Guid CorrelationId,
@@ -50,5 +59,6 @@ public sealed record InventoryTextTurnResult(
     IReadOnlyList<InventoryToolProposalTraceEntry> ProposalTrace,
     IReadOnlyList<InventoryToolDispatchTraceEntry> DispatchTrace,
     CanonicalIngredientSearchPage? CanonicalSearchPage = null,
-    CanonicalResolutionStopReason? ClarificationReason = null
+    CanonicalResolutionStopReason? ClarificationReason = null,
+    InventoryTurnContextClarificationReason? ContextClarificationReason = null
 );

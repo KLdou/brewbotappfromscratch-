@@ -17,7 +17,9 @@ public sealed record InventoryVerifiedTurnEnvelope(
     bool IsIdentityAllowed,
     bool IsIdentityActive,
     InventoryTurnUpdateKind UpdateKind,
-    string? Text
+    string? Text,
+    InventoryTurnConversationScope? ConversationScope = null,
+    InventoryTrustedTurnContext? TrustedContext = null
 );
 
 public sealed record InventoryTurnControls(
