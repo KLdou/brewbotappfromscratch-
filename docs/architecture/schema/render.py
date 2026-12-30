@@ -227,7 +227,7 @@ def overview_svg():
             out.append(svg_text(x + 16, y + 28 + row * 22, value, 16))
         count = sum(t["module"] == key for t in TABLES.values())
         out.append(svg_text(x + 16, y + 99, f"{count} tables · {key}", 12, "#cbd5e1"))
-    out += [svg_text(35, 710, "74 persistence tables verified against PostgreSQL 18.6; business features remain a separate phase", 13), "</g>", "</svg>"]
+    out += [svg_text(35, 710, f"{len(TABLES)} persistence tables verified against PostgreSQL 18.6; business features remain a separate phase", 13), "</g>", "</svg>"]
     value = "\n".join(out) + "\n"
     ET.fromstring(value)
     return value
@@ -235,7 +235,7 @@ def overview_svg():
 
 def outputs():
     result = {ROOT / "catalog.json": json.dumps(catalog(), ensure_ascii=False, indent=2) + "\n"}
-    register = ["# Реестр проверенной схемы хранения", "", f"Сгенерировано из catalog.py. Все 74 строки отмечены как реализованная схема хранения; migration = `{MIGRATION_ID}`; live catalog verification = true. Статус не означает готовность бизнес-функций.", "",
+    register = ["# Реестр проверенной схемы хранения", "", f"Сгенерировано из catalog.py. Все {len(TABLES)} строк отмечены как реализованная схема хранения; migration = `{MIGRATION_ID}`; live catalog verification = true. Статус не означает готовность бизнес-функций.", "",
                 "| Модуль | Таблицы | Колонки | FK | Индексы сверх PK/UQ | SVG |", "| --- | ---: | ---: | ---: | ---: | --- |"]
     for module, title in MODULES.items():
         tables = [t for t in TABLES.values() if t["module"] == module]

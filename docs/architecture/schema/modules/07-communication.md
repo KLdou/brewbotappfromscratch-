@@ -1,6 +1,6 @@
 # Telegram, диалоги и уведомления
 
-Статус: **Реализована схема хранения**. Миграция: `20261229113734_SessionReminderSteps`. Сверка с PostgreSQL 18.6 пройдена; см. [свидетельство](../verification-actual-result-inputs-2026-12-15.md). Этап бизнес-функций остаётся отдельным.
+Статус: **Реализована схема хранения**. Миграция: `20261230194522_TelegramReplyOutbox`. Сверка с PostgreSQL 18.6 пройдена; см. [свидетельство](../verification-actual-result-inputs-2026-12-15.md). Этап бизнес-функций остаётся отдельным.
 
 Сгенерировано из [catalog.py](../catalog.py); редактируйте исходное описание, затем запускайте render.py.
 
@@ -26,6 +26,7 @@ erDiagram
     user_identity ||--o{ notification_delivery : identity_id
     notification_delivery ||--o{ notification_delivery_item : delivery_id
     notification ||--o{ notification_delivery_item : notification_id
+    conversation_message ||--o| telegram_reply_outbox : message_id
     telegram_inbox {
         uuid id PK
         uuid verified_user_id FK
@@ -69,6 +70,11 @@ erDiagram
         uuid user_id FK
         uuid delivery_id FK
         uuid notification_id FK
+    }
+    telegram_reply_outbox {
+        uuid id PK
+        uuid user_id FK
+        uuid message_id FK
     }
 ```
 
@@ -447,3 +453,56 @@ CHECK (NULL допустим только у nullable-колонок; NOT NULL �
 Индексы сверх автоматически создаваемых PK/UNIQUE:
 
 - `ix_notification_delivery_item_ref_user_id_notification_id`: btree `(user_id, notification_id)`. FK lookup/join: notification.
+
+## telegram_reply_outbox
+
+Durable outbox для одного приватного plain-text ответа на исходное User-сообщение Telegram.
+
+Этап: Первый выпуск. Владелец: user_id.
+
+| Колонка | PostgreSQL | NULL | DB default / generated | Единица | Назначение |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | нет | — | — | UUID создаёт приложение; DB default отсутствует |
+| `user_id` | `uuid` | нет | — | — | Владелец; берётся из аутентифицированного контекста |
+| `message_id` | `uuid` | нет | — | — | Исходное User-сообщение в conversation_message; не inbox_id |
+| `plain_text` | `text` | нет | — | — | Непустой текст ответа <= 4096 символов в DB; строгая проверка UTF-16 в store |
+| `status` | `varchar(40)` | нет | — | — |  |
+| `attempts` | `integer` | нет | `0` | — |  |
+| `lease_token` | `uuid` | да | — | — |  |
+| `lease_until` | `timestamptz` | да | — | — | UTC; timestamptz |
+| `sent_telegram_message_id` | `bigint` | да | — | — | Положительный Telegram message_id подтверждённой отправки |
+| `created_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | Время записи, не время физического события |
+| `updated_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | UTC; timestamptz |
+| `concurrency_version` | `bigint` | нет | `1` | — | Версия оптимистической конкуренции; не номер рецепта |
+
+PK `pk_telegram_reply_outbox`: `id`.
+
+Уникальные ограничения:
+
+- `uq_telegram_reply_outbox_owner`: `(user_id, id)`.
+- `uq_telegram_reply_outbox_message`: `(message_id)`.
+
+Внешние ключи (все `ON UPDATE NO ACTION`, `MATCH SIMPLE`):
+
+- `fk_telegram_reply_outbox_user_id`: `(user_id)` → [app_user](01-identity.md#app_user) `(id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+- `fk_telegram_reply_outbox_user_id_message_id`: `(user_id, message_id)` → [conversation_message](07-communication.md#conversation_message) `(user_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+
+CHECK (NULL допустим только у nullable-колонок; NOT NULL задан отдельно):
+
+- `ck_telegram_reply_outbox_value_plain_text`: `btrim(plain_text) <> '' AND char_length(plain_text) <= 4096`.
+- `ck_telegram_reply_outbox_value_status`: `status IN ('Pending', 'Claimed', 'Sent', 'Suppressed')`.
+- `ck_telegram_reply_outbox_value_attempts`: `attempts >= 0`.
+- `ck_telegram_reply_outbox_value_concurrency_version`: `concurrency_version >= 1`.
+- `ck_telegram_reply_outbox_timestamps`: `updated_at >= created_at`.
+- `ck_telegram_reply_outbox_attempts_by_status`: `status = 'Pending' OR attempts >= 1`.
+- `ck_telegram_reply_outbox_lease_state`: `(status = 'Claimed' AND lease_token IS NOT NULL AND lease_token <> '00000000-0000-0000-0000-000000000000'::uuid AND lease_until IS NOT NULL AND lease_until > updated_at) OR (status <> 'Claimed' AND lease_token IS NULL AND lease_until IS NULL)`.
+- `ck_telegram_reply_outbox_sent_message_id`: `(status = 'Sent' AND sent_telegram_message_id IS NOT NULL AND sent_telegram_message_id > 0) OR (status <> 'Sent' AND sent_telegram_message_id IS NULL)`.
+
+Индексы сверх автоматически создаваемых PK/UNIQUE:
+
+- `ix_telegram_reply_outbox_work`: btree `(status, lease_until, created_at, id)`. Планирование и повтор доставки приватных ответов Telegram.
+
+Правила сервиса/истории:
+
+- Одна запись на исходное User-сообщение; маршрут и identity берутся только из conversation_message/conversation/verified inbox, без дублирования в outbox.
+- DB CHECK гарантирует непустой plain_text <= 4096 символов и согласованность status/attempts/lease_token/lease_until/sent_telegram_message_id без UNKNOWN-ловушек; роль источника, UTF-16, неизменяемость терминальных исходов и fence проверяют store-команды.

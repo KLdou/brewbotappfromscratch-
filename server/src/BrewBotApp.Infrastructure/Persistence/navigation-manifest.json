@@ -1,6 +1,6 @@
 {
-  "physicalForeignKeyCount": 239,
-  "runtimeRelationshipCount": 238,
+  "physicalForeignKeyCount": 241,
+  "runtimeRelationshipCount": 240,
   "physicalOnlyIndexes": [
     {
       "table": "canonical_ingredient",
@@ -8801,6 +8801,76 @@
       "inverse_cardinality": "many",
       "alias_of": "",
       "relationship_id": "rel_brew_session_brew_session_step_user_id_id_gravity_check_step_id"
+    },
+    {
+      "physical": {
+        "name": "fk_telegram_reply_outbox_user_id",
+        "columns": [
+          "user_id"
+        ],
+        "table": "app_user",
+        "target": [
+          "id"
+        ],
+        "on_delete": "RESTRICT",
+        "on_update": "NO ACTION",
+        "match": "SIMPLE",
+        "deferrable": false,
+        "cross_owner_exception": false
+      },
+      "dependent": "telegram_reply_outbox",
+      "principal": "app_user",
+      "dependent_type": "TelegramReplyOutboxRow",
+      "principal_type": "AppUserRow",
+      "dependent_navigation": "AppUser",
+      "principal_navigation": "TelegramReplyOutboxItems",
+      "runtime_fk": [
+        "user_id"
+      ],
+      "runtime_pk": [
+        "id"
+      ],
+      "optional": false,
+      "inverse_cardinality": "many",
+      "alias_of": "",
+      "relationship_id": "rel_telegram_reply_outbox_app_user_user_id"
+    },
+    {
+      "physical": {
+        "name": "fk_telegram_reply_outbox_user_id_message_id",
+        "columns": [
+          "user_id",
+          "message_id"
+        ],
+        "table": "conversation_message",
+        "target": [
+          "user_id",
+          "id"
+        ],
+        "on_delete": "RESTRICT",
+        "on_update": "NO ACTION",
+        "match": "SIMPLE",
+        "deferrable": false,
+        "cross_owner_exception": false
+      },
+      "dependent": "telegram_reply_outbox",
+      "principal": "conversation_message",
+      "dependent_type": "TelegramReplyOutboxRow",
+      "principal_type": "ConversationMessageRow",
+      "dependent_navigation": "ConversationMessage",
+      "principal_navigation": "TelegramReplyOutboxItems",
+      "runtime_fk": [
+        "user_id",
+        "message_id"
+      ],
+      "runtime_pk": [
+        "user_id",
+        "id"
+      ],
+      "optional": false,
+      "inverse_cardinality": "many",
+      "alias_of": "",
+      "relationship_id": "rel_telegram_reply_outbox_conversation_message_user_id_message_id"
     }
   ]
 }

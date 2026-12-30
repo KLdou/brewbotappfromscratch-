@@ -85,6 +85,7 @@ public sealed class FullSchemaTests
                 "20261007192548_InitialFullSchema",
                 "20261215090725_ActualResultInputs",
                 "20261229113734_SessionReminderSteps",
+                "20261230194522_TelegramReplyOutbox",
             },
             appliedMigrations
         );
@@ -119,13 +120,13 @@ public sealed class FullSchemaTests
                 System.Globalization.CultureInfo.InvariantCulture
             )
         );
-        Assert.Equal("20261229113734_SessionReminderSteps", result.MigrationId);
-        Assert.Equal(74, result.TableCount);
-        Assert.Equal(1106, result.ColumnCount);
-        Assert.Equal(239, result.ForeignKeyCount);
-        Assert.Equal(133, result.UniqueConstraintCount);
-        Assert.Equal(372, result.IndexCount);
-        Assert.Equal(660, result.CheckConstraintCount);
+        Assert.Equal("20261230194522_TelegramReplyOutbox", result.MigrationId);
+        Assert.Equal(75, result.TableCount);
+        Assert.Equal(1118, result.ColumnCount);
+        Assert.Equal(241, result.ForeignKeyCount);
+        Assert.Equal(135, result.UniqueConstraintCount);
+        Assert.Equal(376, result.IndexCount);
+        Assert.Equal(668, result.CheckConstraintCount);
         Assert.Matches("^[0-9a-f]{64}$", result.ReferenceStructuralSha256);
         Assert.Equal(result.ReferenceStructuralSha256, result.LiveStructuralSha256);
         Assert.Matches("^[0-9a-f]{64}$", result.EfExpectedStructuralSha256);

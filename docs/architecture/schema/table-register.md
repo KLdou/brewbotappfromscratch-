@@ -1,6 +1,6 @@
 # Реестр проверенной схемы хранения
 
-Сгенерировано из catalog.py. Все 74 строки отмечены как реализованная схема хранения; migration = `20261229113734_SessionReminderSteps`; live catalog verification = true. Статус не означает готовность бизнес-функций.
+Сгенерировано из catalog.py. Все 75 строк отмечены как реализованная схема хранения; migration = `20261230194522_TelegramReplyOutbox`; live catalog verification = true. Статус не означает готовность бизнес-функций.
 
 | Модуль | Таблицы | Колонки | FK | Индексы сверх PK/UQ | SVG |
 | --- | ---: | ---: | ---: | ---: | --- |
@@ -10,83 +10,84 @@
 | [Рецепты, снимки и планы](modules/04-recipes-plans.md) | 11 | 230 | 50 | 29 | [SVG](svg/04-recipes-plans.svg) |
 | [Упаковки, складской журнал и резервы](modules/05-inventory.md) | 7 | 93 | 26 | 19 | [SVG](svg/05-inventory.svg) |
 | [Фактическая варка, измерения и расчёты](modules/06-brewing.md) | 15 | 244 | 71 | 46 | [SVG](svg/06-brewing.svg) |
-| [Telegram, диалоги и уведомления](modules/07-communication.md) | 7 | 98 | 24 | 24 | [SVG](svg/07-communication.svg) |
+| [Telegram, диалоги и уведомления](modules/07-communication.md) | 8 | 110 | 26 | 25 | [SVG](svg/07-communication.svg) |
 | [Магазины и покупки: последующий этап](modules/08-stores.md) | 6 | 98 | 10 | 11 | [SVG](svg/08-stores.svg) |
 | [Источники знаний, последующий RAG и публикация](modules/09-knowledge-sharing.md) | 7 | 73 | 15 | 9 | [SVG](svg/09-knowledge-sharing.svg) |
 
 | Таблица | Модуль / словарь | Этап | SHA-256 описания |
 | --- | --- | --- | --- |
-| `app_user` | [Identity, доступ и операции](modules/01-identity.md#app_user) | Первый выпуск | `da28f74c84021cf2676a00f77e700fbeebd1f4d4864b4ecea58b0561f3995537` |
-| `user_identity` | [Identity, доступ и операции](modules/01-identity.md#user_identity) | Первый выпуск | `f252a87b7073f2cbc9d3387a159f92c74a8eaaf847838994ba6605d0211e71f1` |
-| `telegram_access` | [Identity, доступ и операции](modules/01-identity.md#telegram_access) | Первый выпуск | `d2aa108190757432bacac956a7a42030eb3aa18aab5e3f8bd590109defbf1d45` |
-| `api_session` | [Identity, доступ и операции](modules/01-identity.md#api_session) | Первый выпуск | `3e9f951f275bae2f594526f6028d2614216d88712d428ed67b96a2219adb44a3` |
-| `user_settings` | [Identity, доступ и операции](modules/01-identity.md#user_settings) | Первый выпуск | `3711731ee7c442af355fb86d4114f01317c7d105b416013c37621609fce85399` |
-| `domain_operation` | [Identity, доступ и операции](modules/01-identity.md#domain_operation) | Первый выпуск | `3b393d81a2ee9e7a5772c39b28a213857e770535aad1bbb04111368cbcf94152` |
-| `operation_expectation` | [Identity, доступ и операции](modules/01-identity.md#operation_expectation) | Первый выпуск | `4a7e52b809539a04a20360a303295a4ab62658b5952d1c6ab7d29d619d362c18` |
-| `operation_stock_line` | [Identity, доступ и операции](modules/01-identity.md#operation_stock_line) | Первый выпуск | `fde295b5c10f3a75938053d405612eec7c7dd4b9166796f9ce390b81b93aeba0` |
-| `operation_plan_impact` | [Identity, доступ и операции](modules/01-identity.md#operation_plan_impact) | Первый выпуск | `799dbe167e6419d7811ae025db5fe6485599cf65f3f7deeee9234dfaf0222ca7` |
-| `domain_audit` | [Identity, доступ и операции](modules/01-identity.md#domain_audit) | Первый выпуск | `d26af79574355f9bf996cead354978efc59a2df1fa0ac945d023953eb36b54d1` |
-| `canonical_ingredient` | [Глобальные справочники и расчётные допущения](modules/02-dictionary.md#canonical_ingredient) | Первый выпуск | `cd937042fdb5a4be7888f60b87d569307dba1791a4428903ec31689fb9618d10` |
-| `ingredient_tag` | [Глобальные справочники и расчётные допущения](modules/02-dictionary.md#ingredient_tag) | Первый выпуск | `f1d86ae386c7b6a722659eb043ba7da113385cd5d9cb2a97e62e2205fd158f23` |
-| `canonical_ingredient_tag` | [Глобальные справочники и расчётные допущения](modules/02-dictionary.md#canonical_ingredient_tag) | Первый выпуск | `e3acede0cdba40ec28032a423b57a96018bf8857be5ada22c59ac54e741d8f53` |
-| `beer_style` | [Глобальные справочники и расчётные допущения](modules/02-dictionary.md#beer_style) | Первый выпуск | `0b2a7bbacbbdc7a741185e4606eac3e3b9b8bcaea387683b241470ed486f078e` |
-| `ingredient_reference` | [Глобальные справочники и расчётные допущения](modules/02-dictionary.md#ingredient_reference) | Первый выпуск | `33812ec070489fbd9498791a8ba79086b5f0522e3d19f1f27059e4f91e387a71` |
-| `calculation_policy` | [Глобальные справочники и расчётные допущения](modules/02-dictionary.md#calculation_policy) | Первый выпуск | `178e028cfd5b1fef6cfda36138792b7ba0ece45602f1a9a81475e8dcbfe77ef4` |
-| `equipment` | [Оборудование, приборы и исходная вода](modules/03-equipment-water.md#equipment) | Первый выпуск | `97e389e9bdd4fd69cab86780a44189af7d6874e1f5754fa10a8b31c05c3c2b91` |
-| `equipment_power` | [Оборудование, приборы и исходная вода](modules/03-equipment-water.md#equipment_power) | Первый выпуск | `0cab0b706b74b8011a4e8622d5cdcb05e17702212d8a9c4db754f867504d61f7` |
-| `equipment_performance` | [Оборудование, приборы и исходная вода](modules/03-equipment-water.md#equipment_performance) | После базового цикла | `795724558fb269bac82e9c5cb52f072744f65b97315b01bbac95a464f6111bdc` |
-| `measurement_device` | [Оборудование, приборы и исходная вода](modules/03-equipment-water.md#measurement_device) | Первый выпуск | `a04529d8b148cc3a0cd310c5e87b1f64a87ad6cfde959ae668db5b90c509730b` |
-| `water_profile` | [Оборудование, приборы и исходная вода](modules/03-equipment-water.md#water_profile) | Первый выпуск | `806b08d7c293394d541d3cd2096ec781f433bb0ab3188890c1095348b9f32580` |
-| `recipe` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#recipe) | Первый выпуск | `47cb6a5dea06fa7d5a4f0c89a62f5aa30a9d16850a9ca326ccab35b032254371` |
-| `recipe_version` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#recipe_version) | Первый выпуск | `cfdd37568105d552836916257b0fe282f330c3d250f600d7323b46ff830ba83e` |
-| `recipe_ingredient` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#recipe_ingredient) | Первый выпуск | `e610d652d930706697b769dc17cc8dccaeec4f400abcee10d66da4accfa8b052` |
-| `recipe_step` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#recipe_step) | Первый выпуск | `eda039ee80ce746053fd4d637aa40f87acf129719a0deb0b190b45e28e719e27` |
-| `brew_plan` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#brew_plan) | Первый выпуск | `6b1ad5e7723f8d82fba92c8a7b1fc34deee55c9bb5d01742c35b317f2c279764` |
-| `brew_plan_ingredient` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#brew_plan_ingredient) | Первый выпуск | `3974bae91cba99611724866ffa0523b109fcef6e1d7e79f47a56383176d1470c` |
-| `brew_plan_step` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#brew_plan_step) | Первый выпуск | `d1d3fba168a88df71b6bf06bf9fd8683dc26e8729392140eeb9b93bfcd195e53` |
-| `brew_plan_equipment` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#brew_plan_equipment) | Первый выпуск | `190e5b09bc1f1416a7b7689e653da59b26d47d6063f99eef668a8b15073ab0ae` |
-| `brew_plan_water` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#brew_plan_water) | Первый выпуск | `c968eac39052873cb1736a83eecf91b55fad4a8308b24456538784c85818d84e` |
-| `brew_plan_water_addition` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#brew_plan_water_addition) | Первый выпуск | `bd7dbf6452999679638334c203e9b8b9afe5050b6ed88f15b18de8eb0c347d89` |
-| `inventory_item` | [Упаковки, складской журнал и резервы](modules/05-inventory.md#inventory_item) | Первый выпуск | `eceedfc12c1f9fcd6077886afd1b9e2baff99d8472f3150bf64cb24d1381a81a` |
-| `inventory_valuation` | [Упаковки, складской журнал и резервы](modules/05-inventory.md#inventory_valuation) | Первый выпуск | `c9dafe382063f09ae9df965baf300f7e66a5bb0e1ef93a76339f27e5b1d236e8` |
-| `inventory_transaction` | [Упаковки, складской журнал и резервы](modules/05-inventory.md#inventory_transaction) | Первый выпуск | `06425e9b7dfd66224a984de89eb464ed8937cd1252a6290725d1a8e4c9572d0f` |
-| `inventory_reservation` | [Упаковки, складской журнал и резервы](modules/05-inventory.md#inventory_reservation) | Первый выпуск | `d61c682c12e47c780ddc09d8087b3a690fe7303e6eb12287d31169c9b6f1ac64` |
-| `reservation_event` | [Упаковки, складской журнал и резервы](modules/05-inventory.md#reservation_event) | Первый выпуск | `271db1eba3c68574d3144c521612b6f5e22786c87cd2903fdd6cd1e86e5af24c` |
-| `inventory_mapping_event` | [Упаковки, складской журнал и резервы](modules/05-inventory.md#inventory_mapping_event) | Первый выпуск | `68b45dcec0405595f301963ed93964d9e7c891599562fb027fa1e0e033244827` |
-| `ingredient_stock_policy` | [Упаковки, складской журнал и резервы](modules/05-inventory.md#ingredient_stock_policy) | Первый выпуск | `1e826ef17a30eb74f108a540aca4884833bf4f5c1f2da47c84fba492429c95bc` |
-| `brew_session` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#brew_session) | Первый выпуск | `ea8c94ece0d8a277b50c1f4fda507847a2ca6d6d7d24ce797b9548a796ee066b` |
-| `brew_session_step` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#brew_session_step) | Первый выпуск | `4fd836ad65a9916079f8db06ccfaf158d08e34e91e308d7fa3ab91aaea636ec6` |
-| `brew_ingredient_usage` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#brew_ingredient_usage) | Первый выпуск | `f3ab1ff74135c7f64f95d7d528026455ccbd64d8efad0baeb0211347f93b8300` |
-| `brew_usage_revision` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#brew_usage_revision) | Первый выпуск | `7a0db99fd5176d5a9bd02c2c8b1d8a6c84f55438a0b24f3da557af1f363c0865` |
-| `usage_ledger_allocation` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#usage_ledger_allocation) | Первый выпуск | `88a60716816626fed8e2542936a94e473b9fb80a8cb0a458b3df11d1c5c7de96` |
-| `brew_measurement` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#brew_measurement) | Первый выпуск | `c1105ef6ee320cdebb15f36bd195f1e9d9d5db08339e594e8e3327b32f384a8d` |
-| `measurement_revision` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#measurement_revision) | Первый выпуск | `d2933739d275b203a7a69d4dbd1b7a8e4491aa52fddf6d9c543ae0600a74b036` |
-| `measurement_correction` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#measurement_correction) | Первый выпуск | `339a38ea89d9d3937874cb5de786b2d3a6004c99cbd5336b5bb46e1839004d31` |
-| `brew_measurement_selection` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#brew_measurement_selection) | Первый выпуск | `0e972301cbd2cd35bcd2cb10f6f0a017e5db7dd441a8d91307eea7aa4258ac4a` |
-| `brew_calculation` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#brew_calculation) | Первый выпуск | `ba5f56dbf5becedbcd7d5f5bc9292277c5f6301330e9ed43cc836437060a46c8` |
-| `calculation_usage_input` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#calculation_usage_input) | Первый выпуск | `5e9bd7eefc70271fd04a89b4f8937f369b3c1d2f4754363c0c5e8e68071ebb40` |
-| `calculation_measurement_input` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#calculation_measurement_input) | Первый выпуск | `9e490b6320ad5507222dffb6a9fde0cfd9c17a28585994a72a8604046e5b00fa` |
-| `brew_event` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#brew_event) | Первый выпуск | `af7572092ca29a40110d2d7963b481060ce04582e2554a1f4fe1d7475cacacbe` |
-| `brew_equipment_use` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#brew_equipment_use) | Первый выпуск | `bad1f2c9c650e60ec9e82a3e30ecbdb6cfec596be9622bb4e2f8f9cc8d5e698d` |
-| `packaging_entry` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#packaging_entry) | Позже | `0572f5f62b933837595e75591d92ff0bd5aef949b4e7e785d9969d5354d0da99` |
-| `telegram_inbox` | [Telegram, диалоги и уведомления](modules/07-communication.md#telegram_inbox) | Первый выпуск | `115fce8e4d9517e4979ed84e8c9a4703cdff06b1daf04af2bae84a68da2ecd9c` |
-| `conversation` | [Telegram, диалоги и уведомления](modules/07-communication.md#conversation) | Первый выпуск | `d85583dc2742b2737c126aa6c7c595ac4f8773b19fd211fab88aa4cb3c926e44` |
-| `conversation_message` | [Telegram, диалоги и уведомления](modules/07-communication.md#conversation_message) | Первый выпуск | `817c336352433d820c146010bf3bfc9f3d465b86c58676701d86e2c686e574f6` |
-| `tool_execution` | [Telegram, диалоги и уведомления](modules/07-communication.md#tool_execution) | Первый выпуск | `881cd9e2feb30f851f17c40cab7c18267125166321acfe8aa720757c6fb9e5f2` |
-| `notification` | [Telegram, диалоги и уведомления](modules/07-communication.md#notification) | Первый выпуск | `ded76a29faaadddbf72ee777e9587c0421bdf0db1b1d850ad178ff2ed6ed04c1` |
-| `notification_delivery` | [Telegram, диалоги и уведомления](modules/07-communication.md#notification_delivery) | Первый выпуск | `4c1a8c294e51cd98e7f5c7c0389e39b8ad57a86a5d206768646722be8ba5e1d6` |
-| `notification_delivery_item` | [Telegram, диалоги и уведомления](modules/07-communication.md#notification_delivery_item) | Первый выпуск | `40b0d008a74afd51ea01f1706cf6036cf9e4687878051bc69c3eda21f491bb86` |
-| `store` | [Магазины и покупки: последующий этап](modules/08-stores.md#store) | Первый выпуск: только модель; парсеры позже | `82e95d09a25925fd0bff6e5e55fa804c4f036547e76fbcf09b28b409ffd03675` |
-| `store_offer` | [Магазины и покупки: последующий этап](modules/08-stores.md#store_offer) | Первый выпуск: только модель; парсеры позже | `56d1b0db1afa67867ac8a96bdccc01203e2d5197c8db088b167dc30793d7f685` |
-| `store_offer_history` | [Магазины и покупки: последующий этап](modules/08-stores.md#store_offer_history) | Первый выпуск: только модель; парсеры позже | `06e59667d543dff16c2edf6264ac3fe6a8a0e1722869deab8573df3f6ca7c794` |
-| `store_delivery_rule` | [Магазины и покупки: последующий этап](modules/08-stores.md#store_delivery_rule) | Позже: магазины/покупки | `67d42792c77767af2b48caa2b3917a8dbb32a4a2ab17b2d4350e4d71a66147f0` |
-| `shopping_list` | [Магазины и покупки: последующий этап](modules/08-stores.md#shopping_list) | Позже: магазины/покупки | `f3308c8168c334bb6fb4afd0dc81f2a51f8affdf55f297f70a31d4831cfebe6b` |
-| `shopping_list_item` | [Магазины и покупки: последующий этап](modules/08-stores.md#shopping_list_item) | Позже: магазины/покупки | `32018b1277f1dd7fdc1b12405c6decc5ba5c59a3f96344920d039ec83af3a759` |
-| `knowledge_document` | [Источники знаний, последующий RAG и публикация](modules/09-knowledge-sharing.md#knowledge_document) | Первый выпуск | `05152f03cd715db13a25e553b8ea3b2129e75c0ec45ee91221d9faecc760b546` |
-| `knowledge_document_version` | [Источники знаний, последующий RAG и публикация](modules/09-knowledge-sharing.md#knowledge_document_version) | Первый выпуск | `20659d081fbcdfaf4c602db4d523568b22c511e3655308ecdd80dd35b8ae3677` |
-| `knowledge_chunk` | [Источники знаний, последующий RAG и публикация](modules/09-knowledge-sharing.md#knowledge_chunk) | Позже: RAG | `a58fea671ed1b2d463ea1fc4af6c0f68fdd892354a664340565df1713cddd530` |
-| `answer_source` | [Источники знаний, последующий RAG и публикация](modules/09-knowledge-sharing.md#answer_source) | Первый выпуск | `c4900073ebd763716674c870b6bdde8b733562393857b364299c6bdaf180ce3f` |
-| `recipe_share` | [Источники знаний, последующий RAG и публикация](modules/09-knowledge-sharing.md#recipe_share) | Позже: sharing | `30ab066ee5da8132afe198569c1623f6f43fb78212a82e1e5b212162855f4000` |
-| `brew_session_share` | [Источники знаний, последующий RAG и публикация](modules/09-knowledge-sharing.md#brew_session_share) | Позже: sharing | `d64b4881a374ba96174c865a46e2fb5a9ca011d16525a40b31f8d2b47a5525e4` |
-| `asset` | [Источники знаний, последующий RAG и публикация](modules/09-knowledge-sharing.md#asset) | Позже: файлы | `91cb1ba842eec2dc128cdd68361f21d3cf8d0e45d9ec8e22a6ace87c73f0f198` |
-| `brew_plan_revision` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#brew_plan_revision) | Первый выпуск | `83438905d62d864b4653ebb2285132a58f63d7d4f3500b52b10d30e772089c33` |
+| `app_user` | [Identity, доступ и операции](modules/01-identity.md#app_user) | Первый выпуск | `1cbd29198605b5eb28de425077d24a6c5323c8c173ae61fd3813702127589b2a` |
+| `user_identity` | [Identity, доступ и операции](modules/01-identity.md#user_identity) | Первый выпуск | `af6e24b0c0104ca81fcb0e4e5a9875d69370b1d523aae4205e2e7e8673507b57` |
+| `telegram_access` | [Identity, доступ и операции](modules/01-identity.md#telegram_access) | Первый выпуск | `61661525646a16f7557a635d9976a7f053f61a6567edd9a19291d3578463f68a` |
+| `api_session` | [Identity, доступ и операции](modules/01-identity.md#api_session) | Первый выпуск | `e3e9e052da4d34f05b4256b380cc61f5bc6e51758fae626164dfc0a63ff9ab86` |
+| `user_settings` | [Identity, доступ и операции](modules/01-identity.md#user_settings) | Первый выпуск | `04a698c63e75711d1964922bdb6a2357c29948afbab774e79718eca3924f260a` |
+| `domain_operation` | [Identity, доступ и операции](modules/01-identity.md#domain_operation) | Первый выпуск | `8ad792b9b854bf48c8edbd03d0805ca592829bdd65247264f935e3c512d04fc2` |
+| `operation_expectation` | [Identity, доступ и операции](modules/01-identity.md#operation_expectation) | Первый выпуск | `4a8915583742a7ea21947d3321f8eda835e30af5add791af10465f4dfd96b46c` |
+| `operation_stock_line` | [Identity, доступ и операции](modules/01-identity.md#operation_stock_line) | Первый выпуск | `7f1f80d456be2ebdd4aaeb78e8e982eb7f8de04cfdc941c5a64065aa12b53311` |
+| `operation_plan_impact` | [Identity, доступ и операции](modules/01-identity.md#operation_plan_impact) | Первый выпуск | `77292c022deaea184c1409eb00095acbab75b9e62ff252dfe1778e0456bca2c3` |
+| `domain_audit` | [Identity, доступ и операции](modules/01-identity.md#domain_audit) | Первый выпуск | `dcfebe47411b1130529362c8a14e2f4af68a93a2a78a0540d10b417ad013c973` |
+| `canonical_ingredient` | [Глобальные справочники и расчётные допущения](modules/02-dictionary.md#canonical_ingredient) | Первый выпуск | `569af88ebe4695815a4ee782a3cbeeee64bc6fca6419d9fc40bbf1f720cbab0e` |
+| `ingredient_tag` | [Глобальные справочники и расчётные допущения](modules/02-dictionary.md#ingredient_tag) | Первый выпуск | `64cfba9fae84583d1e7395eaeb4911c2ce6bbbb996322f3b6415da303d2cdd37` |
+| `canonical_ingredient_tag` | [Глобальные справочники и расчётные допущения](modules/02-dictionary.md#canonical_ingredient_tag) | Первый выпуск | `7c0af27ed9bac8e18ac10c4c31cb48f25ab26e58dcaacefef70260f9b2ef2fdd` |
+| `beer_style` | [Глобальные справочники и расчётные допущения](modules/02-dictionary.md#beer_style) | Первый выпуск | `050b6df2c41bd0aaa23b5f43ce49a1dc466769deeb0212ad0bac969090630fbb` |
+| `ingredient_reference` | [Глобальные справочники и расчётные допущения](modules/02-dictionary.md#ingredient_reference) | Первый выпуск | `2b66ec5bd4ee8f431f7918410ad9e1f0f81507fc66ce3c1f056a9b65b5190d2e` |
+| `calculation_policy` | [Глобальные справочники и расчётные допущения](modules/02-dictionary.md#calculation_policy) | Первый выпуск | `c9cfb494e59020f873aa778b825a13b1c812d1ac5bdef43b1c37e7542c865528` |
+| `equipment` | [Оборудование, приборы и исходная вода](modules/03-equipment-water.md#equipment) | Первый выпуск | `121a323986e11c51d2b9b2d506fba18ed5c5399624f4c0805f0c8cc0799566ca` |
+| `equipment_power` | [Оборудование, приборы и исходная вода](modules/03-equipment-water.md#equipment_power) | Первый выпуск | `682df4ca8c23161fc3a94b28867ab4ca6db468cff1ae561c2a3925c0454526d8` |
+| `equipment_performance` | [Оборудование, приборы и исходная вода](modules/03-equipment-water.md#equipment_performance) | После базового цикла | `9d6885ec3a847d95cfb84eaf9c82d3fe60c57e14a15861fa5cc757d45f866e70` |
+| `measurement_device` | [Оборудование, приборы и исходная вода](modules/03-equipment-water.md#measurement_device) | Первый выпуск | `0a35e1a870c4f75800deb03c3e5568d190186c785d042d411afddb86dfeb946f` |
+| `water_profile` | [Оборудование, приборы и исходная вода](modules/03-equipment-water.md#water_profile) | Первый выпуск | `e06db236e4e7624e5cdb2f819c5887dabc4ff9caaee379eb0bd4f171fd41a2ca` |
+| `recipe` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#recipe) | Первый выпуск | `203be17e4f38be19c83eb3d708d912a031516e4657855e2dff57df03f3cae44e` |
+| `recipe_version` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#recipe_version) | Первый выпуск | `9f8f46a20bf4fce27b1a1b58a8f3467139d2cbe72e2bf01a100bf8028e8d574c` |
+| `recipe_ingredient` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#recipe_ingredient) | Первый выпуск | `31d6c9490365bf44f84f72d7df57d667cd91686d5aefd1109458f696638c75cd` |
+| `recipe_step` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#recipe_step) | Первый выпуск | `a3cad33921e91f9689b4db09595d9fe48bacf56538add125640e3d32e9d5a980` |
+| `brew_plan` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#brew_plan) | Первый выпуск | `ffc6ad666560ee0c3e369e597d44cad97e36c47dc30bf77ea14081e7aeacb942` |
+| `brew_plan_ingredient` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#brew_plan_ingredient) | Первый выпуск | `300241f0aa6c6d2d53aa27d9f334d226c077ad7a101719bd2c7948ddae3f0b4b` |
+| `brew_plan_step` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#brew_plan_step) | Первый выпуск | `9c85b6b126035af34a05ae97802e4e79fcacd845366465acc9863a1a36947550` |
+| `brew_plan_equipment` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#brew_plan_equipment) | Первый выпуск | `2470b684d742bdf557b7ae00a6230585d667bc12fc6ea55b28bc659c88973c35` |
+| `brew_plan_water` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#brew_plan_water) | Первый выпуск | `61a839df89e6637e3bfd392afcab4992b6b7ec22c07b14b50292314e4207b270` |
+| `brew_plan_water_addition` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#brew_plan_water_addition) | Первый выпуск | `c13778f88a1638bda41e7713184b174ffd569b9f09ee66311ee3f9c38cd1c69f` |
+| `inventory_item` | [Упаковки, складской журнал и резервы](modules/05-inventory.md#inventory_item) | Первый выпуск | `ccd6059b6df4aba77e3957941eaef420ef6693abe15dd2effc737ea5a1303fb6` |
+| `inventory_valuation` | [Упаковки, складской журнал и резервы](modules/05-inventory.md#inventory_valuation) | Первый выпуск | `37feab142a2835161a0e3e9a1161befb91f4563b025f8bb59f2b5dacc9647021` |
+| `inventory_transaction` | [Упаковки, складской журнал и резервы](modules/05-inventory.md#inventory_transaction) | Первый выпуск | `f913eaaa52d66032119604b2f7f0fdbe8046dc2302e6db3d32e2034a68f8a342` |
+| `inventory_reservation` | [Упаковки, складской журнал и резервы](modules/05-inventory.md#inventory_reservation) | Первый выпуск | `384c47e33d791a8fa7780e7b90b200cd3a3adc39760bc159885dd5194534e1ef` |
+| `reservation_event` | [Упаковки, складской журнал и резервы](modules/05-inventory.md#reservation_event) | Первый выпуск | `0dfcf817aa2721d4f3bc0178bb9fb6f1d2752ab4823a2a6599d5c9d2b0d1bf76` |
+| `inventory_mapping_event` | [Упаковки, складской журнал и резервы](modules/05-inventory.md#inventory_mapping_event) | Первый выпуск | `0151237b9d73252cf61123185e4c00d3b0a306246de6bf3942f23409fde3ca22` |
+| `ingredient_stock_policy` | [Упаковки, складской журнал и резервы](modules/05-inventory.md#ingredient_stock_policy) | Первый выпуск | `6fc879a74d2bccee45708ee31ac3c99ae23cd13181922c3d714f94a3a7dc05b4` |
+| `brew_session` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#brew_session) | Первый выпуск | `1c26c708d7b2e47593e03893e975a0f158090b8c42506a25df7e838f24b7d110` |
+| `brew_session_step` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#brew_session_step) | Первый выпуск | `43a9e273425237a455d58752992f025ef4e663b787ff853b08232b48cf223827` |
+| `brew_ingredient_usage` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#brew_ingredient_usage) | Первый выпуск | `1b2f338b4a6853e5ee2b2c08103c61263fad52595ab02bc160928ef8bb98e8e9` |
+| `brew_usage_revision` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#brew_usage_revision) | Первый выпуск | `31543bd42130ff184f6f85268c0b7034bab0397b7073fe86acdc8e959dc88361` |
+| `usage_ledger_allocation` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#usage_ledger_allocation) | Первый выпуск | `1456c8205c325285250006531d36801aecb9e283f6b996902c1f00015b1366bf` |
+| `brew_measurement` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#brew_measurement) | Первый выпуск | `f4406cff6abd644a4ce0fb799830793e8ca53298fdb15a460cb173f0ac442a63` |
+| `measurement_revision` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#measurement_revision) | Первый выпуск | `c27658339a24f1d8aed900e1fef7e411264a7ddcc77c2aa14b2f8915bbea4e4c` |
+| `measurement_correction` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#measurement_correction) | Первый выпуск | `3652bc688fa544ca086414e136c4304d779dba7f25fea5d0a7473f42ab3d719a` |
+| `brew_measurement_selection` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#brew_measurement_selection) | Первый выпуск | `e4db5afb43618612319a30a3b832222674a4482bf9caaf152baedba36f4bf0ec` |
+| `brew_calculation` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#brew_calculation) | Первый выпуск | `a1586f794987dfdc057e306895567b74f1102bb3733ef2b5d9f8991cef4691d9` |
+| `calculation_usage_input` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#calculation_usage_input) | Первый выпуск | `43fec75397033bd75e29b968e6e20cf39aab6aea6e3070045796c6cbd94359bf` |
+| `calculation_measurement_input` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#calculation_measurement_input) | Первый выпуск | `b922bea34757c0a40e66cda29506a4e7d4dd230cae9cd4489c58e833096ddd07` |
+| `brew_event` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#brew_event) | Первый выпуск | `1f963c5c56f460812604bd6a7ca7a156230cdeba2d1665927064fe4a3d2a72b6` |
+| `brew_equipment_use` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#brew_equipment_use) | Первый выпуск | `4b41ac677e48e55ec73553e791c50a813483ca1aca8e091d17878e29c4a65c2d` |
+| `packaging_entry` | [Фактическая варка, измерения и расчёты](modules/06-brewing.md#packaging_entry) | Позже | `ac7171088bf89e6c3cd18ef58b2eb8d39348cd040dc18a13e981615abbe7178f` |
+| `telegram_inbox` | [Telegram, диалоги и уведомления](modules/07-communication.md#telegram_inbox) | Первый выпуск | `ce44ce28e0560eb6b0dec860d267e23e115f7616c94f1d097e87244bdcc8d778` |
+| `conversation` | [Telegram, диалоги и уведомления](modules/07-communication.md#conversation) | Первый выпуск | `c983909d410a04b0cfc85b378b538a4e4f117ab248306a059470709d838f445a` |
+| `conversation_message` | [Telegram, диалоги и уведомления](modules/07-communication.md#conversation_message) | Первый выпуск | `23442ce3a22a383f81f6e0cc0981032bc6116a14279ce8bf9cc647376bef23bb` |
+| `tool_execution` | [Telegram, диалоги и уведомления](modules/07-communication.md#tool_execution) | Первый выпуск | `1b31af22abc2f3ce853ed84d6e85f77ab5fc0d6cbdee981f2a65ce84deab14f7` |
+| `notification` | [Telegram, диалоги и уведомления](modules/07-communication.md#notification) | Первый выпуск | `8b496b89f06c94ba5db3143edc33d934f3a831a21832883c90dd325127f301f4` |
+| `notification_delivery` | [Telegram, диалоги и уведомления](modules/07-communication.md#notification_delivery) | Первый выпуск | `617aa0de36a23d2d0af79200c7f7e08bf8518ccc0bc831e9fca037a79d1c559f` |
+| `notification_delivery_item` | [Telegram, диалоги и уведомления](modules/07-communication.md#notification_delivery_item) | Первый выпуск | `fe4133ce3e272ec00d3c6dda3f41598d0dde5a962d973403b801fcb8734e9bf5` |
+| `telegram_reply_outbox` | [Telegram, диалоги и уведомления](modules/07-communication.md#telegram_reply_outbox) | Первый выпуск | `506a946801ae53c6e803f8f5ef3ca04130aeb61ebbb4bf5781d7660cb31dc1a0` |
+| `store` | [Магазины и покупки: последующий этап](modules/08-stores.md#store) | Первый выпуск: только модель; парсеры позже | `77d9cea91735ac30500707bc4ec8ec9ae5d5e99740cb724ceea73a45eadf5a53` |
+| `store_offer` | [Магазины и покупки: последующий этап](modules/08-stores.md#store_offer) | Первый выпуск: только модель; парсеры позже | `6d437c3bab04927b90e01ee9e7d4bf1ef65e289c13a56ec3614eaeb61a333409` |
+| `store_offer_history` | [Магазины и покупки: последующий этап](modules/08-stores.md#store_offer_history) | Первый выпуск: только модель; парсеры позже | `2687402cb00941262dd8cdbe109755b2713ebda09a4e62c76194f2686488ce1c` |
+| `store_delivery_rule` | [Магазины и покупки: последующий этап](modules/08-stores.md#store_delivery_rule) | Позже: магазины/покупки | `78f6e5cd10904ecc2afae78f109d71104293243b4a49abd2fdf35e4aeef71929` |
+| `shopping_list` | [Магазины и покупки: последующий этап](modules/08-stores.md#shopping_list) | Позже: магазины/покупки | `6d55745e8677bf31e646d1dffd39c9092f993724776a0084679d8bcc5cfc0be3` |
+| `shopping_list_item` | [Магазины и покупки: последующий этап](modules/08-stores.md#shopping_list_item) | Позже: магазины/покупки | `25a6b4b4d39b0b38080f7fdc8b609f8e3bea7d6db138c5274db5886a987558e2` |
+| `knowledge_document` | [Источники знаний, последующий RAG и публикация](modules/09-knowledge-sharing.md#knowledge_document) | Первый выпуск | `907648a03ac93165bf411e1fc773b500f645295c959e0ab762c07ba924b98f15` |
+| `knowledge_document_version` | [Источники знаний, последующий RAG и публикация](modules/09-knowledge-sharing.md#knowledge_document_version) | Первый выпуск | `597f363b02c56489a86e92d01e144ae42c40b9264109882c33daf3e7334b9989` |
+| `knowledge_chunk` | [Источники знаний, последующий RAG и публикация](modules/09-knowledge-sharing.md#knowledge_chunk) | Позже: RAG | `551e3a525688561a0a316bdfd82b2b8f6a65e3b83acfbb44868da72fb6a7a47c` |
+| `answer_source` | [Источники знаний, последующий RAG и публикация](modules/09-knowledge-sharing.md#answer_source) | Первый выпуск | `1a336716f3efed820d4ae390dee97c6db663213f3be6d480fb8483153a32f12e` |
+| `recipe_share` | [Источники знаний, последующий RAG и публикация](modules/09-knowledge-sharing.md#recipe_share) | Позже: sharing | `b26e33d621bcda275a164f5eab41f697d13fe7b57237e9341bd5cc63fe907a07` |
+| `brew_session_share` | [Источники знаний, последующий RAG и публикация](modules/09-knowledge-sharing.md#brew_session_share) | Позже: sharing | `0b52ce4874578b41b694381913bf636e3362178390d550bbc6c332ed9ef20f02` |
+| `asset` | [Источники знаний, последующий RAG и публикация](modules/09-knowledge-sharing.md#asset) | Позже: файлы | `1e34e758f011390138fde751efc26bd429894a6ac4692720ee1365888aeb35c9` |
+| `brew_plan_revision` | [Рецепты, снимки и планы](modules/04-recipes-plans.md#brew_plan_revision) | Первый выпуск | `279a1504e614fa88957c19e4d5258567d86584e1166429b8aca91d0a3f388394` |

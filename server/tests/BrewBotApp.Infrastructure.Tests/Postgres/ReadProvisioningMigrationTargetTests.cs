@@ -12,6 +12,7 @@ public sealed class ReadProvisioningMigrationTargetTests
     private const string initialMigrationId = "20261007192548_InitialFullSchema";
     private const string actualResultInputsMigrationId = "20261215090725_ActualResultInputs";
     private const string sessionReminderStepsMigrationId = "20261229113734_SessionReminderSteps";
+    private const string telegramReplyOutboxMigrationId = "20261230194522_TelegramReplyOutbox";
     private const string legacySchemaSha256 =
         "599756cee09a973ee69905254b5ec6e2b746f87d5814d904e6abc23dd57be78b";
     private const string currentSchemaSha256 =
@@ -122,12 +123,15 @@ public sealed class ReadProvisioningMigrationTargetTests
             script,
             StringComparison.Ordinal
         );
+        Assert.DoesNotContain(telegramReplyOutboxMigrationId, script, StringComparison.Ordinal);
+        Assert.DoesNotContain("telegram_reply_outbox", script, StringComparison.Ordinal);
     }
 
     [Theory]
     [InlineData(ReadFixtureProfiles.ActualResultsId)]
     [InlineData(ReadFixtureProfiles.SessionAnalysisId)]
-    public void Current_custom_profiles_accept_exact_two_and_known_three_chains_but_reject_arbitrary_extras_or_gaps(
+    [InlineData(ReadFixtureProfiles.EquipmentResourcesId)]
+    public void Current_custom_profiles_accept_exact_two_three_and_known_four_chains_but_reject_arbitrary_extras_or_gaps(
         string profileId
     )
     {
@@ -157,7 +161,24 @@ public sealed class ReadProvisioningMigrationTargetTests
             knownThreePlan.ExpectedMigrations
         );
 
-        // Live database with 3 applied migrations must still be rejected for 2-migration profile
+        var knownFourPlan = ReadProvisioningMigrationTarget.Resolve(
+            profileId,
+            manifest,
+            [
+                initialMigrationId,
+                actualResultInputsMigrationId,
+                sessionReminderStepsMigrationId,
+                telegramReplyOutboxMigrationId,
+            ],
+            hasCustomSeedAction: true
+        );
+        Assert.Equal(actualResultInputsMigrationId, knownFourPlan.TargetMigration);
+        Assert.Equal(
+            [initialMigrationId, actualResultInputsMigrationId],
+            knownFourPlan.ExpectedMigrations
+        );
+
+        // Live database with 3 or 4 applied migrations must still be rejected for 2-migration profile
         var appliedThreeMismatch = Assert.Throws<ActualResultGetOperationException>(() =>
             ReadProvisioningMigrationTarget.VerifyAppliedMigrations(
                 knownThreePlan,
@@ -165,6 +186,19 @@ public sealed class ReadProvisioningMigrationTargetTests
             )
         );
         Assert.Equal("AppliedMigrationMismatch", appliedThreeMismatch.FailureKind);
+
+        var appliedFourMismatch = Assert.Throws<ActualResultGetOperationException>(() =>
+            ReadProvisioningMigrationTarget.VerifyAppliedMigrations(
+                knownFourPlan,
+                [
+                    initialMigrationId,
+                    actualResultInputsMigrationId,
+                    sessionReminderStepsMigrationId,
+                    telegramReplyOutboxMigrationId,
+                ]
+            )
+        );
+        Assert.Equal("AppliedMigrationMismatch", appliedFourMismatch.FailureKind);
 
         // Arbitrary third migration rejected
         var arbitraryThird = Assert.Throws<ActualResultGetOperationException>(() =>
@@ -181,7 +215,7 @@ public sealed class ReadProvisioningMigrationTargetTests
         );
         Assert.Equal("AssemblyMigrationMismatch", arbitraryThird.FailureKind);
 
-        // Fourth migration after known third rejected
+        // Unknown fourth suffix after known third rejected
         var extraFourth = Assert.Throws<ActualResultGetOperationException>(() =>
             ReadProvisioningMigrationTarget.Resolve(
                 profileId,
@@ -197,7 +231,24 @@ public sealed class ReadProvisioningMigrationTargetTests
         );
         Assert.Equal("AssemblyMigrationMismatch", extraFourth.FailureKind);
 
-        // Gap (missing second migration) rejected
+        // Extra fifth migration after known fourth rejected
+        var extraFifth = Assert.Throws<ActualResultGetOperationException>(() =>
+            ReadProvisioningMigrationTarget.Resolve(
+                profileId,
+                manifest,
+                [
+                    initialMigrationId,
+                    actualResultInputsMigrationId,
+                    sessionReminderStepsMigrationId,
+                    telegramReplyOutboxMigrationId,
+                    "20261231000000_ExtraFifth",
+                ],
+                hasCustomSeedAction: true
+            )
+        );
+        Assert.Equal("AssemblyMigrationMismatch", extraFifth.FailureKind);
+
+        // Gaps (missing second or missing third) rejected
         var missingSecond = Assert.Throws<ActualResultGetOperationException>(() =>
             ReadProvisioningMigrationTarget.Resolve(
                 profileId,
@@ -207,6 +258,32 @@ public sealed class ReadProvisioningMigrationTargetTests
             )
         );
         Assert.Equal("AssemblyMigrationMismatch", missingSecond.FailureKind);
+
+        var missingThird = Assert.Throws<ActualResultGetOperationException>(() =>
+            ReadProvisioningMigrationTarget.Resolve(
+                profileId,
+                manifest,
+                [initialMigrationId, actualResultInputsMigrationId, telegramReplyOutboxMigrationId],
+                hasCustomSeedAction: true
+            )
+        );
+        Assert.Equal("AssemblyMigrationMismatch", missingThird.FailureKind);
+
+        // Reordered known IDs (swapped timestamps / non-canonical IDs) rejected
+        var reordered = Assert.Throws<ActualResultGetOperationException>(() =>
+            ReadProvisioningMigrationTarget.Resolve(
+                profileId,
+                manifest,
+                [
+                    initialMigrationId,
+                    actualResultInputsMigrationId,
+                    "20261229113734_TelegramReplyOutbox",
+                    "20261230194522_SessionReminderSteps",
+                ],
+                hasCustomSeedAction: true
+            )
+        );
+        Assert.Equal("AssemblyMigrationMismatch", reordered.FailureKind);
     }
 
     [Fact]

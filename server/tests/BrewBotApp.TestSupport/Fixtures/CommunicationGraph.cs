@@ -15,7 +15,8 @@ public sealed class CommunicationGraph
         ToolExecutionRow tool,
         NotificationRow notification,
         NotificationDeliveryRow delivery,
-        NotificationDeliveryItemRow deliveryItem
+        NotificationDeliveryItemRow deliveryItem,
+        TelegramReplyOutboxRow replyOutbox
     )
     {
         User = user;
@@ -27,6 +28,7 @@ public sealed class CommunicationGraph
         Notification = notification;
         Delivery = delivery;
         DeliveryItem = deliveryItem;
+        ReplyOutbox = replyOutbox;
     }
 
     public AppUserRow User { get; }
@@ -38,6 +40,7 @@ public sealed class CommunicationGraph
     public NotificationRow Notification { get; }
     public NotificationDeliveryRow Delivery { get; }
     public NotificationDeliveryItemRow DeliveryItem { get; }
+    public TelegramReplyOutboxRow ReplyOutbox { get; }
 
     public static CommunicationGraph Create()
     {
@@ -164,6 +167,18 @@ public sealed class CommunicationGraph
             Position = 0,
             CreatedAt = now,
         };
+        var replyOutbox = new TelegramReplyOutboxRow
+        {
+            Id = Guid.NewGuid(),
+            UserId = userId,
+            MessageId = messageId,
+            PlainText = "You have 2500 g of Pilsner malt left.",
+            Status = "Pending",
+            Attempts = 0,
+            CreatedAt = now,
+            UpdatedAt = now,
+            ConcurrencyVersion = 1,
+        };
 
         return new CommunicationGraph(
             user,
@@ -174,7 +189,8 @@ public sealed class CommunicationGraph
             tool,
             notification,
             delivery,
-            deliveryItem
+            deliveryItem,
+            replyOutbox
         );
     }
 }

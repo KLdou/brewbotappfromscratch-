@@ -2760,6 +2760,115 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("BrewBotApp.Infrastructure.Persistence.Models.Communication.TelegramReplyOutboxRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id")
+                        .HasColumnOrder(0);
+
+                    b.Property<int>("Attempts")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("attempts")
+                        .HasColumnOrder(5)
+                        .HasDefaultValueSql("0");
+
+                    b.Property<long>("ConcurrencyVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("concurrency_version")
+                        .HasColumnOrder(11)
+                        .HasDefaultValueSql("1");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasColumnOrder(9)
+                        .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+                    b.Property<Guid?>("LeaseToken")
+                        .HasColumnType("uuid")
+                        .HasColumnName("lease_token")
+                        .HasColumnOrder(6);
+
+                    b.Property<DateTimeOffset?>("LeaseUntil")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("lease_until")
+                        .HasColumnOrder(7);
+
+                    b.Property<Guid>("MessageId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("message_id")
+                        .HasColumnOrder(2);
+
+                    b.Property<string>("PlainText")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("plain_text")
+                        .HasColumnOrder(3);
+
+                    b.Property<long?>("SentTelegramMessageId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("sent_telegram_message_id")
+                        .HasColumnOrder(8);
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("status")
+                        .HasColumnOrder(4);
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at")
+                        .HasColumnOrder(10)
+                        .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id")
+                        .HasColumnOrder(1);
+
+                    b.HasKey("Id")
+                        .HasName("pk_telegram_reply_outbox");
+
+                    b.HasIndex(new[] { "Status", "LeaseUntil", "CreatedAt", "Id" }, "ix_telegram_reply_outbox_work")
+                        .HasDatabaseName("ix_telegram_reply_outbox_work");
+
+                    b.HasIndex(new[] { "MessageId" }, "uq_telegram_reply_outbox_message")
+                        .IsUnique()
+                        .HasDatabaseName("uq_telegram_reply_outbox_message");
+
+                    b.HasIndex(new[] { "UserId", "Id" }, "uq_telegram_reply_outbox_owner")
+                        .IsUnique()
+                        .HasDatabaseName("uq_telegram_reply_outbox_owner");
+
+                    b.ToTable("telegram_reply_outbox", "brew", t =>
+                        {
+                            t.HasCheckConstraint("ck_telegram_reply_outbox_attempts_by_status", "status = 'Pending' OR attempts >= 1");
+
+                            t.HasCheckConstraint("ck_telegram_reply_outbox_lease_state", "(status = 'Claimed' AND lease_token IS NOT NULL AND lease_token <> '00000000-0000-0000-0000-000000000000'::uuid AND lease_until IS NOT NULL AND lease_until > updated_at) OR (status <> 'Claimed' AND lease_token IS NULL AND lease_until IS NULL)");
+
+                            t.HasCheckConstraint("ck_telegram_reply_outbox_sent_message_id", "(status = 'Sent' AND sent_telegram_message_id IS NOT NULL AND sent_telegram_message_id > 0) OR (status <> 'Sent' AND sent_telegram_message_id IS NULL)");
+
+                            t.HasCheckConstraint("ck_telegram_reply_outbox_timestamps", "updated_at >= created_at");
+
+                            t.HasCheckConstraint("ck_telegram_reply_outbox_value_attempts", "attempts >= 0");
+
+                            t.HasCheckConstraint("ck_telegram_reply_outbox_value_concurrency_version", "concurrency_version >= 1");
+
+                            t.HasCheckConstraint("ck_telegram_reply_outbox_value_plain_text", "btrim(plain_text) <> '' AND char_length(plain_text) <= 4096");
+
+                            t.HasCheckConstraint("ck_telegram_reply_outbox_value_status", "status IN ('Pending', 'Claimed', 'Sent', 'Suppressed')");
+                        });
+                });
+
             modelBuilder.Entity("BrewBotApp.Infrastructure.Persistence.Models.Communication.ToolExecutionRow", b =>
                 {
                     b.Property<Guid>("Id")
@@ -10372,6 +10481,28 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
                     b.Navigation("AppUser");
                 });
 
+            modelBuilder.Entity("BrewBotApp.Infrastructure.Persistence.Models.Communication.TelegramReplyOutboxRow", b =>
+                {
+                    b.HasOne("BrewBotApp.Infrastructure.Persistence.Models.Identity.AppUserRow", "AppUser")
+                        .WithMany("TelegramReplyOutboxItems")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_telegram_reply_outbox_user_id");
+
+                    b.HasOne("BrewBotApp.Infrastructure.Persistence.Models.Communication.ConversationMessageRow", "ConversationMessage")
+                        .WithMany("TelegramReplyOutboxItems")
+                        .HasForeignKey("UserId", "MessageId")
+                        .HasPrincipalKey("UserId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_telegram_reply_outbox_user_id_message_id");
+
+                    b.Navigation("AppUser");
+
+                    b.Navigation("ConversationMessage");
+                });
+
             modelBuilder.Entity("BrewBotApp.Infrastructure.Persistence.Models.Communication.ToolExecutionRow", b =>
                 {
                     b.HasOne("BrewBotApp.Infrastructure.Persistence.Models.Identity.AppUserRow", "AppUser")
@@ -12004,6 +12135,8 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
 
                     b.Navigation("DomainOperationByUserIdSourceMessageIdItems");
 
+                    b.Navigation("TelegramReplyOutboxItems");
+
                     b.Navigation("ToolExecutionItems");
                 });
 
@@ -12233,6 +12366,8 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
                     b.Navigation("TelegramAccessItems");
 
                     b.Navigation("TelegramInboxItems");
+
+                    b.Navigation("TelegramReplyOutboxItems");
 
                     b.Navigation("ToolExecutionItems");
 

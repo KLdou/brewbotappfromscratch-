@@ -30,6 +30,7 @@ public sealed class CommunicationRoundTripTests
                     write.Set<NotificationRow>().Add(graph.Notification);
                     write.Set<NotificationDeliveryRow>().Add(graph.Delivery);
                     write.Set<NotificationDeliveryItemRow>().Add(graph.DeliveryItem);
+                    write.Set<TelegramReplyOutboxRow>().Add(graph.ReplyOutbox);
                     return Task.FromResult<object?>(null);
                 }
             );
@@ -89,5 +90,19 @@ public sealed class CommunicationRoundTripTests
             .AsNoTracking()
             .SingleAsync(row => row.Id == graph.DeliveryItem.Id);
         Assert.Equal(0, deliveryItem.Position);
+        var replyOutbox = await read.Set<TelegramReplyOutboxRow>()
+            .AsNoTracking()
+            .Include(row => row.ConversationMessage)
+            .SingleAsync(row => row.Id == graph.ReplyOutbox.Id);
+        Assert.Equal(graph.User.Id, replyOutbox.UserId);
+        Assert.Equal(graph.Message.Id, replyOutbox.MessageId);
+        Assert.Equal(graph.Message.Id, replyOutbox.ConversationMessage.Id);
+        Assert.Equal("You have 2500 g of Pilsner malt left.", replyOutbox.PlainText);
+        Assert.Equal("Pending", replyOutbox.Status);
+        Assert.Equal(0, replyOutbox.Attempts);
+        Assert.Null(replyOutbox.LeaseToken);
+        Assert.Null(replyOutbox.LeaseUntil);
+        Assert.Null(replyOutbox.SentTelegramMessageId);
+        Assert.Equal(1L, replyOutbox.ConcurrencyVersion);
     }
 }

@@ -41,4 +41,6 @@ public sealed class ConversationMessageRow
         new List<ToolExecutionRow>();
     public ICollection<AnswerSourceRow> AnswerSourceItems { get; set; } =
         new List<AnswerSourceRow>();
+    public ICollection<TelegramReplyOutboxRow> TelegramReplyOutboxItems { get; set; } =
+        new List<TelegramReplyOutboxRow>();
 }

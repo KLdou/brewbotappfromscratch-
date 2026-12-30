@@ -22,7 +22,7 @@ public sealed class InventoryHistoryReadFixtureProfileTests
     private const string v1MigrationSourceSha256 =
         "b7f28b204ae12a3955d6296b5783777312a6ac81de9f4129f3cefb060aec3892";
     private const string currentMigrationSourceSha256 =
-        "c13b981d728da1d183722cd654d4e3f3b2775e125563072e828ab12ba20d8986";
+        "4f19fd237e75a24726a467cabcefc391d0bffefad0ec82fe38ffe3e334740922";
     private const string expectedAggregateDataSha =
         "164d7721ea8c6dd623640c89492f5d7eac2ede49a95a8b9121c967f52a7d63df";
 

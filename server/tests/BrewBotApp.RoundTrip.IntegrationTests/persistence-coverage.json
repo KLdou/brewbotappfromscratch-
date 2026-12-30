@@ -301,6 +301,11 @@
       "test": "CommunicationRoundTripTests.Conversation_and_delivery_graph_round_trips"
     },
     {
+      "name": "telegram_reply_outbox",
+      "module": "Communication",
+      "test": "CommunicationRoundTripTests.Conversation_and_delivery_graph_round_trips"
+    },
+    {
       "name": "store",
       "module": "Stores",
       "test": "StoreShoppingRoundTripTests.Store_and_shopping_graph_round_trips"

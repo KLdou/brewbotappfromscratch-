@@ -116,6 +116,8 @@ public sealed class AppUserRow
         new List<NotificationDeliveryRow>();
     public ICollection<NotificationDeliveryItemRow> NotificationDeliveryItemItems { get; set; } =
         new List<NotificationDeliveryItemRow>();
+    public ICollection<TelegramReplyOutboxRow> TelegramReplyOutboxItems { get; set; } =
+        new List<TelegramReplyOutboxRow>();
     public ICollection<ShoppingListRow> ShoppingListItems { get; set; } =
         new List<ShoppingListRow>();
     public ICollection<ShoppingListItemRow> ShoppingListItemItems { get; set; } =

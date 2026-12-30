@@ -7,7 +7,7 @@ import re
 
 
 TABLES: dict[str, dict] = {}
-MIGRATION_ID = "20261229113734_SessionReminderSteps"
+MIGRATION_ID = "20261230194522_TelegramReplyOutbox"
 PERSISTENCE_STATUS = "Реализована схема хранения"
 MODULES = {
     "01-identity": "Identity, доступ и операции",
@@ -494,6 +494,21 @@ table(m, "notification_delivery", "Транспортный outbox: одна о�
 unique("notification_delivery", "logical", "user_id", "delivery_key")
 table(m, "notification_delivery_item", "Напоминания, включённые в конкретную отправку/сводку", [uid("delivery_id"), uid("notification_id"), integer("position")], mutable=False)
 unique("notification_delivery_item", "pair", "user_id", "delivery_id", "notification_id")
+table(m, "telegram_reply_outbox", "Durable outbox для одного приватного plain-text ответа на исходное User-сообщение Telegram", [
+      uid("message_id", note="Исходное User-сообщение в conversation_message; не inbox_id"),
+      col("plain_text", "text", False, note="Непустой текст ответа <= 4096 символов в DB; строгая проверка UTF-16 в store", check="btrim(plain_text) <> '' AND char_length(plain_text) <= 4096"),
+      enum("status", "Pending|Claimed|Sent|Suppressed"),
+      integer("attempts", default="0"),
+      uid("lease_token", True),
+      instant("lease_until", True),
+      col("sent_telegram_message_id", "bigint", True, note="Положительный Telegram message_id подтверждённой отправки")],
+      rules=["Одна запись на исходное User-сообщение; маршрут и identity берутся только из conversation_message/conversation/verified inbox, без дублирования в outbox.",
+      "DB CHECK гарантирует непустой plain_text <= 4096 символов и согласованность status/attempts/lease_token/lease_until/sent_telegram_message_id без UNKNOWN-ловушек; роль источника, UTF-16, неизменяемость терминальных исходов и fence проверяют store-команды."])
+unique("telegram_reply_outbox", "message", "message_id")
+check("telegram_reply_outbox", "timestamps", "updated_at >= created_at")
+check("telegram_reply_outbox", "attempts_by_status", "status = 'Pending' OR attempts >= 1")
+check("telegram_reply_outbox", "lease_state", "(status = 'Claimed' AND lease_token IS NOT NULL AND lease_token <> '00000000-0000-0000-0000-000000000000'::uuid AND lease_until IS NOT NULL AND lease_until > updated_at) OR (status <> 'Claimed' AND lease_token IS NULL AND lease_until IS NULL)")
+check("telegram_reply_outbox", "sent_message_id", "(status = 'Sent' AND sent_telegram_message_id IS NOT NULL AND sent_telegram_message_id > 0) OR (status <> 'Sent' AND sent_telegram_message_id IS NULL)")
 
 # Generic stores are designed now; parsers and shopping are later delivery work.
 m = "08-stores"
@@ -672,6 +687,7 @@ simple = {
     "notification": {"brew_plan_id": "brew_plan", "brew_session_id": "brew_session"},
     "notification_delivery": {"identity_id": "user_identity"},
     "notification_delivery_item": {"delivery_id": "notification_delivery", "notification_id": "notification"},
+    "telegram_reply_outbox": {"message_id": "conversation_message"},
     "store_offer": {"store_id": "store", "canonical_ingredient_id": "canonical_ingredient"},
     "store_offer_history": {"store_offer_id": "store_offer"},
     "store_delivery_rule": {"store_id": "store"},
@@ -812,6 +828,7 @@ index("notification", "owner_due", "user_id", "status", "planned_at", "id", purp
 index("notification", "due", "planned_at", "id", where="status = 'Pending'", purpose="Глобальный планировщик: due-очередь")
 index("notification_delivery", "work", "not_before", "id", where="status IN ('Pending', 'Retry', 'InFlight')", purpose="Outbox lease/retry worker")
 index("telegram_inbox", "work", "status", "lease_until", "created_at", "id", purpose="Повтор обработки после падения worker")
+index("telegram_reply_outbox", "work", "status", "lease_until", "created_at", "id", purpose="Планирование и повтор доставки приватных ответов Telegram")
 index("domain_operation", "pending", "user_id", "expires_at", "id", where="status = 'AwaitingConfirmation'", purpose="Ожидающие подтверждения и expiration")
 index("domain_audit", "entity", "user_id", "entity_kind", "entity_id", "created_at", "id", purpose="История доменной сущности")
 index("tool_execution", "retention", "expires_at", "id", purpose="Независимое удаление истёкших трасс")
@@ -832,6 +849,6 @@ for t in TABLES.values():
 
 
 def catalog():
-    return {"schema": "brew", "status": PERSISTENCE_STATUS, "date": "2026-12-29", "migration": MIGRATION_ID,
-            "database_verified": True, "verification": "verification-session-reminder-steps-2026-12-29.md",
+    return {"schema": "brew", "status": PERSISTENCE_STATUS, "date": "2026-12-30", "migration": MIGRATION_ID,
+            "database_verified": True, "verification": "verification-telegram-reply-outbox-2026-12-30.md",
             "modules": MODULES, "tables": list(TABLES.values())}
