@@ -34,3 +34,12 @@ before correction), then same filter -Phase final -OutDir .artifacts/p3baseline/
 with -SkipFull (test-only). Record evidence per verification.md, limitations and
 paths; leave gates for Codex. If a real production gap appears report it, do not
 weaken assertions. No database, network services, tokens, commits or live DI changes.
+
+## Correction 1
+
+The unsigned, unanchored regex interprets negative stock as positive (e.g. -230 g
+passes 230 g), and can read an identifier suffix as a quantity. Add focused negative
+controls for minus (ASCII and Unicode), embedded digits and malformed decimal tails
+in both quantity helpers. Preserve legitimate 0,23 кг / 230 г. Keep the fix local to
+tests, no new dependencies. Same filter and steps, use p3baselinec1/red and
+p3baselinec1/final, report separately. No changes to prior evidence.
