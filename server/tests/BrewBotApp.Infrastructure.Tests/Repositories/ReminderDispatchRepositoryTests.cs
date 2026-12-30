@@ -977,8 +977,14 @@ public sealed class ReminderDispatchRepositoryTests
         Assert.Equal(1, first.Claim.Attempts);
         Assert.Equal(1L, first.Claim.ConcurrencyVersion);
 
-        // 2. Re-claim at expiry
-        currentNow = baseNow.AddMinutes(3);
+        // 2. A competing worker cannot reclaim one microsecond before the persisted expiry.
+        currentNow = first.Claim.LeaseUntilUtc.AddTicks(-10);
+        var early = await repo.TryClaimAsync(scope, workerId2, TimeSpan.FromMinutes(2));
+        Assert.Equal(ReminderDispatchClaimStatus.None, early.Status);
+        Assert.Null(early.Claim);
+
+        // Re-claim at the exact persisted expiry.
+        currentNow = first.Claim.LeaseUntilUtc;
         var reclaimed = await repo.TryClaimAsync(scope, workerId2, TimeSpan.FromMinutes(2));
         Assert.Equal(ReminderDispatchClaimStatus.Claimed, reclaimed.Status);
         Assert.NotNull(reclaimed.Claim);

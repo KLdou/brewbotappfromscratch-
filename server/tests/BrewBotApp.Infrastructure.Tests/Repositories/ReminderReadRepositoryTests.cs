@@ -325,8 +325,12 @@ public sealed class ReminderReadRepositoryTests
         Assert.Equal(3, snapshotTracker.DisposeCount);
     }
 
-    [Fact]
-    public async Task GetSessionRemindersAsync_ReconciliationOverflow_MapsToInvalidDataDisposesSnapshotWithoutWrites()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task GetSessionRemindersAsync_ReconciliationOverflow_MapsToInvalidDataDisposesSnapshotWithoutWrites(
+        int headroom
+    )
     {
         var uow = new InMemoryReadUnitOfWork();
         uow.Settings.Add(
@@ -350,17 +354,17 @@ public sealed class ReminderReadRepositoryTests
                 CreatedAt = baseNow,
             }
         );
-        uow.Sessions.Add(
-            CreateSession(
-                ownerId,
-                planId,
-                revisionId,
-                sessionId,
-                "Cancelled",
-                remindersEnabled: true,
-                archivedAt: null
-            )
+        var cancelledSession = CreateSession(
+            ownerId,
+            planId,
+            revisionId,
+            sessionId,
+            "Cancelled",
+            remindersEnabled: true,
+            archivedAt: null
         );
+        cancelledSession.CancelledAt = baseNow;
+        uow.Sessions.Add(cancelledSession);
         uow.Notifications.Add(
             new NotificationRow
             {
@@ -369,12 +373,12 @@ public sealed class ReminderReadRepositoryTests
                 BrewPlanId = planId,
                 BrewSessionId = sessionId,
                 Kind = ReminderSchedule.KindWaterSalts,
-                DeduplicationKey = $"brew-session:{sessionId:N}:water-salts",
+                DeduplicationKey = $"{ReminderSchedule.KindWaterSalts}:{sessionId:D}",
                 PlannedAt = baseNow.AddMinutes(-5),
                 RepeatSeconds = 300,
                 ScheduleGeneration = 1,
-                Status = "Scheduled",
-                ConcurrencyVersion = long.MaxValue,
+                Status = ReminderNotificationStatuses.Pending,
+                ConcurrencyVersion = long.MaxValue - headroom,
                 CreatedAt = baseNow.AddMinutes(-5),
                 UpdatedAt = baseNow.AddMinutes(-5),
             }
@@ -397,9 +401,19 @@ public sealed class ReminderReadRepositoryTests
             new SessionRemindersQuery(sessionId)
         );
 
-        Assert.False(result.IsSuccess);
-        Assert.Equal(QueryFailureKind.InvalidData, result.Error!.Kind);
-        Assert.Equal("Notifications", result.Error.Field);
+        if (headroom == 0)
+        {
+            Assert.False(result.IsSuccess);
+            Assert.Equal(QueryFailureKind.InvalidData, result.Error!.Kind);
+            Assert.Equal("Notifications", result.Error.Field);
+        }
+        else
+        {
+            Assert.True(result.IsSuccess);
+            Assert.Equal(0, result.Value!.TotalCount);
+            Assert.Empty(result.Value.Items);
+        }
+
         Assert.Equal(1, snapshotTracker.BeginCount);
         Assert.Equal(1, snapshotTracker.DisposeCount);
         Assert.Equal(0, uow.SaveChangesCalls);
