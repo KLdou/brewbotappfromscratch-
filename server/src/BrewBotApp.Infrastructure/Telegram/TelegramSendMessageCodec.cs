@@ -9,6 +9,10 @@ internal static class TelegramSendMessageCodec
 {
     private const int maxResponseBytes = 64 * 1024;
     private const int maxResponseDepth = 16;
+    private static readonly TelegramPlainTextSendResult ambiguousResult = new(
+        TelegramPlainTextSendStatus.Ambiguous,
+        null
+    );
 
     public static byte[] Encode(TelegramPlainTextSendRequest request)
     {
@@ -42,10 +46,6 @@ internal static class TelegramSendMessageCodec
         ReadOnlyMemory<byte> utf8Json
     )
     {
-        var ambiguous = new TelegramPlainTextSendResult(
-            TelegramPlainTextSendStatus.Ambiguous,
-            null
-        );
         if (
             expectedChatId <= 0
             || httpStatusCode != 200
@@ -54,7 +54,7 @@ internal static class TelegramSendMessageCodec
             || !Utf8.IsValid(utf8Json.Span)
         )
         {
-            return ambiguous;
+            return TelegramSendMessageCodec.ambiguousResult;
         }
 
         try
@@ -86,7 +86,7 @@ internal static class TelegramSendMessageCodec
                 || chatId != expectedChatId
             )
             {
-                return ambiguous;
+                return TelegramSendMessageCodec.ambiguousResult;
             }
 
             return new TelegramPlainTextSendResult(TelegramPlainTextSendStatus.Sent, messageId);
@@ -94,8 +94,67 @@ internal static class TelegramSendMessageCodec
         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             // JSON parsing and comparisons can fail on malformed values; do not expose details.
-            return ambiguous;
+            return TelegramSendMessageCodec.ambiguousResult;
         }
+    }
+
+    public static async Task<TelegramPlainTextSendResult> DecodeAsync(
+        long expectedChatId,
+        int httpStatusCode,
+        Stream body,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (expectedChatId <= 0 || httpStatusCode != 200)
+        {
+            return TelegramSendMessageCodec.ambiguousResult;
+        }
+
+        var buffer = new byte[TelegramSendMessageCodec.maxResponseBytes + 1];
+        var totalRead = 0;
+
+        try
+        {
+            while (totalRead <= TelegramSendMessageCodec.maxResponseBytes)
+            {
+                var bytesRead = await body.ReadAsync(
+                        buffer.AsMemory(
+                            totalRead,
+                            TelegramSendMessageCodec.maxResponseBytes + 1 - totalRead
+                        ),
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (bytesRead == 0)
+                {
+                    break;
+                }
+
+                totalRead += bytesRead;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            // Do not expose raw transport error details or retry sends.
+            return TelegramSendMessageCodec.ambiguousResult;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Timeout or cancellation unrelated to the caller is ambiguous; caller cancellation propagates.
+            return TelegramSendMessageCodec.ambiguousResult;
+        }
+
+        if (totalRead > TelegramSendMessageCodec.maxResponseBytes)
+        {
+            return TelegramSendMessageCodec.ambiguousResult;
+        }
+
+        return Decode(expectedChatId, httpStatusCode, buffer.AsMemory(0, totalRead));
     }
 
     private static bool TryGetUniqueProperty(JsonElement obj, string name, out JsonElement value)
