@@ -45,6 +45,7 @@ internal static class TelegramSlashServiceCollectionExtensions
             TelegramConversationAppendRepository
         >();
         services.TryAddScoped<ITelegramSlashReplyStagingStore, TelegramSlashReplyStagingStore>();
+        services.TryAddScoped<ITelegramReplyDeliveryStore, TelegramReplyDeliveryStore>();
         services.TryAddScoped<ITelegramIdentityResolver, TelegramIdentityReadRepository>();
         services.TryAddScoped<IBrewDayReadHandler, BrewDayReadHandler>();
         services.TryAddScoped<IBrewDaySlashRouter>(sp =>

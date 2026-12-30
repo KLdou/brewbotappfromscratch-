@@ -61,10 +61,12 @@ public sealed class TelegramSlashReplyStagingStoreTests
             slashServices,
             d => d.ServiceType == typeof(ITelegramPlainTextSender)
         );
-        Assert.DoesNotContain(
+        var deliveryDescriptor = Assert.Single(
             slashServices,
             d => d.ServiceType == typeof(ITelegramReplyDeliveryStore)
         );
+        Assert.Equal(ServiceLifetime.Scoped, deliveryDescriptor.Lifetime);
+        Assert.Equal(typeof(TelegramReplyDeliveryStore), deliveryDescriptor.ImplementationType);
         Assert.DoesNotContain(
             slashServices,
             d => d.ServiceType == typeof(TelegramReplyDeliveryWorker)
