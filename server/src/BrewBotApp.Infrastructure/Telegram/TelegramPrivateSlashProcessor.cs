@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace BrewBotApp.Infrastructure.Telegram;
 
 /// <summary>
-/// Processes a stored Telegram inbox row through claim, bind, private message append, and verified read-only slash execution.
+/// Processes a stored Telegram inbox row through claim, bind, private message append, verified read-only slash execution, and optional transactional reply staging.
 /// </summary>
 internal sealed class TelegramPrivateSlashProcessor
 {
@@ -30,6 +30,103 @@ internal sealed class TelegramPrivateSlashProcessor
         BrewDayReadTarget? target,
         bool inventoryGroupEnabled,
         CancellationToken cancellationToken = default
+    )
+    {
+        var prepared = await this.TryClaimBindAndAppendAsync(
+            botKey,
+            inboxId,
+            leaseDuration,
+            cancellationToken
+        );
+        if (
+            prepared is null
+            || !TelegramPrivateSlashProcessor.CanDispatchAfterAppend(prepared.AppendReceipt)
+        )
+        {
+            return null;
+        }
+
+        return await this.slashExecutor.TryExecuteAsync(
+            botKey,
+            prepared.BindReceipt,
+            target,
+            inventoryGroupEnabled,
+            cancellationToken
+        );
+    }
+
+    /// <summary>
+    /// Processes a stored Telegram inbox row and atomically stages its formatted reply or completes a duplicate update.
+    /// Returns <see langword="true"/> only when the staging store confirms the transaction committed; it never sends a message.
+    /// </summary>
+    public async Task<bool> TryProcessAndStageAsync(
+        string botKey,
+        Guid inboxId,
+        TimeSpan leaseDuration,
+        BrewDayReadTarget? target,
+        bool inventoryGroupEnabled,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var prepared = await this.TryClaimBindAndAppendAsync(
+            botKey,
+            inboxId,
+            leaseDuration,
+            cancellationToken
+        );
+        if (prepared is null)
+        {
+            return false;
+        }
+
+        if (
+            prepared.AppendReceipt.Disposition
+            == TelegramConversationAppendDisposition.DuplicateUpdate
+        )
+        {
+            await using var duplicateScope = this.scopeFactory.CreateAsyncScope();
+            var duplicateStore =
+                duplicateScope.ServiceProvider.GetRequiredService<ITelegramSlashReplyStagingStore>();
+            return await duplicateStore.TryCompleteDuplicateAsync(
+                botKey,
+                prepared.BindReceipt,
+                prepared.AppendReceipt,
+                cancellationToken
+            );
+        }
+
+        var routeResult = await this.slashExecutor.TryExecuteAsync(
+            botKey,
+            prepared.BindReceipt,
+            target,
+            inventoryGroupEnabled,
+            cancellationToken
+        );
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var plainText = TelegramSlashReplyFormatter.TryFormat(inboxId, routeResult);
+        if (plainText is null)
+        {
+            return false;
+        }
+
+        await using var stageScope = this.scopeFactory.CreateAsyncScope();
+        var stagingStore =
+            stageScope.ServiceProvider.GetRequiredService<ITelegramSlashReplyStagingStore>();
+        return await stagingStore.TryStageAsync(
+            botKey,
+            prepared.BindReceipt,
+            prepared.AppendReceipt,
+            plainText,
+            cancellationToken
+        );
+    }
+
+    private async Task<ClaimBindAppendResult?> TryClaimBindAndAppendAsync(
+        string botKey,
+        Guid inboxId,
+        TimeSpan leaseDuration,
+        CancellationToken cancellationToken
     )
     {
         TelegramPrivateSlashProcessor.ValidateArguments(botKey, inboxId, leaseDuration);
@@ -84,18 +181,12 @@ internal sealed class TelegramPrivateSlashProcessor
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (!TelegramPrivateSlashProcessor.CanDispatchAfterAppend(appendReceipt))
+        if (!TelegramPrivateSlashProcessor.IsValidAppendReceipt(appendReceipt))
         {
             return null;
         }
 
-        return await this.slashExecutor.TryExecuteAsync(
-            botKey,
-            bindReceipt,
-            target,
-            inventoryGroupEnabled,
-            cancellationToken
-        );
+        return new ClaimBindAppendResult(bindReceipt, appendReceipt);
     }
 
     private static void ValidateArguments(string botKey, Guid inboxId, TimeSpan leaseDuration)
@@ -137,7 +228,7 @@ internal sealed class TelegramPrivateSlashProcessor
         && TelegramInboxLockedRow.TruncateToPostgresMicroseconds(receipt.Fence.LeaseUntil)
             == TelegramInboxLockedRow.TruncateToPostgresMicroseconds(claimFence.LeaseUntil);
 
-    private static bool CanDispatchAfterAppend(
+    private static bool IsValidAppendReceipt(
         [NotNullWhen(true)] TelegramConversationAppendReceipt? receipt
     ) =>
         receipt is not null
@@ -145,5 +236,16 @@ internal sealed class TelegramPrivateSlashProcessor
         && receipt.ConversationId != Guid.Empty
         && receipt.Disposition
             is TelegramConversationAppendDisposition.Inserted
+                or TelegramConversationAppendDisposition.SameInbox
+                or TelegramConversationAppendDisposition.DuplicateUpdate;
+
+    private static bool CanDispatchAfterAppend(TelegramConversationAppendReceipt receipt) =>
+        receipt.Disposition
+            is TelegramConversationAppendDisposition.Inserted
                 or TelegramConversationAppendDisposition.SameInbox;
+
+    private sealed record ClaimBindAppendResult(
+        TelegramInboxBindReceipt BindReceipt,
+        TelegramConversationAppendReceipt AppendReceipt
+    );
 }

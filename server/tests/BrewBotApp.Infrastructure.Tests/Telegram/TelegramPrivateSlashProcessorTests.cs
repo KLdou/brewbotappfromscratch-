@@ -1,4 +1,5 @@
 using System.Reflection;
+using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.Application.Communication.BrewDay;
 using BrewBotApp.Application.Communication.Telegram;
 using BrewBotApp.Application.Communication.Turns;
@@ -648,6 +649,519 @@ public sealed class TelegramPrivateSlashProcessorTests
         }
     }
 
+    [Fact]
+    public async Task TryProcessAndStageAsync_contract_and_no_default_staging_store_registration()
+    {
+        var services = new ServiceCollection();
+        services.AddBrewBotApplication();
+        services.AddBrewBotPersistence(unusedConnectionString);
+        services.AddTelegramSlashReads();
+
+        Assert.False(typeof(ITelegramSlashReplyStagingStore).IsPublic);
+        Assert.DoesNotContain(
+            services,
+            descriptor => descriptor.ServiceType == typeof(ITelegramSlashReplyStagingStore)
+        );
+
+        await using var provider = services.BuildServiceProvider(
+            new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true }
+        );
+        Assert.NotNull(provider.GetRequiredService<TelegramPrivateSlashProcessor>());
+    }
+
+    [Fact]
+    public async Task TryProcessAndStageAsync_validates_arguments_before_creating_scopes()
+    {
+        var claim = new ScriptedClaimRepo(CreateClaimFence());
+        var bind = new ScriptedBindRepo(CreateBindReceipt());
+        var append = new ScriptedAppendRepo(CreateAppendReceipt());
+        var bound = CreateBoundMessage("/status");
+        var reader = new ScriptedBoundReader(bound, bound);
+        var resolver = new ScriptedIdentityResolver(new TelegramIdentityLink(userA, identityA));
+        var store = new ScriptedStagingStore();
+        var events = new List<string>();
+
+        await using var provider = BuildStagingProvider(
+            store,
+            claim,
+            bind,
+            append,
+            reader,
+            resolver,
+            events: events
+        );
+        var processor = provider.GetRequiredService<TelegramPrivateSlashProcessor>();
+
+        foreach (var badBotKey in new[] { "", " ", " bot", "bot ", "bot\0x" })
+        {
+            await Assert.ThrowsAsync<ArgumentException>(() =>
+                processor.TryProcessAndStageAsync(badBotKey, inboxId, leaseDuration, null, true)
+            );
+        }
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            processor.TryProcessAndStageAsync(botKey, Guid.Empty, leaseDuration, null, true)
+        );
+
+        foreach (
+            var badLease in new[]
+            {
+                TimeSpan.Zero,
+                TimeSpan.FromSeconds(-1),
+                TimeSpan.FromTicks(TelegramInboxLockedRow.PostgresMicrosecondTicks - 1),
+            }
+        )
+        {
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+                processor.TryProcessAndStageAsync(botKey, inboxId, badLease, null, true)
+            );
+        }
+
+        Assert.Equal(0, claim.Calls);
+        Assert.Equal(0, bind.Calls);
+        Assert.Equal(0, append.Calls);
+        Assert.Equal(0, reader.Calls);
+        Assert.Equal(0, resolver.Calls);
+        Assert.Equal(0, store.StageCalls);
+        Assert.Equal(0, store.DuplicateCalls);
+        Assert.Empty(events);
+    }
+
+    [Theory]
+    [InlineData(nameof(TelegramConversationAppendDisposition.Inserted), "/status", true)]
+    [InlineData(nameof(TelegramConversationAppendDisposition.SameInbox), "/status", true)]
+    [InlineData(nameof(TelegramConversationAppendDisposition.Inserted), "/unknown", false)]
+    public async Task TryProcessAndStageAsync_stages_exact_formatted_reply_across_seven_distinct_disposed_scopes(
+        string dispositionName,
+        string text,
+        bool stageResult
+    )
+    {
+        var disposition = Enum.Parse<TelegramConversationAppendDisposition>(dispositionName);
+        var claimFence = CreateClaimFence(version: 2L);
+        var bindReceipt = CreateBindReceipt(version: 3L);
+        var appendReceipt = CreateAppendReceipt(disposition);
+        var bound = CreateBoundMessage(text);
+        var claim = new ScriptedClaimRepo(claimFence);
+        var bind = new ScriptedBindRepo(bindReceipt);
+        var append = new ScriptedAppendRepo(appendReceipt);
+        var reader = new ScriptedBoundReader(bound, bound);
+        var store = new ScriptedStagingStore(stageResult: stageResult);
+        var events = new List<string>();
+        var markerIds = new List<Guid>();
+        var modelResolved = false;
+        using var cts = new CancellationTokenSource();
+
+        await using var provider = BuildStagingProvider(
+            store,
+            claim,
+            bind,
+            append,
+            reader,
+            events: events,
+            markerIds: markerIds,
+            trackPipeline: true,
+            configure: services =>
+                services.AddScoped<IInventoryTextTurnModel>(_ =>
+                {
+                    modelResolved = true;
+                    throw new InvalidOperationException("DI model must never be resolved.");
+                })
+        );
+
+        var staged = await provider
+            .GetRequiredService<TelegramPrivateSlashProcessor>()
+            .TryProcessAndStageAsync(botKey, inboxId, leaseDuration, null, true, cts.Token);
+
+        var expectedText = TelegramSlashReplyFormatter.TryFormat(
+            inboxId,
+            text == "/status"
+                ? BrewDaySlashRouteResult.FromBrewDayRead(
+                    new BrewDayReadResult(BrewDayReadOutcome.SessionSelectionRequired, inboxId)
+                )
+                : BrewDaySlashRouteResult.UnsupportedSlashCommand(inboxId)
+        );
+
+        Assert.Equal(stageResult, staged);
+        Assert.False(modelResolved);
+        Assert.Equal(1, claim.Calls);
+        Assert.Equal(1, bind.Calls);
+        Assert.Same(claimFence, bind.LastFence);
+        Assert.Equal(1, append.Calls);
+        Assert.Same(bindReceipt, append.LastReceipt);
+        Assert.Equal(2, reader.Calls);
+        Assert.Equal(1, store.StageCalls);
+        Assert.Equal(0, store.DuplicateCalls);
+        Assert.Equal(botKey, store.LastBotKey);
+        Assert.Same(bindReceipt, store.LastBindReceipt);
+        Assert.Same(appendReceipt, store.LastAppendReceipt);
+        Assert.Equal(expectedText, store.LastPlainText);
+        Assert.Equal(cts.Token, store.LastCancellationToken);
+        Assert.Equal(7, markerIds.Distinct().Count());
+        Assert.Equal(
+            [
+                "claim-enter",
+                "claim-exit",
+                "scope-disposed",
+                "bind-enter",
+                "bind-exit",
+                "scope-disposed",
+                "append-enter",
+                "append-exit",
+                "scope-disposed",
+                "read-enter",
+                "read-exit",
+                "scope-disposed",
+                "dispatch-enter",
+                "dispatch-exit",
+                "scope-disposed",
+                "read-enter",
+                "read-exit",
+                "scope-disposed",
+                "stage-enter",
+                "stage-exit",
+                "scope-disposed",
+            ],
+            events
+        );
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TryProcessAndStageAsync_completes_duplicate_without_executing_formatting_or_staging(
+        bool duplicateResult
+    )
+    {
+        var claimFence = CreateClaimFence(version: 2L);
+        var bindReceipt = CreateBindReceipt(version: 3L);
+        var appendReceipt = CreateAppendReceipt(
+            TelegramConversationAppendDisposition.DuplicateUpdate
+        );
+        var claim = new ScriptedClaimRepo(claimFence);
+        var bind = new ScriptedBindRepo(bindReceipt);
+        var append = new ScriptedAppendRepo(appendReceipt);
+        var reader = new ScriptedBoundReader(CreateBoundMessage("/status"));
+        var resolver = new ScriptedIdentityResolver(new TelegramIdentityLink(userA, identityA));
+        var store = new ScriptedStagingStore(duplicateResult: duplicateResult);
+        var events = new List<string>();
+        var markerIds = new List<Guid>();
+        using var cts = new CancellationTokenSource();
+
+        await using var provider = BuildStagingProvider(
+            store,
+            claim,
+            bind,
+            append,
+            reader,
+            resolver,
+            events: events,
+            markerIds: markerIds,
+            trackPipeline: true
+        );
+
+        var completed = await provider
+            .GetRequiredService<TelegramPrivateSlashProcessor>()
+            .TryProcessAndStageAsync(botKey, inboxId, leaseDuration, null, true, cts.Token);
+
+        Assert.Equal(duplicateResult, completed);
+        Assert.Equal(1, claim.Calls);
+        Assert.Equal(1, bind.Calls);
+        Assert.Equal(1, append.Calls);
+        Assert.Equal(0, reader.Calls);
+        Assert.Equal(0, resolver.Calls);
+        Assert.Equal(0, store.StageCalls);
+        Assert.Equal(1, store.DuplicateCalls);
+        Assert.Equal(botKey, store.LastBotKey);
+        Assert.Same(bindReceipt, store.LastBindReceipt);
+        Assert.Same(appendReceipt, store.LastAppendReceipt);
+        Assert.Null(store.LastPlainText);
+        Assert.Equal(cts.Token, store.LastCancellationToken);
+        Assert.Equal(4, markerIds.Distinct().Count());
+        Assert.Equal(
+            [
+                "claim-enter",
+                "claim-exit",
+                "scope-disposed",
+                "bind-enter",
+                "bind-exit",
+                "scope-disposed",
+                "append-enter",
+                "append-exit",
+                "scope-disposed",
+                "duplicate-enter",
+                "duplicate-exit",
+                "scope-disposed",
+            ],
+            events
+        );
+    }
+
+    [Fact]
+    public async Task TryProcessAndStageAsync_returns_false_without_staging_on_null_or_malformed_stage_outputs()
+    {
+        var validClaim = CreateClaimFence(version: 2L);
+        var validBind = CreateBindReceipt(version: 3L);
+        var validAppend = CreateAppendReceipt();
+
+        var badClaims = new TelegramInboxLeaseFence?[]
+        {
+            null,
+            validClaim with
+            {
+                InboxId = otherInboxId,
+            },
+            validClaim with
+            {
+                LeaseToken = Guid.Empty,
+            },
+            validClaim with
+            {
+                ConcurrencyVersion = 0L,
+            },
+            validClaim with
+            {
+                LeaseUntil = leaseUntil.ToOffset(TimeSpan.FromHours(1)),
+            },
+        };
+        var badBinds = new TelegramInboxBindReceipt?[]
+        {
+            null,
+            validBind with
+            {
+                Fence = validClaim with { InboxId = otherInboxId, ConcurrencyVersion = 3L },
+            },
+            validBind with
+            {
+                Fence = validClaim with { LeaseToken = otherLeaseToken, ConcurrencyVersion = 3L },
+            },
+            validBind with
+            {
+                Fence = validClaim with { ConcurrencyVersion = 2L },
+            },
+            validBind with
+            {
+                VerifiedOwnerUserId = Guid.Empty,
+            },
+            validBind with
+            {
+                IdentityId = Guid.Empty,
+            },
+        };
+        var badAppends = new TelegramConversationAppendReceipt?[]
+        {
+            null,
+            validAppend with
+            {
+                Disposition = (TelegramConversationAppendDisposition)0,
+            },
+            validAppend with
+            {
+                Disposition = (TelegramConversationAppendDisposition)99,
+            },
+            validAppend with
+            {
+                MessageId = Guid.Empty,
+            },
+            validAppend with
+            {
+                ConversationId = Guid.Empty,
+            },
+            new(Guid.Empty, conversationId, TelegramConversationAppendDisposition.DuplicateUpdate),
+            new(messageId, Guid.Empty, TelegramConversationAppendDisposition.DuplicateUpdate),
+        };
+
+        var cases = badClaims
+            .Select(c =>
+                (
+                    Claim: c,
+                    Bind: (TelegramInboxBindReceipt?)validBind,
+                    Append: (TelegramConversationAppendReceipt?)validAppend,
+                    CheckReader: false
+                )
+            )
+            .Concat(
+                badBinds.Select(b =>
+                    (
+                        Claim: (TelegramInboxLeaseFence?)validClaim,
+                        Bind: b,
+                        Append: (TelegramConversationAppendReceipt?)validAppend,
+                        CheckReader: false
+                    )
+                )
+            )
+            .Concat(
+                badAppends.Select(a =>
+                    (
+                        Claim: (TelegramInboxLeaseFence?)validClaim,
+                        Bind: (TelegramInboxBindReceipt?)validBind,
+                        Append: a,
+                        CheckReader: true
+                    )
+                )
+            );
+
+        foreach (var (claim, bind, append, checkReader) in cases)
+        {
+            var store = new ScriptedStagingStore();
+            var reader = new ScriptedBoundReader(CreateBoundMessage("/status"));
+            await using var provider = BuildStagingProvider(
+                store,
+                new ScriptedClaimRepo(claim),
+                new ScriptedBindRepo(bind),
+                new ScriptedAppendRepo(append),
+                reader
+            );
+
+            Assert.False(
+                await provider
+                    .GetRequiredService<TelegramPrivateSlashProcessor>()
+                    .TryProcessAndStageAsync(botKey, inboxId, leaseDuration, null, true)
+            );
+            if (checkReader)
+            {
+                Assert.Equal(0, reader.Calls);
+            }
+
+            Assert.Equal(0, store.StageCalls);
+            Assert.Equal(0, store.DuplicateCalls);
+        }
+    }
+
+    [Fact]
+    public async Task TryProcessAndStageAsync_returns_false_without_staging_for_unstageable_execution_results()
+    {
+        var unstageableResults = new BrewDaySlashRouteResult?[]
+        {
+            null,
+            BrewDaySlashRouteResult.NotACommand(inboxId),
+            BrewDaySlashRouteResult.UnsupportedSlashCommand(otherInboxId),
+            BrewDaySlashRouteResult.FromBrewDayRead(
+                new BrewDayReadResult(BrewDayReadOutcome.SessionSelectionRequired, otherInboxId)
+            ),
+            BrewDaySlashRouteResult.FromBrewDayRead(
+                new BrewDayReadResult(BrewDayReadOutcome.Status, inboxId)
+            ),
+            BrewDaySlashRouteResult.FromBrewDayRead(
+                new BrewDayReadResult(
+                    BrewDayReadOutcome.SessionSelectionRequired,
+                    inboxId,
+                    QueryFailureKind: QueryFailureKind.NotFound
+                )
+            ),
+        };
+
+        foreach (var dispatched in unstageableResults)
+        {
+            var store = new ScriptedStagingStore();
+            await using var provider = BuildStagingProvider(
+                store,
+                dispatcher: new ScriptedDispatcher(dispatched)
+            );
+
+            Assert.False(
+                await provider
+                    .GetRequiredService<TelegramPrivateSlashProcessor>()
+                    .TryProcessAndStageAsync(botKey, inboxId, leaseDuration, null, true)
+            );
+            Assert.Equal(0, store.StageCalls);
+            Assert.Equal(0, store.DuplicateCalls);
+        }
+    }
+
+    [Fact]
+    public async Task TryProcessAndStageAsync_observes_cancellation_and_propagates_store_errors_without_retries()
+    {
+        var duplicateAppend = CreateAppendReceipt(
+            TelegramConversationAppendDisposition.DuplicateUpdate
+        );
+
+        await AssertCanceledAsync(preCancel: true);
+        await AssertCanceledAsync(append: cts => new ScriptedAppendRepo(
+            duplicateAppend,
+            cts.Cancel
+        ));
+        await AssertCanceledAsync(dispatcher: cts => new ScriptedDispatcher(
+            BrewDaySlashRouteResult.UnsupportedSlashCommand(inboxId),
+            cts.Cancel
+        ));
+
+        await AssertStoreErrorAsync(
+            CreateAppendReceipt(),
+            "stage boom",
+            expectStageCalls: 1,
+            expectDuplicateCalls: 0
+        );
+        await AssertStoreErrorAsync(
+            duplicateAppend,
+            "duplicate boom",
+            expectStageCalls: 0,
+            expectDuplicateCalls: 1
+        );
+
+        static async Task AssertCanceledAsync(
+            bool preCancel = false,
+            Func<CancellationTokenSource, ITelegramConversationAppendRepository>? append = null,
+            Func<CancellationTokenSource, ITelegramSlashDispatcher>? dispatcher = null
+        )
+        {
+            using var cts = new CancellationTokenSource();
+            if (preCancel)
+            {
+                cts.Cancel();
+            }
+
+            var claim = new ScriptedClaimRepo(CreateClaimFence(version: 2L));
+            var store = new ScriptedStagingStore();
+            await using var provider = BuildStagingProvider(
+                store,
+                claim: claim,
+                append: append?.Invoke(cts),
+                dispatcher: dispatcher?.Invoke(cts)
+            );
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                provider
+                    .GetRequiredService<TelegramPrivateSlashProcessor>()
+                    .TryProcessAndStageAsync(botKey, inboxId, leaseDuration, null, true, cts.Token)
+            );
+            if (preCancel)
+            {
+                Assert.Equal(0, claim.Calls);
+            }
+
+            Assert.Equal(0, store.StageCalls);
+            Assert.Equal(0, store.DuplicateCalls);
+        }
+
+        static async Task AssertStoreErrorAsync(
+            TelegramConversationAppendReceipt appendReceipt,
+            string message,
+            int expectStageCalls,
+            int expectDuplicateCalls
+        )
+        {
+            var error = new InvalidOperationException(message);
+            var store = new ScriptedStagingStore(throwException: error);
+            var events = new List<string>();
+            await using var provider = BuildStagingProvider(
+                store,
+                append: new ScriptedAppendRepo(appendReceipt),
+                events: events
+            );
+
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                provider
+                    .GetRequiredService<TelegramPrivateSlashProcessor>()
+                    .TryProcessAndStageAsync(botKey, inboxId, leaseDuration, null, true)
+            );
+            Assert.Same(error, ex);
+            Assert.Equal(expectStageCalls, store.StageCalls);
+            Assert.Equal(expectDuplicateCalls, store.DuplicateCalls);
+            Assert.Equal("scope-disposed", events[^1]);
+        }
+    }
+
     private static ServiceProvider BuildOfflineProvider(
         ITelegramInboxClaimRepository claimRepo,
         ITelegramInboxBindRepository bindRepo,
@@ -938,6 +1452,254 @@ public sealed class TelegramPrivateSlashProcessorTests
                 cancellationToken
             );
             events.Add("dispatch-exit");
+            return result;
+        }
+    }
+
+    private static TelegramConversationAppendReceipt CreateAppendReceipt(
+        TelegramConversationAppendDisposition disposition =
+            TelegramConversationAppendDisposition.Inserted
+    ) => new(messageId, conversationId, disposition);
+
+    private static ServiceProvider BuildStagingProvider(
+        ScriptedStagingStore store,
+        ITelegramInboxClaimRepository? claim = null,
+        ITelegramInboxBindRepository? bind = null,
+        ITelegramConversationAppendRepository? append = null,
+        ITelegramInboxBoundReader? reader = null,
+        ITelegramIdentityResolver? resolver = null,
+        ITelegramSlashDispatcher? dispatcher = null,
+        List<string>? events = null,
+        List<Guid>? markerIds = null,
+        bool trackPipeline = false,
+        Action<IServiceCollection>? configure = null
+    )
+    {
+        var claimRepo = claim ?? new ScriptedClaimRepo(CreateClaimFence(version: 2L));
+        var bindRepo = bind ?? new ScriptedBindRepo(CreateBindReceipt(version: 3L));
+        var appendRepo = append ?? new ScriptedAppendRepo(CreateAppendReceipt());
+        var bound = CreateBoundMessage("/status");
+        var boundReader = reader ?? new ScriptedBoundReader(bound, bound);
+        var identityResolver =
+            resolver ?? new ScriptedIdentityResolver(new TelegramIdentityLink(userA, identityA));
+
+        return BuildOfflineProvider(
+            claimRepo,
+            bindRepo,
+            appendRepo,
+            boundReader,
+            identityResolver,
+            services =>
+            {
+                if (dispatcher is not null)
+                {
+                    services.Replace(ServiceDescriptor.Singleton(dispatcher));
+                }
+
+                if (events is not null)
+                {
+                    var trackedMarkers = markerIds ?? [];
+                    services.AddScoped(_ => new ScopeMarker(events));
+                    services.AddScoped<ITelegramSlashReplyStagingStore>(
+                        sp => new TrackingStagingStore(
+                            store,
+                            events,
+                            trackedMarkers,
+                            sp.GetRequiredService<ScopeMarker>()
+                        )
+                    );
+                    if (trackPipeline)
+                    {
+                        services.Replace(
+                            ServiceDescriptor.Scoped<ITelegramInboxClaimRepository>(
+                                sp => new TrackingClaimRepo(
+                                    claimRepo,
+                                    events,
+                                    trackedMarkers,
+                                    sp.GetRequiredService<ScopeMarker>()
+                                )
+                            )
+                        );
+                        services.Replace(
+                            ServiceDescriptor.Scoped<ITelegramInboxBindRepository>(
+                                sp => new TrackingBindRepo(
+                                    bindRepo,
+                                    events,
+                                    trackedMarkers,
+                                    sp.GetRequiredService<ScopeMarker>()
+                                )
+                            )
+                        );
+                        services.Replace(
+                            ServiceDescriptor.Scoped<ITelegramConversationAppendRepository>(
+                                sp => new TrackingAppendRepo(
+                                    appendRepo,
+                                    events,
+                                    trackedMarkers,
+                                    sp.GetRequiredService<ScopeMarker>()
+                                )
+                            )
+                        );
+                        services.Replace(
+                            ServiceDescriptor.Scoped<ITelegramInboxBoundReader>(
+                                sp => new TrackingBoundReader(
+                                    boundReader,
+                                    events,
+                                    trackedMarkers,
+                                    sp.GetRequiredService<ScopeMarker>()
+                                )
+                            )
+                        );
+                        services.Replace(
+                            ServiceDescriptor.Scoped<ITelegramSlashDispatcher>(
+                                sp => new TrackingDispatcher(
+                                    dispatcher
+                                        ?? new TelegramSlashDispatcher(
+                                            sp.GetRequiredService<ITelegramIdentityResolver>(),
+                                            sp.GetRequiredService<Application.Common.Identity.IApplicationActorContext>(),
+                                            sp.GetRequiredService<IBrewDaySlashRouter>()
+                                        ),
+                                    events,
+                                    trackedMarkers,
+                                    sp.GetRequiredService<ScopeMarker>()
+                                )
+                            )
+                        );
+                    }
+                }
+                else
+                {
+                    services.AddSingleton<ITelegramSlashReplyStagingStore>(store);
+                }
+
+                configure?.Invoke(services);
+            }
+        );
+    }
+
+    private sealed class ScriptedDispatcher(BrewDaySlashRouteResult? result, Action? onCall = null)
+        : ITelegramSlashDispatcher
+    {
+        public Task<BrewDaySlashRouteResult?> DispatchAsync(
+            TelegramSlashMessage message,
+            BrewDayReadTarget? target,
+            bool inventoryGroupEnabled,
+            CancellationToken cancellationToken = default
+        )
+        {
+            onCall?.Invoke();
+            return Task.FromResult(result);
+        }
+    }
+
+    private sealed class ScriptedStagingStore(
+        bool stageResult = true,
+        bool duplicateResult = true,
+        Exception? throwException = null
+    ) : ITelegramSlashReplyStagingStore
+    {
+        public int StageCalls { get; private set; }
+
+        public int DuplicateCalls { get; private set; }
+
+        public string? LastBotKey { get; private set; }
+
+        public TelegramInboxBindReceipt? LastBindReceipt { get; private set; }
+
+        public TelegramConversationAppendReceipt? LastAppendReceipt { get; private set; }
+
+        public string? LastPlainText { get; private set; }
+
+        public CancellationToken LastCancellationToken { get; private set; }
+
+        public Task<bool> TryStageAsync(
+            string botKey,
+            TelegramInboxBindReceipt bindReceipt,
+            TelegramConversationAppendReceipt appendReceipt,
+            string plainText,
+            CancellationToken cancellationToken = default
+        )
+        {
+            this.StageCalls++;
+            this.LastBotKey = botKey;
+            this.LastBindReceipt = bindReceipt;
+            this.LastAppendReceipt = appendReceipt;
+            this.LastPlainText = plainText;
+            this.LastCancellationToken = cancellationToken;
+            if (throwException is not null)
+            {
+                return Task.FromException<bool>(throwException);
+            }
+
+            return Task.FromResult(stageResult);
+        }
+
+        public Task<bool> TryCompleteDuplicateAsync(
+            string botKey,
+            TelegramInboxBindReceipt bindReceipt,
+            TelegramConversationAppendReceipt appendReceipt,
+            CancellationToken cancellationToken = default
+        )
+        {
+            this.DuplicateCalls++;
+            this.LastBotKey = botKey;
+            this.LastBindReceipt = bindReceipt;
+            this.LastAppendReceipt = appendReceipt;
+            this.LastPlainText = null;
+            this.LastCancellationToken = cancellationToken;
+            if (throwException is not null)
+            {
+                return Task.FromException<bool>(throwException);
+            }
+
+            return Task.FromResult(duplicateResult);
+        }
+    }
+
+    private sealed class TrackingStagingStore(
+        ITelegramSlashReplyStagingStore inner,
+        List<string> events,
+        List<Guid> markerIds,
+        ScopeMarker marker
+    ) : ITelegramSlashReplyStagingStore
+    {
+        public async Task<bool> TryStageAsync(
+            string botKey,
+            TelegramInboxBindReceipt bindReceipt,
+            TelegramConversationAppendReceipt appendReceipt,
+            string plainText,
+            CancellationToken cancellationToken = default
+        )
+        {
+            markerIds.Add(marker.Id);
+            events.Add("stage-enter");
+            var result = await inner.TryStageAsync(
+                botKey,
+                bindReceipt,
+                appendReceipt,
+                plainText,
+                cancellationToken
+            );
+            events.Add("stage-exit");
+            return result;
+        }
+
+        public async Task<bool> TryCompleteDuplicateAsync(
+            string botKey,
+            TelegramInboxBindReceipt bindReceipt,
+            TelegramConversationAppendReceipt appendReceipt,
+            CancellationToken cancellationToken = default
+        )
+        {
+            markerIds.Add(marker.Id);
+            events.Add("duplicate-enter");
+            var result = await inner.TryCompleteDuplicateAsync(
+                botKey,
+                bindReceipt,
+                appendReceipt,
+                cancellationToken
+            );
+            events.Add("duplicate-exit");
             return result;
         }
     }

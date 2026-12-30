@@ -34,3 +34,16 @@ TDD scripts/run-task-gates.ps1 -Phase baseline -OutDir .artifacts/p3stage/red -F
 -OutDir .artifacts/p3stage/final focus FullyQualifiedName~Telegram without -SkipFull.
 Report tests_final, RED, TRX, cleanup, relative links. No commits, stop commands and writes
 before RESULT, resume scripted file wait.
+
+## Correction 1 — compact tests only
+
+Production accepted. Test additions of 913 lines contain repeated setup and reflection
+checks for signatures already checked by compilation. Keep behavioral coverage, simplify
+the new tests only. Remove new signature reflection checks, share staging setup (including
+tracking scopes) and factor repeated malformed input loops. Keep clean split between valid
+original and duplicate assertions. Do not change shared fixture behavior for prior tests.
+No new RED (existing behavioral RED reviewed, green-to-green refactor). Only modify
+TelegramPrivateSlashProcessorTests.cs and create
+docs/superpowers/reports/2026-12-30-phase3-telegram-stage-c1-antigravity.md.
+Run final with .artifacts/p3stagec1/final, focused infra filter
+FullyQualifiedName~TelegramPrivateSlashProcessor -SkipFull. Report counts and stop.
