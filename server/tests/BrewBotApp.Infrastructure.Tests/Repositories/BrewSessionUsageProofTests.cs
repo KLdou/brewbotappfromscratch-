@@ -190,6 +190,28 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
             return ParseNonEmptyGuid(prop, label);
         }
 
+        static void AssertPackageSwapLink(
+            JsonElement usageMetadata,
+            string side,
+            string propertyName,
+            Guid? expectedId
+        )
+        {
+            var label = $"PackageSwap {side}.{propertyName}";
+            Assert.True(
+                usageMetadata.TryGetProperty(propertyName, out var property),
+                $"{label} must be present"
+            );
+            Guid? actualId =
+                property.ValueKind == JsonValueKind.Null
+                    ? null
+                    : ParseNonEmptyGuid(property, label);
+            Assert.True(
+                actualId == expectedId,
+                $"{label} must match the durable usage (expected {expectedId?.ToString("D") ?? "null"}, got {actualId?.ToString("D") ?? "null"})"
+            );
+        }
+
         if (expectedAction == "Correct")
         {
             Assert.Equal(JsonValueKind.Null, voidRevProp.ValueKind);
@@ -260,6 +282,26 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
             Assert.Equal(afterRev.Id, afterUsage.CurrentRevisionId);
             Assert.False(afterRev.IsVoid);
             Assert.Equal(expectedOperationId, afterRev.OperationId);
+
+            AssertPackageSwapLink(before, "before", "inventoryItemId", beforeUsage.InventoryItemId);
+            AssertPackageSwapLink(
+                before,
+                "before",
+                "planIngredientId",
+                beforeUsage.PlanIngredientId
+            );
+            AssertPackageSwapLink(
+                afterProp,
+                "after",
+                "inventoryItemId",
+                afterUsage.InventoryItemId
+            );
+            AssertPackageSwapLink(
+                afterProp,
+                "after",
+                "planIngredientId",
+                afterUsage.PlanIngredientId
+            );
         }
         else
         {

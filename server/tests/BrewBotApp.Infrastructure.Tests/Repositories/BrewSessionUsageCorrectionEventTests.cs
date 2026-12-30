@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using BrewBotApp.Application.BrewSessions;
 using BrewBotApp.Application.BrewSessions.Models.Commands;
 using BrewBotApp.Application.BrewSessions.Models.Results;
@@ -278,6 +279,16 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
             );
             Assert.Equal("IngredientUsagePackageReplaced", evSwap.Kind);
             Assert.Equal(newUsageId, evSwap.UsageId);
+            var detachedSwapSnapshot = session.ReadDurableSnapshot();
+            AssertCorrectionEventLineage(
+                detachedSwapSnapshot,
+                Assert.Single(detachedSwapSnapshot.Events, e => e.Id == evSwap.Id),
+                ownerId,
+                swap.Value.OperationId!.Value,
+                "PackageSwap",
+                usageId,
+                corr1RevId
+            );
             using (var docSwap = JsonDocument.Parse(session.EventMetadataJsonById[evSwap.Id]!))
             {
                 var rs = docSwap.RootElement;
@@ -830,6 +841,38 @@ public sealed partial class BrewSessionUsageAutoRecalculationTests
                 "PackageSwap",
                 usageId,
                 corrRevId
+            );
+
+            void AssertWrongSwapLinkRejected(string propertyName, Guid wrongId)
+            {
+                var metadata = JsonNode.Parse(durableSwapEvent.MetadataJson!)!.AsObject();
+                metadata["after"]!.AsObject()[propertyName] = wrongId.ToString("D");
+                var malformedEvent = durableSwapEvent with
+                {
+                    MetadataJson = metadata.ToJsonString(),
+                };
+
+                var error = Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+                    AssertCorrectionEventLineage(
+                        durableAfterSwap,
+                        malformedEvent,
+                        ownerId,
+                        okSwap.Value.OperationId!.Value,
+                        "PackageSwap",
+                        usageId,
+                        corrRevId
+                    )
+                );
+                Assert.Contains(
+                    $"PackageSwap after.{propertyName} must match the durable usage",
+                    error.Message,
+                    StringComparison.Ordinal
+                );
+            }
+
+            Assert.Multiple(
+                () => AssertWrongSwapLinkRejected("inventoryItemId", package1Id),
+                () => AssertWrongSwapLinkRejected("planIngredientId", planRevisionId)
             );
             var flushedSwapEvent = Assert.Single(
                 swapSpy.TentativeAtEntry.Single().Events,
