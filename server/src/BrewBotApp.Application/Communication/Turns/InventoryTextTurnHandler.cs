@@ -16,11 +16,25 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
     private const int maxIdempotencyKeyUtf8Bytes = 256;
     private const string stockCommand = "/stock";
 
+    private static readonly InventoryDomainDescriptor inventoryDomainDescriptor = new(
+        InventoryToolDefinitions.InventoryGroupName,
+        "Physical ingredient stock, receipts, and package history."
+    );
+
+    private static readonly InventoryDomainDescriptor canonicalDomainDescriptor = new(
+        InventoryToolDefinitions.CanonicalGroupName,
+        "Canonical ingredient reference lookup."
+    );
+
+    private static readonly IReadOnlyList<InventoryDomainDescriptor> emptyDomainDescriptors =
+        Array.Empty<InventoryDomainDescriptor>();
+
     private readonly IApplicationActorContext actorContext;
     private readonly IInventoryToolBinder toolBinder;
     private readonly IInventoryToolAdapter toolAdapter;
     private readonly ICanonicalIngredientQueries canonicalIngredientQueries;
     private readonly IInventoryTextTurnModel model;
+    private readonly IInventoryDomainDiscoveryModel? domainDiscoveryModel;
 
     public InventoryTextTurnHandler(
         IApplicationActorContext actorContext,
@@ -28,6 +42,43 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
         IInventoryToolAdapter toolAdapter,
         ICanonicalIngredientQueries canonicalIngredientQueries,
         IInventoryTextTurnModel model
+    )
+        : this(
+            actorContext,
+            toolBinder,
+            toolAdapter,
+            canonicalIngredientQueries,
+            model,
+            domainDiscoveryModel: null,
+            requireDiscoveryModel: false
+        ) { }
+
+    public InventoryTextTurnHandler(
+        IApplicationActorContext actorContext,
+        IInventoryToolBinder toolBinder,
+        IInventoryToolAdapter toolAdapter,
+        ICanonicalIngredientQueries canonicalIngredientQueries,
+        IInventoryTextTurnModel model,
+        IInventoryDomainDiscoveryModel domainDiscoveryModel
+    )
+        : this(
+            actorContext,
+            toolBinder,
+            toolAdapter,
+            canonicalIngredientQueries,
+            model,
+            domainDiscoveryModel,
+            requireDiscoveryModel: true
+        ) { }
+
+    private InventoryTextTurnHandler(
+        IApplicationActorContext actorContext,
+        IInventoryToolBinder toolBinder,
+        IInventoryToolAdapter toolAdapter,
+        ICanonicalIngredientQueries canonicalIngredientQueries,
+        IInventoryTextTurnModel model,
+        IInventoryDomainDiscoveryModel? domainDiscoveryModel,
+        bool requireDiscoveryModel
     )
     {
         this.actorContext = actorContext ?? throw new ArgumentNullException(nameof(actorContext));
@@ -37,6 +88,9 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
             canonicalIngredientQueries
             ?? throw new ArgumentNullException(nameof(canonicalIngredientQueries));
         this.model = model ?? throw new ArgumentNullException(nameof(model));
+        this.domainDiscoveryModel = requireDiscoveryModel
+            ? domainDiscoveryModel ?? throw new ArgumentNullException(nameof(domainDiscoveryModel))
+            : null;
     }
 
     public async Task<InventoryTextTurnResult> HandleAsync(
@@ -243,11 +297,29 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
             mutationsPermitted,
             controls.CanonicalGroupEnabled
         );
-        var availableTools = FilterToolsForContext(
-            this.toolBinder.DiscoverTools(activePolicy),
-            modelContext,
-            out var allowedContextToolNames
-        );
+        var isDynamicMode = this.domainDiscoveryModel is not null;
+        var discoveredTools = this.toolBinder.DiscoverTools(activePolicy);
+        IReadOnlyList<ToolDefinition> availableTools;
+        HashSet<string>? allowedToolNames;
+        if (isDynamicMode)
+        {
+            availableTools = NarrowDynamicTools(
+                discoveredTools,
+                activePolicy,
+                modelContext,
+                previousAllowedNames: null,
+                out var dynamicAllowedNames
+            );
+            allowedToolNames = dynamicAllowedNames;
+        }
+        else
+        {
+            availableTools = FilterToolsForContext(
+                discoveredTools,
+                modelContext,
+                out allowedToolNames
+            );
+        }
 
         long actualTokens = 0;
         long estimatedTokens = 0;
@@ -311,12 +383,143 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
                 )
             );
 
+        if (this.domainDiscoveryModel is not null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var discoveryRemainingTokens = ComputeRemainingTokens(
+                totalBudget,
+                actualTokens,
+                estimatedTokens
+            );
+            if (discoveryRemainingTokens <= 0)
+            {
+                return Finish(InventoryTurnOutcome.TokenBudgetExhausted);
+            }
+
+            if (modelStepsExecuted >= controls.MaxModelSteps)
+            {
+                return Finish(InventoryTurnOutcome.IterationLimitExceeded);
+            }
+
+            var offeredDomains = BuildOfferedDomains(availableTools);
+            var discoveryRequest = new InventoryDomainDiscoveryRequest(
+                CorrelationId: correlationId,
+                UserText: userText,
+                AvailableDomains: offeredDomains,
+                RemainingTokenBudget: (int)discoveryRemainingTokens,
+                Context: modelContext
+            );
+
+            modelStepsExecuted++;
+            InventoryDomainDiscoveryResult? discoveryResult;
+            try
+            {
+                discoveryResult = await this.domainDiscoveryModel.SelectDomainAsync(
+                    discoveryRequest,
+                    cancellationToken
+                );
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                return Finish(InventoryTurnOutcome.ModelFailed);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (discoveryResult is null)
+            {
+                return Finish(InventoryTurnOutcome.ModelFailed);
+            }
+
+            if (
+                !TryRecordStepUsage(
+                    discoveryResult.Usage,
+                    discoveryRemainingTokens,
+                    ref actualTokens,
+                    ref estimatedTokens,
+                    out var discoveryOverspent
+                )
+            )
+            {
+                return Finish(InventoryTurnOutcome.ModelFailed);
+            }
+
+            var hasSelectedDomain = discoveryResult.SelectedDomain is not null;
+            var hasDiscoveryFinalText = !string.IsNullOrWhiteSpace(discoveryResult.FinalText);
+            if (hasSelectedDomain == hasDiscoveryFinalText)
+            {
+                return Finish(InventoryTurnOutcome.ModelFailed);
+            }
+
+            if (discoveryOverspent)
+            {
+                return Finish(InventoryTurnOutcome.TokenBudgetExhausted);
+            }
+
+            if (hasDiscoveryFinalText)
+            {
+                return Finish(InventoryTurnOutcome.TextReply, replyText: discoveryResult.FinalText);
+            }
+
+            var selectedDomain = discoveryResult.SelectedDomain!;
+            if (!IsOfferedDomain(offeredDomains, selectedDomain))
+            {
+                return Finish(InventoryTurnOutcome.ModelFailed);
+            }
+
+            if (
+                string.Equals(
+                    selectedDomain,
+                    InventoryToolDefinitions.CanonicalGroupName,
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                activePolicy = activePolicy with
+                {
+                    InventoryGroupEnabled = false,
+                    MutationsPermitted = false,
+                    CanonicalGroupEnabled = true,
+                    RestrictToDetailedRead = false,
+                };
+            }
+            else
+            {
+                activePolicy = activePolicy with
+                {
+                    CanonicalGroupEnabled =
+                        activePolicy.CanonicalGroupEnabled
+                        && HasToolInGroup(
+                            availableTools,
+                            InventoryToolDefinitions.CanonicalGroupName
+                        ),
+                };
+            }
+
+            availableTools = NarrowDynamicTools(
+                availableTools,
+                activePolicy,
+                modelContext,
+                allowedToolNames,
+                out var narrowedAllowedNames
+            );
+            allowedToolNames = narrowedAllowedNames;
+        }
+
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var totalTokens = SaturatingAdd(actualTokens, estimatedTokens);
-            var remainingTokens = totalBudget - totalTokens;
+            var remainingTokens = ComputeRemainingTokens(
+                totalBudget,
+                actualTokens,
+                estimatedTokens
+            );
             if (remainingTokens <= 0)
             {
                 return Finish(InventoryTurnOutcome.TokenBudgetExhausted);
@@ -363,7 +566,15 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
                 ? MapTraceTool(proposal.ToolName)
                 : InventoryTurnTraceTool.Unknown;
 
-            if (!IsValidUsage(stepResult.Usage))
+            if (
+                !TryRecordStepUsage(
+                    stepResult.Usage,
+                    remainingTokens,
+                    ref actualTokens,
+                    ref estimatedTokens,
+                    out var overspent
+                )
+            )
             {
                 if (proposal is not null)
                 {
@@ -371,17 +582,6 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
                 }
 
                 return Finish(InventoryTurnOutcome.ModelFailed);
-            }
-
-            var stepTokens = (long)stepResult.Usage.InputTokens + stepResult.Usage.OutputTokens;
-            var overspent = stepTokens > remainingTokens;
-            if (stepResult.Usage.Kind == InventoryTokenUsageKind.Actual)
-            {
-                actualTokens = SaturatingAdd(actualTokens, stepTokens);
-            }
-            else
-            {
-                estimatedTokens = SaturatingAdd(estimatedTokens, stepTokens);
             }
 
             var hasProposal = proposal is not null;
@@ -440,11 +640,8 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
             }
 
             if (
-                allowedContextToolNames is not null
-                && (
-                    proposal.ToolName is null
-                    || !allowedContextToolNames.Contains(proposal.ToolName)
-                )
+                allowedToolNames is not null
+                && (proposal.ToolName is null || !allowedToolNames.Contains(proposal.ToolName))
             )
             {
                 RecordProposal(traceTool, InventoryToolProposalOutcome.RejectedToolNotAvailable);
@@ -577,7 +774,24 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
                         MutationsPermitted = false,
                         RestrictToDetailedRead = true,
                     };
-                    availableTools = this.toolBinder.DiscoverTools(activePolicy);
+                    if (isDynamicMode)
+                    {
+                        var refreshedCandidates = activePolicy.InventoryGroupEnabled
+                            ? this.toolBinder.DiscoverTools(activePolicy)
+                            : Array.Empty<ToolDefinition>();
+                        availableTools = NarrowDynamicTools(
+                            refreshedCandidates,
+                            activePolicy,
+                            modelContext,
+                            allowedToolNames,
+                            out var postResolutionAllowedNames
+                        );
+                        allowedToolNames = postResolutionAllowedNames;
+                    }
+                    else
+                    {
+                        availableTools = this.toolBinder.DiscoverTools(activePolicy);
+                    }
                     observations.Add(
                         new CanonicalIngredientSearchToolObservation(normalizedCallId, searchPage)
                     );
@@ -694,6 +908,115 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
                 }
             }
         }
+    }
+
+    private static long ComputeRemainingTokens(
+        long totalBudget,
+        long actualTokens,
+        long estimatedTokens
+    ) => totalBudget - SaturatingAdd(actualTokens, estimatedTokens);
+
+    private static bool TryRecordStepUsage(
+        InventoryTokenUsage? usage,
+        long remainingTokens,
+        ref long actualTokens,
+        ref long estimatedTokens,
+        out bool overspent
+    )
+    {
+        if (!IsValidUsage(usage))
+        {
+            overspent = false;
+            return false;
+        }
+
+        var stepTokens = (long)usage!.InputTokens + usage.OutputTokens;
+        overspent = stepTokens > remainingTokens;
+        if (usage.Kind == InventoryTokenUsageKind.Actual)
+        {
+            actualTokens = SaturatingAdd(actualTokens, stepTokens);
+        }
+        else
+        {
+            estimatedTokens = SaturatingAdd(estimatedTokens, stepTokens);
+        }
+
+        return true;
+    }
+
+    private static IReadOnlyList<InventoryDomainDescriptor> BuildOfferedDomains(
+        IReadOnlyList<ToolDefinition> availableTools
+    )
+    {
+        var offerInventory = false;
+        var offerCanonical = false;
+
+        foreach (var tool in availableTools)
+        {
+            if (
+                string.Equals(
+                    tool.Group,
+                    InventoryToolDefinitions.InventoryGroupName,
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                offerInventory = true;
+            }
+            else if (
+                string.Equals(
+                    tool.Group,
+                    InventoryToolDefinitions.CanonicalGroupName,
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                offerCanonical = true;
+            }
+        }
+
+        if (!offerInventory && !offerCanonical)
+        {
+            return emptyDomainDescriptors;
+        }
+
+        if (offerInventory && offerCanonical)
+        {
+            return Array.AsReadOnly([inventoryDomainDescriptor, canonicalDomainDescriptor]);
+        }
+
+        return Array.AsReadOnly([
+            offerInventory ? inventoryDomainDescriptor : canonicalDomainDescriptor,
+        ]);
+    }
+
+    private static bool IsOfferedDomain(
+        IReadOnlyList<InventoryDomainDescriptor> offeredDomains,
+        string selectedDomain
+    )
+    {
+        foreach (var domain in offeredDomains)
+        {
+            if (string.Equals(domain.Name, selectedDomain, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasToolInGroup(IReadOnlyList<ToolDefinition> tools, string groupName)
+    {
+        foreach (var tool in tools)
+        {
+            if (string.Equals(tool.Group, groupName, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool IsValidUsage(InventoryTokenUsage? usage)
@@ -986,18 +1309,7 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
 
         foreach (var tool in discoveredTools)
         {
-            var permittedForContext = modelContext switch
-            {
-                KnownIngredientModelContext => tool.Name
-                    is InventoryToolNames.GetDetailed
-                        or InventoryToolNames.RecordReceipt,
-                SelectedPackageModelContext => tool.Name == InventoryToolNames.ListPackageHistory,
-                PendingReceiptClarificationModelContext => tool.Name
-                    == InventoryToolNames.RecordReceipt,
-                _ => false,
-            };
-
-            if (permittedForContext)
+            if (IsToolPermittedForContext(tool.Name, modelContext))
             {
                 filtered.Add(tool);
                 names.Add(tool.Name);
@@ -1007,6 +1319,120 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
         allowedToolNames = names;
         return Array.AsReadOnly(filtered.ToArray());
     }
+
+    private static IReadOnlyList<ToolDefinition> NarrowDynamicTools(
+        IReadOnlyList<ToolDefinition> candidateTools,
+        InventoryToolPolicy activePolicy,
+        InventoryTurnModelContext? modelContext,
+        HashSet<string>? previousAllowedNames,
+        out HashSet<string> allowedToolNames
+    )
+    {
+        var filtered = new List<ToolDefinition>(candidateTools.Count);
+        var names = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var tool in candidateTools)
+        {
+            if (!IsKnownToolAllowedByPolicy(tool, activePolicy))
+            {
+                continue;
+            }
+
+            if (previousAllowedNames is not null && !previousAllowedNames.Contains(tool.Name))
+            {
+                continue;
+            }
+
+            if (modelContext is not null && !IsToolPermittedForContext(tool.Name, modelContext))
+            {
+                continue;
+            }
+
+            if (names.Add(tool.Name))
+            {
+                filtered.Add(tool);
+            }
+        }
+
+        allowedToolNames = names;
+        return filtered.Count == 0
+            ? Array.Empty<ToolDefinition>()
+            : Array.AsReadOnly(filtered.ToArray());
+    }
+
+    private static bool IsKnownToolAllowedByPolicy(ToolDefinition? tool, InventoryToolPolicy policy)
+    {
+        if (tool is null)
+        {
+            return false;
+        }
+
+        if (
+            string.Equals(
+                tool.Name,
+                InventoryToolNames.CanonicalSearchIngredients,
+                StringComparison.Ordinal
+            )
+        )
+        {
+            return string.Equals(
+                    tool.Group,
+                    InventoryToolDefinitions.CanonicalGroupName,
+                    StringComparison.Ordinal
+                )
+                && policy.CanonicalGroupEnabled
+                && !policy.RestrictToDetailedRead;
+        }
+
+        if (
+            !string.Equals(
+                tool.Group,
+                InventoryToolDefinitions.InventoryGroupName,
+                StringComparison.Ordinal
+            ) || !policy.InventoryGroupEnabled
+        )
+        {
+            return false;
+        }
+
+        if (string.Equals(tool.Name, InventoryToolNames.GetDetailed, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (policy.RestrictToDetailedRead)
+        {
+            return false;
+        }
+
+        if (
+            string.Equals(
+                tool.Name,
+                InventoryToolNames.ListPackageHistory,
+                StringComparison.Ordinal
+            )
+        )
+        {
+            return true;
+        }
+
+        return policy.MutationsPermitted
+            && string.Equals(tool.Name, InventoryToolNames.RecordReceipt, StringComparison.Ordinal);
+    }
+
+    private static bool IsToolPermittedForContext(
+        string? toolName,
+        InventoryTurnModelContext modelContext
+    ) =>
+        modelContext switch
+        {
+            KnownIngredientModelContext => toolName
+                is InventoryToolNames.GetDetailed
+                    or InventoryToolNames.RecordReceipt,
+            SelectedPackageModelContext => toolName == InventoryToolNames.ListPackageHistory,
+            PendingReceiptClarificationModelContext => toolName == InventoryToolNames.RecordReceipt,
+            _ => false,
+        };
 
     private static bool MatchesModelContextConstraint(
         InventoryBoundToolCall boundCall,
