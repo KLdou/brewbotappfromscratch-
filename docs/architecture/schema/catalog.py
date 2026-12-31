@@ -7,7 +7,7 @@ import re
 
 
 TABLES: dict[str, dict] = {}
-MIGRATION_ID = "20261230194522_TelegramReplyOutbox"
+MIGRATION_ID = "20261231040645_AiQuotaReservation"
 PERSISTENCE_STATUS = "Реализована схема хранения"
 MODULES = {
     "01-identity": "Identity, доступ и операции",
@@ -509,6 +509,17 @@ check("telegram_reply_outbox", "timestamps", "updated_at >= created_at")
 check("telegram_reply_outbox", "attempts_by_status", "status = 'Pending' OR attempts >= 1")
 check("telegram_reply_outbox", "lease_state", "(status = 'Claimed' AND lease_token IS NOT NULL AND lease_token <> '00000000-0000-0000-0000-000000000000'::uuid AND lease_until IS NOT NULL AND lease_until > updated_at) OR (status <> 'Claimed' AND lease_token IS NULL AND lease_until IS NULL)")
 check("telegram_reply_outbox", "sent_message_id", "(status = 'Sent' AND sent_telegram_message_id IS NOT NULL AND sent_telegram_message_id > 0) OR (status <> 'Sent' AND sent_telegram_message_id IS NULL)")
+table(m, "ai_quota_reservation", "Атомарное дневное резервирование и расчёт квоты для попыток вызова модели и транскрибации", [
+      col("correlation_id", "uuid", False, note="Непустой UUID для трассировки; не уникален", check="correlation_id <> '00000000-0000-0000-0000-000000000000'::uuid"),
+      col("usage_day", "date", False, note="UTC календарный день резервирования"),
+      enum("resource", "Tokens|AudioSeconds", note="Тип расходуемого ресурса"),
+      col("reserved_units", "integer", False, note="Зарезервированные единицы > 0", check="reserved_units > 0"),
+      col("charged_units", "bigint", True, note="NULL пока попытка не завершена; иначе фактически списанные единицы >= 0 (могут превышать резерв)", check="charged_units IS NULL OR charged_units >= 0")],
+      rules=["Одна строка на попытку (attempt id); без контента и внешних идентификаторов платформ.",
+      "Списание выполняется один раз на исходном usage_day даже после полуночи; неизвестный/упавший вызов остаётся учтённым по reserved_units."])
+check("ai_quota_reservation", "value_id", "id <> '00000000-0000-0000-0000-000000000000'::uuid")
+check("ai_quota_reservation", "value_user_id", "user_id <> '00000000-0000-0000-0000-000000000000'::uuid")
+check("ai_quota_reservation", "timestamps", "updated_at >= created_at")
 
 # Generic stores are designed now; parsers and shopping are later delivery work.
 m = "08-stores"
@@ -829,6 +840,7 @@ index("notification", "due", "planned_at", "id", where="status = 'Pending'", pur
 index("notification_delivery", "work", "not_before", "id", where="status IN ('Pending', 'Retry', 'InFlight')", purpose="Outbox lease/retry worker")
 index("telegram_inbox", "work", "status", "lease_until", "created_at", "id", purpose="Повтор обработки после падения worker")
 index("telegram_reply_outbox", "work", "status", "lease_until", "created_at", "id", purpose="Планирование и повтор доставки приватных ответов Telegram")
+index("ai_quota_reservation", "usage_day", "user_id", "usage_day", "resource", purpose="Подсчёт дневного использования квоты по владельцу, дню и ресурсу")
 index("domain_operation", "pending", "user_id", "expires_at", "id", where="status = 'AwaitingConfirmation'", purpose="Ожидающие подтверждения и expiration")
 index("domain_audit", "entity", "user_id", "entity_kind", "entity_id", "created_at", "id", purpose="История доменной сущности")
 index("tool_execution", "retention", "expires_at", "id", purpose="Независимое удаление истёкших трасс")
@@ -849,6 +861,6 @@ for t in TABLES.values():
 
 
 def catalog():
-    return {"schema": "brew", "status": PERSISTENCE_STATUS, "date": "2026-12-30", "migration": MIGRATION_ID,
-            "database_verified": True, "verification": "verification-telegram-reply-outbox-2026-12-30.md",
+    return {"schema": "brew", "status": PERSISTENCE_STATUS, "date": "2026-12-31", "migration": MIGRATION_ID,
+            "database_verified": True, "verification": "verification-ai-quota-2026-12-31.md",
             "modules": MODULES, "tables": list(TABLES.values())}

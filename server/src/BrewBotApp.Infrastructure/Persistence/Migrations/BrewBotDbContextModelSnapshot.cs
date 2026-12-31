@@ -2068,6 +2068,98 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("BrewBotApp.Infrastructure.Persistence.Models.Communication.AiQuotaReservationRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id")
+                        .HasColumnOrder(0);
+
+                    b.Property<long?>("ChargedUnits")
+                        .HasColumnType("bigint")
+                        .HasColumnName("charged_units")
+                        .HasColumnOrder(6);
+
+                    b.Property<long>("ConcurrencyVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("concurrency_version")
+                        .HasColumnOrder(9)
+                        .HasDefaultValueSql("1");
+
+                    b.Property<Guid>("CorrelationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("correlation_id")
+                        .HasColumnOrder(2);
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasColumnOrder(7)
+                        .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+                    b.Property<int>("ReservedUnits")
+                        .HasColumnType("integer")
+                        .HasColumnName("reserved_units")
+                        .HasColumnOrder(5);
+
+                    b.Property<string>("Resource")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("resource")
+                        .HasColumnOrder(4);
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at")
+                        .HasColumnOrder(8)
+                        .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+                    b.Property<DateOnly>("UsageDay")
+                        .HasColumnType("date")
+                        .HasColumnName("usage_day")
+                        .HasColumnOrder(3);
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id")
+                        .HasColumnOrder(1);
+
+                    b.HasKey("Id")
+                        .HasName("pk_ai_quota_reservation");
+
+                    b.HasIndex(new[] { "UserId", "UsageDay", "Resource" }, "ix_ai_quota_reservation_usage_day")
+                        .HasDatabaseName("ix_ai_quota_reservation_usage_day");
+
+                    b.HasIndex(new[] { "UserId", "Id" }, "uq_ai_quota_reservation_owner")
+                        .IsUnique()
+                        .HasDatabaseName("uq_ai_quota_reservation_owner");
+
+                    b.ToTable("ai_quota_reservation", "brew", t =>
+                        {
+                            t.HasCheckConstraint("ck_ai_quota_reservation_timestamps", "updated_at >= created_at");
+
+                            t.HasCheckConstraint("ck_ai_quota_reservation_value_charged_units", "charged_units IS NULL OR charged_units >= 0");
+
+                            t.HasCheckConstraint("ck_ai_quota_reservation_value_concurrency_version", "concurrency_version >= 1");
+
+                            t.HasCheckConstraint("ck_ai_quota_reservation_value_correlation_id", "correlation_id <> '00000000-0000-0000-0000-000000000000'::uuid");
+
+                            t.HasCheckConstraint("ck_ai_quota_reservation_value_id", "id <> '00000000-0000-0000-0000-000000000000'::uuid");
+
+                            t.HasCheckConstraint("ck_ai_quota_reservation_value_reserved_units", "reserved_units > 0");
+
+                            t.HasCheckConstraint("ck_ai_quota_reservation_value_resource", "resource IN ('Tokens', 'AudioSeconds')");
+
+                            t.HasCheckConstraint("ck_ai_quota_reservation_value_user_id", "user_id <> '00000000-0000-0000-0000-000000000000'::uuid");
+                        });
+                });
+
             modelBuilder.Entity("BrewBotApp.Infrastructure.Persistence.Models.Communication.ConversationMessageRow", b =>
                 {
                     b.Property<Guid>("Id")
@@ -10280,6 +10372,18 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
                     b.Navigation("UsageLedgerAllocation");
                 });
 
+            modelBuilder.Entity("BrewBotApp.Infrastructure.Persistence.Models.Communication.AiQuotaReservationRow", b =>
+                {
+                    b.HasOne("BrewBotApp.Infrastructure.Persistence.Models.Identity.AppUserRow", "AppUser")
+                        .WithMany("AiQuotaReservationItems")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_ai_quota_reservation_user_id");
+
+                    b.Navigation("AppUser");
+                });
+
             modelBuilder.Entity("BrewBotApp.Infrastructure.Persistence.Models.Communication.ConversationMessageRow", b =>
                 {
                     b.HasOne("BrewBotApp.Infrastructure.Persistence.Models.Communication.TelegramInboxRow", "TelegramInbox")
@@ -12257,6 +12361,8 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("BrewBotApp.Infrastructure.Persistence.Models.Identity.AppUserRow", b =>
                 {
+                    b.Navigation("AiQuotaReservationItems");
+
                     b.Navigation("AnswerSourceItems");
 
                     b.Navigation("ApiSessionItems");

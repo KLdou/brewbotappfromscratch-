@@ -38,7 +38,7 @@
 <text x="941" y="399" font-size="12" fill="#cbd5e1">15 tables · 06-brewing</text>
 <rect x="35" y="490" width="410" height="125" rx="8" fill="#1e293b" stroke="#38bdf8"/>
 <text x="51" y="518" font-size="16" fill="#e2e8f0">Telegram, диалоги и уведомления</text>
-<text x="51" y="589" font-size="12" fill="#cbd5e1">8 tables · 07-communication</text>
+<text x="51" y="589" font-size="12" fill="#cbd5e1">9 tables · 07-communication</text>
 <rect x="480" y="490" width="410" height="125" rx="8" fill="#1e293b" stroke="#38bdf8"/>
 <text x="496" y="518" font-size="16" fill="#e2e8f0">Магазины и покупки: последующий</text>
 <text x="496" y="540" font-size="16" fill="#e2e8f0">этап</text>
@@ -47,6 +47,6 @@
 <text x="941" y="518" font-size="16" fill="#e2e8f0">Источники знаний, последующий</text>
 <text x="941" y="540" font-size="16" fill="#e2e8f0">RAG и публикация</text>
 <text x="941" y="589" font-size="12" fill="#cbd5e1">7 tables · 09-knowledge-sharing</text>
-<text x="35" y="710" font-size="13" fill="#e2e8f0">75 persistence tables verified against PostgreSQL 18.6; business features remain a separate phase</text>
+<text x="35" y="710" font-size="13" fill="#e2e8f0">76 persistence tables verified against PostgreSQL 18.6; business features remain a separate phase</text>
 </g>
 </svg>

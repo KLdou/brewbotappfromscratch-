@@ -1,6 +1,6 @@
 # Telegram, диалоги и уведомления
 
-Статус: **Реализована схема хранения**. Миграция: `20261230194522_TelegramReplyOutbox`. Сверка с PostgreSQL 18.6 пройдена; см. [свидетельство](../verification-actual-result-inputs-2026-12-15.md). Этап бизнес-функций остаётся отдельным.
+Статус: **Реализована схема хранения**. Миграция: `20261231040645_AiQuotaReservation`. Сверка с PostgreSQL 18.6 пройдена; см. [свидетельство](../verification-actual-result-inputs-2026-12-15.md). Этап бизнес-функций остаётся отдельным.
 
 Сгенерировано из [catalog.py](../catalog.py); редактируйте исходное описание, затем запускайте render.py.
 
@@ -75,6 +75,10 @@ erDiagram
         uuid id PK
         uuid user_id FK
         uuid message_id FK
+    }
+    ai_quota_reservation {
+        uuid id PK
+        uuid user_id FK
     }
 ```
 
@@ -506,3 +510,52 @@ CHECK (NULL допустим только у nullable-колонок; NOT NULL �
 
 - Одна запись на исходное User-сообщение; маршрут и identity берутся только из conversation_message/conversation/verified inbox, без дублирования в outbox.
 - DB CHECK гарантирует непустой plain_text <= 4096 символов и согласованность status/attempts/lease_token/lease_until/sent_telegram_message_id без UNKNOWN-ловушек; роль источника, UTF-16, неизменяемость терминальных исходов и fence проверяют store-команды.
+
+## ai_quota_reservation
+
+Атомарное дневное резервирование и расчёт квоты для попыток вызова модели и транскрибации.
+
+Этап: Первый выпуск. Владелец: user_id.
+
+| Колонка | PostgreSQL | NULL | DB default / generated | Единица | Назначение |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | нет | — | — | UUID создаёт приложение; DB default отсутствует |
+| `user_id` | `uuid` | нет | — | — | Владелец; берётся из аутентифицированного контекста |
+| `correlation_id` | `uuid` | нет | — | — | Непустой UUID для трассировки; не уникален |
+| `usage_day` | `date` | нет | — | — | UTC календарный день резервирования |
+| `resource` | `varchar(40)` | нет | — | — | Тип расходуемого ресурса |
+| `reserved_units` | `integer` | нет | — | — | Зарезервированные единицы > 0 |
+| `charged_units` | `bigint` | да | — | — | NULL пока попытка не завершена; иначе фактически списанные единицы >= 0 (могут превышать резерв) |
+| `created_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | Время записи, не время физического события |
+| `updated_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | UTC; timestamptz |
+| `concurrency_version` | `bigint` | нет | `1` | — | Версия оптимистической конкуренции; не номер рецепта |
+
+PK `pk_ai_quota_reservation`: `id`.
+
+Уникальные ограничения:
+
+- `uq_ai_quota_reservation_owner`: `(user_id, id)`.
+
+Внешние ключи (все `ON UPDATE NO ACTION`, `MATCH SIMPLE`):
+
+- `fk_ai_quota_reservation_user_id`: `(user_id)` → [app_user](01-identity.md#app_user) `(id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+
+CHECK (NULL допустим только у nullable-колонок; NOT NULL задан отдельно):
+
+- `ck_ai_quota_reservation_value_correlation_id`: `correlation_id <> '00000000-0000-0000-0000-000000000000'::uuid`.
+- `ck_ai_quota_reservation_value_resource`: `resource IN ('Tokens', 'AudioSeconds')`.
+- `ck_ai_quota_reservation_value_reserved_units`: `reserved_units > 0`.
+- `ck_ai_quota_reservation_value_charged_units`: `charged_units IS NULL OR charged_units >= 0`.
+- `ck_ai_quota_reservation_value_concurrency_version`: `concurrency_version >= 1`.
+- `ck_ai_quota_reservation_value_id`: `id <> '00000000-0000-0000-0000-000000000000'::uuid`.
+- `ck_ai_quota_reservation_value_user_id`: `user_id <> '00000000-0000-0000-0000-000000000000'::uuid`.
+- `ck_ai_quota_reservation_timestamps`: `updated_at >= created_at`.
+
+Индексы сверх автоматически создаваемых PK/UNIQUE:
+
+- `ix_ai_quota_reservation_usage_day`: btree `(user_id, usage_day, resource)`. Подсчёт дневного использования квоты по владельцу, дню и ресурсу.
+
+Правила сервиса/истории:
+
+- Одна строка на попытку (attempt id); без контента и внешних идентификаторов платформ.
+- Списание выполняется один раз на исходном usage_day даже после полуночи; неизвестный/упавший вызов остаётся учтённым по reserved_units.

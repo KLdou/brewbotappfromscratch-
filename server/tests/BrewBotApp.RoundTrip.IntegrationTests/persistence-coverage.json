@@ -306,6 +306,11 @@
       "test": "CommunicationRoundTripTests.Conversation_and_delivery_graph_round_trips"
     },
     {
+      "name": "ai_quota_reservation",
+      "module": "Communication",
+      "test": "CommunicationRoundTripTests.Conversation_and_delivery_graph_round_trips"
+    },
+    {
       "name": "store",
       "module": "Stores",
       "test": "StoreShoppingRoundTripTests.Store_and_shopping_graph_round_trips"

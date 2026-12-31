@@ -1,7 +1,7 @@
 # Карта базы данных
 
-Обновлено: 2026-12-30. **Схема хранения реализована и проверена для всех 75 таблиц.**
-Миграции `20261007192548_InitialFullSchema`, `20261215090725_ActualResultInputs`, `20261229113734_SessionReminderSteps` и `20261230194522_TelegramReplyOutbox` применены к реальному PostgreSQL 18.6; сравнение исходного
+Обновлено: 2026-12-31. **Схема хранения реализована и проверена для всех 76 таблиц.**
+Миграции `20261007192548_InitialFullSchema`, `20261215090725_ActualResultInputs`, `20261229113734_SessionReminderSteps`, `20261230194522_TelegramReplyOutbox` и `20261231040645_AiQuotaReservation` применены к реальному PostgreSQL 18.6; сравнение исходного
 каталога, EF-модели и live-каталога прошло без различий. Это подтверждает только persistence-слой:
 вход, парсеры, расчёты, бизнес-команды и авторизация остаются отдельным этапом.
 
@@ -91,10 +91,10 @@ packaging_entry остаётся отложенной таблицей.
 | --- | --- | --- |
 | Предложено | Техническое решение для обзора | Нет |
 | Согласовано | Дизайн принят пользователем, но ещё не реализован | Нет |
-| Реализована схема хранения | Применена миграция, пройдены persistence gates и сравнение PostgreSQL catalogs | Все 75 таблиц |
+| Реализована схема хранения | Применена миграция, пройдены persistence gates и сравнение PostgreSQL catalogs | Все 76 таблиц |
 
-Migration ID: `20261230194522_TelegramReplyOutbox` (поверх `20261007192548_InitialFullSchema`, `20261215090725_ActualResultInputs` и `20261229113734_SessionReminderSteps`); PostgreSQL 18.6; актуальный протокол и ограничения в
-[свидетельстве 2026-12-30](schema/verification-telegram-reply-outbox-2026-12-30.md) (предыдущие прогоны: [verification-session-reminder-steps-2026-12-29.md](schema/verification-session-reminder-steps-2026-12-29.md), [verification-actual-result-inputs-2026-12-15.md](schema/verification-actual-result-inputs-2026-12-15.md), [verification-full-persistence-2026-10-07.md](schema/verification-full-persistence-2026-10-07.md)). В
+Migration ID: `20261231040645_AiQuotaReservation` (поверх `20261007192548_InitialFullSchema`, `20261215090725_ActualResultInputs`, `20261229113734_SessionReminderSteps` и `20261230194522_TelegramReplyOutbox`); PostgreSQL 18.6; актуальный протокол и ограничения в
+[свидетельстве 2026-12-31](schema/verification-ai-quota-2026-12-31.md) (предыдущие прогоны: [verification-telegram-reply-outbox-2026-12-30.md](schema/verification-telegram-reply-outbox-2026-12-30.md), [verification-session-reminder-steps-2026-12-29.md](schema/verification-session-reminder-steps-2026-12-29.md), [verification-actual-result-inputs-2026-12-15.md](schema/verification-actual-result-inputs-2026-12-15.md), [verification-full-persistence-2026-10-07.md](schema/verification-full-persistence-2026-10-07.md)). В
 [каталоге](schema/catalog.json) для всех строк установлены migration и `catalog_verified = true`.
 SQL-ограничения не доказывают Application-only подтверждение команд, actor authorization,
 суммы ledger/reservations или lifecycle-переходы.

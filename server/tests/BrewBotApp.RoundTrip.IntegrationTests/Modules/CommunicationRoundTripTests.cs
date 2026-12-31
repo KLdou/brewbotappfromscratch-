@@ -31,6 +31,7 @@ public sealed class CommunicationRoundTripTests
                     write.Set<NotificationDeliveryRow>().Add(graph.Delivery);
                     write.Set<NotificationDeliveryItemRow>().Add(graph.DeliveryItem);
                     write.Set<TelegramReplyOutboxRow>().Add(graph.ReplyOutbox);
+                    write.Set<AiQuotaReservationRow>().Add(graph.AiQuotaReservation);
                     return Task.FromResult<object?>(null);
                 }
             );
@@ -104,5 +105,17 @@ public sealed class CommunicationRoundTripTests
         Assert.Null(replyOutbox.LeaseUntil);
         Assert.Null(replyOutbox.SentTelegramMessageId);
         Assert.Equal(1L, replyOutbox.ConcurrencyVersion);
+        var quotaReservation = await read.Set<AiQuotaReservationRow>()
+            .AsNoTracking()
+            .Include(row => row.AppUser)
+            .SingleAsync(row => row.Id == graph.AiQuotaReservation.Id);
+        Assert.Equal(graph.User.Id, quotaReservation.UserId);
+        Assert.Equal(graph.User.Id, quotaReservation.AppUser.Id);
+        Assert.Equal(graph.AiQuotaReservation.CorrelationId, quotaReservation.CorrelationId);
+        Assert.Equal(graph.AiQuotaReservation.UsageDay, quotaReservation.UsageDay);
+        Assert.Equal("Tokens", quotaReservation.Resource);
+        Assert.Equal(120, quotaReservation.ReservedUnits);
+        Assert.Equal(95L, quotaReservation.ChargedUnits);
+        Assert.Equal(1L, quotaReservation.ConcurrencyVersion);
     }
 }

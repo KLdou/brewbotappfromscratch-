@@ -19,7 +19,7 @@ public sealed class CoverageTests
         ["RecipesPlans"] = 11,
         ["Inventory"] = 7,
         ["Brewing"] = 15,
-        ["Communication"] = 8,
+        ["Communication"] = 9,
         ["Stores"] = 6,
         ["KnowledgeSharing"] = 7,
     };
@@ -57,7 +57,7 @@ public sealed class CoverageTests
             .ToArray();
 
         Assert.Equal(modelTables, manifestTables);
-        Assert.Equal(75, entries.Length);
+        Assert.Equal(76, entries.Length);
         Assert.Equal(
             entries.Length,
             entries.Select(entry => entry.Name).Distinct(StringComparer.Ordinal).Count()

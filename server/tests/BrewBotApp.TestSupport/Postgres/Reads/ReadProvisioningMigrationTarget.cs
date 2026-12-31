@@ -18,6 +18,7 @@ internal static class ReadProvisioningMigrationTarget
     public const string ActualResultInputsMigrationId = "20261215090725_ActualResultInputs";
     public const string SessionReminderStepsMigrationId = "20261229113734_SessionReminderSteps";
     public const string TelegramReplyOutboxMigrationId = "20261230194522_TelegramReplyOutbox";
+    public const string AiQuotaReservationMigrationId = "20261231040645_AiQuotaReservation";
     public const string LegacySchemaSha256 =
         "599756cee09a973ee69905254b5ec6e2b746f87d5814d904e6abc23dd57be78b";
 
@@ -40,6 +41,15 @@ internal static class ReadProvisioningMigrationTarget
         ActualResultInputsMigrationId,
         SessionReminderStepsMigrationId,
         TelegramReplyOutboxMigrationId,
+    ];
+
+    private static readonly string[] allowedFiveMigrationChain =
+    [
+        LegacyInitialMigrationId,
+        ActualResultInputsMigrationId,
+        SessionReminderStepsMigrationId,
+        TelegramReplyOutboxMigrationId,
+        AiQuotaReservationMigrationId,
     ];
 
     public static bool IsAllowedAssemblyChainForExpectedMigrations(
@@ -71,6 +81,10 @@ internal static class ReadProvisioningMigrationTarget
                 )
                 || normalizedAssemblyMigrations.SequenceEqual(
                     allowedFourMigrationChain,
+                    StringComparer.Ordinal
+                )
+                || normalizedAssemblyMigrations.SequenceEqual(
+                    allowedFiveMigrationChain,
                     StringComparer.Ordinal
                 )
             );

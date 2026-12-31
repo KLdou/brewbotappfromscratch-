@@ -16,7 +16,8 @@ public sealed class CommunicationGraph
         NotificationRow notification,
         NotificationDeliveryRow delivery,
         NotificationDeliveryItemRow deliveryItem,
-        TelegramReplyOutboxRow replyOutbox
+        TelegramReplyOutboxRow replyOutbox,
+        AiQuotaReservationRow aiQuotaReservation
     )
     {
         User = user;
@@ -29,6 +30,7 @@ public sealed class CommunicationGraph
         Delivery = delivery;
         DeliveryItem = deliveryItem;
         ReplyOutbox = replyOutbox;
+        AiQuotaReservation = aiQuotaReservation;
     }
 
     public AppUserRow User { get; }
@@ -41,6 +43,7 @@ public sealed class CommunicationGraph
     public NotificationDeliveryRow Delivery { get; }
     public NotificationDeliveryItemRow DeliveryItem { get; }
     public TelegramReplyOutboxRow ReplyOutbox { get; }
+    public AiQuotaReservationRow AiQuotaReservation { get; }
 
     public static CommunicationGraph Create()
     {
@@ -179,6 +182,19 @@ public sealed class CommunicationGraph
             UpdatedAt = now,
             ConcurrencyVersion = 1,
         };
+        var aiQuotaReservation = new AiQuotaReservationRow
+        {
+            Id = Guid.NewGuid(),
+            UserId = userId,
+            CorrelationId = Guid.NewGuid(),
+            UsageDay = DateOnly.FromDateTime(now.UtcDateTime),
+            Resource = "Tokens",
+            ReservedUnits = 120,
+            ChargedUnits = 95,
+            CreatedAt = now,
+            UpdatedAt = now,
+            ConcurrencyVersion = 1,
+        };
 
         return new CommunicationGraph(
             user,
@@ -190,7 +206,8 @@ public sealed class CommunicationGraph
             notification,
             delivery,
             deliveryItem,
-            replyOutbox
+            replyOutbox,
+            aiQuotaReservation
         );
     }
 }

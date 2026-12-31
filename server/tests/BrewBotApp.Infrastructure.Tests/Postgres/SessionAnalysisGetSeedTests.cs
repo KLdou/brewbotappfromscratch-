@@ -29,6 +29,21 @@ public sealed class SessionAnalysisGetSeedTests
             "20261229113734_SessionReminderSteps",
             "20261230194522_TelegramReplyOutbox",
         ]);
+        seed.VerifyAssemblyMigrations([
+            "20261007192548_InitialFullSchema",
+            "20261215090725_ActualResultInputs",
+            "20261229113734_SessionReminderSteps",
+            "20261230194522_TelegramReplyOutbox",
+            "20261231040645_AiQuotaReservation",
+        ]);
+        Assert.Throws<InvalidOperationException>(() =>
+            seed.VerifyAssemblyMigrations([
+                "20261007192548_InitialFullSchema",
+                "20261215090725_ActualResultInputs",
+                "20261229113734_SessionReminderSteps",
+                "20261231040645_AiQuotaReservation",
+            ])
+        );
         Assert.Throws<InvalidOperationException>(() =>
             seed.VerifyAssemblyMigrations([
                 "20261007192548_InitialFullSchema",

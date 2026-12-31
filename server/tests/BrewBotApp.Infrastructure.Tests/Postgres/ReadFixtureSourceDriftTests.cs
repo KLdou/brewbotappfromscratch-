@@ -15,6 +15,7 @@ public sealed class BrewPlanSourceDriftTests(ReadFixtureSourceDriftTests.SourceM
     [InlineData("actual-result-migration", "migration", "brew-plan-v1")]
     [InlineData("session-reminder-migration", "migration", "brew-plan-v1")]
     [InlineData("telegram-reply-outbox-migration", "migration", "brew-plan-v1")]
+    [InlineData("ai-quota-reservation-migration", "migration", "brew-plan-v1")]
     [InlineData("model-snapshot", "migration", "brew-plan-v1")]
     public Task Candidate_generation_detects_source_drift_without_changing_fixture_data(
         string source,
@@ -356,6 +357,10 @@ public sealed class ReadFixtureSourceDriftTests
             "telegram-reply-outbox-migration" => Path.Combine(
                 mirror.MigrationsRoot,
                 "20261230194522_TelegramReplyOutbox.cs"
+            ),
+            "ai-quota-reservation-migration" => Path.Combine(
+                mirror.MigrationsRoot,
+                "20261231040645_AiQuotaReservation.cs"
             ),
             "model-snapshot" => Path.Combine(
                 mirror.MigrationsRoot,

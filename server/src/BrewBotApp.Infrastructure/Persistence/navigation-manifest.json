@@ -1,6 +1,6 @@
 {
-  "physicalForeignKeyCount": 241,
-  "runtimeRelationshipCount": 240,
+  "physicalForeignKeyCount": 242,
+  "runtimeRelationshipCount": 241,
   "physicalOnlyIndexes": [
     {
       "table": "canonical_ingredient",
@@ -8871,6 +8871,39 @@
       "inverse_cardinality": "many",
       "alias_of": "",
       "relationship_id": "rel_telegram_reply_outbox_conversation_message_user_id_message_id"
+    },
+    {
+      "physical": {
+        "name": "fk_ai_quota_reservation_user_id",
+        "columns": [
+          "user_id"
+        ],
+        "table": "app_user",
+        "target": [
+          "id"
+        ],
+        "on_delete": "RESTRICT",
+        "on_update": "NO ACTION",
+        "match": "SIMPLE",
+        "deferrable": false,
+        "cross_owner_exception": false
+      },
+      "dependent": "ai_quota_reservation",
+      "principal": "app_user",
+      "dependent_type": "AiQuotaReservationRow",
+      "principal_type": "AppUserRow",
+      "dependent_navigation": "AppUser",
+      "principal_navigation": "AiQuotaReservationItems",
+      "runtime_fk": [
+        "user_id"
+      ],
+      "runtime_pk": [
+        "id"
+      ],
+      "optional": false,
+      "inverse_cardinality": "many",
+      "alias_of": "",
+      "relationship_id": "rel_ai_quota_reservation_app_user_user_id"
     }
   ]
 }
