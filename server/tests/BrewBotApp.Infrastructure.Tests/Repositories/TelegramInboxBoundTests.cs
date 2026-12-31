@@ -4,6 +4,7 @@ using BrewBotApp.Application.Persistence;
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Communication;
 using BrewBotApp.Infrastructure.Repositories;
+using BrewBotApp.Infrastructure.Telegram;
 using Microsoft.EntityFrameworkCore;
 
 namespace BrewBotApp.Infrastructure.Tests.Repositories;
@@ -368,6 +369,126 @@ public sealed class TelegramInboxBoundTests
         Assert.Same(expected, actual);
         Assert.Equal(1, failingUow.BeginTransactionCalls);
         Assert.Equal(0, resolver.ResolveCalls);
+    }
+
+    [Theory]
+    [InlineData(42L)]
+    [InlineData(0L)]
+    public async Task TryVerifyLockedAsync_populates_UpdateId_from_locked_row_and_allows_zero_for_reads(
+        long persistedUpdateId
+    )
+    {
+        const string botKey = "primary-bot";
+        const long senderId = 555_001L;
+        const long telegramMessageId = 777L;
+        const string text = "hello brew";
+        var ownerId = Guid.NewGuid();
+        var identityId = Guid.NewGuid();
+        var inboxId = Guid.NewGuid();
+        var leaseToken = Guid.NewGuid();
+        var leaseUntil = TelegramInboxBoundTests.baseTime.AddMinutes(1);
+        var receipt = new TelegramInboxBindReceipt(
+            new TelegramInboxLeaseFence(inboxId, leaseToken, 3L, leaseUntil),
+            ownerId,
+            identityId
+        );
+        using var payload = JsonDocument.Parse(
+            $$"""{"message_id":{{telegramMessageId}},"text":"{{text}}"}"""
+        );
+        var row = new TelegramInboxRow
+        {
+            Id = inboxId,
+            BotKey = botKey,
+            UpdateId = persistedUpdateId,
+            TelegramUserId = senderId,
+            VerifiedUserId = ownerId,
+            ChatId = senderId,
+            Status = TelegramInboxLeaseTransitions.ClaimedStatus,
+            RawUpdate = payload,
+            LeaseOwner = leaseToken,
+            LeaseUntil = leaseUntil,
+            Attempts = 1,
+            CreatedAt = TelegramInboxBoundTests.baseTime,
+            UpdatedAt = TelegramInboxBoundTests.baseTime,
+            ConcurrencyVersion = 3L,
+        };
+        var resolver = new StubIdentityResolver(new TelegramIdentityLink(ownerId, identityId));
+
+        var verified = await TelegramInboxBoundVerification.TryVerifyLockedAsync(
+            row,
+            botKey,
+            receipt,
+            new FixedTimeProvider(TelegramInboxBoundTests.baseTime),
+            resolver,
+            CancellationToken.None
+        );
+
+        Assert.NotNull(verified);
+        Assert.Equal(persistedUpdateId, verified!.BoundMessage.UpdateId);
+        Assert.Equal(telegramMessageId, verified.BoundMessage.TelegramMessageId);
+        Assert.Equal(text, verified.BoundMessage.Message.Text);
+        Assert.Null(verified.BoundMessage.Message.VerifiedBotKey);
+    }
+
+    [Fact]
+    public void Bound_message_comparisons_require_UpdateId_equality()
+    {
+        var receipt = TelegramInboxBoundTests.CreateValidReceipt();
+        var initial = new TelegramInboxBoundMessage(
+            new TelegramSlashMessage(
+                receipt.Fence.InboxId,
+                555_001L,
+                555_001L,
+                receipt.VerifiedOwnerUserId,
+                "bought 2 kg pilsner malt"
+            ),
+            99L
+        )
+        {
+            UpdateId = 1001L,
+        };
+        var same = initial with { UpdateId = 1001L };
+        var differentUpdate = initial with { UpdateId = 1002L };
+        var zeroUpdate = initial with { UpdateId = 0L };
+
+        Assert.True(TelegramBoundTextValidation.MatchesOriginalBoundMessage(initial, same));
+        Assert.True(
+            TelegramBoundTextValidation.MatchesOriginalOrdinaryBoundMessage(
+                initial,
+                same,
+                receipt,
+                "primary-bot"
+            )
+        );
+        Assert.False(
+            TelegramBoundTextValidation.MatchesOriginalBoundMessage(initial, differentUpdate)
+        );
+        Assert.False(
+            TelegramBoundTextValidation.MatchesOriginalOrdinaryBoundMessage(
+                initial,
+                differentUpdate,
+                receipt,
+                "primary-bot"
+            )
+        );
+        Assert.False(TelegramBoundTextValidation.MatchesOriginalBoundMessage(initial, zeroUpdate));
+        Assert.False(
+            TelegramBoundTextValidation.MatchesOriginalOrdinaryBoundMessage(
+                initial,
+                zeroUpdate,
+                receipt,
+                "primary-bot"
+            )
+        );
+    }
+
+    private sealed class StubIdentityResolver(TelegramIdentityLink? link)
+        : ITelegramIdentityResolver
+    {
+        public Task<TelegramIdentityLink?> ResolveAsync(
+            long telegramUserId,
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult(link);
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider

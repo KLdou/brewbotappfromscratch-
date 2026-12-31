@@ -4,6 +4,7 @@ using System.Text;
 using BrewBotApp.Application.Common.Commands;
 using BrewBotApp.Application.Common.Identity;
 using BrewBotApp.Application.Communication.Recovery;
+using BrewBotApp.Application.Communication.Telegram;
 using BrewBotApp.Application.Communication.Tools.Inventory;
 using BrewBotApp.Application.Inventory.Models.Results;
 using BrewBotApp.Application.Persistence;
@@ -23,17 +24,44 @@ internal sealed class InventoryReceiptRecoveryStore : IInventoryReceiptRecoveryS
     private readonly IApplicationActorContext actorContext;
     private readonly IServiceScopeFactory scopeFactory;
     private readonly TimeProvider timeProvider;
+    private readonly bool isTelegramFenced;
+    private readonly TelegramReceiptPreparationFence? telegramFence;
 
     public InventoryReceiptRecoveryStore(
         IApplicationActorContext actorContext,
         IServiceScopeFactory scopeFactory,
         TimeProvider timeProvider
     )
+        : this(
+            actorContext,
+            scopeFactory,
+            timeProvider,
+            isTelegramFenced: false,
+            telegramFence: null
+        ) { }
+
+    private InventoryReceiptRecoveryStore(
+        IApplicationActorContext actorContext,
+        IServiceScopeFactory scopeFactory,
+        TimeProvider timeProvider,
+        bool isTelegramFenced,
+        TelegramReceiptPreparationFence? telegramFence
+    )
     {
         this.actorContext = actorContext ?? throw new ArgumentNullException(nameof(actorContext));
         this.scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         this.timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+        this.isTelegramFenced = isTelegramFenced;
+        this.telegramFence = telegramFence;
     }
+
+    internal static InventoryReceiptRecoveryStore CreateTelegramFenced(
+        IApplicationActorContext actorContext,
+        IServiceScopeFactory scopeFactory,
+        TimeProvider timeProvider,
+        TelegramReceiptPreparationFence fence
+    ) =>
+        new(actorContext, scopeFactory, timeProvider, isTelegramFenced: true, telegramFence: fence);
 
     public async Task<ReceiptJournalPrepareResult> PrepareOrGetAsync(
         Guid ownerUserId,
@@ -58,155 +86,434 @@ internal sealed class InventoryReceiptRecoveryStore : IInventoryReceiptRecoveryS
             return new ReceiptJournalPrepareResult(ReceiptJournalPrepareStatus.AccessMismatch);
         }
 
+        if (
+            this.isTelegramFenced
+            && (
+                this.telegramFence is null
+                || !this.telegramFence.MatchesRequestedIdentity(ownerUserId, actorId, identity)
+            )
+        )
+        {
+            return new ReceiptJournalPrepareResult(ReceiptJournalPrepareStatus.AccessMismatch);
+        }
+
         await using var scope = this.scopeFactory.CreateAsyncScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<BrewBotDbContext>();
         var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         EnsureCleanScope(dbContext, "prepare inventory receipt journal entry");
 
+        ITelegramIdentityResolver? identityResolver = null;
+        if (this.isTelegramFenced)
+        {
+            TelegramInboxLockedRow.EnsureCleanScope(
+                dbContext,
+                this.telegramFence!.BindReceipt.Fence.InboxId,
+                "prepare inventory receipt journal entry"
+            );
+            identityResolver =
+                scope.ServiceProvider.GetRequiredService<ITelegramIdentityResolver>();
+        }
+
         await using var transaction = await unitOfWork.BeginTransactionAsync(cancellationToken);
         EnsureActiveTransaction(dbContext, "prepare inventory receipt journal entry");
         await EnsureReadCommittedAsync(dbContext, cancellationToken);
 
-        var lockKeys = ComputePrepareLockKeys(
-            identity.Route.BotKey,
-            identity.Route.ChatKey,
-            identity.UpdateId,
-            identity.TelegramMessageId,
-            normalizedKey
-        );
-        foreach (var lockKey in lockKeys)
+        TelegramInboxLockedRow? lockedInboxRow = null;
+        VerifiedTelegramBoundInbox? verifiedInbox = null;
+        try
         {
-            await AdvisoryTransactionLock.AcquireAsync(dbContext, lockKey, cancellationToken);
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-
-        // Separate fresh read after acquiring deterministic advisory locks in READ COMMITTED.
-        var matches = await dbContext
-            .Database.SqlQuery<JournalMatchProjection>(
-                $"""
-                SELECT
-                    'update' AS "MatchKind",
-                    j.id AS "Id",
-                    j.user_id AS "UserId",
-                    j.bot_key AS "BotKey",
-                    j.chat_key AS "ChatKey",
-                    j.thread_key AS "ThreadKey",
-                    j.primary_update_id AS "PrimaryUpdateId",
-                    j.telegram_message_id AS "TelegramMessageId",
-                    j.correlation_id AS "CorrelationId",
-                    j.arguments_json::text AS "ArgumentsJson",
-                    j.idempotency_key AS "IdempotencyKey",
-                    j.execution_state AS "ExecutionState",
-                    j.delivery_state AS "DeliveryState",
-                    j.lease_until AS "LeaseUntil",
-                    j.receipt_result_json::text AS "ReceiptResultJson",
-                    j.command_error_json::text AS "CommandErrorJson",
-                    j.delivery_failure_code AS "DeliveryFailureCode",
-                    j.created_at AS "CreatedAt",
-                    j.updated_at AS "UpdatedAt",
-                    j.concurrency_version AS "ConcurrencyVersion"
-                FROM brew.inventory_receipt_journal_update u
-                INNER JOIN brew.inventory_receipt_journal j
-                    ON j.bot_key = u.bot_key AND j.id = u.journal_id
-                WHERE u.bot_key = {identity.Route.BotKey}
-                  AND u.update_id = {identity.UpdateId}
-                UNION ALL
-                SELECT
-                    'message' AS "MatchKind",
-                    j.id AS "Id",
-                    j.user_id AS "UserId",
-                    j.bot_key AS "BotKey",
-                    j.chat_key AS "ChatKey",
-                    j.thread_key AS "ThreadKey",
-                    j.primary_update_id AS "PrimaryUpdateId",
-                    j.telegram_message_id AS "TelegramMessageId",
-                    j.correlation_id AS "CorrelationId",
-                    j.arguments_json::text AS "ArgumentsJson",
-                    j.idempotency_key AS "IdempotencyKey",
-                    j.execution_state AS "ExecutionState",
-                    j.delivery_state AS "DeliveryState",
-                    j.lease_until AS "LeaseUntil",
-                    j.receipt_result_json::text AS "ReceiptResultJson",
-                    j.command_error_json::text AS "CommandErrorJson",
-                    j.delivery_failure_code AS "DeliveryFailureCode",
-                    j.created_at AS "CreatedAt",
-                    j.updated_at AS "UpdatedAt",
-                    j.concurrency_version AS "ConcurrencyVersion"
-                FROM brew.inventory_receipt_journal j
-                WHERE j.bot_key = {identity.Route.BotKey}
-                  AND j.chat_key = {identity.Route.ChatKey}
-                  AND j.telegram_message_id = {identity.TelegramMessageId}
-                UNION ALL
-                SELECT
-                    'key' AS "MatchKind",
-                    j.id AS "Id",
-                    j.user_id AS "UserId",
-                    j.bot_key AS "BotKey",
-                    j.chat_key AS "ChatKey",
-                    j.thread_key AS "ThreadKey",
-                    j.primary_update_id AS "PrimaryUpdateId",
-                    j.telegram_message_id AS "TelegramMessageId",
-                    j.correlation_id AS "CorrelationId",
-                    j.arguments_json::text AS "ArgumentsJson",
-                    j.idempotency_key AS "IdempotencyKey",
-                    j.execution_state AS "ExecutionState",
-                    j.delivery_state AS "DeliveryState",
-                    j.lease_until AS "LeaseUntil",
-                    j.receipt_result_json::text AS "ReceiptResultJson",
-                    j.command_error_json::text AS "CommandErrorJson",
-                    j.delivery_failure_code AS "DeliveryFailureCode",
-                    j.created_at AS "CreatedAt",
-                    j.updated_at AS "UpdatedAt",
-                    j.concurrency_version AS "ConcurrencyVersion"
-                FROM brew.inventory_receipt_journal j
-                WHERE j.idempotency_key = {normalizedKey}
-                """
-            )
-            .ToListAsync(cancellationToken);
-
-        var byUpdate = matches.SingleOrDefault(m => m.MatchKind == "update");
-        var byMessage = matches.SingleOrDefault(m => m.MatchKind == "message");
-        var byKey = matches.SingleOrDefault(m => m.MatchKind == "key");
-
-        if (byUpdate is not null && byMessage is not null && byUpdate.Id != byMessage.Id)
-        {
-            await transaction.RollbackCleanAsync(cancellationToken);
-            return new ReceiptJournalPrepareResult(ReceiptJournalPrepareStatus.Conflict);
-        }
-
-        if (byUpdate is not null && byMessage is null)
-        {
-            await transaction.RollbackCleanAsync(cancellationToken);
-            return new ReceiptJournalPrepareResult(ReceiptJournalPrepareStatus.Conflict);
-        }
-
-        if (byUpdate is not null && byMessage is not null)
-        {
-            if (byUpdate.UserId != actorId || ToRoute(byUpdate.ToProjection()) != identity.Route)
+            if (this.isTelegramFenced)
             {
-                await transaction.RollbackCleanAsync(cancellationToken);
-                return new ReceiptJournalPrepareResult(ReceiptJournalPrepareStatus.AccessMismatch);
+                var fence = this.telegramFence!;
+                lockedInboxRow = await TelegramInboxLockedRow.LoadForUpdateAsync(
+                    dbContext,
+                    fence.BotKey,
+                    fence.BindReceipt.Fence.InboxId,
+                    cancellationToken
+                );
+                if (lockedInboxRow is null)
+                {
+                    await transaction.RollbackCleanAsync(cancellationToken);
+                    return new ReceiptJournalPrepareResult(
+                        ReceiptJournalPrepareStatus.AccessMismatch
+                    );
+                }
+
+                verifiedInbox = await TelegramInboxBoundVerification.TryVerifyLockedAsync(
+                    lockedInboxRow.Row,
+                    fence.BotKey,
+                    fence.BindReceipt,
+                    this.timeProvider,
+                    identityResolver!,
+                    cancellationToken
+                );
+                if (
+                    verifiedInbox is null
+                    || !fence.MatchesRechecked(
+                        verifiedInbox.BoundMessage,
+                        ownerUserId,
+                        actorId,
+                        identity
+                    )
+                    || !this.IsActorStillAuthorized(actorId)
+                )
+                {
+                    await transaction.RollbackCleanAsync(cancellationToken);
+                    return new ReceiptJournalPrepareResult(
+                        ReceiptJournalPrepareStatus.AccessMismatch
+                    );
+                }
             }
 
-            await transaction.RollbackCleanAsync(cancellationToken);
-            return new ReceiptJournalPrepareResult(
-                ReceiptJournalPrepareStatus.Existing,
-                ToRecord(byUpdate.ToProjection())
+            var lockKeys = ComputePrepareLockKeys(
+                identity.Route.BotKey,
+                identity.Route.ChatKey,
+                identity.UpdateId,
+                identity.TelegramMessageId,
+                normalizedKey
             );
-        }
-
-        if (byUpdate is null && byMessage is not null)
-        {
-            if (byMessage.UserId != actorId || ToRoute(byMessage.ToProjection()) != identity.Route)
+            foreach (var lockKey in lockKeys)
             {
-                await transaction.RollbackCleanAsync(cancellationToken);
-                return new ReceiptJournalPrepareResult(ReceiptJournalPrepareStatus.AccessMismatch);
+                await AdvisoryTransactionLock.AcquireAsync(dbContext, lockKey, cancellationToken);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            var aliasNowUtc = this.GetUtcTimestampOrThrow();
-            var aliasInserted = await dbContext.Database.ExecuteSqlInterpolatedAsync(
+
+            // Separate fresh read after acquiring deterministic advisory locks in READ COMMITTED.
+            var matches = await dbContext
+                .Database.SqlQuery<JournalMatchProjection>(
+                    $"""
+                    SELECT
+                        'update' AS "MatchKind",
+                        j.id AS "Id",
+                        j.user_id AS "UserId",
+                        j.bot_key AS "BotKey",
+                        j.chat_key AS "ChatKey",
+                        j.thread_key AS "ThreadKey",
+                        j.primary_update_id AS "PrimaryUpdateId",
+                        j.telegram_message_id AS "TelegramMessageId",
+                        j.correlation_id AS "CorrelationId",
+                        j.arguments_json::text AS "ArgumentsJson",
+                        j.idempotency_key AS "IdempotencyKey",
+                        j.execution_state AS "ExecutionState",
+                        j.delivery_state AS "DeliveryState",
+                        j.lease_until AS "LeaseUntil",
+                        j.receipt_result_json::text AS "ReceiptResultJson",
+                        j.command_error_json::text AS "CommandErrorJson",
+                        j.delivery_failure_code AS "DeliveryFailureCode",
+                        j.created_at AS "CreatedAt",
+                        j.updated_at AS "UpdatedAt",
+                        j.concurrency_version AS "ConcurrencyVersion"
+                    FROM brew.inventory_receipt_journal_update u
+                    INNER JOIN brew.inventory_receipt_journal j
+                        ON j.bot_key = u.bot_key AND j.id = u.journal_id
+                    WHERE u.bot_key = {identity.Route.BotKey}
+                      AND u.update_id = {identity.UpdateId}
+                    UNION ALL
+                    SELECT
+                        'message' AS "MatchKind",
+                        j.id AS "Id",
+                        j.user_id AS "UserId",
+                        j.bot_key AS "BotKey",
+                        j.chat_key AS "ChatKey",
+                        j.thread_key AS "ThreadKey",
+                        j.primary_update_id AS "PrimaryUpdateId",
+                        j.telegram_message_id AS "TelegramMessageId",
+                        j.correlation_id AS "CorrelationId",
+                        j.arguments_json::text AS "ArgumentsJson",
+                        j.idempotency_key AS "IdempotencyKey",
+                        j.execution_state AS "ExecutionState",
+                        j.delivery_state AS "DeliveryState",
+                        j.lease_until AS "LeaseUntil",
+                        j.receipt_result_json::text AS "ReceiptResultJson",
+                        j.command_error_json::text AS "CommandErrorJson",
+                        j.delivery_failure_code AS "DeliveryFailureCode",
+                        j.created_at AS "CreatedAt",
+                        j.updated_at AS "UpdatedAt",
+                        j.concurrency_version AS "ConcurrencyVersion"
+                    FROM brew.inventory_receipt_journal j
+                    WHERE j.bot_key = {identity.Route.BotKey}
+                      AND j.chat_key = {identity.Route.ChatKey}
+                      AND j.telegram_message_id = {identity.TelegramMessageId}
+                    UNION ALL
+                    SELECT
+                        'key' AS "MatchKind",
+                        j.id AS "Id",
+                        j.user_id AS "UserId",
+                        j.bot_key AS "BotKey",
+                        j.chat_key AS "ChatKey",
+                        j.thread_key AS "ThreadKey",
+                        j.primary_update_id AS "PrimaryUpdateId",
+                        j.telegram_message_id AS "TelegramMessageId",
+                        j.correlation_id AS "CorrelationId",
+                        j.arguments_json::text AS "ArgumentsJson",
+                        j.idempotency_key AS "IdempotencyKey",
+                        j.execution_state AS "ExecutionState",
+                        j.delivery_state AS "DeliveryState",
+                        j.lease_until AS "LeaseUntil",
+                        j.receipt_result_json::text AS "ReceiptResultJson",
+                        j.command_error_json::text AS "CommandErrorJson",
+                        j.delivery_failure_code AS "DeliveryFailureCode",
+                        j.created_at AS "CreatedAt",
+                        j.updated_at AS "UpdatedAt",
+                        j.concurrency_version AS "ConcurrencyVersion"
+                    FROM brew.inventory_receipt_journal j
+                    WHERE j.idempotency_key = {normalizedKey}
+                    """
+                )
+                .ToListAsync(cancellationToken);
+
+            var byUpdate = matches.SingleOrDefault(m => m.MatchKind == "update");
+            var byMessage = matches.SingleOrDefault(m => m.MatchKind == "message");
+            var byKey = matches.SingleOrDefault(m => m.MatchKind == "key");
+
+            if (byUpdate is not null && byMessage is not null && byUpdate.Id != byMessage.Id)
+            {
+                await transaction.RollbackCleanAsync(cancellationToken);
+                return new ReceiptJournalPrepareResult(ReceiptJournalPrepareStatus.Conflict);
+            }
+
+            if (byUpdate is not null && byMessage is null)
+            {
+                await transaction.RollbackCleanAsync(cancellationToken);
+                return new ReceiptJournalPrepareResult(ReceiptJournalPrepareStatus.Conflict);
+            }
+
+            if (byUpdate is not null && byMessage is not null)
+            {
+                if (
+                    byUpdate.UserId != actorId
+                    || ToRoute(byUpdate.ToProjection()) != identity.Route
+                )
+                {
+                    await transaction.RollbackCleanAsync(cancellationToken);
+                    return new ReceiptJournalPrepareResult(
+                        ReceiptJournalPrepareStatus.AccessMismatch
+                    );
+                }
+
+                if (
+                    this.isTelegramFenced
+                    && !await this.ReverifyTelegramFenceAfterWaitAsync(
+                        lockedInboxRow!,
+                        verifiedInbox!,
+                        actorId,
+                        identityResolver!,
+                        cancellationToken
+                    )
+                )
+                {
+                    await transaction.RollbackCleanAsync(cancellationToken);
+                    return new ReceiptJournalPrepareResult(
+                        ReceiptJournalPrepareStatus.AccessMismatch
+                    );
+                }
+
+                await transaction.RollbackCleanAsync(cancellationToken);
+                if (
+                    this.isTelegramFenced
+                    && (
+                        !TelegramInboxBoundVerification.IsFenceLive(
+                            lockedInboxRow!.Row,
+                            this.telegramFence!.BindReceipt.Fence,
+                            this.timeProvider
+                        ) || !this.IsActorStillAuthorized(actorId)
+                    )
+                )
+                {
+                    return new ReceiptJournalPrepareResult(
+                        ReceiptJournalPrepareStatus.AccessMismatch
+                    );
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                return new ReceiptJournalPrepareResult(
+                    ReceiptJournalPrepareStatus.Existing,
+                    ToRecord(byUpdate.ToProjection())
+                );
+            }
+
+            if (byUpdate is null && byMessage is not null)
+            {
+                if (
+                    byMessage.UserId != actorId
+                    || ToRoute(byMessage.ToProjection()) != identity.Route
+                )
+                {
+                    await transaction.RollbackCleanAsync(cancellationToken);
+                    return new ReceiptJournalPrepareResult(
+                        ReceiptJournalPrepareStatus.AccessMismatch
+                    );
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                if (
+                    this.isTelegramFenced
+                    && (
+                        !TelegramInboxBoundVerification.IsFenceLive(
+                            lockedInboxRow!.Row,
+                            this.telegramFence!.BindReceipt.Fence,
+                            this.timeProvider
+                        ) || !this.IsActorStillAuthorized(actorId)
+                    )
+                )
+                {
+                    await transaction.RollbackCleanAsync(cancellationToken);
+                    return new ReceiptJournalPrepareResult(
+                        ReceiptJournalPrepareStatus.AccessMismatch
+                    );
+                }
+
+                var aliasNowUtc = this.GetUtcTimestampOrThrow();
+                var aliasInserted = await dbContext.Database.ExecuteSqlInterpolatedAsync(
+                    $"""
+                    INSERT INTO brew.inventory_receipt_journal_update (
+                        bot_key,
+                        update_id,
+                        journal_id,
+                        created_at
+                    )
+                    VALUES (
+                        {identity.Route.BotKey},
+                        {identity.UpdateId},
+                        {byMessage.Id},
+                        {aliasNowUtc}
+                    )
+                    """,
+                    cancellationToken
+                );
+                if (aliasInserted != 1)
+                {
+                    throw new InvalidOperationException(
+                        "Unexpected affected row count when binding inventory receipt update alias."
+                    );
+                }
+
+                if (this.isTelegramFenced)
+                {
+                    if (
+                        !await this.ReverifyTelegramFenceAfterWaitAsync(
+                            lockedInboxRow!,
+                            verifiedInbox!,
+                            actorId,
+                            identityResolver!,
+                            cancellationToken
+                        )
+                    )
+                    {
+                        await transaction.RollbackCleanAsync(cancellationToken);
+                        return new ReceiptJournalPrepareResult(
+                            ReceiptJournalPrepareStatus.AccessMismatch
+                        );
+                    }
+
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (
+                        !await transaction.TryCommitBeforeAsync(
+                            verifiedInbox!.DeadlineUtc,
+                            this.timeProvider,
+                            cancellationToken
+                        )
+                    )
+                    {
+                        return new ReceiptJournalPrepareResult(
+                            ReceiptJournalPrepareStatus.AccessMismatch
+                        );
+                    }
+                }
+                else
+                {
+                    await transaction.CommitAsync(cancellationToken);
+                }
+
+                return new ReceiptJournalPrepareResult(
+                    ReceiptJournalPrepareStatus.Existing,
+                    ToRecord(byMessage.ToProjection())
+                );
+            }
+
+            if (byKey is not null)
+            {
+                await transaction.RollbackCleanAsync(cancellationToken);
+                return new ReceiptJournalPrepareResult(ReceiptJournalPrepareStatus.Conflict);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            if (
+                this.isTelegramFenced
+                && (
+                    !TelegramInboxBoundVerification.IsFenceLive(
+                        lockedInboxRow!.Row,
+                        this.telegramFence!.BindReceipt.Fence,
+                        this.timeProvider
+                    ) || !this.IsActorStillAuthorized(actorId)
+                )
+            )
+            {
+                await transaction.RollbackCleanAsync(cancellationToken);
+                return new ReceiptJournalPrepareResult(ReceiptJournalPrepareStatus.AccessMismatch);
+            }
+
+            var nowUtc = this.GetUtcTimestampOrThrow();
+            var entryId = Guid.NewGuid();
+            const string preparedState = "Prepared";
+            const string notReadyState = "NotReady";
+
+            var journalInserted = await dbContext.Database.ExecuteSqlInterpolatedAsync(
+                $"""
+                INSERT INTO brew.inventory_receipt_journal (
+                    id,
+                    user_id,
+                    bot_key,
+                    chat_key,
+                    thread_key,
+                    primary_update_id,
+                    telegram_message_id,
+                    correlation_id,
+                    arguments_json,
+                    idempotency_key,
+                    execution_state,
+                    delivery_state,
+                    lease_until,
+                    receipt_result_json,
+                    command_error_json,
+                    delivery_failure_code,
+                    created_at,
+                    updated_at,
+                    concurrency_version
+                )
+                VALUES (
+                    {entryId},
+                    {actorId},
+                    {identity.Route.BotKey},
+                    {identity.Route.ChatKey},
+                    {identity.Route.ThreadKey},
+                    {identity.UpdateId},
+                    {identity.TelegramMessageId},
+                    {identity.CorrelationId},
+                    CAST({serializedArguments} AS jsonb),
+                    {normalizedKey},
+                    {preparedState},
+                    {notReadyState},
+                    NULL,
+                    NULL,
+                    NULL,
+                    NULL,
+                    {nowUtc},
+                    {nowUtc},
+                    {1L}
+                )
+                """,
+                cancellationToken
+            );
+            if (journalInserted != 1)
+            {
+                throw new InvalidOperationException(
+                    "Unexpected affected row count when creating inventory receipt journal entry."
+                );
+            }
+
+            var primaryAliasInserted = await dbContext.Database.ExecuteSqlInterpolatedAsync(
                 $"""
                 INSERT INTO brew.inventory_receipt_journal_update (
                     bot_key,
@@ -217,133 +524,77 @@ internal sealed class InventoryReceiptRecoveryStore : IInventoryReceiptRecoveryS
                 VALUES (
                     {identity.Route.BotKey},
                     {identity.UpdateId},
-                    {byMessage.Id},
-                    {aliasNowUtc}
+                    {entryId},
+                    {nowUtc}
                 )
                 """,
                 cancellationToken
             );
-            if (aliasInserted != 1)
+            if (primaryAliasInserted != 1)
             {
                 throw new InvalidOperationException(
-                    "Unexpected affected row count when binding inventory receipt update alias."
+                    "Unexpected affected row count when creating primary inventory receipt update alias."
                 );
             }
 
-            await transaction.CommitAsync(cancellationToken);
+            if (this.isTelegramFenced)
+            {
+                if (
+                    !await this.ReverifyTelegramFenceAfterWaitAsync(
+                        lockedInboxRow!,
+                        verifiedInbox!,
+                        actorId,
+                        identityResolver!,
+                        cancellationToken
+                    )
+                )
+                {
+                    await transaction.RollbackCleanAsync(cancellationToken);
+                    return new ReceiptJournalPrepareResult(
+                        ReceiptJournalPrepareStatus.AccessMismatch
+                    );
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                if (
+                    !await transaction.TryCommitBeforeAsync(
+                        verifiedInbox!.DeadlineUtc,
+                        this.timeProvider,
+                        cancellationToken
+                    )
+                )
+                {
+                    return new ReceiptJournalPrepareResult(
+                        ReceiptJournalPrepareStatus.AccessMismatch
+                    );
+                }
+            }
+            else
+            {
+                await transaction.CommitAsync(cancellationToken);
+            }
+
             return new ReceiptJournalPrepareResult(
-                ReceiptJournalPrepareStatus.Existing,
-                ToRecord(byMessage.ToProjection())
+                ReceiptJournalPrepareStatus.Created,
+                new PreparedInventoryReceiptRecord(
+                    EntryId: entryId,
+                    OwnerUserId: actorId,
+                    TrustedRoute: identity.Route,
+                    PrimaryUpdateId: identity.UpdateId,
+                    TelegramMessageId: identity.TelegramMessageId,
+                    CorrelationId: identity.CorrelationId,
+                    Arguments: arguments,
+                    IdempotencyKey: normalizedKey,
+                    ExecutionState: InventoryReceiptExecutionState.Prepared,
+                    DeliveryState: InventoryReceiptDeliveryState.NotReady,
+                    Version: 1L
+                )
             );
         }
-
-        if (byKey is not null)
+        finally
         {
-            await transaction.RollbackCleanAsync(cancellationToken);
-            return new ReceiptJournalPrepareResult(ReceiptJournalPrepareStatus.Conflict);
+            lockedInboxRow?.Dispose();
         }
-
-        cancellationToken.ThrowIfCancellationRequested();
-        var nowUtc = this.GetUtcTimestampOrThrow();
-        var entryId = Guid.NewGuid();
-        const string preparedState = "Prepared";
-        const string notReadyState = "NotReady";
-
-        var journalInserted = await dbContext.Database.ExecuteSqlInterpolatedAsync(
-            $"""
-            INSERT INTO brew.inventory_receipt_journal (
-                id,
-                user_id,
-                bot_key,
-                chat_key,
-                thread_key,
-                primary_update_id,
-                telegram_message_id,
-                correlation_id,
-                arguments_json,
-                idempotency_key,
-                execution_state,
-                delivery_state,
-                lease_until,
-                receipt_result_json,
-                command_error_json,
-                delivery_failure_code,
-                created_at,
-                updated_at,
-                concurrency_version
-            )
-            VALUES (
-                {entryId},
-                {actorId},
-                {identity.Route.BotKey},
-                {identity.Route.ChatKey},
-                {identity.Route.ThreadKey},
-                {identity.UpdateId},
-                {identity.TelegramMessageId},
-                {identity.CorrelationId},
-                CAST({serializedArguments} AS jsonb),
-                {normalizedKey},
-                {preparedState},
-                {notReadyState},
-                NULL,
-                NULL,
-                NULL,
-                NULL,
-                {nowUtc},
-                {nowUtc},
-                {1L}
-            )
-            """,
-            cancellationToken
-        );
-        if (journalInserted != 1)
-        {
-            throw new InvalidOperationException(
-                "Unexpected affected row count when creating inventory receipt journal entry."
-            );
-        }
-
-        var primaryAliasInserted = await dbContext.Database.ExecuteSqlInterpolatedAsync(
-            $"""
-            INSERT INTO brew.inventory_receipt_journal_update (
-                bot_key,
-                update_id,
-                journal_id,
-                created_at
-            )
-            VALUES (
-                {identity.Route.BotKey},
-                {identity.UpdateId},
-                {entryId},
-                {nowUtc}
-            )
-            """,
-            cancellationToken
-        );
-        if (primaryAliasInserted != 1)
-        {
-            throw new InvalidOperationException(
-                "Unexpected affected row count when creating primary inventory receipt update alias."
-            );
-        }
-
-        await transaction.CommitAsync(cancellationToken);
-        return new ReceiptJournalPrepareResult(
-            ReceiptJournalPrepareStatus.Created,
-            new PreparedInventoryReceiptRecord(
-                EntryId: entryId,
-                OwnerUserId: actorId,
-                TrustedRoute: identity.Route,
-                PrimaryUpdateId: identity.UpdateId,
-                TelegramMessageId: identity.TelegramMessageId,
-                CorrelationId: identity.CorrelationId,
-                Arguments: arguments,
-                IdempotencyKey: normalizedKey,
-                ExecutionState: InventoryReceiptExecutionState.Prepared,
-                DeliveryState: InventoryReceiptDeliveryState.NotReady,
-                Version: 1L
-            )
-        );
     }
 
     public async Task<ReceiptJournalLookupResult> TryGetByIdentityAsync(
@@ -1175,6 +1426,35 @@ internal sealed class InventoryReceiptRecoveryStore : IInventoryReceiptRecoveryS
     {
         actorId = this.actorContext.UserId;
         return actorId != Guid.Empty && this.actorContext.CanMutateDomain;
+    }
+
+    private bool IsActorStillAuthorized(Guid expectedActorId) =>
+        this.actorContext.CanMutateDomain && this.actorContext.UserId == expectedActorId;
+
+    private async Task<bool> ReverifyTelegramFenceAfterWaitAsync(
+        TelegramInboxLockedRow lockedInboxRow,
+        VerifiedTelegramBoundInbox verifiedInbox,
+        Guid expectedActorId,
+        ITelegramIdentityResolver identityResolver,
+        CancellationToken cancellationToken
+    )
+    {
+        if (!this.IsActorStillAuthorized(expectedActorId))
+        {
+            return false;
+        }
+
+        var stillValid = await TelegramInboxBoundVerification.TryReverifyIdentityAndFenceAsync(
+            lockedInboxRow.Row,
+            this.telegramFence!.BindReceipt,
+            verifiedInbox.SenderUserId,
+            verifiedInbox.VerifiedOwnerUserId,
+            verifiedInbox.IdentityId,
+            this.timeProvider,
+            identityResolver,
+            cancellationToken
+        );
+        return stillValid && this.IsActorStillAuthorized(expectedActorId);
     }
 
     private DateTimeOffset GetUtcTimestampOrThrow()

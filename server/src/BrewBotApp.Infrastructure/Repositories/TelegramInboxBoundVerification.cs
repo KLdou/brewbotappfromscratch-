@@ -113,7 +113,10 @@ internal static class TelegramInboxBoundVerification
                 text
             ),
             telegramMessageId
-        );
+        )
+        {
+            UpdateId = row.UpdateId,
+        };
         return new VerifiedTelegramBoundInbox(
             boundMessage,
             deadlineUtc,

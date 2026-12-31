@@ -8,4 +8,10 @@ namespace BrewBotApp.Infrastructure.Repositories;
 internal sealed record TelegramInboxBoundMessage(
     TelegramSlashMessage Message,
     long TelegramMessageId
-);
+)
+{
+    /// <summary>
+    /// Persisted Telegram update identifier from the locked inbox row; zero when omitted by older callers.
+    /// </summary>
+    public long UpdateId { get; init; }
+}

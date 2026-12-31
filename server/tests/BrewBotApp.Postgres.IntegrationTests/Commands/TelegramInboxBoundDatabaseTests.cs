@@ -166,7 +166,8 @@ public sealed class TelegramInboxBoundDatabaseTests(OwnedPersistenceFixture fixt
         }
 
         Assert.NotNull(result);
-        Assert.Equal(originalMessageId, result!.TelegramMessageId);
+        Assert.Equal(updateId, result!.UpdateId);
+        Assert.Equal(originalMessageId, result.TelegramMessageId);
         Assert.Equal(inboxId, result.Message.CorrelationId);
         Assert.Equal(sender.TelegramUserId, result.Message.SenderTelegramUserId);
         Assert.Equal(sender.TelegramUserId, result.Message.PrivateChatId);

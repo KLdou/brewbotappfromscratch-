@@ -45,6 +45,7 @@ internal static class TelegramBoundTextValidation
     ) =>
         rechecked is not null
         && rechecked.Message is not null
+        && rechecked.UpdateId == initial.UpdateId
         && rechecked.TelegramMessageId == initial.TelegramMessageId
         && rechecked.Message.CorrelationId == initial.Message.CorrelationId
         && rechecked.Message.SenderTelegramUserId == initial.Message.SenderTelegramUserId
