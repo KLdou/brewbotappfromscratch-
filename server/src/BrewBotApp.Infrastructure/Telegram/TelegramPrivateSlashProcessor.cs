@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using BrewBotApp.Application.Communication.BrewDay;
 using BrewBotApp.Infrastructure.Repositories;
 using Microsoft.Extensions.DependencyInjection;
@@ -32,7 +31,8 @@ internal sealed class TelegramPrivateSlashProcessor
         CancellationToken cancellationToken = default
     )
     {
-        var prepared = await this.TryClaimBindAndAppendAsync(
+        var prepared = await TelegramPrivateTextPreparation.TryClaimBindAndAppendAsync(
+            this.scopeFactory,
             botKey,
             inboxId,
             leaseDuration,
@@ -40,7 +40,7 @@ internal sealed class TelegramPrivateSlashProcessor
         );
         if (
             prepared is null
-            || !TelegramPrivateSlashProcessor.CanDispatchAfterAppend(prepared.AppendReceipt)
+            || !TelegramPrivateTextPreparation.CanDispatchAfterAppend(prepared.AppendReceipt)
         )
         {
             return null;
@@ -68,7 +68,8 @@ internal sealed class TelegramPrivateSlashProcessor
         CancellationToken cancellationToken = default
     )
     {
-        var prepared = await this.TryClaimBindAndAppendAsync(
+        var prepared = await TelegramPrivateTextPreparation.TryClaimBindAndAppendAsync(
+            this.scopeFactory,
             botKey,
             inboxId,
             leaseDuration,
@@ -121,131 +122,4 @@ internal sealed class TelegramPrivateSlashProcessor
             cancellationToken
         );
     }
-
-    private async Task<ClaimBindAppendResult?> TryClaimBindAndAppendAsync(
-        string botKey,
-        Guid inboxId,
-        TimeSpan leaseDuration,
-        CancellationToken cancellationToken
-    )
-    {
-        TelegramPrivateSlashProcessor.ValidateArguments(botKey, inboxId, leaseDuration);
-        cancellationToken.ThrowIfCancellationRequested();
-
-        TelegramInboxLeaseFence? claimFence;
-        await using (var claimScope = this.scopeFactory.CreateAsyncScope())
-        {
-            var claimRepository =
-                claimScope.ServiceProvider.GetRequiredService<ITelegramInboxClaimRepository>();
-            claimFence = await claimRepository.TryClaimAsync(
-                botKey,
-                inboxId,
-                leaseDuration,
-                cancellationToken
-            );
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (!TelegramPrivateSlashProcessor.IsValidClaimFence(claimFence, inboxId))
-        {
-            return null;
-        }
-
-        TelegramInboxBindReceipt? bindReceipt;
-        await using (var bindScope = this.scopeFactory.CreateAsyncScope())
-        {
-            var bindRepository =
-                bindScope.ServiceProvider.GetRequiredService<ITelegramInboxBindRepository>();
-            bindReceipt = await bindRepository.TryBindAsync(botKey, claimFence, cancellationToken);
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (!TelegramPrivateSlashProcessor.IsValidRefreshedBindReceipt(bindReceipt, claimFence))
-        {
-            return null;
-        }
-
-        TelegramConversationAppendReceipt? appendReceipt;
-        await using (var appendScope = this.scopeFactory.CreateAsyncScope())
-        {
-            var appendRepository =
-                appendScope.ServiceProvider.GetRequiredService<ITelegramConversationAppendRepository>();
-            appendReceipt = await appendRepository.TryAppendPrivateAsync(
-                botKey,
-                bindReceipt,
-                cancellationToken
-            );
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (!TelegramPrivateSlashProcessor.IsValidAppendReceipt(appendReceipt))
-        {
-            return null;
-        }
-
-        return new ClaimBindAppendResult(bindReceipt, appendReceipt);
-    }
-
-    private static void ValidateArguments(string botKey, Guid inboxId, TimeSpan leaseDuration)
-    {
-        TelegramInboxLockedRow.ValidateBotKey(botKey, nameof(botKey));
-
-        if (inboxId == Guid.Empty)
-        {
-            throw new ArgumentException("InboxId must not be empty.", nameof(inboxId));
-        }
-
-        if (leaseDuration.Ticks < TelegramInboxLockedRow.PostgresMicrosecondTicks)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(leaseDuration),
-                "LeaseDuration must be positive and at least one microsecond."
-            );
-        }
-    }
-
-    private static bool IsValidClaimFence(
-        [NotNullWhen(true)] TelegramInboxLeaseFence? fence,
-        Guid expectedInboxId
-    ) =>
-        fence is not null
-        && fence.InboxId == expectedInboxId
-        && fence.LeaseToken != Guid.Empty
-        && fence.ConcurrencyVersion >= 1L
-        && fence.LeaseUntil.Offset == TimeSpan.Zero;
-
-    private static bool IsValidRefreshedBindReceipt(
-        [NotNullWhen(true)] TelegramInboxBindReceipt? receipt,
-        TelegramInboxLeaseFence claimFence
-    ) =>
-        TelegramInboxBoundVerification.IsValidReceipt(receipt)
-        && receipt.Fence.InboxId == claimFence.InboxId
-        && receipt.Fence.LeaseToken == claimFence.LeaseToken
-        && receipt.Fence.ConcurrencyVersion > claimFence.ConcurrencyVersion
-        && TelegramInboxLockedRow.TruncateToPostgresMicroseconds(receipt.Fence.LeaseUntil)
-            == TelegramInboxLockedRow.TruncateToPostgresMicroseconds(claimFence.LeaseUntil);
-
-    private static bool IsValidAppendReceipt(
-        [NotNullWhen(true)] TelegramConversationAppendReceipt? receipt
-    ) =>
-        receipt is not null
-        && receipt.MessageId != Guid.Empty
-        && receipt.ConversationId != Guid.Empty
-        && receipt.Disposition
-            is TelegramConversationAppendDisposition.Inserted
-                or TelegramConversationAppendDisposition.SameInbox
-                or TelegramConversationAppendDisposition.DuplicateUpdate;
-
-    private static bool CanDispatchAfterAppend(TelegramConversationAppendReceipt receipt) =>
-        receipt.Disposition
-            is TelegramConversationAppendDisposition.Inserted
-                or TelegramConversationAppendDisposition.SameInbox;
-
-    private sealed record ClaimBindAppendResult(
-        TelegramInboxBindReceipt BindReceipt,
-        TelegramConversationAppendReceipt AppendReceipt
-    );
 }

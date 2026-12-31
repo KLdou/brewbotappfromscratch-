@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using BrewBotApp.Application.Communication.BrewDay;
 using BrewBotApp.Application.Communication.Telegram;
 using BrewBotApp.Infrastructure.Repositories;
@@ -38,7 +37,7 @@ internal sealed class TelegramSlashExecutor
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (!TelegramSlashExecutor.IsUsableBoundMessage(initialBound, receipt))
+        if (!TelegramBoundTextValidation.IsUsableBoundMessage(initialBound, receipt))
         {
             return null;
         }
@@ -81,7 +80,7 @@ internal sealed class TelegramSlashExecutor
         cancellationToken.ThrowIfCancellationRequested();
 
         if (
-            !TelegramSlashExecutor.MatchesOriginalBoundMessage(initialBound, recheckedBound)
+            !TelegramBoundTextValidation.MatchesOriginalBoundMessage(initialBound, recheckedBound)
             || routeResult.CorrelationId != recheckedBound.Message.CorrelationId
         )
         {
@@ -90,34 +89,4 @@ internal sealed class TelegramSlashExecutor
 
         return routeResult;
     }
-
-    private static bool IsUsableBoundMessage(
-        [NotNullWhen(true)] TelegramInboxBoundMessage? bound,
-        TelegramInboxBindReceipt? receipt
-    ) =>
-        receipt is not null
-        && receipt.Fence is not null
-        && receipt.Fence.InboxId != Guid.Empty
-        && receipt.VerifiedOwnerUserId != Guid.Empty
-        && bound is not null
-        && bound.TelegramMessageId > 0L
-        && bound.Message is not null
-        && bound.Message.CorrelationId == receipt.Fence.InboxId
-        && bound.Message.VerifiedOwnerUserId == receipt.VerifiedOwnerUserId
-        && bound.Message.SenderTelegramUserId > 0L
-        && bound.Message.PrivateChatId == bound.Message.SenderTelegramUserId
-        && !string.IsNullOrWhiteSpace(bound.Message.Text);
-
-    private static bool MatchesOriginalBoundMessage(
-        TelegramInboxBoundMessage initial,
-        [NotNullWhen(true)] TelegramInboxBoundMessage? rechecked
-    ) =>
-        rechecked is not null
-        && rechecked.Message is not null
-        && rechecked.TelegramMessageId == initial.TelegramMessageId
-        && rechecked.Message.CorrelationId == initial.Message.CorrelationId
-        && rechecked.Message.SenderTelegramUserId == initial.Message.SenderTelegramUserId
-        && rechecked.Message.PrivateChatId == initial.Message.PrivateChatId
-        && rechecked.Message.VerifiedOwnerUserId == initial.Message.VerifiedOwnerUserId
-        && string.Equals(rechecked.Message.Text, initial.Message.Text, StringComparison.Ordinal);
 }
