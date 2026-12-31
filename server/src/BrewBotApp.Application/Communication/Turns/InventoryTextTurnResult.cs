@@ -2,6 +2,7 @@ using BrewBotApp.Application.Canonical.Models.Results;
 using BrewBotApp.Application.Common.Commands;
 using BrewBotApp.Application.Common.Queries;
 using BrewBotApp.Application.Communication.Tools.Binding;
+using BrewBotApp.Application.Communication.Tools.Inventory;
 using BrewBotApp.Application.Inventory.Models.Results;
 
 namespace BrewBotApp.Application.Communication.Turns;
@@ -22,6 +23,7 @@ public enum InventoryTurnOutcome
     TokenBudgetExhausted = 12,
     IterationLimitExceeded = 13,
     ClarificationRequired = 14,
+    ReceiptProposed = 15,
 }
 
 public enum CanonicalResolutionStopReason
@@ -61,4 +63,7 @@ public sealed record InventoryTextTurnResult(
     CanonicalIngredientSearchPage? CanonicalSearchPage = null,
     CanonicalResolutionStopReason? ClarificationReason = null,
     InventoryTurnContextClarificationReason? ContextClarificationReason = null
-);
+)
+{
+    public InventoryReceiptArguments? ProposedReceipt { get; init; }
+}

@@ -65,6 +65,7 @@ public enum InventoryReceiptRecoveryOutcome
     AuthenticationRequired,
     PermissionDenied,
     InvalidRequest,
+    ReadyForOutbox,
 }
 
 public sealed record InventoryReceiptRecoveryResult(
@@ -76,4 +77,7 @@ public sealed record InventoryReceiptRecoveryResult(
     bool ExecutedInThisCall = false,
     bool DeliveredInThisCall = false,
     bool DeliveryAlreadyCompleted = false
-);
+)
+{
+    public InventoryReceiptArguments? PreparedArguments { get; init; }
+}

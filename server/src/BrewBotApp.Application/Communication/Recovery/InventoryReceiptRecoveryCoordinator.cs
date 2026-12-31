@@ -31,15 +31,45 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
         this.deliveryPort = deliveryPort ?? throw new ArgumentNullException(nameof(deliveryPort));
     }
 
-    public async Task<InventoryReceiptRecoveryResult> ExecutePreparedAsync(
+    public Task<InventoryReceiptRecoveryResult> ExecutePreparedAsync(
         InventoryReceiptPrepareRequest request,
         CancellationToken cancellationToken = default
+    ) =>
+        ExecutePreparedCoreAsync(
+            this.actorContext,
+            this.store,
+            this.toolAdapter,
+            this.deliveryPort,
+            request,
+            cancellationToken
+        );
+
+    public Task<InventoryReceiptRecoveryResult> RecoverAsync(
+        InventoryReceiptRecoveryRequest request,
+        CancellationToken cancellationToken = default
+    ) =>
+        RecoverCoreAsync(
+            this.actorContext,
+            this.store,
+            this.toolAdapter,
+            this.deliveryPort,
+            request,
+            cancellationToken
+        );
+
+    internal static async Task<InventoryReceiptRecoveryResult> ExecutePreparedCoreAsync(
+        IApplicationActorContext actorContext,
+        IInventoryReceiptRecoveryStore store,
+        IInventoryToolAdapter toolAdapter,
+        IInventoryReceiptDeliveryPort? deliveryPort,
+        InventoryReceiptPrepareRequest request,
+        CancellationToken cancellationToken
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(request);
 
-        var authFailure = this.ValidateActorAccess(request.Actor);
+        var authFailure = ValidateActorAccess(actorContext, request.Actor);
         if (authFailure is not null)
         {
             return authFailure;
@@ -63,8 +93,8 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
         var canonicalRoute = request.Identity.Route;
         var normalizedKey = request.IdempotencyKey.Trim();
 
-        var prepareResult = await this.store.PrepareOrGetAsync(
-            this.actorContext.UserId,
+        var prepareResult = await store.PrepareOrGetAsync(
+            actorContext.UserId,
             request.Identity,
             request.Arguments,
             normalizedKey,
@@ -90,15 +120,56 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
                     );
                 }
 
-                if (!this.IsAuthorizedForEntry(request.Actor, canonicalRoute, prepareResult.Entry))
+                var entry = prepareResult.Entry;
+                if (!IsAuthorizedForEntry(actorContext, request.Actor, canonicalRoute, entry))
                 {
                     return new InventoryReceiptRecoveryResult(
                         InventoryReceiptRecoveryOutcome.PermissionDenied
                     );
                 }
 
-                return await this.ContinueEntryAsync(
-                    prepareResult.Entry,
+                if (entry.TelegramMessageId != request.Identity.TelegramMessageId)
+                {
+                    return new InventoryReceiptRecoveryResult(
+                        InventoryReceiptRecoveryOutcome.Conflict
+                    );
+                }
+
+                if (!IsValidPersistedEntry(entry))
+                {
+                    return new InventoryReceiptRecoveryResult(
+                        InventoryReceiptRecoveryOutcome.ResultPersistenceFailed
+                    );
+                }
+
+                if (
+                    prepareResult.Status == ReceiptJournalPrepareStatus.Created
+                    && (
+                        entry.PrimaryUpdateId != request.Identity.UpdateId
+                        || entry.CorrelationId != request.Identity.CorrelationId
+                        || entry.Arguments != request.Arguments
+                        || !string.Equals(
+                            entry.IdempotencyKey,
+                            normalizedKey,
+                            StringComparison.Ordinal
+                        )
+                        || entry.ExecutionState != InventoryReceiptExecutionState.Prepared
+                        || entry.DeliveryState != InventoryReceiptDeliveryState.NotReady
+                        || entry.ReceiptResult is not null
+                    )
+                )
+                {
+                    return new InventoryReceiptRecoveryResult(
+                        InventoryReceiptRecoveryOutcome.ResultPersistenceFailed
+                    );
+                }
+
+                return await ContinueEntryAsync(
+                    actorContext,
+                    store,
+                    toolAdapter,
+                    deliveryPort,
+                    entry,
                     request.Actor,
                     canonicalRoute,
                     allowExecutionRecovery: false,
@@ -110,15 +181,19 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
         }
     }
 
-    public async Task<InventoryReceiptRecoveryResult> RecoverAsync(
+    internal static async Task<InventoryReceiptRecoveryResult> RecoverCoreAsync(
+        IApplicationActorContext actorContext,
+        IInventoryReceiptRecoveryStore store,
+        IInventoryToolAdapter toolAdapter,
+        IInventoryReceiptDeliveryPort? deliveryPort,
         InventoryReceiptRecoveryRequest request,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(request);
 
-        var authFailure = this.ValidateActorAccess(request.Actor);
+        var authFailure = ValidateActorAccess(actorContext, request.Actor);
         if (authFailure is not null)
         {
             return authFailure;
@@ -137,8 +212,8 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
         }
 
         var canonicalRoute = request.Lookup.Route;
-        var lookupResult = await this.store.TryGetByIdentityAsync(
-            this.actorContext.UserId,
+        var lookupResult = await store.TryGetByIdentityAsync(
+            actorContext.UserId,
             request.Lookup,
             cancellationToken
         );
@@ -160,19 +235,38 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
                 if (lookupResult.Entry is null)
                 {
                     return new InventoryReceiptRecoveryResult(
-                        InventoryReceiptRecoveryOutcome.NotFound
+                        InventoryReceiptRecoveryOutcome.ResultPersistenceFailed
                     );
                 }
 
-                if (!this.IsAuthorizedForEntry(request.Actor, canonicalRoute, lookupResult.Entry))
+                var entry = lookupResult.Entry;
+                if (!IsAuthorizedForEntry(actorContext, request.Actor, canonicalRoute, entry))
                 {
                     return new InventoryReceiptRecoveryResult(
                         InventoryReceiptRecoveryOutcome.PermissionDenied
                     );
                 }
 
-                return await this.ContinueEntryAsync(
-                    lookupResult.Entry,
+                if (entry.TelegramMessageId != request.Lookup.TelegramMessageId)
+                {
+                    return new InventoryReceiptRecoveryResult(
+                        InventoryReceiptRecoveryOutcome.Conflict
+                    );
+                }
+
+                if (!IsValidPersistedEntry(entry))
+                {
+                    return new InventoryReceiptRecoveryResult(
+                        InventoryReceiptRecoveryOutcome.ResultPersistenceFailed
+                    );
+                }
+
+                return await ContinueEntryAsync(
+                    actorContext,
+                    store,
+                    toolAdapter,
+                    deliveryPort,
+                    entry,
                     request.Actor,
                     canonicalRoute,
                     allowExecutionRecovery: true,
@@ -184,7 +278,11 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
         }
     }
 
-    private async Task<InventoryReceiptRecoveryResult> ContinueEntryAsync(
+    private static async Task<InventoryReceiptRecoveryResult> ContinueEntryAsync(
+        IApplicationActorContext actorContext,
+        IInventoryReceiptRecoveryStore store,
+        IInventoryToolAdapter toolAdapter,
+        IInventoryReceiptDeliveryPort? deliveryPort,
         PreparedInventoryReceiptRecord entry,
         InventoryReceiptActor actor,
         InventoryReceiptRoute currentRoute,
@@ -192,6 +290,7 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
         CancellationToken cancellationToken
     )
     {
+        var winningEntry = entry;
         var executedInThisCall = false;
 
         if (entry.ExecutionState == InventoryReceiptExecutionState.Failed)
@@ -209,7 +308,7 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
             var claimMode = allowExecutionRecovery
                 ? ReceiptExecutionClaimMode.AllowRecovery
                 : ReceiptExecutionClaimMode.InitialOnly;
-            var claim = await this.store.TryClaimExecutionAsync(
+            var claim = await store.TryClaimExecutionAsync(
                 entry.EntryId,
                 claimMode,
                 cancellationToken
@@ -232,7 +331,9 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
 
                 case ReceiptClaimStatus.NotFound:
                     return new InventoryReceiptRecoveryResult(
-                        InventoryReceiptRecoveryOutcome.NotFound,
+                        deliveryPort is null
+                            ? InventoryReceiptRecoveryOutcome.ResultPersistenceFailed
+                            : InventoryReceiptRecoveryOutcome.NotFound,
                         EntryId: entry.EntryId,
                         CorrelationId: entry.CorrelationId
                     );
@@ -241,19 +342,25 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
                     if (claim.Entry is null || claim.Entry.EntryId != entry.EntryId)
                     {
                         return new InventoryReceiptRecoveryResult(
-                            InventoryReceiptRecoveryOutcome.ResultPersistenceFailed,
-                            EntryId: entry.EntryId,
-                            CorrelationId: entry.CorrelationId
+                            InventoryReceiptRecoveryOutcome.ResultPersistenceFailed
                         );
                     }
 
-                    entry = claim.Entry;
-                    if (!this.IsAuthorizedForEntry(actor, currentRoute, entry))
+                    if (!IsAuthorizedForEntry(actorContext, actor, currentRoute, claim.Entry))
                     {
                         return new InventoryReceiptRecoveryResult(
                             InventoryReceiptRecoveryOutcome.PermissionDenied
                         );
                     }
+
+                    if (!MatchesWinningEntryIdentityAndPayload(winningEntry, claim.Entry))
+                    {
+                        return new InventoryReceiptRecoveryResult(
+                            InventoryReceiptRecoveryOutcome.ResultPersistenceFailed
+                        );
+                    }
+
+                    entry = claim.Entry;
 
                     if (entry.ExecutionState == InventoryReceiptExecutionState.Failed)
                     {
@@ -293,9 +400,27 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
                     )
                     {
                         return new InventoryReceiptRecoveryResult(
-                            InventoryReceiptRecoveryOutcome.ResultPersistenceFailed,
-                            EntryId: entry.EntryId,
-                            CorrelationId: entry.CorrelationId
+                            InventoryReceiptRecoveryOutcome.ResultPersistenceFailed
+                        );
+                    }
+
+                    if (!IsAuthorizedForEntry(actorContext, actor, currentRoute, claim.Entry))
+                    {
+                        return new InventoryReceiptRecoveryResult(
+                            InventoryReceiptRecoveryOutcome.PermissionDenied
+                        );
+                    }
+
+                    if (
+                        !MatchesWinningEntryIdentityAndPayload(winningEntry, claim.Entry)
+                        || claim.Entry.Version <= winningEntry.Version
+                        || claim.Entry.ExecutionState != InventoryReceiptExecutionState.Executing
+                        || claim.Entry.DeliveryState != InventoryReceiptDeliveryState.NotReady
+                        || claim.Entry.ReceiptResult is not null
+                    )
+                    {
+                        return new InventoryReceiptRecoveryResult(
+                            InventoryReceiptRecoveryOutcome.ResultPersistenceFailed
                         );
                     }
 
@@ -303,7 +428,7 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
                     entry = claim.Entry;
 
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (!this.IsAuthorizedForEntry(actor, currentRoute, entry))
+                    if (!IsAuthorizedForEntry(actorContext, actor, currentRoute, entry))
                     {
                         return new InventoryReceiptRecoveryResult(
                             InventoryReceiptRecoveryOutcome.PermissionDenied
@@ -313,7 +438,7 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
                     CommandResult<RecordInventoryReceiptResult> commandResult;
                     try
                     {
-                        commandResult = await this.toolAdapter.RecordReceiptAsync(
+                        commandResult = await toolAdapter.RecordReceiptAsync(
                             entry.Arguments,
                             entry.IdempotencyKey,
                             cancellationToken
@@ -326,7 +451,8 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
                     }
                     catch (CommitOutcomeUnknownException)
                     {
-                        return await this.PersistCommitOutcomeUnknownAsync(
+                        return await PersistCommitOutcomeUnknownAsync(
+                            store,
                             entry,
                             executionToken,
                             cancellationToken
@@ -334,7 +460,8 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
                     }
                     catch (Exception)
                     {
-                        return await this.PersistCommitOutcomeUnknownAsync(
+                        return await PersistCommitOutcomeUnknownAsync(
+                            store,
                             entry,
                             executionToken,
                             cancellationToken
@@ -346,7 +473,7 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
                         ReceiptMutationResult saveSuccess;
                         try
                         {
-                            saveSuccess = await this.store.SaveExecutionSuccessAsync(
+                            saveSuccess = await store.SaveExecutionSuccessAsync(
                                 entry.EntryId,
                                 executionToken,
                                 commandResult.Value,
@@ -383,9 +510,35 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
                         )
                         {
                             return new InventoryReceiptRecoveryResult(
-                                InventoryReceiptRecoveryOutcome.ResultPersistenceFailed,
-                                EntryId: entry.EntryId,
-                                CorrelationId: entry.CorrelationId
+                                InventoryReceiptRecoveryOutcome.ResultPersistenceFailed
+                            );
+                        }
+
+                        if (
+                            !IsAuthorizedForEntry(
+                                actorContext,
+                                actor,
+                                currentRoute,
+                                saveSuccess.Entry
+                            )
+                        )
+                        {
+                            return new InventoryReceiptRecoveryResult(
+                                InventoryReceiptRecoveryOutcome.PermissionDenied
+                            );
+                        }
+
+                        if (
+                            !MatchesWinningEntryIdentityAndPayload(winningEntry, saveSuccess.Entry)
+                            || saveSuccess.Entry.Version <= entry.Version
+                            || saveSuccess.Entry.ExecutionState
+                                != InventoryReceiptExecutionState.Succeeded
+                            || saveSuccess.Entry.ReceiptResult != commandResult.Value
+                            || saveSuccess.Entry.CommandError is not null
+                        )
+                        {
+                            return new InventoryReceiptRecoveryResult(
+                                InventoryReceiptRecoveryOutcome.ResultPersistenceFailed
                             );
                         }
 
@@ -399,7 +552,7 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
                         ReceiptMutationResult saveFailure;
                         try
                         {
-                            saveFailure = await this.store.SaveExecutionFailureAsync(
+                            saveFailure = await store.SaveExecutionFailureAsync(
                                 entry.EntryId,
                                 executionToken,
                                 error,
@@ -438,6 +591,43 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
                             );
                         }
 
+                        if (saveFailure.Entry is null || saveFailure.Entry.EntryId != entry.EntryId)
+                        {
+                            return new InventoryReceiptRecoveryResult(
+                                InventoryReceiptRecoveryOutcome.ResultPersistenceFailed
+                            );
+                        }
+
+                        if (
+                            !IsAuthorizedForEntry(
+                                actorContext,
+                                actor,
+                                currentRoute,
+                                saveFailure.Entry
+                            )
+                        )
+                        {
+                            return new InventoryReceiptRecoveryResult(
+                                InventoryReceiptRecoveryOutcome.PermissionDenied
+                            );
+                        }
+
+                        if (
+                            !MatchesWinningEntryIdentityAndPayload(winningEntry, saveFailure.Entry)
+                            || saveFailure.Entry.Version <= entry.Version
+                            || saveFailure.Entry.ExecutionState
+                                != InventoryReceiptExecutionState.Failed
+                            || saveFailure.Entry.DeliveryState
+                                != InventoryReceiptDeliveryState.NotReady
+                            || saveFailure.Entry.ReceiptResult is not null
+                            || saveFailure.Entry.CommandError != error
+                        )
+                        {
+                            return new InventoryReceiptRecoveryResult(
+                                InventoryReceiptRecoveryOutcome.ResultPersistenceFailed
+                            );
+                        }
+
                         return new InventoryReceiptRecoveryResult(
                             InventoryReceiptRecoveryOutcome.ExecutionFailed,
                             EntryId: entry.EntryId,
@@ -459,20 +649,29 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (!this.IsAuthorizedForEntry(actor, currentRoute, entry))
+        if (!IsAuthorizedForEntry(actorContext, actor, currentRoute, entry))
         {
             return new InventoryReceiptRecoveryResult(
                 InventoryReceiptRecoveryOutcome.PermissionDenied
             );
         }
 
-        if (entry.ReceiptResult is null)
+        if (
+            entry.ExecutionState != InventoryReceiptExecutionState.Succeeded
+            || entry.ReceiptResult is null
+            || entry.CommandError is not null
+        )
         {
             return new InventoryReceiptRecoveryResult(
                 InventoryReceiptRecoveryOutcome.ResultPersistenceFailed,
                 EntryId: entry.EntryId,
                 CorrelationId: entry.CorrelationId
             );
+        }
+
+        if (deliveryPort is null)
+        {
+            return BuildOutboxResult(entry, executedInThisCall);
         }
 
         if (entry.DeliveryState == InventoryReceiptDeliveryState.Delivered)
@@ -488,10 +687,7 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
             );
         }
 
-        var deliveryClaim = await this.store.TryClaimDeliveryAsync(
-            entry.EntryId,
-            cancellationToken
-        );
+        var deliveryClaim = await store.TryClaimDeliveryAsync(entry.EntryId, cancellationToken);
         switch (deliveryClaim.Status)
         {
             case ReceiptClaimStatus.Busy:
@@ -513,9 +709,7 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
                 if (deliveryClaim.Entry is null || deliveryClaim.Entry.EntryId != entry.EntryId)
                 {
                     return new InventoryReceiptRecoveryResult(
-                        InventoryReceiptRecoveryOutcome.ResultPersistenceFailed,
-                        EntryId: entry.EntryId,
-                        CorrelationId: entry.CorrelationId
+                        InventoryReceiptRecoveryOutcome.ResultPersistenceFailed
                     );
                 }
 
@@ -524,10 +718,30 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
                     && deliveryClaim.Entry.ReceiptResult is not null
                 )
                 {
-                    if (!this.IsAuthorizedForEntry(actor, currentRoute, deliveryClaim.Entry))
+                    if (
+                        !IsAuthorizedForEntry(
+                            actorContext,
+                            actor,
+                            currentRoute,
+                            deliveryClaim.Entry
+                        )
+                    )
                     {
                         return new InventoryReceiptRecoveryResult(
                             InventoryReceiptRecoveryOutcome.PermissionDenied
+                        );
+                    }
+
+                    if (
+                        !MatchesWinningEntryIdentityAndPayload(winningEntry, deliveryClaim.Entry)
+                        || deliveryClaim.Entry.ExecutionState
+                            != InventoryReceiptExecutionState.Succeeded
+                        || deliveryClaim.Entry.ReceiptResult != entry.ReceiptResult
+                        || deliveryClaim.Entry.CommandError is not null
+                    )
+                    {
+                        return new InventoryReceiptRecoveryResult(
+                            InventoryReceiptRecoveryOutcome.ResultPersistenceFailed
                         );
                     }
 
@@ -558,9 +772,28 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
                 )
                 {
                     return new InventoryReceiptRecoveryResult(
-                        InventoryReceiptRecoveryOutcome.ResultPersistenceFailed,
-                        EntryId: entry.EntryId,
-                        CorrelationId: entry.CorrelationId
+                        InventoryReceiptRecoveryOutcome.ResultPersistenceFailed
+                    );
+                }
+
+                if (!IsAuthorizedForEntry(actorContext, actor, currentRoute, deliveryClaim.Entry))
+                {
+                    return new InventoryReceiptRecoveryResult(
+                        InventoryReceiptRecoveryOutcome.PermissionDenied
+                    );
+                }
+
+                if (
+                    !MatchesWinningEntryIdentityAndPayload(winningEntry, deliveryClaim.Entry)
+                    || deliveryClaim.Entry.ExecutionState
+                        != InventoryReceiptExecutionState.Succeeded
+                    || deliveryClaim.Entry.DeliveryState != InventoryReceiptDeliveryState.Delivering
+                    || deliveryClaim.Entry.ReceiptResult != entry.ReceiptResult
+                    || deliveryClaim.Entry.CommandError is not null
+                )
+                {
+                    return new InventoryReceiptRecoveryResult(
+                        InventoryReceiptRecoveryOutcome.ResultPersistenceFailed
                     );
                 }
 
@@ -568,7 +801,7 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
                 entry = deliveryClaim.Entry;
 
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!this.IsAuthorizedForEntry(actor, currentRoute, entry))
+                if (!IsAuthorizedForEntry(actorContext, actor, currentRoute, entry))
                 {
                     return new InventoryReceiptRecoveryResult(
                         InventoryReceiptRecoveryOutcome.PermissionDenied
@@ -580,14 +813,14 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
                     TelegramMessageId: entry.TelegramMessageId,
                     CorrelationId: entry.CorrelationId,
                     DeliveryFencingToken: deliveryToken,
-                    Receipt: entry.ReceiptResult
+                    Receipt: entry.ReceiptResult!
                 );
 
                 InventoryReceiptDeliveryAttemptResult deliveryAttempt;
                 var deliveryThrew = false;
                 try
                 {
-                    deliveryAttempt = await this.deliveryPort.DeliverAsync(
+                    deliveryAttempt = await deliveryPort.DeliverAsync(
                         deliveryMessage,
                         cancellationToken
                     );
@@ -609,7 +842,7 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
                     ReceiptMutationResult saveDelivered;
                     try
                     {
-                        saveDelivered = await this.store.SaveDeliverySucceededAsync(
+                        saveDelivered = await store.SaveDeliverySucceededAsync(
                             entry.EntryId,
                             deliveryToken,
                             cancellationToken
@@ -665,7 +898,7 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
                 ReceiptMutationResult saveDeliveryFailure;
                 try
                 {
-                    saveDeliveryFailure = await this.store.SaveDeliveryFailedAsync(
+                    saveDeliveryFailure = await store.SaveDeliveryFailedAsync(
                         entry.EntryId,
                         deliveryToken,
                         safeFailureCode,
@@ -723,7 +956,48 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
         }
     }
 
-    private async Task<InventoryReceiptRecoveryResult> PersistCommitOutcomeUnknownAsync(
+    private static InventoryReceiptRecoveryResult BuildOutboxResult(
+        PreparedInventoryReceiptRecord entry,
+        bool executedInThisCall
+    ) =>
+        entry.DeliveryState switch
+        {
+            InventoryReceiptDeliveryState.Pending => new InventoryReceiptRecoveryResult(
+                InventoryReceiptRecoveryOutcome.ReadyForOutbox,
+                EntryId: entry.EntryId,
+                CorrelationId: entry.CorrelationId,
+                Receipt: entry.ReceiptResult,
+                ExecutedInThisCall: executedInThisCall,
+                DeliveredInThisCall: false,
+                DeliveryAlreadyCompleted: false
+            )
+            {
+                PreparedArguments = entry.Arguments,
+            },
+            InventoryReceiptDeliveryState.Delivered => new InventoryReceiptRecoveryResult(
+                InventoryReceiptRecoveryOutcome.Completed,
+                EntryId: entry.EntryId,
+                CorrelationId: entry.CorrelationId,
+                Receipt: entry.ReceiptResult,
+                ExecutedInThisCall: executedInThisCall,
+                DeliveredInThisCall: false,
+                DeliveryAlreadyCompleted: true
+            ),
+            InventoryReceiptDeliveryState.Delivering => new InventoryReceiptRecoveryResult(
+                InventoryReceiptRecoveryOutcome.Busy,
+                EntryId: entry.EntryId,
+                CorrelationId: entry.CorrelationId,
+                ExecutedInThisCall: executedInThisCall
+            ),
+            _ => new InventoryReceiptRecoveryResult(
+                InventoryReceiptRecoveryOutcome.ResultPersistenceFailed,
+                EntryId: entry.EntryId,
+                CorrelationId: entry.CorrelationId
+            ),
+        };
+
+    private static async Task<InventoryReceiptRecoveryResult> PersistCommitOutcomeUnknownAsync(
+        IInventoryReceiptRecoveryStore store,
         PreparedInventoryReceiptRecord entry,
         long executionToken,
         CancellationToken cancellationToken
@@ -732,7 +1006,7 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
         ReceiptMutationResult unknownSave;
         try
         {
-            unknownSave = await this.store.SaveCommitOutcomeUnknownAsync(
+            unknownSave = await store.SaveCommitOutcomeUnknownAsync(
                 entry.EntryId,
                 executionToken,
                 cancellationToken
@@ -767,9 +1041,12 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
         );
     }
 
-    private InventoryReceiptRecoveryResult? ValidateActorAccess(InventoryReceiptActor? actor)
+    private static InventoryReceiptRecoveryResult? ValidateActorAccess(
+        IApplicationActorContext actorContext,
+        InventoryReceiptActor? actor
+    )
     {
-        if (this.actorContext.UserId == Guid.Empty)
+        if (actorContext.UserId == Guid.Empty)
         {
             return new InventoryReceiptRecoveryResult(
                 InventoryReceiptRecoveryOutcome.AuthenticationRequired
@@ -781,8 +1058,8 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
             || !actor.IsAllowed
             || !actor.IsActive
             || actor.VerifiedUserId == Guid.Empty
-            || actor.VerifiedUserId != this.actorContext.UserId
-            || !this.actorContext.CanMutateDomain
+            || actor.VerifiedUserId != actorContext.UserId
+            || !actorContext.CanMutateDomain
         )
         {
             return new InventoryReceiptRecoveryResult(
@@ -793,20 +1070,77 @@ public sealed class InventoryReceiptRecoveryCoordinator : IInventoryReceiptRecov
         return null;
     }
 
-    private bool IsAuthorizedForEntry(
+    private static bool IsAuthorizedForEntry(
+        IApplicationActorContext actorContext,
         InventoryReceiptActor actor,
         InventoryReceiptRoute currentRoute,
         PreparedInventoryReceiptRecord entry
     )
     {
-        return this.actorContext.UserId != Guid.Empty
-            && this.actorContext.CanMutateDomain
+        return actorContext.UserId != Guid.Empty
+            && actorContext.CanMutateDomain
             && actor.IsAllowed
             && actor.IsActive
-            && actor.VerifiedUserId == this.actorContext.UserId
-            && entry.OwnerUserId == this.actorContext.UserId
+            && actor.VerifiedUserId == actorContext.UserId
+            && entry.OwnerUserId == actorContext.UserId
             && entry.TrustedRoute == currentRoute;
     }
+
+    private static bool IsValidPersistedEntry(PreparedInventoryReceiptRecord? entry) =>
+        entry is not null
+        && entry.EntryId != Guid.Empty
+        && entry.OwnerUserId != Guid.Empty
+        && IsCanonicalRoute(entry.TrustedRoute)
+        && entry.PrimaryUpdateId > 0
+        && entry.TelegramMessageId > 0
+        && entry.CorrelationId != Guid.Empty
+        && entry.Arguments is not null
+        && IsValidIdempotencyKey(entry.IdempotencyKey)
+        && entry.Version > 0
+        && Enum.IsDefined(entry.ExecutionState)
+        && Enum.IsDefined(entry.DeliveryState)
+        && IsConsistentPersistedState(entry);
+
+    private static bool IsConsistentPersistedState(PreparedInventoryReceiptRecord entry) =>
+        entry.ExecutionState switch
+        {
+            InventoryReceiptExecutionState.Prepared
+            or InventoryReceiptExecutionState.Executing
+            or InventoryReceiptExecutionState.CommitOutcomeUnknown => entry.DeliveryState
+                == InventoryReceiptDeliveryState.NotReady
+                && entry.ReceiptResult is null
+                && entry.CommandError is null,
+            InventoryReceiptExecutionState.Failed => entry.DeliveryState
+                == InventoryReceiptDeliveryState.NotReady
+                && entry.ReceiptResult is null
+                && IsValidCommandError(entry.CommandError),
+            InventoryReceiptExecutionState.Succeeded => entry.DeliveryState
+                != InventoryReceiptDeliveryState.NotReady
+                && entry.ReceiptResult is not null
+                && entry.CommandError is null,
+            _ => false,
+        };
+
+    private static bool IsValidCommandError(CommandError? error) =>
+        error is not null && Enum.IsDefined(error.Kind);
+
+    private static bool MatchesWinningEntryIdentityAndPayload(
+        PreparedInventoryReceiptRecord expected,
+        PreparedInventoryReceiptRecord candidate
+    ) =>
+        candidate.EntryId == expected.EntryId
+        && candidate.OwnerUserId == expected.OwnerUserId
+        && candidate.TrustedRoute == expected.TrustedRoute
+        && candidate.PrimaryUpdateId == expected.PrimaryUpdateId
+        && candidate.TelegramMessageId == expected.TelegramMessageId
+        && candidate.CorrelationId == expected.CorrelationId
+        && candidate.Arguments == expected.Arguments
+        && string.Equals(
+            candidate.IdempotencyKey,
+            expected.IdempotencyKey,
+            StringComparison.Ordinal
+        )
+        && IsValidPersistedEntry(candidate);
 
     private static bool IsCanonicalRoute(InventoryReceiptRoute? route)
     {

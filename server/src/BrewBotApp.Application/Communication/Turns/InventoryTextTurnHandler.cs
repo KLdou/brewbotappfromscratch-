@@ -124,10 +124,23 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
             : null;
     }
 
-    public async Task<InventoryTextTurnResult> HandleAsync(
+    public Task<InventoryTextTurnResult> ProposeAsync(
         InventoryVerifiedTurnEnvelope envelope,
         InventoryTurnControls controls,
         CancellationToken cancellationToken = default
+    ) => this.HandleCoreAsync(envelope, controls, proposeOnly: true, cancellationToken);
+
+    public Task<InventoryTextTurnResult> HandleAsync(
+        InventoryVerifiedTurnEnvelope envelope,
+        InventoryTurnControls controls,
+        CancellationToken cancellationToken = default
+    ) => this.HandleCoreAsync(envelope, controls, proposeOnly: false, cancellationToken);
+
+    private async Task<InventoryTextTurnResult> HandleCoreAsync(
+        InventoryVerifiedTurnEnvelope envelope,
+        InventoryTurnControls controls,
+        bool proposeOnly,
+        CancellationToken cancellationToken
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -227,6 +240,7 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
             envelope.Text,
             controls,
             modelContext,
+            proposeOnly,
             cancellationToken
         );
     }
@@ -314,6 +328,7 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
         string userText,
         InventoryTurnControls controls,
         InventoryTurnModelContext? modelContext,
+        bool proposeOnly,
         CancellationToken cancellationToken
     )
     {
@@ -371,7 +386,8 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
             QueryError? queryError = null,
             CommandError? commandError = null,
             InventoryToolBindingErrorCode? bindingErrorCode = null,
-            CanonicalResolutionStopReason? clarificationReason = null
+            CanonicalResolutionStopReason? clarificationReason = null,
+            InventoryReceiptArguments? proposedReceipt = null
         ) =>
             new(
                 Outcome: outcome,
@@ -390,7 +406,10 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
                 DispatchTrace: dispatchTrace.ToArray(),
                 CanonicalSearchPage: lastCanonicalSearchPage,
                 ClarificationReason: clarificationReason
-            );
+            )
+            {
+                ProposedReceipt = proposedReceipt,
+            };
 
         void RecordProposal(InventoryTurnTraceTool tool, InventoryToolProposalOutcome outcome) =>
             proposalTrace.Add(
@@ -864,6 +883,14 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
 
                 case BoundInventoryRecordReceiptCall recordReceipt:
                 {
+                    if (proposeOnly)
+                    {
+                        return Finish(
+                            InventoryTurnOutcome.ReceiptProposed,
+                            proposedReceipt: recordReceipt.Arguments
+                        );
+                    }
+
                     toolCallsDispatched++;
                     var commandResult = await this.toolAdapter.RecordReceiptAsync(
                         recordReceipt.Arguments,
