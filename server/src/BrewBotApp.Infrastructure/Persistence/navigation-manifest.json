@@ -1,6 +1,6 @@
 {
-  "physicalForeignKeyCount": 244,
-  "runtimeRelationshipCount": 243,
+  "physicalForeignKeyCount": 245,
+  "runtimeRelationshipCount": 244,
   "physicalOnlyIndexes": [
     {
       "table": "canonical_ingredient",
@@ -8871,6 +8871,43 @@
       "inverse_cardinality": "many",
       "alias_of": "",
       "relationship_id": "rel_telegram_reply_outbox_conversation_message_user_id_message_id"
+    },
+    {
+      "physical": {
+        "name": "fk_telegram_reply_outbox_user_id_receipt_journal_id",
+        "columns": [
+          "user_id",
+          "receipt_journal_id"
+        ],
+        "table": "inventory_receipt_journal",
+        "target": [
+          "user_id",
+          "id"
+        ],
+        "on_delete": "RESTRICT",
+        "on_update": "NO ACTION",
+        "match": "SIMPLE",
+        "deferrable": false,
+        "cross_owner_exception": false
+      },
+      "dependent": "telegram_reply_outbox",
+      "principal": "inventory_receipt_journal",
+      "dependent_type": "TelegramReplyOutboxRow",
+      "principal_type": "InventoryReceiptJournalRow",
+      "dependent_navigation": "InventoryReceiptJournal",
+      "principal_navigation": "TelegramReplyOutboxItems",
+      "runtime_fk": [
+        "user_id",
+        "receipt_journal_id"
+      ],
+      "runtime_pk": [
+        "user_id",
+        "id"
+      ],
+      "optional": true,
+      "inverse_cardinality": "many",
+      "alias_of": "",
+      "relationship_id": "rel_telegram_reply_outbox_inventory_receipt_journal_user_id_receipt_journal_id"
     },
     {
       "physical": {

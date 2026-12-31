@@ -16,6 +16,8 @@ public sealed class TelegramReplyOutboxRow
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public long ConcurrencyVersion { get; set; }
+    public Guid? ReceiptJournalId { get; set; }
     public AppUserRow AppUser { get; set; } = null!;
     public ConversationMessageRow ConversationMessage { get; set; } = null!;
+    public InventoryReceiptJournalRow? InventoryReceiptJournal { get; set; }
 }

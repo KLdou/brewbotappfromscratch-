@@ -22,7 +22,7 @@ public sealed class BrewMeasurementReadFixtureProfileTests
     private const string v1MigrationSourceSha256 =
         "b7f28b204ae12a3955d6296b5783777312a6ac81de9f4129f3cefb060aec3892";
     private const string currentMigrationSourceSha256 =
-        "56be179a4a1508b92acede030cdee1dc7697a02e375289e5718e805c6c9af40a";
+        "a90b9fe6e4829febaf0fbae6ecefc1bad2f45dbc37606f7aacaac5e4799abef3";
     private const string expectedAggregateDataSha =
         "ea1ea896af7f25f9d47515c43242a37ed977830c007d7d662713ed9ab89ee53a";
 

@@ -1,6 +1,6 @@
 # Telegram, диалоги и уведомления
 
-Статус: **Реализована схема хранения**. Миграция: `20261231085617_InventoryReceiptJournal`. Сверка с PostgreSQL 18.6 пройдена; см. [свидетельство](../verification-actual-result-inputs-2026-12-15.md). Этап бизнес-функций остаётся отдельным.
+Статус: **Реализована схема хранения**. Миграция: `20261231103857_TelegramReceiptOutboxLink`. Сверка с PostgreSQL 18.6 пройдена; см. [свидетельство](../verification-actual-result-inputs-2026-12-15.md). Этап бизнес-функций остаётся отдельным.
 
 Сгенерировано из [catalog.py](../catalog.py); редактируйте исходное описание, затем запускайте render.py.
 
@@ -27,6 +27,7 @@ erDiagram
     notification_delivery ||--o{ notification_delivery_item : delivery_id
     notification ||--o{ notification_delivery_item : notification_id
     conversation_message ||--o| telegram_reply_outbox : message_id
+    inventory_receipt_journal o|--o{ telegram_reply_outbox : receipt_journal_id
     inventory_receipt_journal ||--o{ inventory_receipt_journal_update : journal_id
     telegram_inbox {
         uuid id PK
@@ -76,6 +77,7 @@ erDiagram
         uuid id PK
         uuid user_id FK
         uuid message_id FK
+        uuid receipt_journal_id FK
     }
     ai_quota_reservation {
         uuid id PK
@@ -488,6 +490,7 @@ Durable outbox для одного приватного plain-text ответа 
 | `created_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | Время записи, не время физического события |
 | `updated_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | UTC; timestamptz |
 | `concurrency_version` | `bigint` | нет | `1` | — | Версия оптимистической конкуренции; не номер рецепта |
+| `receipt_journal_id` | `uuid` | да | — | — | Необязательная ссылка на запись brew.inventory_receipt_journal того же владельца |
 
 PK `pk_telegram_reply_outbox`: `id`.
 
@@ -500,6 +503,7 @@ PK `pk_telegram_reply_outbox`: `id`.
 
 - `fk_telegram_reply_outbox_user_id`: `(user_id)` → [app_user](01-identity.md#app_user) `(id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
 - `fk_telegram_reply_outbox_user_id_message_id`: `(user_id, message_id)` → [conversation_message](07-communication.md#conversation_message) `(user_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+- `fk_telegram_reply_outbox_user_id_receipt_journal_id`: `(user_id, receipt_journal_id)` → [inventory_receipt_journal](07-communication.md#inventory_receipt_journal) `(user_id, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
 
 CHECK (NULL допустим только у nullable-колонок; NOT NULL задан отдельно):
 
@@ -515,6 +519,8 @@ CHECK (NULL допустим только у nullable-колонок; NOT NULL �
 Индексы сверх автоматически создаваемых PK/UNIQUE:
 
 - `ix_telegram_reply_outbox_work`: btree `(status, lease_until, created_at, id)`. Планирование и повтор доставки приватных ответов Telegram.
+- `ix_telegram_reply_outbox_receipt_journal`: UNIQUE btree `(receipt_journal_id)` WHERE `receipt_journal_id IS NOT NULL`. Один durable outbox на одну запись журнала прихода склада.
+- `ix_telegram_reply_outbox_ref_user_id_receipt_journal_id`: btree `(user_id, receipt_journal_id)`. FK lookup/join: inventory_receipt_journal.
 
 Правила сервиса/истории:
 

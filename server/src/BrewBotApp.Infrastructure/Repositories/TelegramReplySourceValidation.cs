@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Text.Json;
 using BrewBotApp.Infrastructure.Persistence.Models.Communication;
 using BrewBotApp.Infrastructure.Telegram;
@@ -29,6 +30,7 @@ internal sealed class TelegramReplySourceInboxRow
 {
     public Guid InboxId { get; init; }
     public string BotKey { get; init; } = string.Empty;
+    public long UpdateId { get; init; }
     public long? TelegramUserId { get; init; }
     public Guid? VerifiedUserId { get; init; }
     public long? ChatId { get; init; }
@@ -38,6 +40,27 @@ internal sealed class TelegramReplySourceInboxRow
     public DateTimeOffset? LeaseUntil { get; init; }
     public int Attempts { get; init; }
     public string? ErrorCode { get; init; }
+    public long ConcurrencyVersion { get; init; }
+}
+
+internal sealed class TelegramReceiptJournalLinkRow
+{
+    public Guid Id { get; init; }
+    public Guid UserId { get; init; }
+    public string BotKey { get; init; } = string.Empty;
+    public string ChatKey { get; init; } = string.Empty;
+    public string? ThreadKey { get; init; }
+    public long PrimaryUpdateId { get; init; }
+    public long TelegramMessageId { get; init; }
+    public Guid CorrelationId { get; init; }
+    public string ExecutionState { get; init; } = string.Empty;
+    public string DeliveryState { get; init; } = string.Empty;
+    public DateTimeOffset? LeaseUntil { get; init; }
+    public string? ReceiptResultJson { get; init; }
+    public string? CommandErrorJson { get; init; }
+    public string? DeliveryFailureCode { get; init; }
+    public DateTimeOffset CreatedAt { get; init; }
+    public DateTimeOffset UpdatedAt { get; init; }
     public long ConcurrencyVersion { get; init; }
 }
 
@@ -99,6 +122,203 @@ internal static class TelegramReplySourceValidation
     internal const string ExpectedUserRole = "User";
     internal const string ExpectedTextKind = "Text";
     internal const string AssistantRole = "Assistant";
+    internal const string ReceiptSucceededState = "Succeeded";
+    internal const string ReceiptFailedState = "Failed";
+    internal const string ReceiptPendingDeliveryState = "Pending";
+    internal const string ReceiptNotReadyDeliveryState = "NotReady";
+    internal const string ReceiptDeliveredDeliveryState = "Delivered";
+
+    internal static bool IsMatchingLinkedReceiptForStage(
+        string botKey,
+        VerifiedTelegramBoundInbox verified,
+        Guid expectedReceiptEntryId,
+        [NotNullWhen(true)] TelegramReceiptJournalLinkRow? journalRow
+    ) =>
+        TelegramReplySourceValidation.IsMatchingSucceededPendingLinkedReceipt(
+            botKey,
+            verified.VerifiedOwnerUserId,
+            verified.BoundMessage.Message.CorrelationId,
+            verified.BoundMessage.Message.PrivateChatId,
+            verified.BoundMessage.UpdateId,
+            verified.BoundMessage.TelegramMessageId,
+            expectedReceiptEntryId,
+            journalRow
+        );
+
+    internal static bool IsMatchingFailedReceiptForUnlinkedReply(
+        string botKey,
+        VerifiedTelegramBoundInbox verified,
+        [NotNullWhen(true)] TelegramReceiptJournalLinkRow? journalRow
+    ) =>
+        journalRow is not null
+        && journalRow.Id != Guid.Empty
+        && TelegramReplySourceValidation.HasMatchingReceiptSource(
+            botKey,
+            verified.VerifiedOwnerUserId,
+            verified.BoundMessage.Message.CorrelationId,
+            verified.BoundMessage.Message.PrivateChatId,
+            verified.BoundMessage.UpdateId,
+            verified.BoundMessage.TelegramMessageId,
+            journalRow
+        )
+        && string.Equals(
+            journalRow.ExecutionState,
+            TelegramReplySourceValidation.ReceiptFailedState,
+            StringComparison.Ordinal
+        )
+        && string.Equals(
+            journalRow.DeliveryState,
+            TelegramReplySourceValidation.ReceiptNotReadyDeliveryState,
+            StringComparison.Ordinal
+        )
+        && !journalRow.LeaseUntil.HasValue
+        && journalRow.ReceiptResultJson is null
+        && journalRow.DeliveryFailureCode is null
+        && journalRow.ConcurrencyVersion >= 1L
+        && TelegramReplySourceValidation.HasValidReceiptTimestamps(journalRow)
+        && TelegramReplySourceValidation.IsValidCommandErrorPayload(journalRow.CommandErrorJson);
+
+    internal static bool IsMatchingLinkedReceiptForAck(
+        string botKey,
+        Guid expectedOwnerUserId,
+        Guid expectedInboxId,
+        long expectedPrivateChatId,
+        long expectedSourceUpdateId,
+        long expectedSourceTelegramMessageId,
+        Guid expectedReceiptEntryId,
+        [NotNullWhen(true)] TelegramReceiptJournalLinkRow? journalRow
+    ) =>
+        TelegramReplySourceValidation.IsMatchingSucceededPendingLinkedReceipt(
+            botKey,
+            expectedOwnerUserId,
+            expectedInboxId,
+            expectedPrivateChatId,
+            expectedSourceUpdateId,
+            expectedSourceTelegramMessageId,
+            expectedReceiptEntryId,
+            journalRow
+        );
+
+    private static bool IsMatchingSucceededPendingLinkedReceipt(
+        string botKey,
+        Guid expectedOwnerUserId,
+        Guid expectedInboxId,
+        long expectedPrivateChatId,
+        long expectedSourceUpdateId,
+        long expectedSourceTelegramMessageId,
+        Guid expectedReceiptEntryId,
+        [NotNullWhen(true)] TelegramReceiptJournalLinkRow? journalRow
+    ) =>
+        expectedReceiptEntryId != Guid.Empty
+        && journalRow is not null
+        && journalRow.Id == expectedReceiptEntryId
+        && TelegramReplySourceValidation.HasMatchingReceiptSource(
+            botKey,
+            expectedOwnerUserId,
+            expectedInboxId,
+            expectedPrivateChatId,
+            expectedSourceUpdateId,
+            expectedSourceTelegramMessageId,
+            journalRow
+        )
+        && string.Equals(
+            journalRow.ExecutionState,
+            TelegramReplySourceValidation.ReceiptSucceededState,
+            StringComparison.Ordinal
+        )
+        && string.Equals(
+            journalRow.DeliveryState,
+            TelegramReplySourceValidation.ReceiptPendingDeliveryState,
+            StringComparison.Ordinal
+        )
+        && !journalRow.LeaseUntil.HasValue
+        && journalRow.CommandErrorJson is null
+        && journalRow.DeliveryFailureCode is null
+        && journalRow.ConcurrencyVersion >= 1L
+        && journalRow.ConcurrencyVersion < long.MaxValue
+        && TelegramReplySourceValidation.HasValidReceiptTimestamps(journalRow)
+        && TelegramReplySourceValidation.IsValidReceiptResultPayload(journalRow.ReceiptResultJson);
+
+    private static bool HasMatchingReceiptSource(
+        string botKey,
+        Guid expectedOwnerUserId,
+        Guid expectedInboxId,
+        long expectedPrivateChatId,
+        long expectedSourceUpdateId,
+        long expectedSourceTelegramMessageId,
+        TelegramReceiptJournalLinkRow journalRow
+    ) =>
+        expectedOwnerUserId != Guid.Empty
+        && expectedInboxId != Guid.Empty
+        && expectedPrivateChatId > 0L
+        && expectedSourceUpdateId > 0L
+        && expectedSourceTelegramMessageId > 0L
+        && !string.IsNullOrEmpty(botKey)
+        && journalRow.UserId == expectedOwnerUserId
+        && journalRow.CorrelationId == expectedInboxId
+        && string.Equals(journalRow.BotKey, botKey, StringComparison.Ordinal)
+        && string.Equals(
+            journalRow.ChatKey,
+            expectedPrivateChatId.ToString(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        )
+        && journalRow.ThreadKey is null
+        && journalRow.PrimaryUpdateId == expectedSourceUpdateId
+        && journalRow.TelegramMessageId == expectedSourceTelegramMessageId;
+
+    private static bool HasValidReceiptTimestamps(TelegramReceiptJournalLinkRow journalRow) =>
+        journalRow.CreatedAt.Offset == TimeSpan.Zero
+        && journalRow.UpdatedAt.Offset == TimeSpan.Zero
+        && TelegramInboxLockedRow.TruncateToPostgresMicroseconds(journalRow.UpdatedAt)
+            >= TelegramInboxLockedRow.TruncateToPostgresMicroseconds(journalRow.CreatedAt);
+
+    private static bool IsValidReceiptResultPayload(string? receiptResultJson)
+    {
+        if (string.IsNullOrWhiteSpace(receiptResultJson))
+        {
+            return false;
+        }
+
+        try
+        {
+            _ = InventoryReceiptJournalSerializer.DeserializeReceiptResult(receiptResultJson);
+            return true;
+        }
+        catch (Exception exception)
+            when (exception
+                    is JsonException
+                        or InvalidOperationException
+                        or ArgumentException
+                        or FormatException
+            )
+        {
+            return false;
+        }
+    }
+
+    private static bool IsValidCommandErrorPayload(string? commandErrorJson)
+    {
+        if (string.IsNullOrWhiteSpace(commandErrorJson))
+        {
+            return false;
+        }
+
+        try
+        {
+            _ = InventoryReceiptJournalSerializer.DeserializeCommandError(commandErrorJson);
+            return true;
+        }
+        catch (Exception exception)
+            when (exception
+                    is JsonException
+                        or InvalidOperationException
+                        or ArgumentException
+                        or FormatException
+            )
+        {
+            return false;
+        }
+    }
 
     internal static bool IsValidStageInput(
         [NotNullWhen(true)] TelegramInboxBindReceipt? bindReceipt,

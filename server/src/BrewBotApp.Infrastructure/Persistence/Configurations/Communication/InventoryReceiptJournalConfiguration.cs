@@ -201,9 +201,8 @@ public sealed class InventoryReceiptJournalRowConfiguration
             .IsConcurrencyToken();
 
         builder
-            .HasIndex(x => new { x.UserId, x.Id }, "uq_inventory_receipt_journal_owner")
-            .IsUnique()
-            .HasDatabaseName("uq_inventory_receipt_journal_owner");
+            .HasAlternateKey(x => new { x.UserId, x.Id })
+            .HasName("uq_inventory_receipt_journal_owner");
         builder
             .HasIndex(
                 x => new

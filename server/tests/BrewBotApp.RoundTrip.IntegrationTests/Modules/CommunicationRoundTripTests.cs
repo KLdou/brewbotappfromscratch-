@@ -98,10 +98,14 @@ public sealed class CommunicationRoundTripTests
         var replyOutbox = await read.Set<TelegramReplyOutboxRow>()
             .AsNoTracking()
             .Include(row => row.ConversationMessage)
+            .Include(row => row.InventoryReceiptJournal)
             .SingleAsync(row => row.Id == graph.ReplyOutbox.Id);
         Assert.Equal(graph.User.Id, replyOutbox.UserId);
         Assert.Equal(graph.Message.Id, replyOutbox.MessageId);
         Assert.Equal(graph.Message.Id, replyOutbox.ConversationMessage.Id);
+        Assert.Equal(graph.InventoryReceiptJournal.Id, replyOutbox.ReceiptJournalId);
+        Assert.NotNull(replyOutbox.InventoryReceiptJournal);
+        Assert.Equal(graph.InventoryReceiptJournal.Id, replyOutbox.InventoryReceiptJournal.Id);
         Assert.Equal("You have 2500 g of Pilsner malt left.", replyOutbox.PlainText);
         Assert.Equal("Pending", replyOutbox.Status);
         Assert.Equal(0, replyOutbox.Attempts);

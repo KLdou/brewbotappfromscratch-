@@ -2505,6 +2505,9 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
                     b.HasAlternateKey("BotKey", "Id")
                         .HasName("uq_inventory_receipt_journal_bot_id");
 
+                    b.HasAlternateKey("UserId", "Id")
+                        .HasName("uq_inventory_receipt_journal_owner");
+
                     b.HasIndex(new[] { "BotKey", "ChatKey", "TelegramMessageId" }, "uq_inventory_receipt_journal_bot_chat_message")
                         .IsUnique()
                         .HasDatabaseName("uq_inventory_receipt_journal_bot_chat_message");
@@ -2516,10 +2519,6 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
                     b.HasIndex(new[] { "IdempotencyKey" }, "uq_inventory_receipt_journal_idempotency_key")
                         .IsUnique()
                         .HasDatabaseName("uq_inventory_receipt_journal_idempotency_key");
-
-                    b.HasIndex(new[] { "UserId", "Id" }, "uq_inventory_receipt_journal_owner")
-                        .IsUnique()
-                        .HasDatabaseName("uq_inventory_receipt_journal_owner");
 
                     b.ToTable("inventory_receipt_journal", "brew", t =>
                         {
@@ -3119,6 +3118,11 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
                         .HasColumnName("plain_text")
                         .HasColumnOrder(3);
 
+                    b.Property<Guid?>("ReceiptJournalId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("receipt_journal_id")
+                        .HasColumnOrder(12);
+
                     b.Property<long?>("SentTelegramMessageId")
                         .HasColumnType("bigint")
                         .HasColumnName("sent_telegram_message_id")
@@ -3145,6 +3149,14 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id")
                         .HasName("pk_telegram_reply_outbox");
+
+                    b.HasIndex(new[] { "ReceiptJournalId" }, "ix_telegram_reply_outbox_receipt_journal")
+                        .IsUnique()
+                        .HasDatabaseName("ix_telegram_reply_outbox_receipt_journal")
+                        .HasFilter("receipt_journal_id IS NOT NULL");
+
+                    b.HasIndex(new[] { "UserId", "ReceiptJournalId" }, "ix_telegram_reply_outbox_ref_user_id_receipt_journal_id")
+                        .HasDatabaseName("ix_telegram_reply_outbox_ref_user_id_receipt_journal_id");
 
                     b.HasIndex(new[] { "Status", "LeaseUntil", "CreatedAt", "Id" }, "ix_telegram_reply_outbox_work")
                         .HasDatabaseName("ix_telegram_reply_outbox_work");
@@ -10843,9 +10855,18 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_telegram_reply_outbox_user_id_message_id");
 
+                    b.HasOne("BrewBotApp.Infrastructure.Persistence.Models.Communication.InventoryReceiptJournalRow", "InventoryReceiptJournal")
+                        .WithMany("TelegramReplyOutboxItems")
+                        .HasForeignKey("UserId", "ReceiptJournalId")
+                        .HasPrincipalKey("UserId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_telegram_reply_outbox_user_id_receipt_journal_id");
+
                     b.Navigation("AppUser");
 
                     b.Navigation("ConversationMessage");
+
+                    b.Navigation("InventoryReceiptJournal");
                 });
 
             modelBuilder.Entity("BrewBotApp.Infrastructure.Persistence.Models.Communication.ToolExecutionRow", b =>
@@ -12495,6 +12516,8 @@ namespace BrewBotApp.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("BrewBotApp.Infrastructure.Persistence.Models.Communication.InventoryReceiptJournalRow", b =>
                 {
                     b.Navigation("InventoryReceiptJournalUpdateItems");
+
+                    b.Navigation("TelegramReplyOutboxItems");
                 });
 
             modelBuilder.Entity("BrewBotApp.Infrastructure.Persistence.Models.Communication.NotificationDeliveryRow", b =>

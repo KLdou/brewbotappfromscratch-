@@ -78,8 +78,7 @@ public sealed class TelegramReplyOutboxSchemaTests
 
         await using (var verify = new BrewBotDbContext(runtimeOptions))
         {
-            var row = await verify
-                .Set<TelegramReplyOutboxRow>()
+            var row = await QueryHistoricalOutbox(verify)
                 .AsNoTracking()
                 .SingleAsync(r => r.Id == outboxA1Id);
             Assert.Equal(seed.OwnerAId, row.UserId);
@@ -582,8 +581,8 @@ public sealed class TelegramReplyOutboxSchemaTests
         await using (var ctx1 = new BrewBotDbContext(runtimeOptions))
         await using (var ctx2 = new BrewBotDbContext(runtimeOptions))
         {
-            var r1 = await ctx1.Set<TelegramReplyOutboxRow>().SingleAsync(r => r.Id == outboxA1Id);
-            var r2 = await ctx2.Set<TelegramReplyOutboxRow>().SingleAsync(r => r.Id == outboxA1Id);
+            var r1 = await QueryHistoricalOutbox(ctx1).SingleAsync(r => r.Id == outboxA1Id);
+            var r2 = await QueryHistoricalOutbox(ctx2).SingleAsync(r => r.Id == outboxA1Id);
 
             r1.Status = "Claimed";
             r1.Attempts = 1;
@@ -620,7 +619,7 @@ public sealed class TelegramReplyOutboxSchemaTests
         Assert.Equal(4, (await ReadAppliedMigrationsAsync(lease.MigrationDataSource)).Length);
         await using (var verify = new BrewBotDbContext(runtimeOptions))
         {
-            Assert.Equal(5, await verify.Set<TelegramReplyOutboxRow>().CountAsync());
+            Assert.Equal(5, await QueryHistoricalOutbox(verify).CountAsync());
         }
 
         // Clean downgrade succeeds when outbox is empty and preserves conversation_message rows
@@ -861,6 +860,31 @@ public sealed class TelegramReplyOutboxSchemaTests
                 npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", "public")
             )
             .Options;
+
+    private static IQueryable<TelegramReplyOutboxRow> QueryHistoricalOutbox(
+        BrewBotDbContext context
+    ) =>
+        context
+            .Set<TelegramReplyOutboxRow>()
+            .FromSqlRaw(
+                """
+                SELECT
+                    id,
+                    user_id,
+                    message_id,
+                    plain_text,
+                    status,
+                    attempts,
+                    lease_token,
+                    lease_until,
+                    sent_telegram_message_id,
+                    created_at,
+                    updated_at,
+                    concurrency_version,
+                    NULL::uuid AS receipt_journal_id
+                FROM brew.telegram_reply_outbox
+                """
+            );
 
     private static string RequireRunId()
     {

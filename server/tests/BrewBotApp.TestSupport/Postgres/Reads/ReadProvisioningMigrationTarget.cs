@@ -21,6 +21,8 @@ internal static class ReadProvisioningMigrationTarget
     public const string AiQuotaReservationMigrationId = "20261231040645_AiQuotaReservation";
     public const string InventoryReceiptJournalMigrationId =
         "20261231085617_InventoryReceiptJournal";
+    public const string TelegramReceiptOutboxLinkMigrationId =
+        "20261231103857_TelegramReceiptOutboxLink";
     public const string LegacySchemaSha256 =
         "599756cee09a973ee69905254b5ec6e2b746f87d5814d904e6abc23dd57be78b";
 
@@ -64,6 +66,17 @@ internal static class ReadProvisioningMigrationTarget
         InventoryReceiptJournalMigrationId,
     ];
 
+    private static readonly string[] allowedSevenMigrationChain =
+    [
+        LegacyInitialMigrationId,
+        ActualResultInputsMigrationId,
+        SessionReminderStepsMigrationId,
+        TelegramReplyOutboxMigrationId,
+        AiQuotaReservationMigrationId,
+        InventoryReceiptJournalMigrationId,
+        TelegramReceiptOutboxLinkMigrationId,
+    ];
+
     public static bool IsAllowedAssemblyChainForExpectedMigrations(
         IReadOnlyList<string> normalizedAssemblyMigrations,
         IReadOnlyList<string> normalizedExpectedMigrations
@@ -101,6 +114,10 @@ internal static class ReadProvisioningMigrationTarget
                 )
                 || normalizedAssemblyMigrations.SequenceEqual(
                     allowedSixMigrationChain,
+                    StringComparer.Ordinal
+                )
+                || normalizedAssemblyMigrations.SequenceEqual(
+                    allowedSevenMigrationChain,
                     StringComparer.Ordinal
                 )
             );

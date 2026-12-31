@@ -2,9 +2,9 @@
   "schema": "brew",
   "status": "Реализована схема хранения",
   "date": "2026-12-31",
-  "migration": "20261231085617_InventoryReceiptJournal",
+  "migration": "20261231103857_TelegramReceiptOutboxLink",
   "database_verified": true,
-  "verification": "verification-receipt-journal-2026-12-31.md",
+  "verification": "verification-receipt-ack-2026-12-31.md",
   "modules": {
     "01-identity": "Identity, доступ и операции",
     "02-dictionary": "Глобальные справочники и расчётные допущения",
@@ -95,7 +95,7 @@
       "indexes": [],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -234,7 +234,7 @@
         "Первый выпуск: один Telegram-аккаунт — один BrewBot-пользователь. User и Identity создаются атомарно; объединение аккаунтов не предусмотрено."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -361,7 +361,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -498,7 +498,7 @@
         "Секрет токена и Telegram initData в БД не сохраняются."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -688,7 +688,7 @@
       "indexes": [],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -1164,7 +1164,7 @@
         "Параметры остатков находятся в operation_stock_line; рецепта/замера — в типизированной кандидатной ревизии."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -1297,7 +1297,7 @@
         "Вспомогательная ссылка entity_kind/entity_id не FK; допустимые корни и их версии проверяет сервис команды."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -1739,7 +1739,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -1898,7 +1898,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -2055,7 +2055,7 @@
         "entity_id не универсальный FK и не источник доменных данных; аудит дополняет, а не заменяет реляционные записи."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -2253,7 +2253,7 @@
         "Только административные команды; импорт Unified сохраняет проверенные IDs, ключи, имена и алиасы."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -2363,7 +2363,7 @@
       "indexes": [],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -2448,7 +2448,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -2941,7 +2941,7 @@
         "Диапазоны ионов воды и chloride/sulfate preference входят в стиль; отдельная таблица рекомендаций не выделяется. Неизвестные значения NULL; исходная вода хранится отдельно в WaterProfile."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -3257,7 +3257,7 @@
         "Числа не засеваются без проверки источника и смысла extract/efficiency. Изменение создаёт новую запись."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -3407,7 +3407,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -3660,7 +3660,7 @@
         "Занятость определяется открытыми фактическими интервалами BrewEquipmentUse. Изменение технического состояния или архивирование автоматически их не закрывает."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -3805,7 +3805,7 @@
       "indexes": [],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -4062,7 +4062,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -4258,7 +4258,7 @@
       "indexes": [],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -4492,7 +4492,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -4724,7 +4724,7 @@
         "Публичное копирование отложено; единственная намеренная межвладельческая ссылка — provenance copied_from_recipe_id."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -5188,7 +5188,7 @@
         "Правка предложения создаёт новую кандидатную ревизию. Номера могут иметь пропуски; это не concurrency_version."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -5585,7 +5585,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -5908,7 +5908,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -6269,7 +6269,7 @@
         "Default target_volume_basis IntoFermenter задаёт сервис и записывает явно; DB не придумывает цель при NULL."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -6823,7 +6823,7 @@
         "Строка принадлежит неизменяемой ревизии плана; правка черновика создаёт новый комплект строк."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -7225,7 +7225,7 @@
         "Строка принадлежит неизменяемой ревизии плана; правка черновика создаёт новый комплект строк."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -7551,7 +7551,7 @@
         "Строка принадлежит неизменяемой ревизии плана; правка черновика создаёт новый комплект строк."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -8127,7 +8127,7 @@
         "Строка принадлежит неизменяемой ревизии плана; правка черновика создаёт новый комплект строк."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -8308,7 +8308,7 @@
         "Строка принадлежит неизменяемой ревизии плана; правка черновика создаёт новый комплект строк."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -8840,7 +8840,7 @@
         "Одна упаковка не объединяется с другой по имени/Canonical. Разные размерности не суммируются."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -9042,7 +9042,7 @@
         "Цена неизвестна: строки нет. Коррекция цены создаёт новую строку; старые usage-ревизии сохраняют прежнюю valuation_id."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -9285,7 +9285,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -9647,7 +9647,7 @@
         "Плановая дата варки не expires_at; в первом выпуске expires_at NULL, освобождение по явной операции."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -9821,7 +9821,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -10024,7 +10024,7 @@
         "Команда меняет текущую классификацию связанных actual-usage; исходные снимки свойств не переписываются."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -10164,7 +10164,7 @@
         "Никакой массовой фиктивной записи соли/сахара на склад; расход без склада допускается только по явной политике."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -10564,7 +10564,7 @@
         "Замороженные строки BrewPlan являются операционным снимком; дублировать весь план ещё раз в JSON сессии не нужно."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -10896,7 +10896,7 @@
         "Прошедший таймер не завершает шаг; actual_start управляет последующими напоминаниями."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -11198,7 +11198,7 @@
         "Привязка Canonical позже меняет эту классификацию с аудитом, а не original_name/характеристики исторической ревизии."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -11704,7 +11704,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -11983,7 +11983,7 @@
         "Associate не создаёт новую InventoryTransaction. ReverseAssociation сохраняет прежнюю связь и её историю."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -12141,7 +12141,7 @@
         "Несколько наблюдений за день допустимы; уникальности по дате нет."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -12609,7 +12609,7 @@
         "Валидность raw_unit для kind и локальная дата observed_at проверяются кодом; сырые значения не заменяются конверсией."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -12857,7 +12857,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -13044,7 +13044,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -13623,7 +13623,7 @@
         "Новая actual-ревизия инвалидирует текущий указатель результата и инициирует расчёт кодом; старый результат остаётся в истории."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -13935,7 +13935,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -14152,7 +14152,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -14452,7 +14452,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -14791,7 +14791,7 @@
         "Ферментер занят с фактического заполнения до фактического освобождения при розливе/переливе; Cancelled и плановая дата его автоматически не освобождают."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -14977,7 +14977,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -15179,7 +15179,7 @@
         "Техническая карантинная таблица не является пользовательским доменом. После проверки allowlist фиксируется verified_user_id; чтение только инфраструктурой."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -15411,7 +15411,7 @@
         "Summary не является источником остатков и результатов. При нескольких активных варках контекст уточняется."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -15729,7 +15729,7 @@
         "Редактирование старого Telegram-сообщения не повторяет исходную предметную команду; коррекция проходит отдельный путь."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -16005,7 +16005,7 @@
         "Около 30 дней; редактирование/удаление trace не меняет DomainOperation, склад, actual или аудит. JSON — трасса транспорта, не первичные факты."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -16379,7 +16379,7 @@
         "После простоя один логический catch-up batch; состояние шагов не завершается автоматически."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -16626,7 +16626,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -16773,7 +16773,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -16867,6 +16867,14 @@
           "nullable": false,
           "default": "1",
           "note": "Версия оптимистической конкуренции; не номер рецепта"
+        },
+        {
+          "name": "receipt_journal_id",
+          "type": "uuid",
+          "nullable": true,
+          "default": null,
+          "note": "Необязательная ссылка на запись brew.inventory_receipt_journal того же владельца",
+          "check": null
         }
       ],
       "pk": [
@@ -16961,6 +16969,23 @@
           "match": "SIMPLE",
           "deferrable": false,
           "cross_owner_exception": false
+        },
+        {
+          "name": "fk_telegram_reply_outbox_user_id_receipt_journal_id",
+          "columns": [
+            "user_id",
+            "receipt_journal_id"
+          ],
+          "table": "inventory_receipt_journal",
+          "target": [
+            "user_id",
+            "id"
+          ],
+          "on_delete": "RESTRICT",
+          "on_update": "NO ACTION",
+          "match": "SIMPLE",
+          "deferrable": false,
+          "cross_owner_exception": false
         }
       ],
       "indexes": [
@@ -16976,6 +17001,27 @@
           "unique": false,
           "method": "btree",
           "purpose": "Планирование и повтор доставки приватных ответов Telegram"
+        },
+        {
+          "name": "ix_telegram_reply_outbox_receipt_journal",
+          "keys": [
+            "receipt_journal_id"
+          ],
+          "where": "receipt_journal_id IS NOT NULL",
+          "unique": true,
+          "method": "btree",
+          "purpose": "Один durable outbox на одну запись журнала прихода склада"
+        },
+        {
+          "name": "ix_telegram_reply_outbox_ref_user_id_receipt_journal_id",
+          "keys": [
+            "user_id",
+            "receipt_journal_id"
+          ],
+          "where": null,
+          "unique": false,
+          "method": "btree",
+          "purpose": "FK lookup/join: inventory_receipt_journal"
         }
       ],
       "rules": [
@@ -16983,7 +17029,7 @@
         "DB CHECK гарантирует непустой plain_text <= 4096 символов и согласованность status/attempts/lease_token/lease_until/sent_telegram_message_id без UNKNOWN-ловушек; роль источника, UTF-16, неизменяемость терминальных исходов и fence проверяют store-команды."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -17155,7 +17201,7 @@
         "Списание выполняется один раз на исходном usage_day даже после полуночи; неизвестный/упавший вызов остаётся учтённым по reserved_units."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -17455,7 +17501,7 @@
         "DB CHECK защищает матрицу состояний, lease, payload JSONB и коды отказа с явным IS TRUE против PostgreSQL UNKNOWN; fencing token — монотонный concurrency_version."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -17553,7 +17599,7 @@
         "Композитный FK (bot_key, journal_id) гарантирует привязку алиаса только к записи того же бота."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -17689,7 +17735,7 @@
       "indexes": [],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -18221,7 +18267,7 @@
         "URL может изменяться у той же записи; исчезновение страницы и InStock=false различаются. Нормализованная цена/кг только производная."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -18367,7 +18413,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -18518,7 +18564,7 @@
         "Диапазоны внутри store/currency не пересекаются; проверяет административный сервис под блокировкой магазина."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -18678,7 +18724,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -19015,7 +19061,7 @@
         "Фактическая покупка создаёт целые InventoryItem с initial_amount и valuation. Actual purchased amount — сумма пакетов, а не RequiredAmount."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -19145,7 +19191,7 @@
       "indexes": [],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -19330,7 +19376,7 @@
         "Отсутствие доступного проверенного содержания не разрешает приписывать источнику ответ."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -19471,7 +19517,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -19724,7 +19770,7 @@
         "Trace можно очищать примерно через 30 дней; сами источники остаются. Ошибка удаления trace не меняет домен."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -19923,7 +19969,7 @@
         "Хранится SHA-256 токена; публичный ответ — отдельная allowlist-проекция без внутренних IDs, цен, склада и private notes."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -20084,7 +20130,7 @@
         "Хранится SHA-256 токена; публичный ответ — отдельная allowlist-проекция без внутренних IDs, цен, склада и private notes."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -20314,7 +20360,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     },
     {
@@ -20695,7 +20741,7 @@
         "После вставки не изменяется. Старт замораживает указатель BrewPlan.frozen_revision_id; новая версия Recipe на него не влияет."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231085617_InventoryReceiptJournal",
+      "migration": "20261231103857_TelegramReceiptOutboxLink",
       "catalog_verified": true
     }
   ]

@@ -257,15 +257,15 @@ public sealed class ModelContractTests
             .ToArray();
         Assert.Equal(78, exportedEntities.Length);
         Assert.Equal(
-            1151,
+            1152,
             exportedEntities.Sum(entity => entity.GetProperty("columns").GetArrayLength())
         );
         Assert.Equal(
-            243,
+            244,
             exportedEntities.Sum(entity => entity.GetProperty("relationships").GetArrayLength())
         );
         Assert.Equal(
-            256,
+            257,
             exportedEntities.Sum(entity => entity.GetProperty("indexes").GetArrayLength())
         );
         var relationships = manifest
@@ -279,9 +279,9 @@ public sealed class ModelContractTests
             )
             .ToArray();
         Assert.Equal(78, model.GetEntityTypes().Count(entity => entity.GetSchema() == "brew"));
-        Assert.Equal(243, runtime.Length);
+        Assert.Equal(244, runtime.Length);
         Assert.Equal(
-            51,
+            52,
             model
                 .GetEntityTypes()
                 .Where(entity => entity.GetSchema() == "brew")
@@ -429,7 +429,7 @@ public sealed class ModelContractTests
             )
             .ToHashSet(StringComparer.Ordinal);
         Assert.Equal(expected.Order(StringComparer.Ordinal), actual.Order(StringComparer.Ordinal));
-        Assert.Equal(51, expected.Count);
+        Assert.Equal(52, expected.Count);
     }
 
     [Fact]

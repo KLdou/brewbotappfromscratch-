@@ -88,6 +88,7 @@ public sealed class FullSchemaTests
                 "20261230194522_TelegramReplyOutbox",
                 "20261231040645_AiQuotaReservation",
                 "20261231085617_InventoryReceiptJournal",
+                "20261231103857_TelegramReceiptOutboxLink",
             },
             appliedMigrations
         );
@@ -122,12 +123,12 @@ public sealed class FullSchemaTests
                 System.Globalization.CultureInfo.InvariantCulture
             )
         );
-        Assert.Equal("20261231085617_InventoryReceiptJournal", result.MigrationId);
+        Assert.Equal("20261231103857_TelegramReceiptOutboxLink", result.MigrationId);
         Assert.Equal(78, result.TableCount);
-        Assert.Equal(1151, result.ColumnCount);
-        Assert.Equal(244, result.ForeignKeyCount);
+        Assert.Equal(1152, result.ColumnCount);
+        Assert.Equal(245, result.ForeignKeyCount);
         Assert.Equal(141, result.UniqueConstraintCount);
-        Assert.Equal(387, result.IndexCount);
+        Assert.Equal(389, result.IndexCount);
         Assert.Equal(697, result.CheckConstraintCount);
         Assert.Matches("^[0-9a-f]{64}$", result.ReferenceStructuralSha256);
         Assert.Equal(result.ReferenceStructuralSha256, result.LiveStructuralSha256);

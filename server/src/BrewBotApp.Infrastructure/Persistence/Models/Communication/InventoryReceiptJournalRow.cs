@@ -27,4 +27,6 @@ public sealed class InventoryReceiptJournalRow
     public AppUserRow AppUser { get; set; } = null!;
     public ICollection<InventoryReceiptJournalUpdateRow> InventoryReceiptJournalUpdateItems { get; set; } =
         new List<InventoryReceiptJournalUpdateRow>();
+    public ICollection<TelegramReplyOutboxRow> TelegramReplyOutboxItems { get; set; } =
+        new List<TelegramReplyOutboxRow>();
 }

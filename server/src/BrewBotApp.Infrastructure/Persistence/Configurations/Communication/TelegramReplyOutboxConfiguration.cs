@@ -112,6 +112,11 @@ public sealed class TelegramReplyOutboxRowConfiguration
             .HasDefaultValueSql("1")
             .IsConcurrencyToken();
         builder
+            .Property(x => x.ReceiptJournalId)
+            .HasColumnName("receipt_journal_id")
+            .HasColumnOrder(12)
+            .IsRequired(false);
+        builder
             .HasIndex(x => new { x.UserId, x.Id }, "uq_telegram_reply_outbox_owner")
             .IsUnique()
             .HasDatabaseName("uq_telegram_reply_outbox_owner");
@@ -125,6 +130,17 @@ public sealed class TelegramReplyOutboxRowConfiguration
                 "ix_telegram_reply_outbox_work"
             )
             .HasDatabaseName("ix_telegram_reply_outbox_work");
+        builder
+            .HasIndex(new[] { "ReceiptJournalId" }, "ix_telegram_reply_outbox_receipt_journal")
+            .HasDatabaseName("ix_telegram_reply_outbox_receipt_journal")
+            .IsUnique()
+            .HasFilter("receipt_journal_id IS NOT NULL");
+        builder
+            .HasIndex(
+                new[] { "UserId", "ReceiptJournalId" },
+                "ix_telegram_reply_outbox_ref_user_id_receipt_journal_id"
+            )
+            .HasDatabaseName("ix_telegram_reply_outbox_ref_user_id_receipt_journal_id");
         builder
             .HasOne<AppUserRow>(x => x.AppUser)
             .WithMany(x => x.TelegramReplyOutboxItems)
@@ -140,6 +156,14 @@ public sealed class TelegramReplyOutboxRowConfiguration
             .HasPrincipalKey("UserId", "Id")
             .HasConstraintName("fk_telegram_reply_outbox_user_id_message_id")
             .IsRequired(true)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder
+            .HasOne<InventoryReceiptJournalRow>(x => x.InventoryReceiptJournal)
+            .WithMany(x => x.TelegramReplyOutboxItems)
+            .HasForeignKey("UserId", "ReceiptJournalId")
+            .HasPrincipalKey("UserId", "Id")
+            .HasConstraintName("fk_telegram_reply_outbox_user_id_receipt_journal_id")
+            .IsRequired(false)
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

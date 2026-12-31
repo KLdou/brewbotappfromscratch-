@@ -61,6 +61,7 @@ public sealed class TelegramReplyOutboxMappingTests
             ("created_at", 9, "timestamp with time zone", false, "CURRENT_TIMESTAMP", false),
             ("updated_at", 10, "timestamp with time zone", false, "CURRENT_TIMESTAMP", false),
             ("concurrency_version", 11, "bigint", false, "1", true),
+            ("receipt_journal_id", 12, "uuid", true, null, false),
         };
 
         Assert.Equal(expectedColumns.Length, outbox.GetProperties().Count());
@@ -110,7 +111,7 @@ public sealed class TelegramReplyOutboxMappingTests
         var indexes = outbox
             .GetIndexes()
             .ToDictionary(index => index.GetDatabaseName()!, index => index);
-        Assert.Equal(3, indexes.Count);
+        Assert.Equal(5, indexes.Count);
 
         var ownerUnique = indexes["uq_telegram_reply_outbox_owner"];
         Assert.True(ownerUnique.IsUnique);
@@ -136,8 +137,24 @@ public sealed class TelegramReplyOutboxMappingTests
             workIndex.Properties.Select(property => property.GetColumnName(store))
         );
 
+        var receiptUniqueIndex = indexes["ix_telegram_reply_outbox_receipt_journal"];
+        Assert.True(receiptUniqueIndex.IsUnique);
+        Assert.Equal("receipt_journal_id IS NOT NULL", receiptUniqueIndex.GetFilter());
+        Assert.Equal(
+            ["receipt_journal_id"],
+            receiptUniqueIndex.Properties.Select(property => property.GetColumnName(store))
+        );
+
+        var receiptFkIndex = indexes["ix_telegram_reply_outbox_ref_user_id_receipt_journal_id"];
+        Assert.False(receiptFkIndex.IsUnique);
+        Assert.Null(receiptFkIndex.GetFilter());
+        Assert.Equal(
+            ["user_id", "receipt_journal_id"],
+            receiptFkIndex.Properties.Select(property => property.GetColumnName(store))
+        );
+
         var fks = outbox.GetForeignKeys().ToDictionary(fk => fk.GetConstraintName()!, fk => fk);
-        Assert.Equal(2, fks.Count);
+        Assert.Equal(3, fks.Count);
 
         var ownerFk = fks["fk_telegram_reply_outbox_user_id"];
         Assert.Equal("app_user", ownerFk.PrincipalEntityType.GetTableName());
@@ -174,6 +191,26 @@ public sealed class TelegramReplyOutboxMappingTests
         );
         Assert.Equal("ConversationMessage", messageFk.DependentToPrincipal?.Name);
         Assert.Equal("TelegramReplyOutboxItems", messageFk.PrincipalToDependent?.Name);
+
+        var receiptFk = fks["fk_telegram_reply_outbox_user_id_receipt_journal_id"];
+        Assert.Equal("inventory_receipt_journal", receiptFk.PrincipalEntityType.GetTableName());
+        Assert.Equal(DeleteBehavior.Restrict, receiptFk.DeleteBehavior);
+        Assert.False(receiptFk.IsRequired);
+        Assert.False(receiptFk.IsUnique);
+        Assert.Equal(
+            ["user_id", "receipt_journal_id"],
+            receiptFk.Properties.Select(property => property.GetColumnName(store))
+        );
+        Assert.Equal(
+            ["user_id", "id"],
+            receiptFk.PrincipalKey.Properties.Select(property =>
+                property.GetColumnName(
+                    StoreObjectIdentifier.Table("inventory_receipt_journal", "brew")
+                )
+            )
+        );
+        Assert.Equal("InventoryReceiptJournal", receiptFk.DependentToPrincipal?.Name);
+        Assert.Equal("TelegramReplyOutboxItems", receiptFk.PrincipalToDependent?.Name);
     }
 
     private static IModel BuildDesignModel()

@@ -16,6 +16,8 @@ public sealed class ReadProvisioningMigrationTargetTests
     private const string aiQuotaReservationMigrationId = "20261231040645_AiQuotaReservation";
     private const string inventoryReceiptJournalMigrationId =
         "20261231085617_InventoryReceiptJournal";
+    private const string telegramReceiptOutboxLinkMigrationId =
+        "20261231103857_TelegramReceiptOutboxLink";
     private const string legacySchemaSha256 =
         "599756cee09a973ee69905254b5ec6e2b746f87d5814d904e6abc23dd57be78b";
     private const string currentSchemaSha256 =
@@ -268,6 +270,96 @@ public sealed class ReadProvisioningMigrationTargetTests
             )
         );
         Assert.Equal("AppliedMigrationMismatch", appliedSixMismatch.FailureKind);
+
+        var knownSevenPlan = ReadProvisioningMigrationTarget.Resolve(
+            profileId,
+            manifest,
+            [
+                initialMigrationId,
+                actualResultInputsMigrationId,
+                sessionReminderStepsMigrationId,
+                telegramReplyOutboxMigrationId,
+                aiQuotaReservationMigrationId,
+                inventoryReceiptJournalMigrationId,
+                telegramReceiptOutboxLinkMigrationId,
+            ],
+            hasCustomSeedAction: true
+        );
+        Assert.Equal(actualResultInputsMigrationId, knownSevenPlan.TargetMigration);
+        Assert.Equal(
+            [initialMigrationId, actualResultInputsMigrationId],
+            knownSevenPlan.ExpectedMigrations
+        );
+
+        var appliedSevenMismatch = Assert.Throws<ActualResultGetOperationException>(() =>
+            ReadProvisioningMigrationTarget.VerifyAppliedMigrations(
+                knownSevenPlan,
+                [
+                    initialMigrationId,
+                    actualResultInputsMigrationId,
+                    sessionReminderStepsMigrationId,
+                    telegramReplyOutboxMigrationId,
+                    aiQuotaReservationMigrationId,
+                    inventoryReceiptJournalMigrationId,
+                    telegramReceiptOutboxLinkMigrationId,
+                ]
+            )
+        );
+        Assert.Equal("AppliedMigrationMismatch", appliedSevenMismatch.FailureKind);
+
+        var extraEighth = Assert.Throws<ActualResultGetOperationException>(() =>
+            ReadProvisioningMigrationTarget.Resolve(
+                profileId,
+                manifest,
+                [
+                    initialMigrationId,
+                    actualResultInputsMigrationId,
+                    sessionReminderStepsMigrationId,
+                    telegramReplyOutboxMigrationId,
+                    aiQuotaReservationMigrationId,
+                    inventoryReceiptJournalMigrationId,
+                    telegramReceiptOutboxLinkMigrationId,
+                    "20270101000002_ExtraEighth",
+                ],
+                hasCustomSeedAction: true
+            )
+        );
+        Assert.Equal("AssemblyMigrationMismatch", extraEighth.FailureKind);
+
+        var missingSixth = Assert.Throws<ActualResultGetOperationException>(() =>
+            ReadProvisioningMigrationTarget.Resolve(
+                profileId,
+                manifest,
+                [
+                    initialMigrationId,
+                    actualResultInputsMigrationId,
+                    sessionReminderStepsMigrationId,
+                    telegramReplyOutboxMigrationId,
+                    aiQuotaReservationMigrationId,
+                    telegramReceiptOutboxLinkMigrationId,
+                ],
+                hasCustomSeedAction: true
+            )
+        );
+        Assert.Equal("AssemblyMigrationMismatch", missingSixth.FailureKind);
+
+        var reorderedSeventh = Assert.Throws<ActualResultGetOperationException>(() =>
+            ReadProvisioningMigrationTarget.Resolve(
+                profileId,
+                manifest,
+                [
+                    initialMigrationId,
+                    actualResultInputsMigrationId,
+                    sessionReminderStepsMigrationId,
+                    telegramReplyOutboxMigrationId,
+                    aiQuotaReservationMigrationId,
+                    "20261231085617_TelegramReceiptOutboxLink",
+                    "20261231103857_InventoryReceiptJournal",
+                ],
+                hasCustomSeedAction: true
+            )
+        );
+        Assert.Equal("AssemblyMigrationMismatch", reorderedSeventh.FailureKind);
 
         // Arbitrary third migration rejected
         var arbitraryThird = Assert.Throws<ActualResultGetOperationException>(() =>

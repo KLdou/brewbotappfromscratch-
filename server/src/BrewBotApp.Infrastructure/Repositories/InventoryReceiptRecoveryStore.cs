@@ -1170,6 +1170,23 @@ internal sealed class InventoryReceiptRecoveryStore : IInventoryReceiptRecoveryS
             return new ReceiptClaimResult(ReceiptClaimStatus.Busy, Entry: ToRecord(row));
         }
 
+        // Ordinary MVCC snapshot read (no FOR UPDATE) after acquiring the journal row lock avoids lock inversion.
+        var linkedOutboxIds = await dbContext
+            .Database.SqlQuery<Guid>(
+                $"""
+                SELECT o.id AS "Value"
+                FROM brew.telegram_reply_outbox AS o
+                WHERE o.receipt_journal_id = {entryId}
+                LIMIT 1
+                """
+            )
+            .ToListAsync(cancellationToken);
+        if (linkedOutboxIds.Count != 0)
+        {
+            await transaction.RollbackCleanAsync(cancellationToken);
+            return new ReceiptClaimResult(ReceiptClaimStatus.Busy, Entry: ToRecord(row));
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
         if (!TryComputeClaimLease(nowUtc, row.UpdatedAt, out var leaseUntil))
         {

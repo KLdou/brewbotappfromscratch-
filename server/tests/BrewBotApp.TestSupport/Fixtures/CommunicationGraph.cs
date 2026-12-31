@@ -176,6 +176,7 @@ public sealed class CommunicationGraph
             Position = 0,
             CreatedAt = now,
         };
+        var journalId = Guid.NewGuid();
         var replyOutbox = new TelegramReplyOutboxRow
         {
             Id = Guid.NewGuid(),
@@ -187,6 +188,7 @@ public sealed class CommunicationGraph
             CreatedAt = now,
             UpdatedAt = now,
             ConcurrencyVersion = 1,
+            ReceiptJournalId = journalId,
         };
         var aiQuotaReservation = new AiQuotaReservationRow
         {
@@ -201,7 +203,6 @@ public sealed class CommunicationGraph
             UpdatedAt = now,
             ConcurrencyVersion = 1,
         };
-        var journalId = Guid.NewGuid();
         var inventoryReceiptJournal = new InventoryReceiptJournalRow
         {
             Id = journalId,

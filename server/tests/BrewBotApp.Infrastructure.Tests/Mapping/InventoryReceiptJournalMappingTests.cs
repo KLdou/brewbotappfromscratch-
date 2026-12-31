@@ -69,18 +69,26 @@ public sealed class InventoryReceiptJournalMappingTests
         Assert.Equal("pk_inventory_receipt_journal", pk.GetName());
         Assert.Equal(["id"], pk.Properties.Select(property => property.GetColumnName(store)));
 
-        var alternateKey = Assert.Single(journal.GetKeys(), key => !key.IsPrimaryKey());
-        Assert.Equal("uq_inventory_receipt_journal_bot_id", alternateKey.GetName());
+        var alternateKeys = journal
+            .GetKeys()
+            .Where(key => !key.IsPrimaryKey())
+            .ToDictionary(key => key.GetName()!, key => key);
+        Assert.Equal(2, alternateKeys.Count);
         Assert.Equal(
             ["bot_key", "id"],
-            alternateKey.Properties.Select(property => property.GetColumnName(store))
+            alternateKeys["uq_inventory_receipt_journal_bot_id"]
+                .Properties.Select(property => property.GetColumnName(store))
+        );
+        Assert.Equal(
+            ["user_id", "id"],
+            alternateKeys["uq_inventory_receipt_journal_owner"]
+                .Properties.Select(property => property.GetColumnName(store))
         );
 
         var indexes = journal
             .GetIndexes()
             .ToDictionary(index => index.GetDatabaseName()!, index => index);
-        Assert.Equal(4, indexes.Count);
-        AssertUniqueIndex(indexes["uq_inventory_receipt_journal_owner"], store, ["user_id", "id"]);
+        Assert.Equal(3, indexes.Count);
         AssertUniqueIndex(
             indexes["uq_inventory_receipt_journal_bot_chat_message"],
             store,

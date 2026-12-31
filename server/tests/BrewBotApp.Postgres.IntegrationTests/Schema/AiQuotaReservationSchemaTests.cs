@@ -50,8 +50,7 @@ public sealed class AiQuotaReservationSchemaTests
         // Existing fourth-migration rows preserved untouched
         await using (var verify = new BrewBotDbContext(runtimeOptions))
         {
-            var outbox = await verify
-                .Set<TelegramReplyOutboxRow>()
+            var outbox = await QueryHistoricalOutbox(verify)
                 .AsNoTracking()
                 .SingleAsync(row => row.Id == seed.OutboxId);
             Assert.Equal("Preserved reply", outbox.PlainText);
@@ -382,8 +381,7 @@ public sealed class AiQuotaReservationSchemaTests
 
         await using (var verify = new BrewBotDbContext(runtimeOptions))
         {
-            var outbox = await verify
-                .Set<TelegramReplyOutboxRow>()
+            var outbox = await QueryHistoricalOutbox(verify)
                 .AsNoTracking()
                 .SingleAsync(row => row.Id == seed.OutboxId);
             Assert.Equal("Preserved reply", outbox.PlainText);
@@ -538,6 +536,31 @@ public sealed class AiQuotaReservationSchemaTests
                 npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", "public")
             )
             .Options;
+
+    private static IQueryable<TelegramReplyOutboxRow> QueryHistoricalOutbox(
+        BrewBotDbContext context
+    ) =>
+        context
+            .Set<TelegramReplyOutboxRow>()
+            .FromSqlRaw(
+                """
+                SELECT
+                    id,
+                    user_id,
+                    message_id,
+                    plain_text,
+                    status,
+                    attempts,
+                    lease_token,
+                    lease_until,
+                    sent_telegram_message_id,
+                    created_at,
+                    updated_at,
+                    concurrency_version,
+                    NULL::uuid AS receipt_journal_id
+                FROM brew.telegram_reply_outbox
+                """
+            );
 
     private static string RequireRunId()
     {

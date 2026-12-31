@@ -443,6 +443,95 @@ internal sealed class TelegramReplyDeliveryStore : ITelegramReplyDeliveryStore
                 return false;
             }
 
+            if (outboxRow.ReceiptJournalId.HasValue)
+            {
+                var linkedJournalId = outboxRow.ReceiptJournalId.Value;
+                if (linkedJournalId == Guid.Empty)
+                {
+                    await transaction.RollbackCleanAsync(cancellationToken);
+                    return false;
+                }
+
+                var journalRows = await this
+                    .dbContext.Database.SqlQuery<TelegramReceiptJournalLinkRow>(
+                        $"""
+                        SELECT
+                            j.id AS "Id",
+                            j.user_id AS "UserId",
+                            j.bot_key AS "BotKey",
+                            j.chat_key AS "ChatKey",
+                            j.thread_key AS "ThreadKey",
+                            j.primary_update_id AS "PrimaryUpdateId",
+                            j.telegram_message_id AS "TelegramMessageId",
+                            j.correlation_id AS "CorrelationId",
+                            j.execution_state AS "ExecutionState",
+                            j.delivery_state AS "DeliveryState",
+                            j.lease_until AS "LeaseUntil",
+                            j.receipt_result_json::text AS "ReceiptResultJson",
+                            j.command_error_json::text AS "CommandErrorJson",
+                            j.delivery_failure_code AS "DeliveryFailureCode",
+                            j.created_at AS "CreatedAt",
+                            j.updated_at AS "UpdatedAt",
+                            j.concurrency_version AS "ConcurrencyVersion"
+                        FROM brew.inventory_receipt_journal AS j
+                        WHERE j.id = {linkedJournalId}
+                          AND j.user_id = {verifiedSource.OwnerUserId}
+                        LIMIT 2
+                        FOR UPDATE
+                        """
+                    )
+                    .ToListAsync(cancellationToken);
+                if (
+                    journalRows.Count != 1
+                    || !TelegramReplySourceValidation.IsMatchingLinkedReceiptForAck(
+                        botKey,
+                        verifiedSource.OwnerUserId,
+                        verifiedSource.InboxId,
+                        verifiedSource.ChatId,
+                        verifiedSource.SourceUpdateId,
+                        verifiedSource.SourceTelegramMessageId,
+                        linkedJournalId,
+                        journalRows[0]
+                    )
+                )
+                {
+                    await transaction.RollbackCleanAsync(cancellationToken);
+                    return false;
+                }
+
+                var journalRow = journalRows[0];
+                var journalUpdatedAt = TelegramInboxLockedRow.TruncateToPostgresMicroseconds(
+                    updatedState.UpdatedAt < journalRow.UpdatedAt
+                        ? journalRow.UpdatedAt
+                        : updatedState.UpdatedAt
+                );
+                var journalNextVersion = checked(journalRow.ConcurrencyVersion + 1L);
+
+                cancellationToken.ThrowIfCancellationRequested();
+
+                var journalAffected = await this.dbContext.Database.ExecuteSqlInterpolatedAsync(
+                    $"""
+                    UPDATE brew.inventory_receipt_journal
+                    SET delivery_state = {TelegramReplySourceValidation.ReceiptDeliveredDeliveryState},
+                        lease_until = NULL,
+                        delivery_failure_code = NULL,
+                        updated_at = {journalUpdatedAt},
+                        concurrency_version = {journalNextVersion}
+                    WHERE id = {linkedJournalId}
+                      AND user_id = {verifiedSource.OwnerUserId}
+                      AND execution_state = {TelegramReplySourceValidation.ReceiptSucceededState}
+                      AND delivery_state = {TelegramReplySourceValidation.ReceiptPendingDeliveryState}
+                      AND concurrency_version = {journalRow.ConcurrencyVersion}
+                    """,
+                    cancellationToken
+                );
+                if (journalAffected != 1)
+                {
+                    await transaction.RollbackCleanAsync(cancellationToken);
+                    return false;
+                }
+            }
+
             TelegramReplyDeliveryStore.ApplyOutboxTransition(outboxRow, updatedState);
             assistantMessage = new ConversationMessageRow
             {
@@ -641,7 +730,9 @@ internal sealed class TelegramReplyDeliveryStore : ITelegramReplyDeliveryStore
             inbox.OwnerUserId,
             inbox.SenderUserId,
             inbox.ChatId,
-            conversationId.Value
+            conversationId.Value,
+            inbox.UpdateId,
+            inbox.TelegramMessageId
         );
     }
 
@@ -818,6 +909,7 @@ internal sealed class TelegramReplyDeliveryStore : ITelegramReplyDeliveryStore
                 SELECT
                     id AS "InboxId",
                     bot_key AS "BotKey",
+                    update_id AS "UpdateId",
                     telegram_user_id AS "TelegramUserId",
                     verified_user_id AS "VerifiedUserId",
                     chat_id AS "ChatId",
@@ -857,6 +949,7 @@ internal sealed class TelegramReplyDeliveryStore : ITelegramReplyDeliveryStore
             row.VerifiedUserId!.Value,
             row.TelegramUserId!.Value,
             row.ChatId!.Value,
+            row.UpdateId,
             decodedTelegramMessageId,
             decodedText
         );
@@ -1006,7 +1099,8 @@ internal sealed class TelegramReplyDeliveryStore : ITelegramReplyDeliveryStore
                     sent_telegram_message_id,
                     created_at,
                     updated_at,
-                    concurrency_version
+                    concurrency_version,
+                    receipt_journal_id
                 FROM brew.telegram_reply_outbox
                 WHERE message_id = {messageId}
                   AND user_id = {ownerUserId}
@@ -1041,7 +1135,8 @@ internal sealed class TelegramReplyDeliveryStore : ITelegramReplyDeliveryStore
                     sent_telegram_message_id,
                     created_at,
                     updated_at,
-                    concurrency_version
+                    concurrency_version,
+                    receipt_journal_id
                 FROM brew.telegram_reply_outbox
                 WHERE message_id = {messageId}
                   AND user_id = {ownerUserId}
@@ -1276,6 +1371,7 @@ internal sealed class TelegramReplyDeliveryStore : ITelegramReplyDeliveryStore
         Guid OwnerUserId,
         long SenderUserId,
         long ChatId,
+        long UpdateId,
         long TelegramMessageId,
         string Text
     );
@@ -1285,7 +1381,9 @@ internal sealed class TelegramReplyDeliveryStore : ITelegramReplyDeliveryStore
         Guid OwnerUserId,
         long SenderUserId,
         long ChatId,
-        Guid ConversationId
+        Guid ConversationId,
+        long SourceUpdateId,
+        long SourceTelegramMessageId
     );
 
     private sealed record RevalidatedDeliveryContext(

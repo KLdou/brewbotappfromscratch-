@@ -29,18 +29,69 @@ internal sealed class TelegramSlashReplyStagingStore : ITelegramSlashReplyStagin
             identityResolver ?? throw new ArgumentNullException(nameof(identityResolver));
     }
 
-    public async Task<bool> TryStageAsync(
+    public Task<bool> TryStageAsync(
         string botKey,
         TelegramInboxBindReceipt bindReceipt,
         TelegramConversationAppendReceipt appendReceipt,
         string plainText,
+        CancellationToken cancellationToken = default
+    ) =>
+        this.TryStageCoreAsync(
+            botKey,
+            bindReceipt,
+            appendReceipt,
+            plainText,
+            receiptEntryId: null,
+            cancellationToken
+        );
+
+    internal Task<bool> TryStageReceiptAsync(
+        string botKey,
+        TelegramInboxBindReceipt bindReceipt,
+        TelegramConversationAppendReceipt appendReceipt,
+        string plainText,
+        Guid receiptEntryId,
         CancellationToken cancellationToken = default
     )
     {
         TelegramInboxLockedRow.ValidateBotKey(botKey, nameof(botKey));
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (!TelegramReplySourceValidation.IsValidStageInput(bindReceipt, appendReceipt, plainText))
+        if (receiptEntryId == Guid.Empty)
+        {
+            return Task.FromResult(false);
+        }
+
+        return this.TryStageCoreAsync(
+            botKey,
+            bindReceipt,
+            appendReceipt,
+            plainText,
+            receiptEntryId,
+            cancellationToken
+        );
+    }
+
+    private async Task<bool> TryStageCoreAsync(
+        string botKey,
+        TelegramInboxBindReceipt bindReceipt,
+        TelegramConversationAppendReceipt appendReceipt,
+        string plainText,
+        Guid? receiptEntryId,
+        CancellationToken cancellationToken
+    )
+    {
+        TelegramInboxLockedRow.ValidateBotKey(botKey, nameof(botKey));
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (
+            (receiptEntryId.HasValue && receiptEntryId.Value == Guid.Empty)
+            || !TelegramReplySourceValidation.IsValidStageInput(
+                bindReceipt,
+                appendReceipt,
+                plainText
+            )
+        )
         {
             return false;
         }
@@ -112,6 +163,139 @@ internal sealed class TelegramSlashReplyStagingStore : ITelegramSlashReplyStagin
             return false;
         }
 
+        Guid? stagedReceiptJournalId = null;
+        if (receiptEntryId.HasValue)
+        {
+            var journalRows = await this
+                .dbContext.Database.SqlQuery<TelegramReceiptJournalLinkRow>(
+                    $"""
+                    SELECT
+                        j.id AS "Id",
+                        j.user_id AS "UserId",
+                        j.bot_key AS "BotKey",
+                        j.chat_key AS "ChatKey",
+                        j.thread_key AS "ThreadKey",
+                        j.primary_update_id AS "PrimaryUpdateId",
+                        j.telegram_message_id AS "TelegramMessageId",
+                        j.correlation_id AS "CorrelationId",
+                        j.execution_state AS "ExecutionState",
+                        j.delivery_state AS "DeliveryState",
+                        j.lease_until AS "LeaseUntil",
+                        j.receipt_result_json::text AS "ReceiptResultJson",
+                        j.command_error_json::text AS "CommandErrorJson",
+                        j.delivery_failure_code AS "DeliveryFailureCode",
+                        j.created_at AS "CreatedAt",
+                        j.updated_at AS "UpdatedAt",
+                        j.concurrency_version AS "ConcurrencyVersion"
+                    FROM brew.inventory_receipt_journal AS j
+                    WHERE j.id = {receiptEntryId.Value}
+                      AND j.user_id = {verified.VerifiedOwnerUserId}
+                    LIMIT 2
+                    FOR UPDATE
+                    """
+                )
+                .ToListAsync(cancellationToken);
+            if (
+                journalRows.Count != 1
+                || !TelegramReplySourceValidation.IsMatchingLinkedReceiptForStage(
+                    botKey,
+                    verified,
+                    receiptEntryId.Value,
+                    journalRows[0]
+                )
+            )
+            {
+                await transaction.RollbackCleanAsync(cancellationToken);
+                return false;
+            }
+
+            var existingLinkedOutbox = await this
+                .dbContext.Database.SqlQuery<Guid>(
+                    $"""
+                    SELECT id AS "Value"
+                    FROM brew.telegram_reply_outbox
+                    WHERE receipt_journal_id = {receiptEntryId.Value}
+                    LIMIT 1
+                    """
+                )
+                .ToListAsync(cancellationToken);
+            if (existingLinkedOutbox.Count != 0)
+            {
+                await transaction.RollbackCleanAsync(cancellationToken);
+                return false;
+            }
+
+            stagedReceiptJournalId = receiptEntryId.Value;
+        }
+        else
+        {
+            var chatKey = verified.BoundMessage.Message.PrivateChatId.ToString(
+                CultureInfo.InvariantCulture
+            );
+            var updateId = verified.BoundMessage.UpdateId;
+            var telegramMessageId = verified.BoundMessage.TelegramMessageId;
+            var matchingJournals = await this
+                .dbContext.Database.SqlQuery<TelegramReceiptJournalLinkRow>(
+                    $"""
+                    SELECT
+                        j.id AS "Id",
+                        j.user_id AS "UserId",
+                        j.bot_key AS "BotKey",
+                        j.chat_key AS "ChatKey",
+                        j.thread_key AS "ThreadKey",
+                        j.primary_update_id AS "PrimaryUpdateId",
+                        j.telegram_message_id AS "TelegramMessageId",
+                        j.correlation_id AS "CorrelationId",
+                        j.execution_state AS "ExecutionState",
+                        j.delivery_state AS "DeliveryState",
+                        j.lease_until AS "LeaseUntil",
+                        j.receipt_result_json::text AS "ReceiptResultJson",
+                        j.command_error_json::text AS "CommandErrorJson",
+                        j.delivery_failure_code AS "DeliveryFailureCode",
+                        j.created_at AS "CreatedAt",
+                        j.updated_at AS "UpdatedAt",
+                        j.concurrency_version AS "ConcurrencyVersion"
+                    FROM brew.inventory_receipt_journal AS j
+                    WHERE (
+                        j.bot_key = {botKey}
+                        AND j.chat_key = {chatKey}
+                        AND j.telegram_message_id = {telegramMessageId}
+                    )
+                       OR (
+                           j.bot_key = {botKey}
+                           AND j.primary_update_id = {updateId}
+                       )
+                       OR EXISTS (
+                           SELECT 1
+                           FROM brew.inventory_receipt_journal_update AS u
+                           WHERE u.bot_key = {botKey}
+                             AND u.update_id = {updateId}
+                             AND u.bot_key = j.bot_key
+                             AND u.journal_id = j.id
+                       )
+                    ORDER BY j.id
+                    LIMIT 2
+                    FOR SHARE OF j
+                    """
+                )
+                .ToListAsync(cancellationToken);
+            if (
+                matchingJournals.Count != 0
+                && (
+                    matchingJournals.Count != 1
+                    || !TelegramReplySourceValidation.IsMatchingFailedReceiptForUnlinkedReply(
+                        botKey,
+                        verified,
+                        matchingJournals[0]
+                    )
+                )
+            )
+            {
+                await transaction.RollbackCleanAsync(cancellationToken);
+                return false;
+            }
+        }
+
         var stillValid = await TelegramInboxBoundVerification.TryReverifyIdentityAndFenceAsync(
             lockedRow.Row,
             bindReceipt,
@@ -167,6 +351,7 @@ internal sealed class TelegramSlashReplyStagingStore : ITelegramSlashReplyStagin
             CreatedAt = pendingState.CreatedAt,
             UpdatedAt = pendingState.UpdatedAt,
             ConcurrencyVersion = pendingState.Version,
+            ReceiptJournalId = stagedReceiptJournalId,
         };
 
         try

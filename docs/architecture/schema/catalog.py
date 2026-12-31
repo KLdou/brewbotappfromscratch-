@@ -7,7 +7,7 @@ import re
 
 
 TABLES: dict[str, dict] = {}
-MIGRATION_ID = "20261231085617_InventoryReceiptJournal"
+MIGRATION_ID = "20261231103857_TelegramReceiptOutboxLink"
 PERSISTENCE_STATUS = "Реализована схема хранения"
 MODULES = {
     "01-identity": "Identity, доступ и операции",
@@ -505,6 +505,7 @@ table(m, "telegram_reply_outbox", "Durable outbox для одного прива
       rules=["Одна запись на исходное User-сообщение; маршрут и identity берутся только из conversation_message/conversation/verified inbox, без дублирования в outbox.",
       "DB CHECK гарантирует непустой plain_text <= 4096 символов и согласованность status/attempts/lease_token/lease_until/sent_telegram_message_id без UNKNOWN-ловушек; роль источника, UTF-16, неизменяемость терминальных исходов и fence проверяют store-команды."])
 unique("telegram_reply_outbox", "message", "message_id")
+TABLES["telegram_reply_outbox"]["columns"].append(uid("receipt_journal_id", True, note="Необязательная ссылка на запись brew.inventory_receipt_journal того же владельца"))
 check("telegram_reply_outbox", "timestamps", "updated_at >= created_at")
 check("telegram_reply_outbox", "attempts_by_status", "status = 'Pending' OR attempts >= 1")
 check("telegram_reply_outbox", "lease_state", "(status = 'Claimed' AND lease_token IS NOT NULL AND lease_token <> '00000000-0000-0000-0000-000000000000'::uuid AND lease_until IS NOT NULL AND lease_until > updated_at) OR (status <> 'Claimed' AND lease_token IS NULL AND lease_until IS NULL)")
@@ -732,7 +733,7 @@ simple = {
     "notification": {"brew_plan_id": "brew_plan", "brew_session_id": "brew_session"},
     "notification_delivery": {"identity_id": "user_identity"},
     "notification_delivery_item": {"delivery_id": "notification_delivery", "notification_id": "notification"},
-    "telegram_reply_outbox": {"message_id": "conversation_message"},
+    "telegram_reply_outbox": {"message_id": "conversation_message", "receipt_journal_id": "inventory_receipt_journal"},
     "store_offer": {"store_id": "store", "canonical_ingredient_id": "canonical_ingredient"},
     "store_offer_history": {"store_offer_id": "store_offer"},
     "store_delivery_rule": {"store_id": "store"},
@@ -874,6 +875,7 @@ index("notification", "due", "planned_at", "id", where="status = 'Pending'", pur
 index("notification_delivery", "work", "not_before", "id", where="status IN ('Pending', 'Retry', 'InFlight')", purpose="Outbox lease/retry worker")
 index("telegram_inbox", "work", "status", "lease_until", "created_at", "id", purpose="Повтор обработки после падения worker")
 index("telegram_reply_outbox", "work", "status", "lease_until", "created_at", "id", purpose="Планирование и повтор доставки приватных ответов Telegram")
+index("telegram_reply_outbox", "receipt_journal", "receipt_journal_id", where="receipt_journal_id IS NOT NULL", unique=True, purpose="Один durable outbox на одну запись журнала прихода склада")
 index("ai_quota_reservation", "usage_day", "user_id", "usage_day", "resource", purpose="Подсчёт дневного использования квоты по владельцу, дню и ресурсу")
 index("inventory_receipt_journal_update", "journal", "bot_key", "journal_id", purpose="FK lookup/join: inventory_receipt_journal")
 index("domain_operation", "pending", "user_id", "expires_at", "id", where="status = 'AwaitingConfirmation'", purpose="Ожидающие подтверждения и expiration")
@@ -897,5 +899,5 @@ for t in TABLES.values():
 
 def catalog():
     return {"schema": "brew", "status": PERSISTENCE_STATUS, "date": "2026-12-31", "migration": MIGRATION_ID,
-            "database_verified": True, "verification": "verification-receipt-journal-2026-12-31.md",
+            "database_verified": True, "verification": "verification-receipt-ack-2026-12-31.md",
             "modules": MODULES, "tables": list(TABLES.values())}
