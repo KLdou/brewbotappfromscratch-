@@ -5,10 +5,13 @@ using Microsoft.EntityFrameworkCore;
 namespace BrewBotApp.Infrastructure.Repositories;
 
 /// <summary>
-/// Scoped read-only EF/PostgreSQL candidate reader for bounded Telegram slash inbox and reply
-/// outbox recovery passes. Projects only internal identifiers and timestamps without locks or tracking.
+/// Scoped read-only EF/PostgreSQL candidate reader for bounded Telegram slash inbox, ordinary
+/// private text inbox, and reply outbox recovery passes. Projects only internal identifiers and
+/// timestamps without locks or tracking.
 /// </summary>
-internal sealed class TelegramDispatchCandidateReader : ITelegramDispatchCandidateReader
+internal sealed class TelegramDispatchCandidateReader
+    : ITelegramDispatchCandidateReader,
+        ITelegramOrdinaryTextCandidateReader
 {
     internal const string DotNetWhitespaceChars =
         "\u0009\u000A\u000B\u000C\u000D\u0020\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000";
@@ -24,12 +27,45 @@ internal sealed class TelegramDispatchCandidateReader : ITelegramDispatchCandida
         this.dbContext = dbContext ?? throw new ArgumentNullException(nameof(dbContext));
     }
 
-    public async Task<IReadOnlyList<TelegramDispatchCandidate>> ReadInboxCandidatesAsync(
+    public Task<IReadOnlyList<TelegramDispatchCandidate>> ReadInboxCandidatesAsync(
         string botKey,
         DateTimeOffset nowUtc,
         int limit,
         TelegramDispatchCursor? after,
         CancellationToken cancellationToken = default
+    ) =>
+        this.ReadInboxCandidatesCoreAsync(
+            botKey,
+            nowUtc,
+            limit,
+            after,
+            requireSlashPrefix: true,
+            cancellationToken
+        );
+
+    public Task<IReadOnlyList<TelegramDispatchCandidate>> ReadOrdinaryInboxCandidatesAsync(
+        string botKey,
+        DateTimeOffset nowUtc,
+        int limit,
+        TelegramDispatchCursor? after,
+        CancellationToken cancellationToken = default
+    ) =>
+        this.ReadInboxCandidatesCoreAsync(
+            botKey,
+            nowUtc,
+            limit,
+            after,
+            requireSlashPrefix: false,
+            cancellationToken
+        );
+
+    private async Task<IReadOnlyList<TelegramDispatchCandidate>> ReadInboxCandidatesCoreAsync(
+        string botKey,
+        DateTimeOffset nowUtc,
+        int limit,
+        TelegramDispatchCursor? after,
+        bool requireSlashPrefix,
+        CancellationToken cancellationToken
     )
     {
         var cutoffUtc = this.ValidateReadArguments(botKey, nowUtc, limit, after, cancellationToken);
@@ -62,7 +98,8 @@ internal sealed class TelegramDispatchCandidateReader : ITelegramDispatchCandida
                       AND i.raw_update IS NOT NULL
                       AND jsonb_typeof(i.raw_update) = 'object'
                       AND jsonb_typeof(i.raw_update -> 'text') = 'string'
-                      AND starts_with(ltrim(i.raw_update ->> 'text', {TelegramDispatchCandidateReader.DotNetWhitespaceChars}), '/')
+                      AND ltrim(i.raw_update ->> 'text', {TelegramDispatchCandidateReader.DotNetWhitespaceChars}) <> ''
+                      AND starts_with(ltrim(i.raw_update ->> 'text', {TelegramDispatchCandidateReader.DotNetWhitespaceChars}), '/') = {requireSlashPrefix}
                     ORDER BY i.created_at ASC, i.id ASC
                     LIMIT {limit}
                     """
@@ -95,7 +132,8 @@ internal sealed class TelegramDispatchCandidateReader : ITelegramDispatchCandida
                       AND i.raw_update IS NOT NULL
                       AND jsonb_typeof(i.raw_update) = 'object'
                       AND jsonb_typeof(i.raw_update -> 'text') = 'string'
-                      AND starts_with(ltrim(i.raw_update ->> 'text', {TelegramDispatchCandidateReader.DotNetWhitespaceChars}), '/')
+                      AND ltrim(i.raw_update ->> 'text', {TelegramDispatchCandidateReader.DotNetWhitespaceChars}) <> ''
+                      AND starts_with(ltrim(i.raw_update ->> 'text', {TelegramDispatchCandidateReader.DotNetWhitespaceChars}), '/') = {requireSlashPrefix}
                       AND (i.created_at, i.id) > ({after.CreatedAtUtc}, {after.QueueId})
                     ORDER BY i.created_at ASC, i.id ASC
                     LIMIT {limit}

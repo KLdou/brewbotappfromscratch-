@@ -57,10 +57,30 @@ public sealed class TelegramRuntimeTests
 
         var publicExtensionMethods = typeof(TelegramRuntimeServiceCollectionExtensions)
             .GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
-            .Select(m => m.Name)
-            .OrderBy(n => n, StringComparer.Ordinal)
+            .OrderBy(m => m.GetParameters().Length)
             .ToArray();
-        Assert.Equal(["AddTelegramRuntime"], publicExtensionMethods);
+        Assert.Equal(2, publicExtensionMethods.Length);
+        Assert.All(
+            publicExtensionMethods,
+            method =>
+            {
+                Assert.Equal("AddTelegramRuntime", method.Name);
+                Assert.Equal(typeof(IServiceCollection), method.ReturnType);
+            }
+        );
+        Assert.Equal(
+            [typeof(IServiceCollection), typeof(string), typeof(string)],
+            publicExtensionMethods[0].GetParameters().Select(p => p.ParameterType).ToArray()
+        );
+        Assert.Equal(
+            [
+                typeof(IServiceCollection),
+                typeof(string),
+                typeof(string),
+                typeof(TelegramOrdinaryTextSettings),
+            ],
+            publicExtensionMethods[1].GetParameters().Select(p => p.ParameterType).ToArray()
+        );
 
         var infrastructureAssembly = typeof(ITelegramRuntime).Assembly;
         var friendAssemblies = infrastructureAssembly

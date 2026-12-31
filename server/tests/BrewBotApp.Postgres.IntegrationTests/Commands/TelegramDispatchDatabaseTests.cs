@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using BrewBotApp.Application.Communication.Turns;
 using BrewBotApp.Infrastructure;
 using BrewBotApp.Infrastructure.Persistence;
 using BrewBotApp.Infrastructure.Persistence.Models.Communication;
@@ -467,6 +468,332 @@ public sealed class TelegramDispatchDatabaseTests(OwnedPersistenceFixture fixtur
         Assert.Equal(2, outbox.Attempts);
     }
 
+    [Fact]
+    public async Task Ordinary_candidate_reader_filters_slash_blank_unicode_whitespace_bot_leases_terminal_states_and_paginates_tied_timestamps()
+    {
+        var clock = new AdjustableTimeProvider(baseTime);
+        var botA = TelegramInboxTestHarness.UniqueBotKey("disp-ord-a");
+        var botB = TelegramInboxTestHarness.UniqueBotKey("disp-ord-b");
+        var sender = await TelegramInboxTestHarness.SeedSenderAsync(
+            this.fixture,
+            TelegramInboxTestHarness.NextSenderId(),
+            baseTime
+        );
+
+        var tiedAt = baseTime.AddSeconds(-60);
+        var ordinary1 = await SeedInboxAsync(
+            botA,
+            sender.TelegramUserId,
+            "{\"message_id\":201,\"text\":\"hello world\"}",
+            "Received",
+            tiedAt
+        );
+        var ordinaryUnicode = await SeedInboxAsync(
+            botA,
+            sender.TelegramUserId,
+            "{\"message_id\":202,\"text\":\"\\u00A0\\u2003\\u0085hello /status\\u202F\"}",
+            "Received",
+            tiedAt
+        );
+        var expiredClaim = await SeedInboxAsync(
+            botA,
+            sender.TelegramUserId,
+            "{\"message_id\":203,\"text\":\"expired ordinary\"}",
+            "Claimed",
+            baseTime.AddSeconds(-50),
+            leaseOwner: Guid.NewGuid(),
+            leaseUntil: baseTime.AddSeconds(-1),
+            attempts: 1
+        );
+
+        // Slash rows (must be excluded from ordinary, included in slash).
+        var slash1 = await SeedInboxAsync(
+            botA,
+            sender.TelegramUserId,
+            "{\"message_id\":204,\"text\":\"/status\"}",
+            "Received",
+            tiedAt
+        );
+        var slashUnicode = await SeedInboxAsync(
+            botA,
+            sender.TelegramUserId,
+            "{\"message_id\":205,\"text\":\"\\u00A0\\u2003\\u0085/timers\"}",
+            "Received",
+            tiedAt
+        );
+
+        // Excluded rows: blank, all Unicode whitespace, non-string/null/missing text, live lease, terminal, other bot.
+        await SeedInboxAsync(
+            botA,
+            sender.TelegramUserId,
+            "{\"message_id\":206,\"text\":\"\"}",
+            "Received",
+            tiedAt
+        );
+        await SeedInboxAsync(
+            botA,
+            sender.TelegramUserId,
+            "{\"message_id\":207,\"text\":\"\\u0009\\u000A\\u00A0\\u2003\\u3000\"}",
+            "Received",
+            tiedAt
+        );
+        await SeedInboxAsync(
+            botA,
+            sender.TelegramUserId,
+            "{\"message_id\":208,\"text\":42}",
+            "Received",
+            tiedAt
+        );
+        await SeedInboxAsync(
+            botA,
+            sender.TelegramUserId,
+            "{\"message_id\":209,\"text\":null}",
+            "Received",
+            tiedAt
+        );
+        await SeedInboxAsync(
+            botA,
+            sender.TelegramUserId,
+            "{\"message_id\":210}",
+            "Received",
+            tiedAt
+        );
+        await SeedInboxAsync(
+            botA,
+            sender.TelegramUserId,
+            "{\"message_id\":211,\"text\":\"live lease\"}",
+            "Claimed",
+            tiedAt,
+            leaseOwner: Guid.NewGuid(),
+            leaseUntil: baseTime.AddMinutes(2),
+            attempts: 1
+        );
+        await SeedInboxAsync(
+            botA,
+            sender.TelegramUserId,
+            "{\"message_id\":212,\"text\":\"processed\"}",
+            "Processed",
+            tiedAt,
+            verifiedUserId: sender.UserId,
+            attempts: 1
+        );
+        await SeedInboxAsync(
+            botA,
+            sender.TelegramUserId,
+            "{\"message_id\":213,\"text\":\"failed\"}",
+            "Failed",
+            tiedAt
+        );
+        await SeedInboxAsync(
+            botB,
+            sender.TelegramUserId,
+            "{\"message_id\":214,\"text\":\"wrong bot\"}",
+            "Received",
+            tiedAt
+        );
+
+        await using var provider = BuildOrdinaryRuntimeProvider(
+            clock,
+            botToken: $"{TelegramInboxTestHarness.NextSenderId()}:synthetic_ord_filter-01",
+            webhookSecret: "Pg_Ord_Filter_Secret-01",
+            new DelegateSender(
+                (_, _) =>
+                    Task.FromResult(
+                        new TelegramPlainTextSendResult(TelegramPlainTextSendStatus.Sent, 1L)
+                    )
+            ),
+            new DelegateDiscoveryModel(_ => throw new InvalidOperationException("unused")),
+            new DelegateTurnModel((_, _) => throw new InvalidOperationException("unused"))
+        );
+
+        IReadOnlyList<TelegramDispatchCandidate> page1;
+        await using (var scope = provider.CreateAsyncScope())
+        {
+            var reader =
+                scope.ServiceProvider.GetRequiredService<ITelegramOrdinaryTextCandidateReader>();
+            page1 = await reader.ReadOrdinaryInboxCandidatesAsync(botA, baseTime, 2, null);
+        }
+
+        Assert.Equal(2, page1.Count);
+        var expectedTied = new[] { ordinary1, ordinaryUnicode }.OrderBy(id => id).ToArray();
+        Assert.Equal(expectedTied, page1.Select(c => c.WorkId).ToArray());
+        Assert.All(page1, c => Assert.Equal(c.QueueId, c.WorkId));
+
+        IReadOnlyList<TelegramDispatchCandidate> page2;
+        await using (var scope = provider.CreateAsyncScope())
+        {
+            var reader =
+                scope.ServiceProvider.GetRequiredService<ITelegramOrdinaryTextCandidateReader>();
+            var cursor = new TelegramDispatchCursor(page1[^1].CreatedAtUtc, page1[^1].QueueId);
+            page2 = await reader.ReadOrdinaryInboxCandidatesAsync(botA, baseTime, 2, cursor);
+        }
+
+        var single = Assert.Single(page2);
+        Assert.Equal(expiredClaim, single.WorkId);
+        Assert.Equal(expiredClaim, single.QueueId);
+
+        // Existing slash lane remains completely disjoint and unchanged.
+        IReadOnlyList<TelegramDispatchCandidate> slashRows;
+        await using (var scope = provider.CreateAsyncScope())
+        {
+            var slashReader =
+                scope.ServiceProvider.GetRequiredService<ITelegramDispatchCandidateReader>();
+            slashRows = await slashReader.ReadInboxCandidatesAsync(botA, baseTime, 10, null);
+        }
+
+        Assert.Equal(
+            new[] { slash1, slashUnicode }.OrderBy(id => id).ToArray(),
+            slashRows.Select(c => c.WorkId).ToArray()
+        );
+    }
+
+    [Fact]
+    public async Task Composed_ordinary_text_runtime_stages_metered_reply_delivers_single_assistant_and_does_not_duplicate_usage_on_webhook_replay()
+    {
+        var clock = new AdjustableTimeProvider(baseTime);
+        var botId = TelegramInboxTestHarness.NextSenderId();
+        var botToken = $"{botId}:synthetic_pg_ordinary_token-01";
+        var botKey = $"telegram:{botId}";
+        const string webhookSecret = "Pg_Ord_E2E_Secret-01_Az9";
+
+        var sender = await TelegramInboxTestHarness.SeedSenderAsync(
+            this.fixture,
+            TelegramInboxTestHarness.NextSenderId(),
+            baseTime
+        );
+
+        var discoveryCalls = 0;
+        var turnCalls = 0;
+        var sentRequests = new List<TelegramPlainTextSendRequest>();
+
+        await using var provider = BuildOrdinaryRuntimeProvider(
+            clock,
+            botToken,
+            webhookSecret,
+            new DelegateSender(
+                (req, _) =>
+                {
+                    sentRequests.Add(req);
+                    return Task.FromResult(
+                        new TelegramPlainTextSendResult(TelegramPlainTextSendStatus.Sent, 990_001L)
+                    );
+                }
+            ),
+            new DelegateDiscoveryModel(_ =>
+            {
+                discoveryCalls++;
+                return Task.FromResult(
+                    new InventoryDomainDiscoveryResult(
+                        SelectedDomain: "inventory",
+                        FinalText: null,
+                        Usage: new InventoryTokenUsage(30, 10, InventoryTokenUsageKind.Actual)
+                    )
+                );
+            }),
+            new DelegateTurnModel(
+                (_, _) =>
+                {
+                    turnCalls++;
+                    return Task.FromResult(
+                        new InventoryTurnModelStepResult(
+                            Proposal: null,
+                            FinalText: "На складе достаточно солода.",
+                            Usage: new InventoryTokenUsage(50, 15, InventoryTokenUsageKind.Actual)
+                        )
+                    );
+                }
+            )
+        );
+
+        var slashRuntime = provider.GetRequiredService<ITelegramRuntime>();
+        var ordinaryRuntime = provider.GetRequiredService<ITelegramOrdinaryTextRuntime>();
+
+        var originalJson = BuildPrivateUpdateJson(
+            TelegramInboxTestHarness.NextUpdateId(),
+            601L,
+            sender.TelegramUserId,
+            "Сколько солода осталось?"
+        );
+        var replayJson = BuildPrivateUpdateJson(
+            TelegramInboxTestHarness.NextUpdateId(),
+            601L,
+            sender.TelegramUserId,
+            "Сколько солода осталось?"
+        );
+
+        using (var s1 = new MemoryStream(originalJson.ToArray()))
+        {
+            Assert.Equal(
+                TelegramRuntimeReceiveOutcome.Stored,
+                await slashRuntime.ReceiveAsync(webhookSecret, s1)
+            );
+        }
+
+        using (var s2 = new MemoryStream(replayJson.ToArray()))
+        {
+            Assert.Equal(
+                TelegramRuntimeReceiveOutcome.Stored,
+                await slashRuntime.ReceiveAsync(webhookSecret, s2)
+            );
+        }
+
+        // Slash/reply runtime ignores ordinary private text before ordinary runtime runs.
+        clock.Set(clock.GetUtcNow().AddSeconds(1));
+        Assert.Equal(
+            TelegramRuntimeDispatchOutcome.Healthy,
+            await slashRuntime.DispatchOnceAsync()
+        );
+        Assert.Empty(sentRequests);
+        Assert.Equal(0, discoveryCalls);
+        Assert.Equal(0, turnCalls);
+
+        // Ordinary runtime processes original update (1 per call) then duplicate replay.
+        clock.Set(clock.GetUtcNow().AddSeconds(1));
+        Assert.Equal(
+            TelegramRuntimeDispatchOutcome.Healthy,
+            await ordinaryRuntime.DispatchOnceAsync()
+        );
+        Assert.Equal(
+            TelegramRuntimeDispatchOutcome.Healthy,
+            await ordinaryRuntime.DispatchOnceAsync()
+        );
+        Assert.Empty(sentRequests);
+        Assert.Equal(1, discoveryCalls);
+        Assert.Equal(1, turnCalls);
+
+        // Reply lane delivers the single staged reply via fake successful send.
+        clock.Set(clock.GetUtcNow().AddSeconds(1));
+        Assert.Equal(
+            TelegramRuntimeDispatchOutcome.Healthy,
+            await slashRuntime.DispatchOnceAsync()
+        );
+        var sent = Assert.Single(sentRequests);
+        Assert.Equal("На складе достаточно солода.", sent.PlainText);
+
+        var messages = await TelegramConversationPrivateTestSupport.LoadMessagesByBotAsync(
+            this.fixture,
+            botKey
+        );
+        Assert.Single(messages, m => m.Role == "User");
+        var assistant = Assert.Single(messages, m => m.Role == "Assistant");
+        Assert.Equal("На складе достаточно солода.", assistant.Text);
+
+        await using var db = this.fixture.CreateRuntimeContext();
+        var inboxRows = await db.Set<TelegramInboxRow>()
+            .AsNoTracking()
+            .Where(i => i.BotKey == botKey)
+            .ToListAsync();
+        Assert.Equal(2, inboxRows.Count);
+        Assert.All(inboxRows, r => Assert.Equal("Processed", r.Status));
+
+        var reservations = await db.Set<AiQuotaReservationRow>()
+            .AsNoTracking()
+            .Where(q => q.UserId == sender.UserId!.Value)
+            .ToListAsync();
+        Assert.Equal(2, reservations.Count);
+        Assert.Equal(105L, reservations.Sum(q => q.ChargedUnits ?? 0L));
+    }
+
     private static ReadOnlyMemory<byte> BuildPrivateUpdateJson(
         long updateId,
         long messageId,
@@ -557,6 +884,73 @@ public sealed class TelegramDispatchDatabaseTests(OwnedPersistenceFixture fixtur
         return services.BuildServiceProvider(
             new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true }
         );
+    }
+
+    private ServiceProvider BuildOrdinaryRuntimeProvider(
+        TimeProvider clock,
+        string botToken,
+        string webhookSecret,
+        ITelegramPlainTextSender sender,
+        IInventoryDomainDiscoveryModel discoveryModel,
+        IInventoryTextTurnModel turnModel
+    )
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(clock);
+        services.AddBrewBotApplication();
+        services.AddBrewBotPersistence(
+            "Host=unused.invalid;Database=unused_override;Username=unused"
+        );
+        var options = new DbContextOptionsBuilder<BrewBotDbContext>()
+            .UseNpgsql(this.fixture.Lease.RuntimeDataSource)
+            .Options;
+        services.RemoveAll<DbContextOptions<BrewBotDbContext>>();
+        services.RemoveAll<DbContextOptions>();
+        services.RemoveAll<BrewBotDbContext>();
+        services.AddScoped(sp => new BrewBotDbContext(
+            options,
+            sp.GetRequiredService<TimeProvider>()
+        ));
+        services.AddSingleton(discoveryModel);
+        services.AddSingleton(turnModel);
+        services.AddTelegramRuntime(
+            botToken,
+            webhookSecret,
+            new TelegramOrdinaryTextSettings(
+                maxModelSteps: 4,
+                maxToolCalls: 2,
+                turnTokenBudget: 1000,
+                dailyTokenLimit: 2500
+            )
+        );
+        services.Replace(ServiceDescriptor.Singleton(sender));
+        return services.BuildServiceProvider(
+            new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true }
+        );
+    }
+
+    private sealed class DelegateDiscoveryModel(
+        Func<InventoryDomainDiscoveryRequest, Task<InventoryDomainDiscoveryResult>> handler
+    ) : IInventoryDomainDiscoveryModel
+    {
+        public Task<InventoryDomainDiscoveryResult> SelectDomainAsync(
+            InventoryDomainDiscoveryRequest request,
+            CancellationToken cancellationToken = default
+        ) => handler(request);
+    }
+
+    private sealed class DelegateTurnModel(
+        Func<
+            InventoryTurnModelRequest,
+            CancellationToken,
+            Task<InventoryTurnModelStepResult>
+        > handler
+    ) : IInventoryTextTurnModel
+    {
+        public Task<InventoryTurnModelStepResult> StepAsync(
+            InventoryTurnModelRequest request,
+            CancellationToken cancellationToken = default
+        ) => handler(request, cancellationToken);
     }
 
     private sealed class AdjustableTimeProvider(DateTimeOffset initialUtcNow) : TimeProvider
