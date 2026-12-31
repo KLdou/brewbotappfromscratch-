@@ -10,6 +10,7 @@
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
     <ProjectReference Include="../../src/BrewBotApp.Infrastructure/BrewBotApp.Infrastructure.csproj" />
+    <ProjectReference Include="../../src/BrewBotApp.Api/BrewBotApp.Api.csproj" />
     <ProjectReference Include="../BrewBotApp.TestSupport/BrewBotApp.TestSupport.csproj" />
   </ItemGroup>
 </Project>

@@ -170,6 +170,12 @@
           "xunit.extensibility.core": "[2.9.3]"
         }
       },
+      "brewbotapp.api": {
+        "type": "Project",
+        "dependencies": {
+          "BrewBotApp.Infrastructure": "[1.0.0, )"
+        }
+      },
       "brewbotapp.application": {
         "type": "Project",
         "dependencies": {
