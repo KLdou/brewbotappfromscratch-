@@ -35,6 +35,7 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
     private readonly ICanonicalIngredientQueries canonicalIngredientQueries;
     private readonly IInventoryTextTurnModel model;
     private readonly IInventoryDomainDiscoveryModel? domainDiscoveryModel;
+    private readonly IInventoryTokenMeter? tokenMeter;
 
     public InventoryTextTurnHandler(
         IApplicationActorContext actorContext,
@@ -50,7 +51,9 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
             canonicalIngredientQueries,
             model,
             domainDiscoveryModel: null,
-            requireDiscoveryModel: false
+            requireDiscoveryModel: false,
+            tokenMeter: null,
+            requireTokenMeter: false
         ) { }
 
     public InventoryTextTurnHandler(
@@ -68,7 +71,30 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
             canonicalIngredientQueries,
             model,
             domainDiscoveryModel,
-            requireDiscoveryModel: true
+            requireDiscoveryModel: true,
+            tokenMeter: null,
+            requireTokenMeter: false
+        ) { }
+
+    public InventoryTextTurnHandler(
+        IApplicationActorContext actorContext,
+        IInventoryToolBinder toolBinder,
+        IInventoryToolAdapter toolAdapter,
+        ICanonicalIngredientQueries canonicalIngredientQueries,
+        IInventoryTextTurnModel model,
+        IInventoryDomainDiscoveryModel domainDiscoveryModel,
+        IInventoryTokenMeter tokenMeter
+    )
+        : this(
+            actorContext,
+            toolBinder,
+            toolAdapter,
+            canonicalIngredientQueries,
+            model,
+            domainDiscoveryModel,
+            requireDiscoveryModel: true,
+            tokenMeter,
+            requireTokenMeter: true
         ) { }
 
     private InventoryTextTurnHandler(
@@ -78,7 +104,9 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
         ICanonicalIngredientQueries canonicalIngredientQueries,
         IInventoryTextTurnModel model,
         IInventoryDomainDiscoveryModel? domainDiscoveryModel,
-        bool requireDiscoveryModel
+        bool requireDiscoveryModel,
+        IInventoryTokenMeter? tokenMeter,
+        bool requireTokenMeter
     )
     {
         this.actorContext = actorContext ?? throw new ArgumentNullException(nameof(actorContext));
@@ -90,6 +118,9 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
         this.model = model ?? throw new ArgumentNullException(nameof(model));
         this.domainDiscoveryModel = requireDiscoveryModel
             ? domainDiscoveryModel ?? throw new ArgumentNullException(nameof(domainDiscoveryModel))
+            : null;
+        this.tokenMeter = requireTokenMeter
+            ? tokenMeter ?? throw new ArgumentNullException(nameof(tokenMeter))
             : null;
     }
 
@@ -321,9 +352,7 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
             );
         }
 
-        long actualTokens = 0;
-        long estimatedTokens = 0;
-        long totalBudget = controls.TotalTokenBudget;
+        var tokenLedger = new TurnTokenLedger(controls.TotalTokenBudget);
         var modelStepsExecuted = 0;
         var toolCallsDispatched = 0;
         var seenCallIds = new HashSet<string>(StringComparer.Ordinal);
@@ -354,7 +383,7 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
                 QueryError: queryError,
                 CommandError: commandError,
                 BindingErrorCode: bindingErrorCode,
-                TokenUsage: new InventoryTurnTokenTotals(actualTokens, estimatedTokens),
+                TokenUsage: tokenLedger.ToTotals(),
                 ModelStepsExecuted: modelStepsExecuted,
                 ToolCallsDispatched: toolCallsDispatched,
                 ProposalTrace: proposalTrace.ToArray(),
@@ -387,11 +416,7 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var discoveryRemainingTokens = ComputeRemainingTokens(
-                totalBudget,
-                actualTokens,
-                estimatedTokens
-            );
+            var discoveryRemainingTokens = tokenLedger.RemainingTokens;
             if (discoveryRemainingTokens <= 0)
             {
                 return Finish(InventoryTurnOutcome.TokenBudgetExhausted);
@@ -403,51 +428,35 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
             }
 
             var offeredDomains = BuildOfferedDomains(availableTools);
-            var discoveryRequest = new InventoryDomainDiscoveryRequest(
-                CorrelationId: correlationId,
-                UserText: userText,
-                AvailableDomains: offeredDomains,
-                RemainingTokenBudget: (int)discoveryRemainingTokens,
-                Context: modelContext
+            var discoveryOutcome = await ExecuteModelStepAsync(
+                ownerUserId: this.actorContext.UserId,
+                correlationId: correlationId,
+                remainingTokens: discoveryRemainingTokens,
+                tokenLedger: tokenLedger,
+                onModelStepStarted: () => modelStepsExecuted++,
+                invokeModel: (grantedBudget, ct) =>
+                    this.domainDiscoveryModel.SelectDomainAsync(
+                        new InventoryDomainDiscoveryRequest(
+                            CorrelationId: correlationId,
+                            UserText: userText,
+                            AvailableDomains: offeredDomains,
+                            RemainingTokenBudget: grantedBudget,
+                            Context: modelContext
+                        ),
+                        ct
+                    ),
+                getUsage: static result => result.Usage,
+                onInvalidUsage: null,
+                cancellationToken: cancellationToken
             );
 
-            modelStepsExecuted++;
-            InventoryDomainDiscoveryResult? discoveryResult;
-            try
+            if (!discoveryOutcome.CanProceed)
             {
-                discoveryResult = await this.domainDiscoveryModel.SelectDomainAsync(
-                    discoveryRequest,
-                    cancellationToken
-                );
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception)
-            {
-                return Finish(InventoryTurnOutcome.ModelFailed);
+                return Finish(discoveryOutcome.FailureOutcome);
             }
 
-            cancellationToken.ThrowIfCancellationRequested();
-
-            if (discoveryResult is null)
-            {
-                return Finish(InventoryTurnOutcome.ModelFailed);
-            }
-
-            if (
-                !TryRecordStepUsage(
-                    discoveryResult.Usage,
-                    discoveryRemainingTokens,
-                    ref actualTokens,
-                    ref estimatedTokens,
-                    out var discoveryOverspent
-                )
-            )
-            {
-                return Finish(InventoryTurnOutcome.ModelFailed);
-            }
+            var discoveryResult = discoveryOutcome.Result!;
+            var discoveryOverspent = discoveryOutcome.Overspent;
 
             var hasSelectedDomain = discoveryResult.SelectedDomain is not null;
             var hasDiscoveryFinalText = !string.IsNullOrWhiteSpace(discoveryResult.FinalText);
@@ -515,11 +524,7 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var remainingTokens = ComputeRemainingTokens(
-                totalBudget,
-                actualTokens,
-                estimatedTokens
-            );
+            var remainingTokens = tokenLedger.RemainingTokens;
             if (remainingTokens <= 0)
             {
                 return Finish(InventoryTurnOutcome.TokenBudgetExhausted);
@@ -530,59 +535,49 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
                 return Finish(InventoryTurnOutcome.IterationLimitExceeded);
             }
 
-            var request = new InventoryTurnModelRequest(
-                CorrelationId: correlationId,
-                UserText: userText,
-                AvailableTools: availableTools,
-                RemainingTokenBudget: (int)remainingTokens,
-                ToolObservations: observations.ToArray(),
-                Context: modelContext
+            var stepOutcome = await ExecuteModelStepAsync(
+                ownerUserId: this.actorContext.UserId,
+                correlationId: correlationId,
+                remainingTokens: remainingTokens,
+                tokenLedger: tokenLedger,
+                onModelStepStarted: () => modelStepsExecuted++,
+                invokeModel: (grantedBudget, ct) =>
+                    this.model.StepAsync(
+                        new InventoryTurnModelRequest(
+                            CorrelationId: correlationId,
+                            UserText: userText,
+                            AvailableTools: availableTools,
+                            RemainingTokenBudget: grantedBudget,
+                            ToolObservations: observations.ToArray(),
+                            Context: modelContext
+                        ),
+                        ct
+                    ),
+                getUsage: static result => result.Usage,
+                onInvalidUsage: result =>
+                {
+                    if (result.Proposal is not null)
+                    {
+                        RecordProposal(
+                            MapTraceTool(result.Proposal.ToolName),
+                            InventoryToolProposalOutcome.RejectedInvalidUsage
+                        );
+                    }
+                },
+                cancellationToken: cancellationToken
             );
 
-            modelStepsExecuted++;
-            InventoryTurnModelStepResult? stepResult;
-            try
+            if (!stepOutcome.CanProceed)
             {
-                stepResult = await this.model.StepAsync(request, cancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception)
-            {
-                return Finish(InventoryTurnOutcome.ModelFailed);
+                return Finish(stepOutcome.FailureOutcome);
             }
 
-            cancellationToken.ThrowIfCancellationRequested();
-
-            if (stepResult is null)
-            {
-                return Finish(InventoryTurnOutcome.ModelFailed);
-            }
-
+            var stepResult = stepOutcome.Result!;
+            var overspent = stepOutcome.Overspent;
             var proposal = stepResult.Proposal;
             var traceTool = proposal is not null
                 ? MapTraceTool(proposal.ToolName)
                 : InventoryTurnTraceTool.Unknown;
-
-            if (
-                !TryRecordStepUsage(
-                    stepResult.Usage,
-                    remainingTokens,
-                    ref actualTokens,
-                    ref estimatedTokens,
-                    out var overspent
-                )
-            )
-            {
-                if (proposal is not null)
-                {
-                    RecordProposal(traceTool, InventoryToolProposalOutcome.RejectedInvalidUsage);
-                }
-
-                return Finish(InventoryTurnOutcome.ModelFailed);
-            }
 
             var hasProposal = proposal is not null;
             var hasFinalText = !string.IsNullOrWhiteSpace(stepResult.FinalText);
@@ -910,38 +905,207 @@ public sealed class InventoryTextTurnHandler : IInventoryTextTurnHandler
         }
     }
 
-    private static long ComputeRemainingTokens(
-        long totalBudget,
-        long actualTokens,
-        long estimatedTokens
-    ) => totalBudget - SaturatingAdd(actualTokens, estimatedTokens);
-
-    private static bool TryRecordStepUsage(
-        InventoryTokenUsage? usage,
+    private async Task<MeteredModelCallOutcome<TResult>> ExecuteModelStepAsync<TResult>(
+        Guid ownerUserId,
+        Guid correlationId,
         long remainingTokens,
-        ref long actualTokens,
-        ref long estimatedTokens,
-        out bool overspent
+        TurnTokenLedger tokenLedger,
+        Action onModelStepStarted,
+        Func<int, CancellationToken, Task<TResult>> invokeModel,
+        Func<TResult, InventoryTokenUsage?> getUsage,
+        Action<TResult>? onInvalidUsage,
+        CancellationToken cancellationToken
     )
+        where TResult : class
     {
-        if (!IsValidUsage(usage))
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var requestedTokens = (int)remainingTokens;
+        InventoryTokenAdmission? admission = null;
+        var grantedBudget = requestedTokens;
+
+        if (this.tokenMeter is not null)
         {
-            overspent = false;
-            return false;
+            try
+            {
+                admission = await this.tokenMeter.ReserveAsync(
+                    ownerUserId,
+                    correlationId,
+                    requestedTokens,
+                    cancellationToken
+                );
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                return MeteredModelCallOutcome<TResult>.Failed(InventoryTurnOutcome.ModelFailed);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (admission is null)
+            {
+                return MeteredModelCallOutcome<TResult>.Failed(InventoryTurnOutcome.ModelFailed);
+            }
+
+            if (admission.Status == InventoryTokenAdmissionStatus.DeniedExhausted)
+            {
+                var isValidExhaustion =
+                    !admission.IsGranted
+                    && admission.AttemptId == Guid.Empty
+                    && admission.GrantedTokens == 0
+                    && !admission.UsageDay.HasValue;
+                return MeteredModelCallOutcome<TResult>.Failed(
+                    isValidExhaustion
+                        ? InventoryTurnOutcome.TokenBudgetExhausted
+                        : InventoryTurnOutcome.ModelFailed
+                );
+            }
+
+            if (
+                admission.Status != InventoryTokenAdmissionStatus.Granted
+                || !admission.IsGranted
+                || admission.AttemptId == Guid.Empty
+                || !admission.UsageDay.HasValue
+                || admission.UsageDay.Value == default
+                || admission.GrantedTokens <= 0
+                || admission.GrantedTokens > requestedTokens
+            )
+            {
+                return MeteredModelCallOutcome<TResult>.Failed(InventoryTurnOutcome.ModelFailed);
+            }
+
+            grantedBudget = admission.GrantedTokens;
         }
 
-        var stepTokens = (long)usage!.InputTokens + usage.OutputTokens;
-        overspent = stepTokens > remainingTokens;
-        if (usage.Kind == InventoryTokenUsageKind.Actual)
+        onModelStepStarted();
+        TResult? modelResult;
+        try
         {
-            actualTokens = SaturatingAdd(actualTokens, stepTokens);
+            modelResult = await invokeModel(grantedBudget, cancellationToken);
         }
-        else
+        catch (OperationCanceledException)
         {
-            estimatedTokens = SaturatingAdd(estimatedTokens, stepTokens);
+            throw;
+        }
+        catch (Exception)
+        {
+            return MeteredModelCallOutcome<TResult>.Failed(InventoryTurnOutcome.ModelFailed);
         }
 
-        return true;
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (modelResult is null)
+        {
+            return MeteredModelCallOutcome<TResult>.Failed(InventoryTurnOutcome.ModelFailed);
+        }
+
+        if (
+            !tokenLedger.TryRecord(
+                getUsage(modelResult),
+                grantedBudget,
+                out var stepTokens,
+                out var overspent
+            )
+        )
+        {
+            onInvalidUsage?.Invoke(modelResult);
+            return MeteredModelCallOutcome<TResult>.Failed(InventoryTurnOutcome.ModelFailed);
+        }
+
+        if (this.tokenMeter is not null)
+        {
+            InventoryTokenSettlementStatus settlementStatus;
+            try
+            {
+                settlementStatus = await this.tokenMeter.SettleAsync(
+                    ownerUserId,
+                    admission!,
+                    stepTokens,
+                    cancellationToken
+                );
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                return MeteredModelCallOutcome<TResult>.Failed(InventoryTurnOutcome.ModelFailed);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (settlementStatus != InventoryTokenSettlementStatus.Settled)
+            {
+                return MeteredModelCallOutcome<TResult>.Failed(InventoryTurnOutcome.ModelFailed);
+            }
+        }
+
+        return MeteredModelCallOutcome<TResult>.Succeeded(modelResult, overspent);
+    }
+
+    private sealed class TurnTokenLedger
+    {
+        private readonly long totalBudget;
+        private long actualTokens;
+        private long estimatedTokens;
+
+        public TurnTokenLedger(long totalBudget)
+        {
+            this.totalBudget = totalBudget;
+        }
+
+        public long RemainingTokens =>
+            this.totalBudget - SaturatingAdd(this.actualTokens, this.estimatedTokens);
+
+        public InventoryTurnTokenTotals ToTotals() => new(this.actualTokens, this.estimatedTokens);
+
+        public bool TryRecord(
+            InventoryTokenUsage? usage,
+            long grantedBudget,
+            out long stepTokens,
+            out bool overspent
+        )
+        {
+            if (!IsValidUsage(usage))
+            {
+                stepTokens = 0;
+                overspent = false;
+                return false;
+            }
+
+            stepTokens = (long)usage!.InputTokens + usage.OutputTokens;
+            overspent = stepTokens > grantedBudget;
+            if (usage.Kind == InventoryTokenUsageKind.Actual)
+            {
+                this.actualTokens = SaturatingAdd(this.actualTokens, stepTokens);
+            }
+            else
+            {
+                this.estimatedTokens = SaturatingAdd(this.estimatedTokens, stepTokens);
+            }
+
+            return true;
+        }
+    }
+
+    private readonly record struct MeteredModelCallOutcome<TResult>(
+        bool CanProceed,
+        InventoryTurnOutcome FailureOutcome,
+        TResult? Result,
+        bool Overspent
+    )
+        where TResult : class
+    {
+        public static MeteredModelCallOutcome<TResult> Succeeded(TResult result, bool overspent) =>
+            new(true, default, result, overspent);
+
+        public static MeteredModelCallOutcome<TResult> Failed(InventoryTurnOutcome outcome) =>
+            new(false, outcome, null, false);
     }
 
     private static IReadOnlyList<InventoryDomainDescriptor> BuildOfferedDomains(
