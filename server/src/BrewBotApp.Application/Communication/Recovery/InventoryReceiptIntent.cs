@@ -1,5 +1,9 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using BrewBotApp.Application.Canonical.Models.Queries;
+using BrewBotApp.Application.Canonical.Models.Results;
+using BrewBotApp.Application.Canonical.Queries;
+using BrewBotApp.Application.Communication.Tools.Binding;
 using BrewBotApp.Application.Communication.Tools.Inventory;
 using BrewBotApp.Application.Communication.Turns;
 using BrewBotApp.Application.Inventory.Receipts;
@@ -7,8 +11,8 @@ using BrewBotApp.Application.Inventory.Receipts;
 namespace BrewBotApp.Application.Communication.Recovery;
 
 /// <summary>
-/// Checks whether a narrow, affirmative purchase utterance supplies evidence for this exact receipt.
-/// A match is not authorization; a nonmatch does not imply the user did not intend a purchase.
+/// Checks evidence for a narrow, affirmative purchase utterance. A match is not authorization;
+/// a nonmatch does not imply the user did not intend a purchase.
 /// </summary>
 public static partial class InventoryReceiptIntent
 {
@@ -36,25 +40,79 @@ public static partial class InventoryReceiptIntent
         ["л"] = "l",
     };
 
+    /// <summary>
+    /// Resolves only an exact, unique active catalog match for a name parsed from the utterance.
+    /// The returned evidence still needs to be matched against a proposal before any receipt.
+    /// </summary>
+    public static async Task<InventoryKnownIngredient?> ResolveAsync(
+        string? text,
+        ICanonicalIngredientQueries queries,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(queries);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (Parse(text) is not { } purchase)
+        {
+            return null;
+        }
+
+        var query = new CanonicalIngredientSearchQuery(purchase.Name, Limit: 2);
+        var result = await queries.SearchAsync(query, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (
+            result is not { IsSuccess: true, Value: { } page }
+            || page.Query != query
+            || page.MatchStatus != CanonicalIngredientMatchStatus.Unique
+            || page.TotalRows != 1
+            || page.HasMore
+            || page.Items is not { Count: 1 } items
+        )
+        {
+            return null;
+        }
+
+        if (
+            items[0] is not { IsActive: true, Ingredient: { } ingredient } candidate
+            || ingredient.CanonicalIngredientId is not { } id
+            || ingredient.IngredientKind is not { } kind
+            || id == Guid.Empty
+            || !InventoryToolDefinitions.AllowedIngredientKinds.Contains(kind)
+            || (purchase.Kind is not null && purchase.Kind != kind)
+            || !string.Equals(purchase.Name, candidate.Name, StringComparison.OrdinalIgnoreCase)
+        )
+        {
+            return null;
+        }
+
+        return new InventoryKnownIngredient(id, kind, candidate.Name);
+    }
+
     public static bool Matches(
         string? text,
         InventoryKnownIngredient? known,
         InventoryReceiptArguments? proposal
-    )
+    ) =>
+        known is not null
+        && proposal is not null
+        && known.CanonicalIngredientId != Guid.Empty
+        && proposal.CanonicalIngredientId == known.CanonicalIngredientId
+        && proposal.PurchasedOn is null
+        && string.Equals(proposal.OriginalName, known.Name, StringComparison.OrdinalIgnoreCase)
+        && (proposal.IngredientKind is null || MatchesKind(proposal.IngredientKind, known))
+        && Parse(text) is { } purchase
+        && string.Equals(purchase.Name, known.Name, StringComparison.OrdinalIgnoreCase)
+        && (purchase.Kind is null || MatchesKind(purchase.Kind, known))
+        && string.Equals(purchase.Unit, proposal.Unit, StringComparison.Ordinal)
+        && purchase.Amount == proposal.Amount;
+
+    private static Purchase? Parse(string? text)
     {
-        if (
-            text is not { Length: > 0 and <= maxTextLength }
-            || known is null
-            || known.Name is not { Length: > 0 and <= maxNameLength }
-            || proposal is null
-            || known.CanonicalIngredientId == Guid.Empty
-            || proposal.CanonicalIngredientId != known.CanonicalIngredientId
-            || proposal.PurchasedOn is not null
-            || !string.Equals(proposal.OriginalName, known.Name, StringComparison.OrdinalIgnoreCase)
-            || (proposal.IngredientKind is not null && !MatchesKind(proposal.IngredientKind, known))
-        )
+        if (text is not { Length: > 0 and <= maxTextLength })
         {
-            return false;
+            return null;
         }
 
         var match = PurchasePattern().Match(text);
@@ -65,38 +123,43 @@ public static partial class InventoryReceiptIntent
                 match.Groups["unit"].Value,
                 out var unit
             )
-            || !string.Equals(unit, proposal.Unit, StringComparison.Ordinal)
-            || !string.Equals(
-                match.Groups["name"].Value,
-                known.Name,
-                StringComparison.OrdinalIgnoreCase
-            )
         )
         {
-            return false;
+            return null;
         }
 
-        var kindNoun = match.Groups["kind"];
-        if (kindNoun.Success)
-        {
-            var kind = kindNoun.Value.Equals("солода", StringComparison.OrdinalIgnoreCase)
-                ? "Malt"
-                : "Hop";
-            if (!MatchesKind(kind, known))
-            {
-                return false;
-            }
-        }
-
-        return decimal.TryParse(
+        var name = match.Groups["name"].Value;
+        if (
+            name.Length > maxNameLength
+            || name.Split(' ').Any(IsCoordination)
+            || !decimal.TryParse(
                 match.Groups["amount"].Value.Replace(',', '.'),
                 NumberStyles.AllowDecimalPoint,
                 CultureInfo.InvariantCulture,
                 out var amount
             )
-            && amount == proposal.Amount
-            && InventoryReceiptQuantity.TryNormalize(amount, unit, out _, out _, out _);
+            || !InventoryReceiptQuantity.TryNormalize(amount, unit, out _, out _, out _)
+        )
+        {
+            return null;
+        }
+
+        var kindNoun = match.Groups["kind"];
+        string? kind = null;
+        if (kindNoun.Success)
+        {
+            kind = kindNoun.Value.Equals("солода", StringComparison.OrdinalIgnoreCase)
+                ? "Malt"
+                : "Hop";
+        }
+
+        return new Purchase(name, amount, unit, kind);
     }
+
+    // Standalone conjunctions can introduce another ingredient or command instead of a name.
+    private static bool IsCoordination(string token) =>
+        token.Equals("и", StringComparison.OrdinalIgnoreCase)
+        || token.Equals("или", StringComparison.OrdinalIgnoreCase);
 
     private static bool MatchesKind(string kind, InventoryKnownIngredient known) =>
         !string.IsNullOrWhiteSpace(kind)
@@ -110,4 +173,6 @@ public static partial class InventoryReceiptIntent
         RegexOptions.CultureInvariant
     )]
     private static partial Regex PurchasePattern();
+
+    private sealed record Purchase(string Name, decimal Amount, string Unit, string? Kind);
 }
