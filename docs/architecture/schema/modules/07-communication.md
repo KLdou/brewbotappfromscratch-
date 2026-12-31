@@ -1,6 +1,6 @@
 # Telegram, диалоги и уведомления
 
-Статус: **Реализована схема хранения**. Миграция: `20261231040645_AiQuotaReservation`. Сверка с PostgreSQL 18.6 пройдена; см. [свидетельство](../verification-actual-result-inputs-2026-12-15.md). Этап бизнес-функций остаётся отдельным.
+Статус: **Реализована схема хранения**. Миграция: `20261231085617_InventoryReceiptJournal`. Сверка с PostgreSQL 18.6 пройдена; см. [свидетельство](../verification-actual-result-inputs-2026-12-15.md). Этап бизнес-функций остаётся отдельным.
 
 Сгенерировано из [catalog.py](../catalog.py); редактируйте исходное описание, затем запускайте render.py.
 
@@ -27,6 +27,7 @@ erDiagram
     notification_delivery ||--o{ notification_delivery_item : delivery_id
     notification ||--o{ notification_delivery_item : notification_id
     conversation_message ||--o| telegram_reply_outbox : message_id
+    inventory_receipt_journal ||--o{ inventory_receipt_journal_update : journal_id
     telegram_inbox {
         uuid id PK
         uuid verified_user_id FK
@@ -79,6 +80,15 @@ erDiagram
     ai_quota_reservation {
         uuid id PK
         uuid user_id FK
+    }
+    inventory_receipt_journal {
+        uuid id PK
+        uuid user_id FK
+    }
+    inventory_receipt_journal_update {
+        text bot_key PK
+        bigint update_id PK
+        uuid journal_id FK
     }
 ```
 
@@ -559,3 +569,112 @@ CHECK (NULL допустим только у nullable-колонок; NOT NULL �
 
 - Одна строка на попытку (attempt id); без контента и внешних идентификаторов платформ.
 - Списание выполняется один раз на исходном usage_day даже после полуночи; неизвестный/упавший вызов остаётся учтённым по reserved_units.
+
+## inventory_receipt_journal
+
+Долговечный журнал выполнения и доставки прихода склада с fencing token.
+
+Этап: Первый выпуск. Владелец: user_id.
+
+| Колонка | PostgreSQL | NULL | DB default / generated | Единица | Назначение |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `uuid` | нет | — | — | UUID создаёт приложение; DB default отсутствует |
+| `user_id` | `uuid` | нет | — | — | Владелец; берётся из аутентифицированного контекста |
+| `bot_key` | `text` | нет | — | — | Непустой обрезанный ключ бота |
+| `chat_key` | `text` | нет | — | — | Непустой обрезанный ключ чата |
+| `thread_key` | `text` | да | — | — | Необязательный обрезанный ключ треда (access fence, не идентичность сообщения) |
+| `primary_update_id` | `bigint` | нет | — | — | Первичный положительный Telegram update_id |
+| `telegram_message_id` | `bigint` | нет | — | — | Положительный Telegram message_id |
+| `correlation_id` | `uuid` | нет | — | — | Непустой UUID корреляции |
+| `arguments_json` | `jsonb` | нет | — | — | Типизированный ограниченный снимок InventoryReceiptArguments (decimal как строка, без raw inbound/model) |
+| `idempotency_key` | `text` | нет | — | — | Глобально уникальный нормализованный серверный ключ (1..256 UTF-8 байт) |
+| `execution_state` | `varchar(40)` | нет | — | — | Состояние выполнения команды прихода |
+| `delivery_state` | `varchar(40)` | нет | — | — | Состояние доставки подтверждения |
+| `lease_until` | `timestamptz` | да | — | — | UTC срок аренды; только при Executing или Delivering |
+| `receipt_result_json` | `jsonb` | да | — | — | Типизированный снимок RecordInventoryReceiptResult; только при Succeeded |
+| `command_error_json` | `jsonb` | да | — | — | Типизированный снимок CommandError; только при Failed |
+| `delivery_failure_code` | `varchar(40)` | да | — | — | Безопасный код отказа доставки (delivery_failed/delivery_exception) |
+| `created_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | Время записи, не время физического события |
+| `updated_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | UTC; timestamptz |
+| `concurrency_version` | `bigint` | нет | `1` | — | Версия оптимистической конкуренции; не номер рецепта |
+
+PK `pk_inventory_receipt_journal`: `id`.
+
+Уникальные ограничения:
+
+- `uq_inventory_receipt_journal_owner`: `(user_id, id)`.
+- `uq_inventory_receipt_journal_bot_id`: `(bot_key, id)`.
+- `uq_inventory_receipt_journal_bot_chat_message`: `(bot_key, chat_key, telegram_message_id)`.
+- `uq_inventory_receipt_journal_idempotency_key`: `(idempotency_key)`.
+- `uq_inventory_receipt_journal_bot_primary_update`: `(bot_key, primary_update_id)`.
+
+Внешние ключи (все `ON UPDATE NO ACTION`, `MATCH SIMPLE`):
+
+- `fk_inventory_receipt_journal_user_id`: `(user_id)` → [app_user](01-identity.md#app_user) `(id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+
+CHECK (NULL допустим только у nullable-колонок; NOT NULL задан отдельно):
+
+- `ck_inventory_receipt_journal_value_bot_key`: `btrim(bot_key) <> '' AND bot_key = btrim(bot_key)`.
+- `ck_inventory_receipt_journal_value_chat_key`: `btrim(chat_key) <> '' AND chat_key = btrim(chat_key)`.
+- `ck_inventory_receipt_journal_value_thread_key`: `thread_key IS NULL OR (btrim(thread_key) <> '' AND thread_key = btrim(thread_key))`.
+- `ck_inventory_receipt_journal_value_primary_update_id`: `primary_update_id > 0`.
+- `ck_inventory_receipt_journal_value_telegram_message_id`: `telegram_message_id > 0`.
+- `ck_inventory_receipt_journal_value_correlation_id`: `correlation_id <> '00000000-0000-0000-0000-000000000000'::uuid`.
+- `ck_inventory_receipt_journal_value_arguments_json`: `(jsonb_typeof(arguments_json) = 'object' AND octet_length(arguments_json::text) <= 16384 AND arguments_json ?& ARRAY['originalName', 'amount', 'unit', 'canonicalIngredientId', 'ingredientKind', 'purchasedOn'] AND (arguments_json - ARRAY['originalName', 'amount', 'unit', 'canonicalIngredientId', 'ingredientKind', 'purchasedOn']) = '{}'::jsonb AND jsonb_typeof(arguments_json -> 'originalName') = 'string' AND btrim(arguments_json ->> 'originalName') <> '' AND jsonb_typeof(arguments_json -> 'amount') = 'string' AND (arguments_json ->> 'amount') ~ '^-?[0-9]+(\.[0-9]+)?$' AND jsonb_typeof(arguments_json -> 'unit') = 'string' AND btrim(arguments_json ->> 'unit') <> '' AND (jsonb_typeof(arguments_json -> 'canonicalIngredientId') = 'null' OR (jsonb_typeof(arguments_json -> 'canonicalIngredientId') = 'string' AND (arguments_json ->> 'canonicalIngredientId') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' AND lower(arguments_json ->> 'canonicalIngredientId') <> '00000000-0000-0000-0000-000000000000')) AND (jsonb_typeof(arguments_json -> 'ingredientKind') = 'null' OR (jsonb_typeof(arguments_json -> 'ingredientKind') = 'string' AND btrim(arguments_json ->> 'ingredientKind') <> '')) AND (jsonb_typeof(arguments_json -> 'purchasedOn') = 'null' OR (jsonb_typeof(arguments_json -> 'purchasedOn') = 'string' AND (arguments_json ->> 'purchasedOn') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) IS TRUE`.
+- `ck_inventory_receipt_journal_value_idempotency_key`: `btrim(idempotency_key) <> '' AND idempotency_key = btrim(idempotency_key) AND octet_length(idempotency_key) BETWEEN 1 AND 256`.
+- `ck_inventory_receipt_journal_value_execution_state`: `execution_state IN ('Prepared', 'Executing', 'CommitOutcomeUnknown', 'Succeeded', 'Failed')`.
+- `ck_inventory_receipt_journal_value_delivery_state`: `delivery_state IN ('NotReady', 'Pending', 'Delivering', 'Failed', 'Delivered')`.
+- `ck_inventory_receipt_journal_value_receipt_result_json`: `receipt_result_json IS NULL OR ((jsonb_typeof(receipt_result_json) = 'object' AND octet_length(receipt_result_json::text) <= 16384 AND receipt_result_json ?& ARRAY['operationId', 'inventoryItemId', 'inventoryTransactionId', 'receivedAmount', 'unit', 'committedAt', 'wasReplayed'] AND (receipt_result_json - ARRAY['operationId', 'inventoryItemId', 'inventoryTransactionId', 'receivedAmount', 'unit', 'committedAt', 'wasReplayed']) = '{}'::jsonb AND jsonb_typeof(receipt_result_json -> 'operationId') = 'string' AND (receipt_result_json ->> 'operationId') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' AND lower(receipt_result_json ->> 'operationId') <> '00000000-0000-0000-0000-000000000000' AND jsonb_typeof(receipt_result_json -> 'inventoryItemId') = 'string' AND (receipt_result_json ->> 'inventoryItemId') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' AND lower(receipt_result_json ->> 'inventoryItemId') <> '00000000-0000-0000-0000-000000000000' AND jsonb_typeof(receipt_result_json -> 'inventoryTransactionId') = 'string' AND (receipt_result_json ->> 'inventoryTransactionId') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' AND lower(receipt_result_json ->> 'inventoryTransactionId') <> '00000000-0000-0000-0000-000000000000' AND jsonb_typeof(receipt_result_json -> 'receivedAmount') = 'string' AND (receipt_result_json ->> 'receivedAmount') ~ '^-?[0-9]+(\.[0-9]+)?$' AND jsonb_typeof(receipt_result_json -> 'unit') = 'string' AND btrim(receipt_result_json ->> 'unit') <> '' AND jsonb_typeof(receipt_result_json -> 'committedAt') = 'string' AND (receipt_result_json ->> 'committedAt') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,7})?(Z|[+-][0-9]{2}:[0-9]{2})$' AND jsonb_typeof(receipt_result_json -> 'wasReplayed') = 'boolean') IS TRUE)`.
+- `ck_inventory_receipt_journal_value_command_error_json`: `command_error_json IS NULL OR ((jsonb_typeof(command_error_json) = 'object' AND octet_length(command_error_json::text) <= 4096 AND command_error_json ?& ARRAY['kind', 'field'] AND (command_error_json - ARRAY['kind', 'field']) = '{}'::jsonb AND jsonb_typeof(command_error_json -> 'kind') = 'string' AND (command_error_json ->> 'kind') IN ('AuthenticationRequired', 'PermissionDenied', 'InvalidRequest', 'InvalidData', 'NotFound', 'Conflict') AND (jsonb_typeof(command_error_json -> 'field') = 'null' OR (jsonb_typeof(command_error_json -> 'field') = 'string' AND btrim(command_error_json ->> 'field') <> ''))) IS TRUE)`.
+- `ck_inventory_receipt_journal_value_delivery_failure_code`: `delivery_failure_code IS NULL OR delivery_failure_code IN ('delivery_failed', 'delivery_exception')`.
+- `ck_inventory_receipt_journal_value_concurrency_version`: `concurrency_version >= 1`.
+- `ck_inventory_receipt_journal_value_id`: `id <> '00000000-0000-0000-0000-000000000000'::uuid`.
+- `ck_inventory_receipt_journal_value_user_id`: `user_id <> '00000000-0000-0000-0000-000000000000'::uuid`.
+- `ck_inventory_receipt_journal_timestamps`: `updated_at >= created_at`.
+- `ck_inventory_receipt_journal_state_matrix`: `((execution_state = 'Prepared' AND delivery_state = 'NotReady' AND lease_until IS NULL AND receipt_result_json IS NULL AND command_error_json IS NULL AND delivery_failure_code IS NULL) OR (execution_state = 'Executing' AND delivery_state = 'NotReady' AND lease_until IS NOT NULL AND lease_until > updated_at AND receipt_result_json IS NULL AND command_error_json IS NULL AND delivery_failure_code IS NULL) OR (execution_state = 'CommitOutcomeUnknown' AND delivery_state = 'NotReady' AND lease_until IS NULL AND receipt_result_json IS NULL AND command_error_json IS NULL AND delivery_failure_code IS NULL) OR (execution_state = 'Failed' AND delivery_state = 'NotReady' AND lease_until IS NULL AND receipt_result_json IS NULL AND command_error_json IS NOT NULL AND delivery_failure_code IS NULL) OR (execution_state = 'Succeeded' AND receipt_result_json IS NOT NULL AND command_error_json IS NULL AND ((delivery_state = 'Pending' AND lease_until IS NULL AND delivery_failure_code IS NULL) OR (delivery_state = 'Delivering' AND lease_until IS NOT NULL AND lease_until > updated_at AND delivery_failure_code IS NULL) OR (delivery_state = 'Failed' AND lease_until IS NULL AND delivery_failure_code IS NOT NULL) OR (delivery_state = 'Delivered' AND lease_until IS NULL AND delivery_failure_code IS NULL)))) IS TRUE`.
+
+Индексы сверх автоматически создаваемых PK/UNIQUE:
+
+Нет; нужные пути покрыты PK/UNIQUE.
+
+Правила сервиса/истории:
+
+- Неизменяемая идентичность и аргументы первого победителя; thread_key является access fence, а не частью уникальности сообщения.
+- DB CHECK защищает матрицу состояний, lease, payload JSONB и коды отказа с явным IS TRUE против PostgreSQL UNKNOWN; fencing token — монотонный concurrency_version.
+
+## inventory_receipt_journal_update
+
+Сопоставление каждого Telegram update_id (включая первичный) записи журнала того же бота.
+
+Этап: Первый выпуск. Владелец: глобальные/инфраструктурные данные.
+
+| Колонка | PostgreSQL | NULL | DB default / generated | Единица | Назначение |
+| --- | --- | --- | --- | --- | --- |
+| `bot_key` | `text` | нет | — | — | Непустой обрезанный ключ бота |
+| `update_id` | `bigint` | нет | — | — | Положительный Telegram update_id |
+| `journal_id` | `uuid` | нет | — | — | Непустой UUID записи журнала |
+| `created_at` | `timestamptz` | нет | `CURRENT_TIMESTAMP` | — | Время записи, не время физического события |
+
+PK `pk_inventory_receipt_journal_update`: `bot_key, update_id`.
+
+Уникальные ограничения:
+
+Нет дополнительных UNIQUE.
+
+Внешние ключи (все `ON UPDATE NO ACTION`, `MATCH SIMPLE`):
+
+- `fk_inventory_receipt_journal_update_journal`: `(bot_key, journal_id)` → [inventory_receipt_journal](07-communication.md#inventory_receipt_journal) `(bot_key, id)`; `ON DELETE RESTRICT`; `NOT DEFERRABLE`.
+
+CHECK (NULL допустим только у nullable-колонок; NOT NULL задан отдельно):
+
+- `ck_inventory_receipt_journal_update_value_bot_key`: `btrim(bot_key) <> '' AND bot_key = btrim(bot_key)`.
+- `ck_inventory_receipt_journal_update_value_update_id`: `update_id > 0`.
+- `ck_inventory_receipt_journal_update_value_journal_id`: `journal_id <> '00000000-0000-0000-0000-000000000000'::uuid`.
+
+Индексы сверх автоматически создаваемых PK/UNIQUE:
+
+- `ix_inventory_receipt_journal_update_journal`: btree `(bot_key, journal_id)`. FK lookup/join: inventory_receipt_journal.
+
+Правила сервиса/истории:
+
+- Композитный FK (bot_key, journal_id) гарантирует привязку алиаса только к записи того же бота.

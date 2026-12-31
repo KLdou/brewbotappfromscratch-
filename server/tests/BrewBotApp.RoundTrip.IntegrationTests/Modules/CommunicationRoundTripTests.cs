@@ -32,6 +32,10 @@ public sealed class CommunicationRoundTripTests
                     write.Set<NotificationDeliveryItemRow>().Add(graph.DeliveryItem);
                     write.Set<TelegramReplyOutboxRow>().Add(graph.ReplyOutbox);
                     write.Set<AiQuotaReservationRow>().Add(graph.AiQuotaReservation);
+                    write.Set<InventoryReceiptJournalRow>().Add(graph.InventoryReceiptJournal);
+                    write
+                        .Set<InventoryReceiptJournalUpdateRow>()
+                        .Add(graph.InventoryReceiptJournalUpdate);
                     return Task.FromResult<object?>(null);
                 }
             );
@@ -117,5 +121,25 @@ public sealed class CommunicationRoundTripTests
         Assert.Equal(120, quotaReservation.ReservedUnits);
         Assert.Equal(95L, quotaReservation.ChargedUnits);
         Assert.Equal(1L, quotaReservation.ConcurrencyVersion);
+        var journal = await read.Set<InventoryReceiptJournalRow>()
+            .AsNoTracking()
+            .Include(row => row.AppUser)
+            .Include(row => row.InventoryReceiptJournalUpdateItems)
+            .SingleAsync(row => row.Id == graph.InventoryReceiptJournal.Id);
+        Assert.Equal(graph.User.Id, journal.UserId);
+        Assert.Equal(graph.User.Id, journal.AppUser.Id);
+        Assert.Equal("test-bot", journal.BotKey);
+        Assert.Equal("chat-1234567890", journal.ChatKey);
+        Assert.Equal("thread-42", journal.ThreadKey);
+        Assert.Equal(8_000_010, journal.PrimaryUpdateId);
+        Assert.Equal(8_000_011, journal.TelegramMessageId);
+        Assert.Equal("Prepared", journal.ExecutionState);
+        Assert.Equal("NotReady", journal.DeliveryState);
+        Assert.Equal(1L, journal.ConcurrencyVersion);
+        Assert.Equal("2.500", journal.ArgumentsJson.RootElement.GetProperty("amount").GetString());
+        var journalUpdate = Assert.Single(journal.InventoryReceiptJournalUpdateItems);
+        Assert.Equal("test-bot", journalUpdate.BotKey);
+        Assert.Equal(8_000_010, journalUpdate.UpdateId);
+        Assert.Equal(journal.Id, journalUpdate.JournalId);
     }
 }

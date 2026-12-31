@@ -17,7 +17,9 @@ public sealed class CommunicationGraph
         NotificationDeliveryRow delivery,
         NotificationDeliveryItemRow deliveryItem,
         TelegramReplyOutboxRow replyOutbox,
-        AiQuotaReservationRow aiQuotaReservation
+        AiQuotaReservationRow aiQuotaReservation,
+        InventoryReceiptJournalRow inventoryReceiptJournal,
+        InventoryReceiptJournalUpdateRow inventoryReceiptJournalUpdate
     )
     {
         User = user;
@@ -31,6 +33,8 @@ public sealed class CommunicationGraph
         DeliveryItem = deliveryItem;
         ReplyOutbox = replyOutbox;
         AiQuotaReservation = aiQuotaReservation;
+        InventoryReceiptJournal = inventoryReceiptJournal;
+        InventoryReceiptJournalUpdate = inventoryReceiptJournalUpdate;
     }
 
     public AppUserRow User { get; }
@@ -44,6 +48,8 @@ public sealed class CommunicationGraph
     public NotificationDeliveryItemRow DeliveryItem { get; }
     public TelegramReplyOutboxRow ReplyOutbox { get; }
     public AiQuotaReservationRow AiQuotaReservation { get; }
+    public InventoryReceiptJournalRow InventoryReceiptJournal { get; }
+    public InventoryReceiptJournalUpdateRow InventoryReceiptJournalUpdate { get; }
 
     public static CommunicationGraph Create()
     {
@@ -195,6 +201,34 @@ public sealed class CommunicationGraph
             UpdatedAt = now,
             ConcurrencyVersion = 1,
         };
+        var journalId = Guid.NewGuid();
+        var inventoryReceiptJournal = new InventoryReceiptJournalRow
+        {
+            Id = journalId,
+            UserId = userId,
+            BotKey = "test-bot",
+            ChatKey = "chat-1234567890",
+            ThreadKey = "thread-42",
+            PrimaryUpdateId = 8_000_010,
+            TelegramMessageId = 8_000_011,
+            CorrelationId = Guid.NewGuid(),
+            ArgumentsJson = JsonDocument.Parse(
+                "{\"originalName\":\"Pilsner Malt\",\"amount\":\"2.500\",\"unit\":\"kg\",\"canonicalIngredientId\":null,\"ingredientKind\":\"Malt\",\"purchasedOn\":\"2026-12-31\"}"
+            ),
+            IdempotencyKey = $"roundtrip-receipt-{journalId:N}",
+            ExecutionState = "Prepared",
+            DeliveryState = "NotReady",
+            CreatedAt = now,
+            UpdatedAt = now,
+            ConcurrencyVersion = 1,
+        };
+        var inventoryReceiptJournalUpdate = new InventoryReceiptJournalUpdateRow
+        {
+            BotKey = "test-bot",
+            UpdateId = 8_000_010,
+            JournalId = journalId,
+            CreatedAt = now,
+        };
 
         return new CommunicationGraph(
             user,
@@ -207,7 +241,9 @@ public sealed class CommunicationGraph
             delivery,
             deliveryItem,
             replyOutbox,
-            aiQuotaReservation
+            aiQuotaReservation,
+            inventoryReceiptJournal,
+            inventoryReceiptJournalUpdate
         );
     }
 }

@@ -1,6 +1,6 @@
 {
-  "physicalForeignKeyCount": 242,
-  "runtimeRelationshipCount": 241,
+  "physicalForeignKeyCount": 244,
+  "runtimeRelationshipCount": 243,
   "physicalOnlyIndexes": [
     {
       "table": "canonical_ingredient",
@@ -8904,6 +8904,76 @@
       "inverse_cardinality": "many",
       "alias_of": "",
       "relationship_id": "rel_ai_quota_reservation_app_user_user_id"
+    },
+    {
+      "physical": {
+        "name": "fk_inventory_receipt_journal_user_id",
+        "columns": [
+          "user_id"
+        ],
+        "table": "app_user",
+        "target": [
+          "id"
+        ],
+        "on_delete": "RESTRICT",
+        "on_update": "NO ACTION",
+        "match": "SIMPLE",
+        "deferrable": false,
+        "cross_owner_exception": false
+      },
+      "dependent": "inventory_receipt_journal",
+      "principal": "app_user",
+      "dependent_type": "InventoryReceiptJournalRow",
+      "principal_type": "AppUserRow",
+      "dependent_navigation": "AppUser",
+      "principal_navigation": "InventoryReceiptJournalItems",
+      "runtime_fk": [
+        "user_id"
+      ],
+      "runtime_pk": [
+        "id"
+      ],
+      "optional": false,
+      "inverse_cardinality": "many",
+      "alias_of": "",
+      "relationship_id": "rel_inventory_receipt_journal_app_user_user_id"
+    },
+    {
+      "physical": {
+        "name": "fk_inventory_receipt_journal_update_journal",
+        "columns": [
+          "bot_key",
+          "journal_id"
+        ],
+        "table": "inventory_receipt_journal",
+        "target": [
+          "bot_key",
+          "id"
+        ],
+        "on_delete": "RESTRICT",
+        "on_update": "NO ACTION",
+        "match": "SIMPLE",
+        "deferrable": false,
+        "cross_owner_exception": false
+      },
+      "dependent": "inventory_receipt_journal_update",
+      "principal": "inventory_receipt_journal",
+      "dependent_type": "InventoryReceiptJournalUpdateRow",
+      "principal_type": "InventoryReceiptJournalRow",
+      "dependent_navigation": "InventoryReceiptJournal",
+      "principal_navigation": "InventoryReceiptJournalUpdateItems",
+      "runtime_fk": [
+        "bot_key",
+        "journal_id"
+      ],
+      "runtime_pk": [
+        "bot_key",
+        "id"
+      ],
+      "optional": false,
+      "inverse_cardinality": "many",
+      "alias_of": "",
+      "relationship_id": "rel_inventory_receipt_journal_update_inventory_receipt_journal_bot_key_journal_id"
     }
   ]
 }

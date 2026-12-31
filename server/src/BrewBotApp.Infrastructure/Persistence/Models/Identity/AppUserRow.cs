@@ -120,6 +120,8 @@ public sealed class AppUserRow
         new List<TelegramReplyOutboxRow>();
     public ICollection<AiQuotaReservationRow> AiQuotaReservationItems { get; set; } =
         new List<AiQuotaReservationRow>();
+    public ICollection<InventoryReceiptJournalRow> InventoryReceiptJournalItems { get; set; } =
+        new List<InventoryReceiptJournalRow>();
     public ICollection<ShoppingListRow> ShoppingListItems { get; set; } =
         new List<ShoppingListRow>();
     public ICollection<ShoppingListItemRow> ShoppingListItemItems { get; set; } =

@@ -7,7 +7,7 @@ import re
 
 
 TABLES: dict[str, dict] = {}
-MIGRATION_ID = "20261231040645_AiQuotaReservation"
+MIGRATION_ID = "20261231085617_InventoryReceiptJournal"
 PERSISTENCE_STATUS = "Реализована схема хранения"
 MODULES = {
     "01-identity": "Identity, доступ и операции",
@@ -520,6 +520,40 @@ table(m, "ai_quota_reservation", "Атомарное дневное резерв
 check("ai_quota_reservation", "value_id", "id <> '00000000-0000-0000-0000-000000000000'::uuid")
 check("ai_quota_reservation", "value_user_id", "user_id <> '00000000-0000-0000-0000-000000000000'::uuid")
 check("ai_quota_reservation", "timestamps", "updated_at >= created_at")
+table(m, "inventory_receipt_journal", "Долговечный журнал выполнения и доставки прихода склада с fencing token", [
+      col("bot_key", "text", False, note="Непустой обрезанный ключ бота", check="btrim(bot_key) <> '' AND bot_key = btrim(bot_key)"),
+      col("chat_key", "text", False, note="Непустой обрезанный ключ чата", check="btrim(chat_key) <> '' AND chat_key = btrim(chat_key)"),
+      col("thread_key", "text", True, note="Необязательный обрезанный ключ треда (access fence, не идентичность сообщения)", check="thread_key IS NULL OR (btrim(thread_key) <> '' AND thread_key = btrim(thread_key))"),
+      col("primary_update_id", "bigint", False, note="Первичный положительный Telegram update_id", check="primary_update_id > 0"),
+      col("telegram_message_id", "bigint", False, note="Положительный Telegram message_id", check="telegram_message_id > 0"),
+      col("correlation_id", "uuid", False, note="Непустой UUID корреляции", check="correlation_id <> '00000000-0000-0000-0000-000000000000'::uuid"),
+      col("arguments_json", "jsonb", False, note="Типизированный ограниченный снимок InventoryReceiptArguments (decimal как строка, без raw inbound/model)", check="(jsonb_typeof(arguments_json) = 'object' AND octet_length(arguments_json::text) <= 16384 AND arguments_json ?& ARRAY['originalName', 'amount', 'unit', 'canonicalIngredientId', 'ingredientKind', 'purchasedOn'] AND (arguments_json - ARRAY['originalName', 'amount', 'unit', 'canonicalIngredientId', 'ingredientKind', 'purchasedOn']) = '{}'::jsonb AND jsonb_typeof(arguments_json -> 'originalName') = 'string' AND btrim(arguments_json ->> 'originalName') <> '' AND jsonb_typeof(arguments_json -> 'amount') = 'string' AND (arguments_json ->> 'amount') ~ '^-?[0-9]+(\\.[0-9]+)?$' AND jsonb_typeof(arguments_json -> 'unit') = 'string' AND btrim(arguments_json ->> 'unit') <> '' AND (jsonb_typeof(arguments_json -> 'canonicalIngredientId') = 'null' OR (jsonb_typeof(arguments_json -> 'canonicalIngredientId') = 'string' AND (arguments_json ->> 'canonicalIngredientId') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' AND lower(arguments_json ->> 'canonicalIngredientId') <> '00000000-0000-0000-0000-000000000000')) AND (jsonb_typeof(arguments_json -> 'ingredientKind') = 'null' OR (jsonb_typeof(arguments_json -> 'ingredientKind') = 'string' AND btrim(arguments_json ->> 'ingredientKind') <> '')) AND (jsonb_typeof(arguments_json -> 'purchasedOn') = 'null' OR (jsonb_typeof(arguments_json -> 'purchasedOn') = 'string' AND (arguments_json ->> 'purchasedOn') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) IS TRUE"),
+      col("idempotency_key", "text", False, note="Глобально уникальный нормализованный серверный ключ (1..256 UTF-8 байт)", check="btrim(idempotency_key) <> '' AND idempotency_key = btrim(idempotency_key) AND octet_length(idempotency_key) BETWEEN 1 AND 256"),
+      enum("execution_state", "Prepared|Executing|CommitOutcomeUnknown|Succeeded|Failed", note="Состояние выполнения команды прихода"),
+      enum("delivery_state", "NotReady|Pending|Delivering|Failed|Delivered", note="Состояние доставки подтверждения"),
+      instant("lease_until", True, note="UTC срок аренды; только при Executing или Delivering"),
+      col("receipt_result_json", "jsonb", True, note="Типизированный снимок RecordInventoryReceiptResult; только при Succeeded", check="receipt_result_json IS NULL OR ((jsonb_typeof(receipt_result_json) = 'object' AND octet_length(receipt_result_json::text) <= 16384 AND receipt_result_json ?& ARRAY['operationId', 'inventoryItemId', 'inventoryTransactionId', 'receivedAmount', 'unit', 'committedAt', 'wasReplayed'] AND (receipt_result_json - ARRAY['operationId', 'inventoryItemId', 'inventoryTransactionId', 'receivedAmount', 'unit', 'committedAt', 'wasReplayed']) = '{}'::jsonb AND jsonb_typeof(receipt_result_json -> 'operationId') = 'string' AND (receipt_result_json ->> 'operationId') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' AND lower(receipt_result_json ->> 'operationId') <> '00000000-0000-0000-0000-000000000000' AND jsonb_typeof(receipt_result_json -> 'inventoryItemId') = 'string' AND (receipt_result_json ->> 'inventoryItemId') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' AND lower(receipt_result_json ->> 'inventoryItemId') <> '00000000-0000-0000-0000-000000000000' AND jsonb_typeof(receipt_result_json -> 'inventoryTransactionId') = 'string' AND (receipt_result_json ->> 'inventoryTransactionId') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' AND lower(receipt_result_json ->> 'inventoryTransactionId') <> '00000000-0000-0000-0000-000000000000' AND jsonb_typeof(receipt_result_json -> 'receivedAmount') = 'string' AND (receipt_result_json ->> 'receivedAmount') ~ '^-?[0-9]+(\\.[0-9]+)?$' AND jsonb_typeof(receipt_result_json -> 'unit') = 'string' AND btrim(receipt_result_json ->> 'unit') <> '' AND jsonb_typeof(receipt_result_json -> 'committedAt') = 'string' AND (receipt_result_json ->> 'committedAt') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,7})?(Z|[+-][0-9]{2}:[0-9]{2})$' AND jsonb_typeof(receipt_result_json -> 'wasReplayed') = 'boolean') IS TRUE)"),
+      col("command_error_json", "jsonb", True, note="Типизированный снимок CommandError; только при Failed", check="command_error_json IS NULL OR ((jsonb_typeof(command_error_json) = 'object' AND octet_length(command_error_json::text) <= 4096 AND command_error_json ?& ARRAY['kind', 'field'] AND (command_error_json - ARRAY['kind', 'field']) = '{}'::jsonb AND jsonb_typeof(command_error_json -> 'kind') = 'string' AND (command_error_json ->> 'kind') IN ('AuthenticationRequired', 'PermissionDenied', 'InvalidRequest', 'InvalidData', 'NotFound', 'Conflict') AND (jsonb_typeof(command_error_json -> 'field') = 'null' OR (jsonb_typeof(command_error_json -> 'field') = 'string' AND btrim(command_error_json ->> 'field') <> ''))) IS TRUE)"),
+      col("delivery_failure_code", "varchar(40)", True, note="Безопасный код отказа доставки (delivery_failed|delivery_exception)", check="delivery_failure_code IS NULL OR delivery_failure_code IN ('delivery_failed', 'delivery_exception')")],
+      rules=["Неизменяемая идентичность и аргументы первого победителя; thread_key является access fence, а не частью уникальности сообщения.",
+      "DB CHECK защищает матрицу состояний, lease, payload JSONB и коды отказа с явным IS TRUE против PostgreSQL UNKNOWN; fencing token — монотонный concurrency_version."])
+unique("inventory_receipt_journal", "bot_id", "bot_key", "id")
+unique("inventory_receipt_journal", "bot_chat_message", "bot_key", "chat_key", "telegram_message_id")
+unique("inventory_receipt_journal", "idempotency_key", "idempotency_key")
+unique("inventory_receipt_journal", "bot_primary_update", "bot_key", "primary_update_id")
+check("inventory_receipt_journal", "value_id", "id <> '00000000-0000-0000-0000-000000000000'::uuid")
+check("inventory_receipt_journal", "value_user_id", "user_id <> '00000000-0000-0000-0000-000000000000'::uuid")
+check("inventory_receipt_journal", "timestamps", "updated_at >= created_at")
+check("inventory_receipt_journal", "state_matrix", "((execution_state = 'Prepared' AND delivery_state = 'NotReady' AND lease_until IS NULL AND receipt_result_json IS NULL AND command_error_json IS NULL AND delivery_failure_code IS NULL) OR (execution_state = 'Executing' AND delivery_state = 'NotReady' AND lease_until IS NOT NULL AND lease_until > updated_at AND receipt_result_json IS NULL AND command_error_json IS NULL AND delivery_failure_code IS NULL) OR (execution_state = 'CommitOutcomeUnknown' AND delivery_state = 'NotReady' AND lease_until IS NULL AND receipt_result_json IS NULL AND command_error_json IS NULL AND delivery_failure_code IS NULL) OR (execution_state = 'Failed' AND delivery_state = 'NotReady' AND lease_until IS NULL AND receipt_result_json IS NULL AND command_error_json IS NOT NULL AND delivery_failure_code IS NULL) OR (execution_state = 'Succeeded' AND receipt_result_json IS NOT NULL AND command_error_json IS NULL AND ((delivery_state = 'Pending' AND lease_until IS NULL AND delivery_failure_code IS NULL) OR (delivery_state = 'Delivering' AND lease_until IS NOT NULL AND lease_until > updated_at AND delivery_failure_code IS NULL) OR (delivery_state = 'Failed' AND lease_until IS NULL AND delivery_failure_code IS NOT NULL) OR (delivery_state = 'Delivered' AND lease_until IS NULL AND delivery_failure_code IS NULL)))) IS TRUE")
+table(m, "inventory_receipt_journal_update", "Сопоставление каждого Telegram update_id (включая первичный) записи журнала того же бота", [
+      col("bot_key", "text", False, note="Непустой обрезанный ключ бота", check="btrim(bot_key) <> '' AND bot_key = btrim(bot_key)"),
+      col("update_id", "bigint", False, note="Положительный Telegram update_id", check="update_id > 0"),
+      col("journal_id", "uuid", False, note="Непустой UUID записи журнала", check="journal_id <> '00000000-0000-0000-0000-000000000000'::uuid")],
+      owned=False, mutable=False,
+      rules=["Композитный FK (bot_key, journal_id) гарантирует привязку алиаса только к записи того же бота."])
+TABLES["inventory_receipt_journal_update"]["columns"] = [c for c in TABLES["inventory_receipt_journal_update"]["columns"] if c["name"] != "id"]
+TABLES["inventory_receipt_journal_update"]["pk"] = ["bot_key", "update_id"]
+fk("inventory_receipt_journal_update", ["bot_key", "journal_id"], "inventory_receipt_journal", ["bot_key", "id"], suffix="journal")
 
 # Generic stores are designed now; parsers and shopping are later delivery work.
 m = "08-stores"
@@ -841,6 +875,7 @@ index("notification_delivery", "work", "not_before", "id", where="status IN ('Pe
 index("telegram_inbox", "work", "status", "lease_until", "created_at", "id", purpose="Повтор обработки после падения worker")
 index("telegram_reply_outbox", "work", "status", "lease_until", "created_at", "id", purpose="Планирование и повтор доставки приватных ответов Telegram")
 index("ai_quota_reservation", "usage_day", "user_id", "usage_day", "resource", purpose="Подсчёт дневного использования квоты по владельцу, дню и ресурсу")
+index("inventory_receipt_journal_update", "journal", "bot_key", "journal_id", purpose="FK lookup/join: inventory_receipt_journal")
 index("domain_operation", "pending", "user_id", "expires_at", "id", where="status = 'AwaitingConfirmation'", purpose="Ожидающие подтверждения и expiration")
 index("domain_audit", "entity", "user_id", "entity_kind", "entity_id", "created_at", "id", purpose="История доменной сущности")
 index("tool_execution", "retention", "expires_at", "id", purpose="Независимое удаление истёкших трасс")
@@ -862,5 +897,5 @@ for t in TABLES.values():
 
 def catalog():
     return {"schema": "brew", "status": PERSISTENCE_STATUS, "date": "2026-12-31", "migration": MIGRATION_ID,
-            "database_verified": True, "verification": "verification-ai-quota-2026-12-31.md",
+            "database_verified": True, "verification": "verification-receipt-journal-2026-12-31.md",
             "modules": MODULES, "tables": list(TABLES.values())}

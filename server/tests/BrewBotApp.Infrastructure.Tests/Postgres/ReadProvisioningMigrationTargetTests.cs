@@ -14,6 +14,8 @@ public sealed class ReadProvisioningMigrationTargetTests
     private const string sessionReminderStepsMigrationId = "20261229113734_SessionReminderSteps";
     private const string telegramReplyOutboxMigrationId = "20261230194522_TelegramReplyOutbox";
     private const string aiQuotaReservationMigrationId = "20261231040645_AiQuotaReservation";
+    private const string inventoryReceiptJournalMigrationId =
+        "20261231085617_InventoryReceiptJournal";
     private const string legacySchemaSha256 =
         "599756cee09a973ee69905254b5ec6e2b746f87d5814d904e6abc23dd57be78b";
     private const string currentSchemaSha256 =
@@ -233,6 +235,40 @@ public sealed class ReadProvisioningMigrationTargetTests
         );
         Assert.Equal("AppliedMigrationMismatch", appliedFiveMismatch.FailureKind);
 
+        var knownSixPlan = ReadProvisioningMigrationTarget.Resolve(
+            profileId,
+            manifest,
+            [
+                initialMigrationId,
+                actualResultInputsMigrationId,
+                sessionReminderStepsMigrationId,
+                telegramReplyOutboxMigrationId,
+                aiQuotaReservationMigrationId,
+                inventoryReceiptJournalMigrationId,
+            ],
+            hasCustomSeedAction: true
+        );
+        Assert.Equal(actualResultInputsMigrationId, knownSixPlan.TargetMigration);
+        Assert.Equal(
+            [initialMigrationId, actualResultInputsMigrationId],
+            knownSixPlan.ExpectedMigrations
+        );
+
+        var appliedSixMismatch = Assert.Throws<ActualResultGetOperationException>(() =>
+            ReadProvisioningMigrationTarget.VerifyAppliedMigrations(
+                knownSixPlan,
+                [
+                    initialMigrationId,
+                    actualResultInputsMigrationId,
+                    sessionReminderStepsMigrationId,
+                    telegramReplyOutboxMigrationId,
+                    aiQuotaReservationMigrationId,
+                    inventoryReceiptJournalMigrationId,
+                ]
+            )
+        );
+        Assert.Equal("AppliedMigrationMismatch", appliedSixMismatch.FailureKind);
+
         // Arbitrary third migration rejected
         var arbitraryThird = Assert.Throws<ActualResultGetOperationException>(() =>
             ReadProvisioningMigrationTarget.Resolve(
@@ -280,6 +316,42 @@ public sealed class ReadProvisioningMigrationTargetTests
             )
         );
         Assert.Equal("AssemblyMigrationMismatch", extraFifth.FailureKind);
+
+        // Extra seventh migration after known sixth rejected
+        var extraSeventh = Assert.Throws<ActualResultGetOperationException>(() =>
+            ReadProvisioningMigrationTarget.Resolve(
+                profileId,
+                manifest,
+                [
+                    initialMigrationId,
+                    actualResultInputsMigrationId,
+                    sessionReminderStepsMigrationId,
+                    telegramReplyOutboxMigrationId,
+                    aiQuotaReservationMigrationId,
+                    inventoryReceiptJournalMigrationId,
+                    "20270101000001_ExtraSeventh",
+                ],
+                hasCustomSeedAction: true
+            )
+        );
+        Assert.Equal("AssemblyMigrationMismatch", extraSeventh.FailureKind);
+
+        // Missing fifth before known sixth rejected
+        var missingFifth = Assert.Throws<ActualResultGetOperationException>(() =>
+            ReadProvisioningMigrationTarget.Resolve(
+                profileId,
+                manifest,
+                [
+                    initialMigrationId,
+                    actualResultInputsMigrationId,
+                    sessionReminderStepsMigrationId,
+                    telegramReplyOutboxMigrationId,
+                    inventoryReceiptJournalMigrationId,
+                ],
+                hasCustomSeedAction: true
+            )
+        );
+        Assert.Equal("AssemblyMigrationMismatch", missingFifth.FailureKind);
 
         // Extra sixth migration after known fifth rejected
         var extraSixth = Assert.Throws<ActualResultGetOperationException>(() =>
@@ -366,6 +438,23 @@ public sealed class ReadProvisioningMigrationTargetTests
             )
         );
         Assert.Equal("AssemblyMigrationMismatch", reorderedTail.FailureKind);
+
+        var reorderedSixth = Assert.Throws<ActualResultGetOperationException>(() =>
+            ReadProvisioningMigrationTarget.Resolve(
+                profileId,
+                manifest,
+                [
+                    initialMigrationId,
+                    actualResultInputsMigrationId,
+                    sessionReminderStepsMigrationId,
+                    telegramReplyOutboxMigrationId,
+                    "20261231040645_InventoryReceiptJournal",
+                    "20261231085617_AiQuotaReservation",
+                ],
+                hasCustomSeedAction: true
+            )
+        );
+        Assert.Equal("AssemblyMigrationMismatch", reorderedSixth.FailureKind);
     }
 
     [Fact]

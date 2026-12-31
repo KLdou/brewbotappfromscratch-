@@ -2,9 +2,9 @@
   "schema": "brew",
   "status": "Реализована схема хранения",
   "date": "2026-12-31",
-  "migration": "20261231040645_AiQuotaReservation",
+  "migration": "20261231085617_InventoryReceiptJournal",
   "database_verified": true,
-  "verification": "verification-ai-quota-2026-12-31.md",
+  "verification": "verification-receipt-journal-2026-12-31.md",
   "modules": {
     "01-identity": "Identity, доступ и операции",
     "02-dictionary": "Глобальные справочники и расчётные допущения",
@@ -95,7 +95,7 @@
       "indexes": [],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -234,7 +234,7 @@
         "Первый выпуск: один Telegram-аккаунт — один BrewBot-пользователь. User и Identity создаются атомарно; объединение аккаунтов не предусмотрено."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -361,7 +361,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -498,7 +498,7 @@
         "Секрет токена и Telegram initData в БД не сохраняются."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -688,7 +688,7 @@
       "indexes": [],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -1164,7 +1164,7 @@
         "Параметры остатков находятся в operation_stock_line; рецепта/замера — в типизированной кандидатной ревизии."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -1297,7 +1297,7 @@
         "Вспомогательная ссылка entity_kind/entity_id не FK; допустимые корни и их версии проверяет сервис команды."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -1739,7 +1739,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -1898,7 +1898,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -2055,7 +2055,7 @@
         "entity_id не универсальный FK и не источник доменных данных; аудит дополняет, а не заменяет реляционные записи."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -2253,7 +2253,7 @@
         "Только административные команды; импорт Unified сохраняет проверенные IDs, ключи, имена и алиасы."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -2363,7 +2363,7 @@
       "indexes": [],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -2448,7 +2448,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -2941,7 +2941,7 @@
         "Диапазоны ионов воды и chloride/sulfate preference входят в стиль; отдельная таблица рекомендаций не выделяется. Неизвестные значения NULL; исходная вода хранится отдельно в WaterProfile."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -3257,7 +3257,7 @@
         "Числа не засеваются без проверки источника и смысла extract/efficiency. Изменение создаёт новую запись."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -3407,7 +3407,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -3660,7 +3660,7 @@
         "Занятость определяется открытыми фактическими интервалами BrewEquipmentUse. Изменение технического состояния или архивирование автоматически их не закрывает."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -3805,7 +3805,7 @@
       "indexes": [],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -4062,7 +4062,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -4258,7 +4258,7 @@
       "indexes": [],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -4492,7 +4492,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -4724,7 +4724,7 @@
         "Публичное копирование отложено; единственная намеренная межвладельческая ссылка — provenance copied_from_recipe_id."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -5188,7 +5188,7 @@
         "Правка предложения создаёт новую кандидатную ревизию. Номера могут иметь пропуски; это не concurrency_version."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -5585,7 +5585,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -5908,7 +5908,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -6269,7 +6269,7 @@
         "Default target_volume_basis IntoFermenter задаёт сервис и записывает явно; DB не придумывает цель при NULL."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -6823,7 +6823,7 @@
         "Строка принадлежит неизменяемой ревизии плана; правка черновика создаёт новый комплект строк."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -7225,7 +7225,7 @@
         "Строка принадлежит неизменяемой ревизии плана; правка черновика создаёт новый комплект строк."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -7551,7 +7551,7 @@
         "Строка принадлежит неизменяемой ревизии плана; правка черновика создаёт новый комплект строк."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -8127,7 +8127,7 @@
         "Строка принадлежит неизменяемой ревизии плана; правка черновика создаёт новый комплект строк."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -8308,7 +8308,7 @@
         "Строка принадлежит неизменяемой ревизии плана; правка черновика создаёт новый комплект строк."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -8840,7 +8840,7 @@
         "Одна упаковка не объединяется с другой по имени/Canonical. Разные размерности не суммируются."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -9042,7 +9042,7 @@
         "Цена неизвестна: строки нет. Коррекция цены создаёт новую строку; старые usage-ревизии сохраняют прежнюю valuation_id."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -9285,7 +9285,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -9647,7 +9647,7 @@
         "Плановая дата варки не expires_at; в первом выпуске expires_at NULL, освобождение по явной операции."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -9821,7 +9821,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -10024,7 +10024,7 @@
         "Команда меняет текущую классификацию связанных actual-usage; исходные снимки свойств не переписываются."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -10164,7 +10164,7 @@
         "Никакой массовой фиктивной записи соли/сахара на склад; расход без склада допускается только по явной политике."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -10564,7 +10564,7 @@
         "Замороженные строки BrewPlan являются операционным снимком; дублировать весь план ещё раз в JSON сессии не нужно."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -10896,7 +10896,7 @@
         "Прошедший таймер не завершает шаг; actual_start управляет последующими напоминаниями."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -11198,7 +11198,7 @@
         "Привязка Canonical позже меняет эту классификацию с аудитом, а не original_name/характеристики исторической ревизии."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -11704,7 +11704,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -11983,7 +11983,7 @@
         "Associate не создаёт новую InventoryTransaction. ReverseAssociation сохраняет прежнюю связь и её историю."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -12141,7 +12141,7 @@
         "Несколько наблюдений за день допустимы; уникальности по дате нет."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -12609,7 +12609,7 @@
         "Валидность raw_unit для kind и локальная дата observed_at проверяются кодом; сырые значения не заменяются конверсией."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -12857,7 +12857,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -13044,7 +13044,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -13623,7 +13623,7 @@
         "Новая actual-ревизия инвалидирует текущий указатель результата и инициирует расчёт кодом; старый результат остаётся в истории."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -13935,7 +13935,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -14152,7 +14152,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -14452,7 +14452,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -14791,7 +14791,7 @@
         "Ферментер занят с фактического заполнения до фактического освобождения при розливе/переливе; Cancelled и плановая дата его автоматически не освобождают."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -14977,7 +14977,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -15179,7 +15179,7 @@
         "Техническая карантинная таблица не является пользовательским доменом. После проверки allowlist фиксируется verified_user_id; чтение только инфраструктурой."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -15411,7 +15411,7 @@
         "Summary не является источником остатков и результатов. При нескольких активных варках контекст уточняется."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -15729,7 +15729,7 @@
         "Редактирование старого Telegram-сообщения не повторяет исходную предметную команду; коррекция проходит отдельный путь."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -16005,7 +16005,7 @@
         "Около 30 дней; редактирование/удаление trace не меняет DomainOperation, склад, actual или аудит. JSON — трасса транспорта, не первичные факты."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -16379,7 +16379,7 @@
         "После простоя один логический catch-up batch; состояние шагов не завершается автоматически."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -16626,7 +16626,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -16773,7 +16773,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -16983,7 +16983,7 @@
         "DB CHECK гарантирует непустой plain_text <= 4096 символов и согласованность status/attempts/lease_token/lease_until/sent_telegram_message_id без UNKNOWN-ловушек; роль источника, UTF-16, неизменяемость терминальных исходов и fence проверяют store-команды."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -17155,7 +17155,405 @@
         "Списание выполняется один раз на исходном usage_day даже после полуночи; неизвестный/упавший вызов остаётся учтённым по reserved_units."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
+      "catalog_verified": true
+    },
+    {
+      "name": "inventory_receipt_journal",
+      "module": "07-communication",
+      "purpose": "Долговечный журнал выполнения и доставки прихода склада с fencing token",
+      "owned": true,
+      "mutable": true,
+      "phase": "Первый выпуск",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "default": null,
+          "note": "UUID создаёт приложение; DB default отсутствует"
+        },
+        {
+          "name": "user_id",
+          "type": "uuid",
+          "nullable": false,
+          "default": null,
+          "note": "Владелец; берётся из аутентифицированного контекста"
+        },
+        {
+          "name": "bot_key",
+          "type": "text",
+          "nullable": false,
+          "default": null,
+          "note": "Непустой обрезанный ключ бота"
+        },
+        {
+          "name": "chat_key",
+          "type": "text",
+          "nullable": false,
+          "default": null,
+          "note": "Непустой обрезанный ключ чата"
+        },
+        {
+          "name": "thread_key",
+          "type": "text",
+          "nullable": true,
+          "default": null,
+          "note": "Необязательный обрезанный ключ треда (access fence, не идентичность сообщения)"
+        },
+        {
+          "name": "primary_update_id",
+          "type": "bigint",
+          "nullable": false,
+          "default": null,
+          "note": "Первичный положительный Telegram update_id"
+        },
+        {
+          "name": "telegram_message_id",
+          "type": "bigint",
+          "nullable": false,
+          "default": null,
+          "note": "Положительный Telegram message_id"
+        },
+        {
+          "name": "correlation_id",
+          "type": "uuid",
+          "nullable": false,
+          "default": null,
+          "note": "Непустой UUID корреляции"
+        },
+        {
+          "name": "arguments_json",
+          "type": "jsonb",
+          "nullable": false,
+          "default": null,
+          "note": "Типизированный ограниченный снимок InventoryReceiptArguments (decimal как строка, без raw inbound/model)"
+        },
+        {
+          "name": "idempotency_key",
+          "type": "text",
+          "nullable": false,
+          "default": null,
+          "note": "Глобально уникальный нормализованный серверный ключ (1..256 UTF-8 байт)"
+        },
+        {
+          "name": "execution_state",
+          "type": "varchar(40)",
+          "nullable": false,
+          "default": null,
+          "note": "Состояние выполнения команды прихода"
+        },
+        {
+          "name": "delivery_state",
+          "type": "varchar(40)",
+          "nullable": false,
+          "default": null,
+          "note": "Состояние доставки подтверждения"
+        },
+        {
+          "name": "lease_until",
+          "type": "timestamptz",
+          "nullable": true,
+          "default": null,
+          "note": "UTC срок аренды; только при Executing или Delivering"
+        },
+        {
+          "name": "receipt_result_json",
+          "type": "jsonb",
+          "nullable": true,
+          "default": null,
+          "note": "Типизированный снимок RecordInventoryReceiptResult; только при Succeeded"
+        },
+        {
+          "name": "command_error_json",
+          "type": "jsonb",
+          "nullable": true,
+          "default": null,
+          "note": "Типизированный снимок CommandError; только при Failed"
+        },
+        {
+          "name": "delivery_failure_code",
+          "type": "varchar(40)",
+          "nullable": true,
+          "default": null,
+          "note": "Безопасный код отказа доставки (delivery_failed|delivery_exception)"
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "default": "CURRENT_TIMESTAMP",
+          "note": "Время записи, не время физического события"
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "default": "CURRENT_TIMESTAMP",
+          "note": "UTC; timestamptz"
+        },
+        {
+          "name": "concurrency_version",
+          "type": "bigint",
+          "nullable": false,
+          "default": "1",
+          "note": "Версия оптимистической конкуренции; не номер рецепта"
+        }
+      ],
+      "pk": [
+        "id"
+      ],
+      "unique": [
+        {
+          "name": "uq_inventory_receipt_journal_owner",
+          "columns": [
+            "user_id",
+            "id"
+          ]
+        },
+        {
+          "name": "uq_inventory_receipt_journal_bot_id",
+          "columns": [
+            "bot_key",
+            "id"
+          ]
+        },
+        {
+          "name": "uq_inventory_receipt_journal_bot_chat_message",
+          "columns": [
+            "bot_key",
+            "chat_key",
+            "telegram_message_id"
+          ]
+        },
+        {
+          "name": "uq_inventory_receipt_journal_idempotency_key",
+          "columns": [
+            "idempotency_key"
+          ]
+        },
+        {
+          "name": "uq_inventory_receipt_journal_bot_primary_update",
+          "columns": [
+            "bot_key",
+            "primary_update_id"
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "name": "ck_inventory_receipt_journal_value_bot_key",
+          "expression": "btrim(bot_key) <> '' AND bot_key = btrim(bot_key)",
+          "note": ""
+        },
+        {
+          "name": "ck_inventory_receipt_journal_value_chat_key",
+          "expression": "btrim(chat_key) <> '' AND chat_key = btrim(chat_key)",
+          "note": ""
+        },
+        {
+          "name": "ck_inventory_receipt_journal_value_thread_key",
+          "expression": "thread_key IS NULL OR (btrim(thread_key) <> '' AND thread_key = btrim(thread_key))",
+          "note": ""
+        },
+        {
+          "name": "ck_inventory_receipt_journal_value_primary_update_id",
+          "expression": "primary_update_id > 0",
+          "note": ""
+        },
+        {
+          "name": "ck_inventory_receipt_journal_value_telegram_message_id",
+          "expression": "telegram_message_id > 0",
+          "note": ""
+        },
+        {
+          "name": "ck_inventory_receipt_journal_value_correlation_id",
+          "expression": "correlation_id <> '00000000-0000-0000-0000-000000000000'::uuid",
+          "note": ""
+        },
+        {
+          "name": "ck_inventory_receipt_journal_value_arguments_json",
+          "expression": "(jsonb_typeof(arguments_json) = 'object' AND octet_length(arguments_json::text) <= 16384 AND arguments_json ?& ARRAY['originalName', 'amount', 'unit', 'canonicalIngredientId', 'ingredientKind', 'purchasedOn'] AND (arguments_json - ARRAY['originalName', 'amount', 'unit', 'canonicalIngredientId', 'ingredientKind', 'purchasedOn']) = '{}'::jsonb AND jsonb_typeof(arguments_json -> 'originalName') = 'string' AND btrim(arguments_json ->> 'originalName') <> '' AND jsonb_typeof(arguments_json -> 'amount') = 'string' AND (arguments_json ->> 'amount') ~ '^-?[0-9]+(\\.[0-9]+)?$' AND jsonb_typeof(arguments_json -> 'unit') = 'string' AND btrim(arguments_json ->> 'unit') <> '' AND (jsonb_typeof(arguments_json -> 'canonicalIngredientId') = 'null' OR (jsonb_typeof(arguments_json -> 'canonicalIngredientId') = 'string' AND (arguments_json ->> 'canonicalIngredientId') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' AND lower(arguments_json ->> 'canonicalIngredientId') <> '00000000-0000-0000-0000-000000000000')) AND (jsonb_typeof(arguments_json -> 'ingredientKind') = 'null' OR (jsonb_typeof(arguments_json -> 'ingredientKind') = 'string' AND btrim(arguments_json ->> 'ingredientKind') <> '')) AND (jsonb_typeof(arguments_json -> 'purchasedOn') = 'null' OR (jsonb_typeof(arguments_json -> 'purchasedOn') = 'string' AND (arguments_json ->> 'purchasedOn') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) IS TRUE",
+          "note": ""
+        },
+        {
+          "name": "ck_inventory_receipt_journal_value_idempotency_key",
+          "expression": "btrim(idempotency_key) <> '' AND idempotency_key = btrim(idempotency_key) AND octet_length(idempotency_key) BETWEEN 1 AND 256",
+          "note": ""
+        },
+        {
+          "name": "ck_inventory_receipt_journal_value_execution_state",
+          "expression": "execution_state IN ('Prepared', 'Executing', 'CommitOutcomeUnknown', 'Succeeded', 'Failed')",
+          "note": ""
+        },
+        {
+          "name": "ck_inventory_receipt_journal_value_delivery_state",
+          "expression": "delivery_state IN ('NotReady', 'Pending', 'Delivering', 'Failed', 'Delivered')",
+          "note": ""
+        },
+        {
+          "name": "ck_inventory_receipt_journal_value_receipt_result_json",
+          "expression": "receipt_result_json IS NULL OR ((jsonb_typeof(receipt_result_json) = 'object' AND octet_length(receipt_result_json::text) <= 16384 AND receipt_result_json ?& ARRAY['operationId', 'inventoryItemId', 'inventoryTransactionId', 'receivedAmount', 'unit', 'committedAt', 'wasReplayed'] AND (receipt_result_json - ARRAY['operationId', 'inventoryItemId', 'inventoryTransactionId', 'receivedAmount', 'unit', 'committedAt', 'wasReplayed']) = '{}'::jsonb AND jsonb_typeof(receipt_result_json -> 'operationId') = 'string' AND (receipt_result_json ->> 'operationId') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' AND lower(receipt_result_json ->> 'operationId') <> '00000000-0000-0000-0000-000000000000' AND jsonb_typeof(receipt_result_json -> 'inventoryItemId') = 'string' AND (receipt_result_json ->> 'inventoryItemId') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' AND lower(receipt_result_json ->> 'inventoryItemId') <> '00000000-0000-0000-0000-000000000000' AND jsonb_typeof(receipt_result_json -> 'inventoryTransactionId') = 'string' AND (receipt_result_json ->> 'inventoryTransactionId') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' AND lower(receipt_result_json ->> 'inventoryTransactionId') <> '00000000-0000-0000-0000-000000000000' AND jsonb_typeof(receipt_result_json -> 'receivedAmount') = 'string' AND (receipt_result_json ->> 'receivedAmount') ~ '^-?[0-9]+(\\.[0-9]+)?$' AND jsonb_typeof(receipt_result_json -> 'unit') = 'string' AND btrim(receipt_result_json ->> 'unit') <> '' AND jsonb_typeof(receipt_result_json -> 'committedAt') = 'string' AND (receipt_result_json ->> 'committedAt') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,7})?(Z|[+-][0-9]{2}:[0-9]{2})$' AND jsonb_typeof(receipt_result_json -> 'wasReplayed') = 'boolean') IS TRUE)",
+          "note": ""
+        },
+        {
+          "name": "ck_inventory_receipt_journal_value_command_error_json",
+          "expression": "command_error_json IS NULL OR ((jsonb_typeof(command_error_json) = 'object' AND octet_length(command_error_json::text) <= 4096 AND command_error_json ?& ARRAY['kind', 'field'] AND (command_error_json - ARRAY['kind', 'field']) = '{}'::jsonb AND jsonb_typeof(command_error_json -> 'kind') = 'string' AND (command_error_json ->> 'kind') IN ('AuthenticationRequired', 'PermissionDenied', 'InvalidRequest', 'InvalidData', 'NotFound', 'Conflict') AND (jsonb_typeof(command_error_json -> 'field') = 'null' OR (jsonb_typeof(command_error_json -> 'field') = 'string' AND btrim(command_error_json ->> 'field') <> ''))) IS TRUE)",
+          "note": ""
+        },
+        {
+          "name": "ck_inventory_receipt_journal_value_delivery_failure_code",
+          "expression": "delivery_failure_code IS NULL OR delivery_failure_code IN ('delivery_failed', 'delivery_exception')",
+          "note": ""
+        },
+        {
+          "name": "ck_inventory_receipt_journal_value_concurrency_version",
+          "expression": "concurrency_version >= 1",
+          "note": ""
+        },
+        {
+          "name": "ck_inventory_receipt_journal_value_id",
+          "expression": "id <> '00000000-0000-0000-0000-000000000000'::uuid",
+          "note": ""
+        },
+        {
+          "name": "ck_inventory_receipt_journal_value_user_id",
+          "expression": "user_id <> '00000000-0000-0000-0000-000000000000'::uuid",
+          "note": ""
+        },
+        {
+          "name": "ck_inventory_receipt_journal_timestamps",
+          "expression": "updated_at >= created_at",
+          "note": ""
+        },
+        {
+          "name": "ck_inventory_receipt_journal_state_matrix",
+          "expression": "((execution_state = 'Prepared' AND delivery_state = 'NotReady' AND lease_until IS NULL AND receipt_result_json IS NULL AND command_error_json IS NULL AND delivery_failure_code IS NULL) OR (execution_state = 'Executing' AND delivery_state = 'NotReady' AND lease_until IS NOT NULL AND lease_until > updated_at AND receipt_result_json IS NULL AND command_error_json IS NULL AND delivery_failure_code IS NULL) OR (execution_state = 'CommitOutcomeUnknown' AND delivery_state = 'NotReady' AND lease_until IS NULL AND receipt_result_json IS NULL AND command_error_json IS NULL AND delivery_failure_code IS NULL) OR (execution_state = 'Failed' AND delivery_state = 'NotReady' AND lease_until IS NULL AND receipt_result_json IS NULL AND command_error_json IS NOT NULL AND delivery_failure_code IS NULL) OR (execution_state = 'Succeeded' AND receipt_result_json IS NOT NULL AND command_error_json IS NULL AND ((delivery_state = 'Pending' AND lease_until IS NULL AND delivery_failure_code IS NULL) OR (delivery_state = 'Delivering' AND lease_until IS NOT NULL AND lease_until > updated_at AND delivery_failure_code IS NULL) OR (delivery_state = 'Failed' AND lease_until IS NULL AND delivery_failure_code IS NOT NULL) OR (delivery_state = 'Delivered' AND lease_until IS NULL AND delivery_failure_code IS NULL)))) IS TRUE",
+          "note": ""
+        }
+      ],
+      "fks": [
+        {
+          "name": "fk_inventory_receipt_journal_user_id",
+          "columns": [
+            "user_id"
+          ],
+          "table": "app_user",
+          "target": [
+            "id"
+          ],
+          "on_delete": "RESTRICT",
+          "on_update": "NO ACTION",
+          "match": "SIMPLE",
+          "deferrable": false,
+          "cross_owner_exception": false
+        }
+      ],
+      "indexes": [],
+      "rules": [
+        "Неизменяемая идентичность и аргументы первого победителя; thread_key является access fence, а не частью уникальности сообщения.",
+        "DB CHECK защищает матрицу состояний, lease, payload JSONB и коды отказа с явным IS TRUE против PostgreSQL UNKNOWN; fencing token — монотонный concurrency_version."
+      ],
+      "status": "Реализована схема хранения",
+      "migration": "20261231085617_InventoryReceiptJournal",
+      "catalog_verified": true
+    },
+    {
+      "name": "inventory_receipt_journal_update",
+      "module": "07-communication",
+      "purpose": "Сопоставление каждого Telegram update_id (включая первичный) записи журнала того же бота",
+      "owned": false,
+      "mutable": false,
+      "phase": "Первый выпуск",
+      "columns": [
+        {
+          "name": "bot_key",
+          "type": "text",
+          "nullable": false,
+          "default": null,
+          "note": "Непустой обрезанный ключ бота"
+        },
+        {
+          "name": "update_id",
+          "type": "bigint",
+          "nullable": false,
+          "default": null,
+          "note": "Положительный Telegram update_id"
+        },
+        {
+          "name": "journal_id",
+          "type": "uuid",
+          "nullable": false,
+          "default": null,
+          "note": "Непустой UUID записи журнала"
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "default": "CURRENT_TIMESTAMP",
+          "note": "Время записи, не время физического события"
+        }
+      ],
+      "pk": [
+        "bot_key",
+        "update_id"
+      ],
+      "unique": [],
+      "checks": [
+        {
+          "name": "ck_inventory_receipt_journal_update_value_bot_key",
+          "expression": "btrim(bot_key) <> '' AND bot_key = btrim(bot_key)",
+          "note": ""
+        },
+        {
+          "name": "ck_inventory_receipt_journal_update_value_update_id",
+          "expression": "update_id > 0",
+          "note": ""
+        },
+        {
+          "name": "ck_inventory_receipt_journal_update_value_journal_id",
+          "expression": "journal_id <> '00000000-0000-0000-0000-000000000000'::uuid",
+          "note": ""
+        }
+      ],
+      "fks": [
+        {
+          "name": "fk_inventory_receipt_journal_update_journal",
+          "columns": [
+            "bot_key",
+            "journal_id"
+          ],
+          "table": "inventory_receipt_journal",
+          "target": [
+            "bot_key",
+            "id"
+          ],
+          "on_delete": "RESTRICT",
+          "on_update": "NO ACTION",
+          "match": "SIMPLE",
+          "deferrable": false,
+          "cross_owner_exception": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_inventory_receipt_journal_update_journal",
+          "keys": [
+            "bot_key",
+            "journal_id"
+          ],
+          "where": null,
+          "unique": false,
+          "method": "btree",
+          "purpose": "FK lookup/join: inventory_receipt_journal"
+        }
+      ],
+      "rules": [
+        "Композитный FK (bot_key, journal_id) гарантирует привязку алиаса только к записи того же бота."
+      ],
+      "status": "Реализована схема хранения",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -17291,7 +17689,7 @@
       "indexes": [],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -17823,7 +18221,7 @@
         "URL может изменяться у той же записи; исчезновение страницы и InStock=false различаются. Нормализованная цена/кг только производная."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -17969,7 +18367,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -18120,7 +18518,7 @@
         "Диапазоны внутри store/currency не пересекаются; проверяет административный сервис под блокировкой магазина."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -18280,7 +18678,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -18617,7 +19015,7 @@
         "Фактическая покупка создаёт целые InventoryItem с initial_amount и valuation. Actual purchased amount — сумма пакетов, а не RequiredAmount."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -18747,7 +19145,7 @@
       "indexes": [],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -18932,7 +19330,7 @@
         "Отсутствие доступного проверенного содержания не разрешает приписывать источнику ответ."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -19073,7 +19471,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -19326,7 +19724,7 @@
         "Trace можно очищать примерно через 30 дней; сами источники остаются. Ошибка удаления trace не меняет домен."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -19525,7 +19923,7 @@
         "Хранится SHA-256 токена; публичный ответ — отдельная allowlist-проекция без внутренних IDs, цен, склада и private notes."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -19686,7 +20084,7 @@
         "Хранится SHA-256 токена; публичный ответ — отдельная allowlist-проекция без внутренних IDs, цен, склада и private notes."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -19916,7 +20314,7 @@
       ],
       "rules": [],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     },
     {
@@ -20297,7 +20695,7 @@
         "После вставки не изменяется. Старт замораживает указатель BrewPlan.frozen_revision_id; новая версия Recipe на него не влияет."
       ],
       "status": "Реализована схема хранения",
-      "migration": "20261231040645_AiQuotaReservation",
+      "migration": "20261231085617_InventoryReceiptJournal",
       "catalog_verified": true
     }
   ]

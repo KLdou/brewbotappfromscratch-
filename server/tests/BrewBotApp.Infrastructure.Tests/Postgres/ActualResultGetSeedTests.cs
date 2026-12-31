@@ -69,6 +69,23 @@ public sealed class ActualResultGetSeedTests
             "20261230194522_TelegramReplyOutbox",
             "20261231040645_AiQuotaReservation",
         ]);
+        seed.VerifyAssemblyMigrations([
+            "20261007192548_InitialFullSchema",
+            "20261215090725_ActualResultInputs",
+            "20261229113734_SessionReminderSteps",
+            "20261230194522_TelegramReplyOutbox",
+            "20261231040645_AiQuotaReservation",
+            "20261231085617_InventoryReceiptJournal",
+        ]);
+        Assert.Throws<ActualResultGetOperationException>(() =>
+            seed.VerifyAssemblyMigrations([
+                "20261007192548_InitialFullSchema",
+                "20261215090725_ActualResultInputs",
+                "20261229113734_SessionReminderSteps",
+                "20261230194522_TelegramReplyOutbox",
+                "20261231085617_InventoryReceiptJournal",
+            ])
+        );
         Assert.Throws<ActualResultGetOperationException>(() =>
             seed.VerifyAssemblyMigrations([
                 "20261007192548_InitialFullSchema",
