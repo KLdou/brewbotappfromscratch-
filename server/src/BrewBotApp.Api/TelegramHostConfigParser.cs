@@ -11,6 +11,11 @@ internal static class TelegramHostConfigParser
     internal const string WebhookSecretEnvVar = "BREWBOT_TELEGRAM_WEBHOOK_SECRET";
     internal const string RuntimeConnectionStringEnvVar = "BREWBOT_RUNTIME_CONNECTION_STRING";
     internal const string PortEnvVar = "BREWBOT_TELEGRAM_PORT";
+    internal const string AiEnabledEnvVar = "BREWBOT_TELEGRAM_AI_ENABLED";
+    internal const string OpenAiApiKeyEnvVar = "BREWBOT_OPENAI_API_KEY";
+    internal const string OpenAiModelEnvVar = "BREWBOT_OPENAI_MODEL";
+    internal const string AiTurnTokensEnvVar = "BREWBOT_TELEGRAM_AI_TURN_TOKENS";
+    internal const string AiDailyTokensEnvVar = "BREWBOT_TELEGRAM_AI_DAILY_TOKENS";
     internal const int DefaultPort = 5081;
 
     private const int maxWebhookSecretLength = 256;
@@ -27,6 +32,16 @@ internal static class TelegramHostConfigParser
         "Invalid Telegram host configuration: missing or invalid BREWBOT_RUNTIME_CONNECTION_STRING.";
     internal const string InvalidPortDiagnostic =
         "Invalid Telegram host configuration: invalid BREWBOT_TELEGRAM_PORT.";
+    internal const string InvalidAiEnabledDiagnostic =
+        "Invalid Telegram host configuration: invalid BREWBOT_TELEGRAM_AI_ENABLED.";
+    internal const string InvalidOpenAiApiKeyDiagnostic =
+        "Invalid Telegram host configuration: missing or invalid BREWBOT_OPENAI_API_KEY.";
+    internal const string InvalidOpenAiModelDiagnostic =
+        "Invalid Telegram host configuration: missing or invalid BREWBOT_OPENAI_MODEL.";
+    internal const string InvalidAiTurnTokensDiagnostic =
+        "Invalid Telegram host configuration: missing or invalid BREWBOT_TELEGRAM_AI_TURN_TOKENS.";
+    internal const string InvalidAiDailyTokensDiagnostic =
+        "Invalid Telegram host configuration: missing or invalid BREWBOT_TELEGRAM_AI_DAILY_TOKENS.";
     internal const string StartupFailedDiagnostic = "Telegram host failed to start.";
 
     internal static TelegramHostConfigParseResult Parse(
@@ -73,7 +88,71 @@ internal static class TelegramHostConfigParser
             return TelegramHostConfigParser.Fail(TelegramHostConfigParser.InvalidPortDiagnostic);
         }
 
-        var settings = new TelegramHostSettings(botToken!, webhookSecret!, connectionString!, port);
+        var aiEnabled = getEnvironmentVariable(TelegramHostConfigParser.AiEnabledEnvVar);
+        TelegramHostAiSettings? aiSettings = null;
+        if (aiEnabled is not null && !string.Equals(aiEnabled, "false", StringComparison.Ordinal))
+        {
+            if (!string.Equals(aiEnabled, "true", StringComparison.Ordinal))
+            {
+                return TelegramHostConfigParser.Fail(
+                    TelegramHostConfigParser.InvalidAiEnabledDiagnostic
+                );
+            }
+
+            var apiKey = getEnvironmentVariable(TelegramHostConfigParser.OpenAiApiKeyEnvVar);
+            if (string.IsNullOrWhiteSpace(apiKey))
+            {
+                return TelegramHostConfigParser.Fail(
+                    TelegramHostConfigParser.InvalidOpenAiApiKeyDiagnostic
+                );
+            }
+
+            var model = getEnvironmentVariable(TelegramHostConfigParser.OpenAiModelEnvVar);
+            if (string.IsNullOrWhiteSpace(model))
+            {
+                return TelegramHostConfigParser.Fail(
+                    TelegramHostConfigParser.InvalidOpenAiModelDiagnostic
+                );
+            }
+
+            var turnTokensRaw = getEnvironmentVariable(TelegramHostConfigParser.AiTurnTokensEnvVar);
+            if (
+                !TelegramHostConfigParser.TryParsePositiveAsciiInt32(
+                    turnTokensRaw,
+                    out var turnTokens
+                )
+            )
+            {
+                return TelegramHostConfigParser.Fail(
+                    TelegramHostConfigParser.InvalidAiTurnTokensDiagnostic
+                );
+            }
+
+            var dailyTokensRaw = getEnvironmentVariable(
+                TelegramHostConfigParser.AiDailyTokensEnvVar
+            );
+            if (
+                !TelegramHostConfigParser.TryParsePositiveAsciiInt32(
+                    dailyTokensRaw,
+                    out var dailyTokens
+                )
+            )
+            {
+                return TelegramHostConfigParser.Fail(
+                    TelegramHostConfigParser.InvalidAiDailyTokensDiagnostic
+                );
+            }
+
+            aiSettings = new TelegramHostAiSettings(apiKey, model, turnTokens, dailyTokens);
+        }
+
+        var settings = new TelegramHostSettings(
+            botToken!,
+            webhookSecret!,
+            connectionString!,
+            port,
+            aiSettings
+        );
         return new TelegramHostConfigParseResult(true, settings, 0, null);
     }
 
@@ -218,6 +297,26 @@ internal static class TelegramHostConfigParser
         return int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
             && parsed >= TelegramHostConfigParser.minPort
             && parsed <= TelegramHostConfigParser.maxPort;
+    }
+
+    private static bool TryParsePositiveAsciiInt32(string? value, out int parsed)
+    {
+        parsed = 0;
+        if (string.IsNullOrEmpty(value) || value[0] == '0')
+        {
+            return false;
+        }
+
+        for (var i = 0; i < value.Length; i++)
+        {
+            if (!char.IsAsciiDigit(value[i]))
+            {
+                return false;
+            }
+        }
+
+        return int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out parsed)
+            && parsed > 0;
     }
 
     private static bool IsAsciiTokenOrSecretChar(char ch) =>

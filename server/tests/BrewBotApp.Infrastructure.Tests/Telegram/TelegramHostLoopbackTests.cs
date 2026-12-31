@@ -381,6 +381,118 @@ public sealed class TelegramHostLoopbackTests
         await runtimeCanceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
+    [Fact]
+    public async Task Ordinary_worker_blocked_does_not_block_slash_dispatch_or_webhook_replies()
+    {
+        var ordinaryEntered = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var releaseOrdinary = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var slashDispatched = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var ordinaryCanceled = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+
+        var slashRuntime = new FakeTelegramRuntime
+        {
+            OnDispatchAsync = _ =>
+            {
+                slashDispatched.TrySetResult();
+                return Task.FromResult(TelegramRuntimeDispatchOutcome.Healthy);
+            },
+        };
+        var ordinaryRuntime = new FakeOrdinaryTextRuntime(async ct =>
+        {
+            ordinaryEntered.TrySetResult();
+            try
+            {
+                await releaseOrdinary.Task.WaitAsync(ct);
+                return TelegramRuntimeDispatchOutcome.Healthy;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                ordinaryCanceled.TrySetResult();
+                throw;
+            }
+        });
+
+        await using var app = TelegramHostBuilder.BuildApp(
+            port: 0,
+            services =>
+            {
+                services.AddSingleton<ITelegramRuntime>(slashRuntime);
+                services.AddSingleton<ITelegramOrdinaryTextRuntime>(ordinaryRuntime);
+            },
+            TimeProvider.System,
+            new RecordingStatusReporter(),
+            useEphemeralLoopback: true
+        );
+
+        var dispatchWorkers = app
+            .Services.GetServices<IHostedService>()
+            .Where(service => service is TelegramDispatchWorker or TelegramOrdinaryDispatchWorker)
+            .ToArray();
+        Assert.Equal(2, dispatchWorkers.Length);
+        Assert.Single(dispatchWorkers, service => service is TelegramDispatchWorker);
+        Assert.Single(dispatchWorkers, service => service is TelegramOrdinaryDispatchWorker);
+
+        await app.StartAsync();
+        try
+        {
+            await ordinaryEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await slashDispatched.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var address = TelegramHostLoopbackTests.GetSingleLoopbackAddress(app);
+            using var client = new HttpClient
+            {
+                BaseAddress = new Uri(address),
+                Timeout = TimeSpan.FromSeconds(5),
+            };
+            using var request = new HttpRequestMessage(
+                HttpMethod.Post,
+                TelegramWebhookEndpoint.Path
+            )
+            {
+                Content = new StringContent("{}", Encoding.UTF8, "application/json"),
+            };
+            request.Headers.Add(
+                TelegramWebhookEndpoint.SecretTokenHeaderName,
+                TelegramHostLoopbackTests.validSecret
+            );
+
+            using var response = await client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+            Assert.Equal(1, slashRuntime.ReceiveCalls);
+            Assert.False(releaseOrdinary.Task.IsCompleted);
+        }
+        finally
+        {
+            await app.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
+        await ordinaryCanceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    private sealed class FakeOrdinaryTextRuntime : ITelegramOrdinaryTextRuntime
+    {
+        private readonly Func<CancellationToken, Task<TelegramRuntimeDispatchOutcome>> handler;
+
+        internal FakeOrdinaryTextRuntime(
+            Func<CancellationToken, Task<TelegramRuntimeDispatchOutcome>> handler
+        )
+        {
+            this.handler = handler;
+        }
+
+        public Task<TelegramRuntimeDispatchOutcome> DispatchOnceAsync(
+            CancellationToken cancellationToken = default
+        ) => this.handler(cancellationToken);
+    }
+
     private static string GetSingleLoopbackAddress(Microsoft.AspNetCore.Builder.WebApplication app)
     {
         var addresses = app
@@ -445,6 +557,10 @@ public sealed class TelegramHostLoopbackTests
             CancellationToken,
             Task<TelegramRuntimeReceiveOutcome>
         >? OnReceiveAsync { get; init; }
+        internal Func<
+            CancellationToken,
+            Task<TelegramRuntimeDispatchOutcome>
+        >? OnDispatchAsync { get; init; }
 
         public async Task<TelegramRuntimeReceiveOutcome> ReceiveAsync(
             string? secretTokenHeader,
@@ -484,7 +600,10 @@ public sealed class TelegramHostLoopbackTests
 
         public Task<TelegramRuntimeDispatchOutcome> DispatchOnceAsync(
             CancellationToken cancellationToken = default
-        ) => Task.FromResult(TelegramRuntimeDispatchOutcome.Healthy);
+        ) =>
+            this.OnDispatchAsync is not null
+                ? this.OnDispatchAsync(cancellationToken)
+                : Task.FromResult(TelegramRuntimeDispatchOutcome.Healthy);
     }
 
     private sealed class RecordingStatusReporter : ITelegramDispatchStatusReporter

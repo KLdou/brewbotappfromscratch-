@@ -23,33 +23,46 @@ internal sealed class TelegramDispatchWorker : BackgroundService
             statusReporter ?? throw new ArgumentNullException(nameof(statusReporter));
     }
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        TelegramDispatchWorker.RunLoopAsync(
+            this.runtime.DispatchOnceAsync,
+            this.timeProvider,
+            this.statusReporter,
+            stoppingToken
+        );
+
+    internal static async Task RunLoopAsync(
+        Func<CancellationToken, Task<TelegramRuntimeDispatchOutcome>> dispatchOnceAsync,
+        TimeProvider timeProvider,
+        ITelegramDispatchStatusReporter statusReporter,
+        CancellationToken stoppingToken
+    )
     {
+        ArgumentNullException.ThrowIfNull(dispatchOnceAsync);
+        ArgumentNullException.ThrowIfNull(timeProvider);
+        ArgumentNullException.ThrowIfNull(statusReporter);
+
         while (!stoppingToken.IsCancellationRequested)
         {
             TimeSpan delay;
             try
             {
-                var outcome = await this
-                    .runtime.DispatchOnceAsync(stoppingToken)
-                    .ConfigureAwait(false);
+                var outcome = await dispatchOnceAsync(stoppingToken).ConfigureAwait(false);
                 switch (outcome)
                 {
                     case TelegramRuntimeDispatchOutcome.Healthy:
                         delay = TelegramDispatchWorker.HealthyDelay;
                         break;
                     case TelegramRuntimeDispatchOutcome.Degraded:
-                        this.statusReporter.ReportFailure(TelegramDispatchFailureKind.Degraded);
+                        statusReporter.ReportFailure(TelegramDispatchFailureKind.Degraded);
                         delay = TelegramDispatchWorker.BackoffDelay;
                         break;
                     case TelegramRuntimeDispatchOutcome.Busy:
-                        this.statusReporter.ReportFailure(TelegramDispatchFailureKind.Busy);
+                        statusReporter.ReportFailure(TelegramDispatchFailureKind.Busy);
                         delay = TelegramDispatchWorker.BackoffDelay;
                         break;
                     default:
-                        this.statusReporter.ReportFailure(
-                            TelegramDispatchFailureKind.UnknownOutcome
-                        );
+                        statusReporter.ReportFailure(TelegramDispatchFailureKind.UnknownOutcome);
                         delay = TelegramDispatchWorker.BackoffDelay;
                         break;
                 }
@@ -60,13 +73,13 @@ internal sealed class TelegramDispatchWorker : BackgroundService
             }
             catch (Exception)
             {
-                this.statusReporter.ReportFailure(TelegramDispatchFailureKind.Error);
+                statusReporter.ReportFailure(TelegramDispatchFailureKind.Error);
                 delay = TelegramDispatchWorker.BackoffDelay;
             }
 
             try
             {
-                await Task.Delay(delay, this.timeProvider, stoppingToken).ConfigureAwait(false);
+                await Task.Delay(delay, timeProvider, stoppingToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

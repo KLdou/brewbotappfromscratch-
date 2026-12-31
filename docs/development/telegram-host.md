@@ -18,8 +18,12 @@ text webhook updates and running sequential bounded dispatch passes.
   runtime/storage failure or unknown outcome).
 - Runs one sequential background dispatch worker (`1s` delay after `Healthy`, `5s` delay after
   `Degraded`, `Busy`, unknown outcome, or exception).
-- **Slash commands only:** Supported slash commands are processed; ordinary private text updates
-  are queued in the Telegram inbox but have no AI consumer wired yet.
+- **Default slash commands only:** Supported slash commands are processed; ordinary private text
+  updates remain queued in the Telegram inbox unless the metered read-only model lane is explicitly
+  opted in via `BREWBOT_TELEGRAM_AI_ENABLED=true`.
+- **Optional read-only AI worker:** When opted in, a second independent sequential background
+  worker (`1s` healthy / `5s` backoff) processes stored ordinary private text updates using the
+  configured Chat Completions model and token budgets. No new HTTP endpoint is added.
 - Runs no database migrations, seeding, or webhook registration.
 
 ## Environment Variables (Names Only)
@@ -34,9 +38,41 @@ them to Git):
 | `BREWBOT_TELEGRAM_WEBHOOK_SECRET` | Yes | Expected `X-Telegram-Bot-Api-Secret-Token` value (1..256 ASCII `[A-Za-z0-9_-]`). |
 | `BREWBOT_RUNTIME_CONNECTION_STRING` | Yes | PostgreSQL runtime-account key/value connection string (never test or provisioner credentials). Syntax is validated locally without probing the database. |
 | `BREWBOT_TELEGRAM_PORT` | No | IPv4 loopback TCP port (`1..65535`). Defaults to `5081` when unset. Blank or invalid values fail closed. |
+| `BREWBOT_TELEGRAM_AI_ENABLED` | No | Absent or literal `false` keeps AI disabled without reading provider secrets or budgets. Exact `true` opts in to the read-only ordinary text lane; any other value fails closed. |
+| `BREWBOT_OPENAI_API_KEY` | When AI enabled | Nonblank OpenAI bearer key at parse time; exact token syntax is validated during host registration before app start. |
+| `BREWBOT_OPENAI_MODEL` | When AI enabled | Nonblank model identifier at parse time; exact identifier syntax is validated during host registration before app start. |
+| `BREWBOT_TELEGRAM_AI_TURN_TOKENS` | When AI enabled | Per-turn token budget (positive invariant ASCII decimal `Int32`, no whitespace, sign, or leading zero). |
+| `BREWBOT_TELEGRAM_AI_DAILY_TOKENS` | When AI enabled | Daily token limit (positive invariant ASCII decimal `Int32`, no whitespace, sign, or leading zero). |
 
 Missing, blank, disabled, or invalid configuration exits with a nonzero code and writes only a
-constant sanitized diagnostic line to `stderr`.
+constant sanitized diagnostic line to `stderr`. Configuration diagnostics and `ToString()` outputs
+(including nested AI settings) redact supplied values.
+
+## Opt-In Read-Only AI Lane
+
+When `BREWBOT_TELEGRAM_AI_ENABLED=true`, the host composes the existing Chat Completions HTTP model
+adapter (`15s` request timeout, `1024` max completion tokens per step) and the metered ordinary
+private text runtime (`5` max model steps, `3` max tool calls, configured turn and daily token
+budgets) using the single bot key, actor context, and registered `TimeProvider`. No mutations,
+migrations, provisioning, live queries, or external HTTP calls occur during host build.
+
+- **Required model capabilities:** Non-streaming Chat Completions v1 API
+  (`https://api.openai.com/v1/chat/completions`, fixed endpoint with no configurable base URL), JSON
+  responses with `usage` (`prompt_tokens`, `completion_tokens`, `total_tokens`),
+  `max_completion_tokens`, `store: false`, `n: 1`, function calling with `tool_choice: "auto"` and
+  `parallel_tool_calls: false`, JSON Schema tool parameters, and assistant/tool observation replay.
+- **Quotas, preflight, and unknown usage:** Turn and daily token limits are enforced through
+  `IAiQuotaReservationStore`. Before each HTTP send, the request writer applies a conservative local
+  byte/overhead preflight estimate against the remaining token budget; confirmed local preflight
+  rejection settles zero tokens as failed. If usage cannot be determined after an attempted HTTP
+  send, the adapter fails closed with a fixed sanitized error (no inner exception) instead of
+  retrying blindly.
+- **Current limitations:** Read-only ordinary private text lane only; single-attempt HTTP calls;
+  no new endpoints; development-only host with no production logging or operational telemetry.
+- **Privacy implications:** Enabling `BREWBOT_TELEGRAM_AI_ENABLED=true` also processes **previously
+  queued** ordinary private text updates already stored in the Telegram inbox. User message text and
+  selected domain data may be transmitted to the external OpenAI API. **Do not enable on real user
+  data or live services;** there is no recommendation to activate this lane against real data.
 
 ## Running Locally
 

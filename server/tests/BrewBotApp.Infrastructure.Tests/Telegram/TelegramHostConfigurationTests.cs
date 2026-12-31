@@ -462,4 +462,421 @@ public sealed class TelegramHostConfigurationTests
             line => Assert.StartsWith("Telegram dispatch", line, StringComparison.Ordinal)
         );
     }
+
+    private const string aiEnabledEnvVar = "BREWBOT_TELEGRAM_AI_ENABLED";
+    private const string openAiApiKeyEnvVar = "BREWBOT_OPENAI_API_KEY";
+    private const string openAiModelEnvVar = "BREWBOT_OPENAI_MODEL";
+    private const string aiTurnTokensEnvVar = "BREWBOT_TELEGRAM_AI_TURN_TOKENS";
+    private const string aiDailyTokensEnvVar = "BREWBOT_TELEGRAM_AI_DAILY_TOKENS";
+    private const string validOpenAiApiKey = "sk-synthetic_test_key_01.AB~cd+ef/gh=";
+    private const string validOpenAiModel = "gpt-5.4-mini";
+
+    private static Dictionary<string, string?> CreateValidAiEnv()
+    {
+        var env = TelegramHostConfigurationTests.CreateValidEnv();
+        env[TelegramHostConfigurationTests.aiEnabledEnvVar] = "true";
+        env[TelegramHostConfigurationTests.openAiApiKeyEnvVar] =
+            TelegramHostConfigurationTests.validOpenAiApiKey;
+        env[TelegramHostConfigurationTests.openAiModelEnvVar] =
+            TelegramHostConfigurationTests.validOpenAiModel;
+        env[TelegramHostConfigurationTests.aiTurnTokensEnvVar] = "4000";
+        env[TelegramHostConfigurationTests.aiDailyTokensEnvVar] = "50000";
+        return env;
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("false")]
+    public void Parse_disabled_ai_succeeds_without_reading_provider_secrets_or_budgets(
+        string? aiEnabledValue
+    )
+    {
+        var env = TelegramHostConfigurationTests.CreateValidEnv();
+        if (aiEnabledValue is not null)
+        {
+            env[TelegramHostConfigurationTests.aiEnabledEnvVar] = aiEnabledValue;
+        }
+
+        env[TelegramHostConfigurationTests.openAiApiKeyEnvVar] =
+            TelegramHostConfigurationTests.secretSentinel;
+        env[TelegramHostConfigurationTests.openAiModelEnvVar] = "bad model sentinel";
+        env[TelegramHostConfigurationTests.aiTurnTokensEnvVar] = "not-a-number";
+        env[TelegramHostConfigurationTests.aiDailyTokensEnvVar] = "-1";
+
+        var readKeys = new List<string>();
+        var result = TelegramHostConfigParser.Parse(key =>
+        {
+            readKeys.Add(key);
+            return env.GetValueOrDefault(key);
+        });
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Settings);
+        Assert.DoesNotContain(TelegramHostConfigurationTests.openAiApiKeyEnvVar, readKeys);
+        Assert.DoesNotContain(TelegramHostConfigurationTests.openAiModelEnvVar, readKeys);
+        Assert.DoesNotContain(TelegramHostConfigurationTests.aiTurnTokensEnvVar, readKeys);
+        Assert.DoesNotContain(TelegramHostConfigurationTests.aiDailyTokensEnvVar, readKeys);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("TRUE")]
+    [InlineData("FALSE")]
+    [InlineData(" true ")]
+    [InlineData(" false ")]
+    [InlineData("0")]
+    [InlineData("1")]
+    [InlineData("yes")]
+    [InlineData("true\n")]
+    [InlineData("SENTINEL_DO_NOT_LEAK_9f8e7d6c")]
+    public void Parse_fails_sanitized_on_invalid_ai_enabled_without_reading_ai_secrets(
+        string aiEnabledValue
+    )
+    {
+        var env = TelegramHostConfigurationTests.CreateValidAiEnv();
+        env[TelegramHostConfigurationTests.aiEnabledEnvVar] = aiEnabledValue;
+
+        var readKeys = new List<string>();
+        var result = TelegramHostConfigParser.Parse(key =>
+        {
+            readKeys.Add(key);
+            return env.GetValueOrDefault(key);
+        });
+
+        Assert.False(result.IsSuccess);
+        Assert.Null(result.Settings);
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.False(string.IsNullOrWhiteSpace(result.Diagnostic));
+        if (!string.IsNullOrWhiteSpace(aiEnabledValue))
+        {
+            Assert.DoesNotContain(aiEnabledValue, result.Diagnostic, StringComparison.Ordinal);
+        }
+
+        Assert.DoesNotContain(TelegramHostConfigurationTests.openAiApiKeyEnvVar, readKeys);
+        Assert.DoesNotContain(TelegramHostConfigurationTests.openAiModelEnvVar, readKeys);
+        Assert.DoesNotContain(TelegramHostConfigurationTests.aiTurnTokensEnvVar, readKeys);
+        Assert.DoesNotContain(TelegramHostConfigurationTests.aiDailyTokensEnvVar, readKeys);
+    }
+
+    [Fact]
+    public void Parse_invalid_base_config_does_not_read_ai_enabled_or_secrets()
+    {
+        var env = TelegramHostConfigurationTests.CreateValidAiEnv();
+        env[TelegramHostConfigParser.BotTokenEnvVar] = "invalid";
+
+        var readKeys = new List<string>();
+        var result = TelegramHostConfigParser.Parse(key =>
+        {
+            readKeys.Add(key);
+            return env.GetValueOrDefault(key);
+        });
+
+        Assert.False(result.IsSuccess);
+        Assert.DoesNotContain(TelegramHostConfigurationTests.aiEnabledEnvVar, readKeys);
+        Assert.DoesNotContain(TelegramHostConfigurationTests.openAiApiKeyEnvVar, readKeys);
+        Assert.DoesNotContain(TelegramHostConfigurationTests.openAiModelEnvVar, readKeys);
+        Assert.DoesNotContain(TelegramHostConfigurationTests.aiTurnTokensEnvVar, readKeys);
+        Assert.DoesNotContain(TelegramHostConfigurationTests.aiDailyTokensEnvVar, readKeys);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Parse_enabled_ai_fails_sanitized_on_missing_or_blank_api_key(string? apiKey)
+    {
+        var env = TelegramHostConfigurationTests.CreateValidAiEnv();
+        env[TelegramHostConfigurationTests.openAiApiKeyEnvVar] = apiKey;
+
+        var result = TelegramHostConfigParser.Parse(key => env.GetValueOrDefault(key));
+
+        Assert.False(result.IsSuccess);
+        Assert.Null(result.Settings);
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.False(string.IsNullOrWhiteSpace(result.Diagnostic));
+        Assert.DoesNotContain(
+            TelegramHostConfigurationTests.validOpenAiModel,
+            result.Diagnostic,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Parse_enabled_ai_fails_sanitized_on_missing_or_blank_model(string? model)
+    {
+        var env = TelegramHostConfigurationTests.CreateValidAiEnv();
+        env[TelegramHostConfigurationTests.openAiModelEnvVar] = model;
+
+        var result = TelegramHostConfigParser.Parse(key => env.GetValueOrDefault(key));
+
+        Assert.False(result.IsSuccess);
+        Assert.Null(result.Settings);
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.False(string.IsNullOrWhiteSpace(result.Diagnostic));
+        Assert.DoesNotContain(
+            TelegramHostConfigurationTests.validOpenAiApiKey,
+            result.Diagnostic,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("0")]
+    [InlineData("00")]
+    [InlineData("0100")]
+    [InlineData("-1")]
+    [InlineData("+100")]
+    [InlineData(" 100")]
+    [InlineData("100 ")]
+    [InlineData("100\n")]
+    [InlineData("100.0")]
+    [InlineData("1_000")]
+    [InlineData("1,000")]
+    [InlineData("\u0661\u0660\u0660")]
+    [InlineData("2147483648")]
+    [InlineData("SENTINEL_DO_NOT_LEAK_9f8e7d6c")]
+    public void Parse_enabled_ai_fails_sanitized_on_invalid_budgets(string? invalidBudget)
+    {
+        foreach (
+            var targetVar in new[]
+            {
+                TelegramHostConfigurationTests.aiTurnTokensEnvVar,
+                TelegramHostConfigurationTests.aiDailyTokensEnvVar,
+            }
+        )
+        {
+            var env = TelegramHostConfigurationTests.CreateValidAiEnv();
+            env[targetVar] = invalidBudget;
+
+            var result = TelegramHostConfigParser.Parse(key => env.GetValueOrDefault(key));
+
+            Assert.False(result.IsSuccess);
+            Assert.Null(result.Settings);
+            Assert.NotEqual(0, result.ExitCode);
+            Assert.False(string.IsNullOrWhiteSpace(result.Diagnostic));
+            if (!string.IsNullOrWhiteSpace(invalidBudget))
+            {
+                Assert.DoesNotContain(
+                    invalidBudget.Trim(),
+                    result.Diagnostic,
+                    StringComparison.Ordinal
+                );
+            }
+
+            Assert.DoesNotContain(
+                TelegramHostConfigurationTests.validOpenAiApiKey,
+                result.Diagnostic,
+                StringComparison.Ordinal
+            );
+        }
+    }
+
+    [Fact]
+    public async Task Parse_and_BuildProductionApp_enabled_ai_registers_models_ordinary_runtime_and_two_workers_with_redaction()
+    {
+        var env = TelegramHostConfigurationTests.CreateValidAiEnv();
+        env[TelegramHostConfigurationTests.aiTurnTokensEnvVar] = "1";
+        env[TelegramHostConfigurationTests.aiDailyTokensEnvVar] = "2147483647";
+
+        var result = TelegramHostConfigParser.Parse(key => env.GetValueOrDefault(key));
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Settings);
+        Assert.NotNull(result.Settings.Ai);
+        Assert.Equal(1, result.Settings.Ai.TurnTokenBudget);
+        Assert.Equal(2147483647, result.Settings.Ai.DailyTokenLimit);
+
+        var aiSettingsText = result.Settings.Ai.ToString();
+        Assert.DoesNotContain(
+            TelegramHostConfigurationTests.validOpenAiApiKey,
+            aiSettingsText,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain(
+            TelegramHostConfigurationTests.validOpenAiModel,
+            aiSettingsText,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain("2147483647", aiSettingsText, StringComparison.Ordinal);
+
+        var settingsText = result.Settings.ToString();
+        Assert.DoesNotContain(
+            TelegramHostConfigurationTests.validOpenAiApiKey,
+            settingsText,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain(
+            TelegramHostConfigurationTests.validOpenAiModel,
+            settingsText,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain("2147483647", settingsText, StringComparison.Ordinal);
+
+        var parseResultText = result.ToString();
+        Assert.DoesNotContain(
+            TelegramHostConfigurationTests.validOpenAiApiKey,
+            parseResultText,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain(
+            TelegramHostConfigurationTests.validOpenAiModel,
+            parseResultText,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain("2147483647", parseResultText, StringComparison.Ordinal);
+
+        Assert.Equal(1024, TelegramHostBuilder.MaxAiCompletionTokens);
+        Assert.Equal(TimeSpan.FromSeconds(15), TelegramHostBuilder.AiRequestTimeout);
+        Assert.Equal(5, TelegramHostBuilder.MaxAiModelSteps);
+        Assert.Equal(3, TelegramHostBuilder.MaxAiToolCalls);
+
+        await using var app = TelegramHostBuilder.BuildProductionApp(result.Settings);
+
+        Assert.True(app.Environment.IsProduction());
+        Assert.Empty(app.Services.GetServices<ILoggerProvider>());
+        Assert.Empty(app.Configuration.AsEnumerable());
+        Assert.Same(TimeProvider.System, app.Services.GetRequiredService<TimeProvider>());
+        Assert.NotNull(app.Services.GetRequiredService<ITelegramRuntime>());
+        Assert.NotNull(app.Services.GetRequiredService<ITelegramOrdinaryTextRuntime>());
+        Assert.NotNull(
+            app.Services.GetRequiredService<BrewBotApp.Application.Communication.Turns.IInventoryDomainDiscoveryModel>()
+        );
+        Assert.NotNull(
+            app.Services.GetRequiredService<BrewBotApp.Application.Communication.Turns.IInventoryTextTurnModel>()
+        );
+
+        var dispatchWorkers = app
+            .Services.GetServices<IHostedService>()
+            .Where(service => service is TelegramDispatchWorker or TelegramOrdinaryDispatchWorker)
+            .ToArray();
+        Assert.Equal(2, dispatchWorkers.Length);
+        Assert.Single(dispatchWorkers, service => service is TelegramDispatchWorker);
+        Assert.Single(dispatchWorkers, service => service is TelegramOrdinaryDispatchWorker);
+    }
+
+    [Fact]
+    public async Task BuildProductionApp_default_slash_only_registers_no_models_and_one_worker()
+    {
+        var env = TelegramHostConfigurationTests.CreateValidEnv();
+        var result = TelegramHostConfigParser.Parse(key => env.GetValueOrDefault(key));
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Settings);
+        Assert.Null(result.Settings.Ai);
+
+        await using var app = TelegramHostBuilder.BuildProductionApp(result.Settings);
+
+        Assert.NotNull(app.Services.GetRequiredService<ITelegramRuntime>());
+        Assert.Null(app.Services.GetService<ITelegramOrdinaryTextRuntime>());
+        Assert.Null(
+            app.Services.GetService<BrewBotApp.Application.Communication.Turns.IInventoryDomainDiscoveryModel>()
+        );
+        Assert.Null(
+            app.Services.GetService<BrewBotApp.Application.Communication.Turns.IInventoryTextTurnModel>()
+        );
+        var dispatchWorkers = app
+            .Services.GetServices<IHostedService>()
+            .Where(service => service is TelegramDispatchWorker or TelegramOrdinaryDispatchWorker)
+            .ToArray();
+        Assert.Single(dispatchWorkers);
+        Assert.IsType<TelegramDispatchWorker>(dispatchWorkers[0]);
+    }
+
+    [Fact]
+    public async Task BuildProductionApp_enabled_ai_with_invalid_key_or_model_syntax_fails_sanitized_before_start()
+    {
+        var badKeyEnv = TelegramHostConfigurationTests.CreateValidAiEnv();
+        badKeyEnv[TelegramHostConfigurationTests.openAiApiKeyEnvVar] =
+            $"bad key {TelegramHostConfigurationTests.secretSentinel}";
+
+        var parseKey = TelegramHostConfigParser.Parse(key => badKeyEnv.GetValueOrDefault(key));
+        Assert.True(parseKey.IsSuccess);
+        Assert.NotNull(parseKey.Settings);
+
+        Exception? keyException = null;
+        try
+        {
+            await using var app = TelegramHostBuilder.BuildProductionApp(parseKey.Settings);
+        }
+        catch (Exception ex)
+        {
+            keyException = ex;
+        }
+
+        Assert.NotNull(keyException);
+        Assert.DoesNotContain(
+            TelegramHostConfigurationTests.secretSentinel,
+            keyException.Message,
+            StringComparison.Ordinal
+        );
+
+        var badModelEnv = TelegramHostConfigurationTests.CreateValidAiEnv();
+        badModelEnv[TelegramHostConfigurationTests.openAiModelEnvVar] =
+            $"bad/model {TelegramHostConfigurationTests.secretSentinel}";
+
+        var parseModel = TelegramHostConfigParser.Parse(key => badModelEnv.GetValueOrDefault(key));
+        Assert.True(parseModel.IsSuccess);
+        Assert.NotNull(parseModel.Settings);
+
+        Exception? modelException = null;
+        try
+        {
+            await using var app = TelegramHostBuilder.BuildProductionApp(parseModel.Settings);
+        }
+        catch (Exception ex)
+        {
+            modelException = ex;
+        }
+
+        Assert.NotNull(modelException);
+        Assert.DoesNotContain(
+            TelegramHostConfigurationTests.secretSentinel,
+            modelException.Message,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public async Task RunAsync_enabled_ai_with_invalid_key_or_model_syntax_fails_sanitized_before_start()
+    {
+        var badKeyEnv = TelegramHostConfigurationTests.CreateValidAiEnv();
+        badKeyEnv[TelegramHostConfigurationTests.openAiApiKeyEnvVar] =
+            $"bad key {TelegramHostConfigurationTests.secretSentinel}";
+
+        using var keyError = new StringWriter();
+        var keyExit = await Program.RunAsync(key => badKeyEnv.GetValueOrDefault(key), keyError);
+        Assert.NotEqual(0, keyExit);
+        Assert.Equal(TelegramHostConfigParser.StartupFailedDiagnostic, keyError.ToString().Trim());
+        Assert.DoesNotContain(
+            TelegramHostConfigurationTests.secretSentinel,
+            keyError.ToString(),
+            StringComparison.Ordinal
+        );
+
+        var badModelEnv = TelegramHostConfigurationTests.CreateValidAiEnv();
+        badModelEnv[TelegramHostConfigurationTests.openAiModelEnvVar] =
+            $"bad/model {TelegramHostConfigurationTests.secretSentinel}";
+
+        using var modelError = new StringWriter();
+        var modelExit = await Program.RunAsync(
+            key => badModelEnv.GetValueOrDefault(key),
+            modelError
+        );
+        Assert.NotEqual(0, modelExit);
+        Assert.Equal(
+            TelegramHostConfigParser.StartupFailedDiagnostic,
+            modelError.ToString().Trim()
+        );
+        Assert.DoesNotContain(
+            TelegramHostConfigurationTests.secretSentinel,
+            modelError.ToString(),
+            StringComparison.Ordinal
+        );
+    }
 }

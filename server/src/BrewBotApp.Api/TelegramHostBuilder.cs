@@ -1,5 +1,6 @@
 using System.Net;
 using BrewBotApp.Infrastructure;
+using BrewBotApp.Infrastructure.Ai;
 using BrewBotApp.Infrastructure.Telegram;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -7,6 +8,11 @@ namespace BrewBotApp.Api;
 
 internal static class TelegramHostBuilder
 {
+    internal const int MaxAiCompletionTokens = 1024;
+    internal const int MaxAiModelSteps = 5;
+    internal const int MaxAiToolCalls = 3;
+    internal static readonly TimeSpan AiRequestTimeout = TimeSpan.FromSeconds(15);
+
     internal static WebApplication BuildProductionApp(TelegramHostSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
@@ -17,7 +23,29 @@ internal static class TelegramHostBuilder
             {
                 services.AddBrewBotPersistence(settings.RuntimeConnectionString);
                 services.AddBrewBotApplication();
-                services.AddTelegramRuntime(settings.BotToken, settings.WebhookSecret);
+                if (settings.Ai is not null)
+                {
+                    services.AddChatCompletionModels(
+                        settings.Ai.OpenAiApiKey,
+                        settings.Ai.OpenAiModel,
+                        TelegramHostBuilder.MaxAiCompletionTokens,
+                        TelegramHostBuilder.AiRequestTimeout
+                    );
+                    services.AddTelegramRuntime(
+                        settings.BotToken,
+                        settings.WebhookSecret,
+                        new TelegramOrdinaryTextSettings(
+                            TelegramHostBuilder.MaxAiModelSteps,
+                            TelegramHostBuilder.MaxAiToolCalls,
+                            settings.Ai.TurnTokenBudget,
+                            settings.Ai.DailyTokenLimit
+                        )
+                    );
+                }
+                else
+                {
+                    services.AddTelegramRuntime(settings.BotToken, settings.WebhookSecret);
+                }
             },
             TimeProvider.System,
             new SanitizedConsoleDispatchStatusReporter(Console.Error),
@@ -63,6 +91,14 @@ internal static class TelegramHostBuilder
         builder.Services.TryAddSingleton(timeProvider);
         builder.Services.AddSingleton(statusReporter);
         builder.Services.AddHostedService<TelegramDispatchWorker>();
+        if (
+            builder.Services.Any(d =>
+                !d.IsKeyedService && d.ServiceType == typeof(ITelegramOrdinaryTextRuntime)
+            )
+        )
+        {
+            builder.Services.AddHostedService<TelegramOrdinaryDispatchWorker>();
+        }
 
         var app = builder.Build();
         app.Use(
